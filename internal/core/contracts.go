@@ -1,0 +1,124 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+// PersonaMode 定义四大情境切档模态。
+type PersonaMode string
+
+const (
+	ModeWorkEngineering PersonaMode = "work_engineering"
+	ModeWorkAnalysis    PersonaMode = "work_analysis"
+	ModeCasualChat      PersonaMode = "casual_chat"
+	ModeIncognito       PersonaMode = "incognito"
+)
+
+// TrustTier 定义不可伪造的写入来源信任等级。
+type TrustTier string
+
+const (
+	TrustUserExplicit      TrustTier = "user_explicit"
+	TrustUserImplicit      TrustTier = "user_implicit"
+	TrustAssistantDerived  TrustTier = "assistant_derived"
+	TrustExternalUntrusted TrustTier = "external_tool_untrusted"
+	TrustSystemRuntime     TrustTier = "system_runtime"
+)
+
+// DisclosureChannel 定义双通道防跟踪狂隔离输出槽位。
+type DisclosureChannel string
+
+const (
+	ChannelExplicit     DisclosureChannel = "explicit"
+	ChannelSubconscious DisclosureChannel = "subconscious"
+)
+
+// MemoryItem 表示经四路混合检索与衰减调制后的统一召回单元。
+type MemoryItem struct {
+	ID                string            `json:"id"`
+	Kind              string            `json:"kind"` // "fact" | "episode" | "rule" | "graveyard" | "mental_model"
+	Content           string            `json:"content"`
+	ScopeDomain       string            `json:"scope_domain"`
+	DisclosureChannel DisclosureChannel `json:"disclosure_channel"`
+	MentionPolicy     string            `json:"mention_policy"`
+	Score             float64           `json:"score"`
+	TokenEstimate     int               `json:"token_estimate"`
+}
+
+// RecallRequest 约束 Scope Before Ranking 检索入参。
+type RecallRequest struct {
+	TenantID         string
+	QueryText        string
+	AllowedScopes    []string
+	ActiveMode       PersonaMode
+	HasWorkTools     bool // true 时代码层强制剥离 personal_life 域，防 MemDrift
+	AsOfTime         *time.Time
+	BudgetTokens     int
+	IncludeGraveyard bool
+}
+
+// RecallPacket 包含双通道预算打包后的记忆结果与省略诊断。
+type RecallPacket struct {
+	ExplicitFacts      []MemoryItem   `json:"explicit_facts"`
+	SubconsciousHints  []MemoryItem   `json:"subconscious_hints"`
+	GraveyardWarnings  []MemoryItem   `json:"graveyard_warnings"`
+	PinnedMentalModels []string       `json:"pinned_mental_models"`
+	IncludedTokens     int            `json:"included_tokens"`
+	OmittedDiagnostics map[string]int `json:"omitted_diagnostics"`
+	LatencyMS          int64          `json:"latency_ms"`
+	Degraded           bool           `json:"degraded"` // 200ms 熔断降级标记
+}
+
+// CompiledPrompt 表示 Split-Prefix + Ephemeral-Tail 编译产物。
+type CompiledPrompt struct {
+	TargetModelFamily string          `json:"target_model_family"`
+	PersonaCommitSHA  string          `json:"persona_commit_sha"`
+	ActiveMode        PersonaMode     `json:"active_mode"`
+	PrefixCacheKey    string          `json:"prefix_cache_key"`
+	StaticSystemShell string          `json:"static_system_shell"` // Bucket 2 + 3（锁死在缓存断点前）
+	EphemeralTailText string          `json:"ephemeral_tail_text"` // Bucket 5（附着于最新 user 消息尾部）
+	WireOverrides     json.RawMessage `json:"wire_overrides"`      // 各模型厂商专有参数（effort/store/sampling）
+}
+
+// SanitizedTurn 表示经 Memory Defense 清洗后的对话轮次。
+type SanitizedTurn struct {
+	TenantID        string
+	SessionID       string
+	SessionKind     string
+	ScopeDomain     string
+	Channel         string
+	Role            string
+	ModelFamily     string
+	ModelID         string
+	CleanContent    string
+	ReasoningText   string
+	TurnChainHash   string // NFC 完整 UTF-8 SHA-256
+	TrustTier       TrustTier
+	RedactedSecrets int
+}
+
+// MemoryDefense 负责隐形字符剥离、密钥脱敏、回环块剥离与 UTF-8 链式哈希。
+type MemoryDefense interface {
+	SanitizeTurn(ctx context.Context, raw string, prevChainHash string, meta SanitizedTurn) (SanitizedTurn, error)
+	StripEphemeralBlocks(text string) string
+}
+
+// Retriever 负责四路并行召回、MemDrift 域过滤、6 桶预算打包与 200ms 熔断。
+type Retriever interface {
+	Recall(ctx context.Context, req RecallRequest) (RecallPacket, error)
+}
+
+// PersonaCompiler 负责从 Git Persona IR + 纠偏补丁 + 语料锚点编译异构模型请求。
+type PersonaCompiler interface {
+	SyncFromGit(ctx context.Context, repoDir string) (commitSHA string, err error)
+	Compile(ctx context.Context, modelID string, mode PersonaMode, turnCount int, switchedModel bool, packet RecallPacket) (CompiledPrompt, error)
+}
+
+// DreamEngine 负责夜间 Light -> REM -> Deep 三阶段只读暂存巩固与审阅应用。
+type DreamEngine interface {
+	RunDry(ctx context.Context, tenantID string, from, to time.Time) (dreamRunID string, err error)
+	ApplyDecision(ctx context.Context, dreamRunID string, action string, excludeProposalIDs []string) error
+	Rollback(ctx context.Context, dreamRunID string) error
+}

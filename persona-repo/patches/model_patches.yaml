@@ -1,0 +1,77 @@
+schema_version: "1.0"
+patches:
+  - model_family: "claude"
+    model_pattern: "claude-%"
+    api_wire_format: "anthropic_messages"
+    prompt_syntax: "xml_strict"
+    cache_min_tokens: 1024
+    thinking_config:
+      work_engineering: { effort: "high" }
+      work_analysis: { effort: "medium" }
+      casual_chat: { effort: "low" }
+      forbid_assistant_prefill: true
+      forbid_manual_thinking_tags: true
+    sampling_guardrail: {}
+    calibration_rules:
+      - "剥离全大写呐喊词（CRITICAL/MUST），以平静简洁陈述并附简短动机解释替代。"
+      - "避免冗余免责声明与过度工程化发散；保持回答紧凑利落。"
+
+  - model_family: "openai"
+    model_pattern: "gpt-%"
+    api_wire_format: "openai_responses"
+    prompt_syntax: "markdown_xml"
+    cache_min_tokens: 1024
+    thinking_config:
+      work_engineering: { reasoning_effort: "high" }
+      work_analysis: { reasoning_effort: "medium" }
+      casual_chat: { reasoning_effort: "low" }
+      default_store_false: true
+      resend_instructions_with_prev_id: true
+      forbid_cot_phrase: true
+    sampling_guardrail: {}
+    calibration_rules:
+      - "强约束反阿谀奉承：禁止热情夸赞式开场，发现逻辑漏洞直接指正。"
+      - "工作态显式启用 Markdown 表格与清晰标题；检索无命中时声明核查边界，不将无命中等同于不存在。"
+
+  - model_family: "gemini"
+    model_pattern: "gemini-%"
+    api_wire_format: "gemini"
+    prompt_syntax: "markdown_xml"
+    cache_min_tokens: 2048
+    thinking_config:
+      work_engineering: { thinking_level: "high" }
+      work_analysis: { thinking_level: "medium" }
+      casual_chat: { thinking_level: "low" }
+      omit_ignored_sampling_params: true
+    sampling_guardrail: {}
+    calibration_rules:
+      - "彻底剔除公关腔与机械总分总结构；保持 3 组以上格式严格同构的 Few-shot 锁死声线节奏。"
+
+  - model_family: "deepseek"
+    model_pattern: "deepseek-%"
+    api_wire_format: "openai_chat"
+    prompt_syntax: "markdown_plain"
+    cache_min_tokens: 1024
+    thinking_config:
+      work_engineering: { reasoning_effort: "high" }
+      casual_chat: { enable_thinking: false }
+      strip_reasoning_content_on_handoff: true
+    sampling_guardrail: {}
+    calibration_rules:
+      - "收敛输出长度与排比套话，防止过度铺陈；闲聊态直出精炼自然短句。"
+
+  - model_family: "qwen"
+    model_pattern: "qwen%"
+    api_wire_format: "openai_chat"
+    prompt_syntax: "markdown_plain"
+    cache_min_tokens: 1024
+    thinking_config:
+      work_engineering: { enable_thinking: true, preserve_thinking: false }
+      casual_chat: { enable_thinking: false, preserve_thinking: false }
+      forbid_both_effort_and_budget: true
+    sampling_guardrail:
+      thinking_mode: { temperature: 0.6, top_p: 0.95, top_k: 20 }
+      non_thinking_mode: { temperature: 0.7, top_p: 0.8, top_k: 20 }
+      forbid_greedy_zero_temp: true
+    calibration_rules:
+      - "独立语言规则段防止中英混杂漂移；调用工具前强制核对参数类型与必填项。"

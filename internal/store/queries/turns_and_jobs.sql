@@ -1,0 +1,71 @@
+-- name: InsertTurnIdempotent :one
+INSERT INTO conversation_turns (
+    tenant_id, session_id, session_kind, scope_domain, channel, role,
+    model_family, model_id, persona_commit_sha, clean_content,
+    reasoning_summary, tool_calls_json, source_trust_tier, turn_chain_hash, token_count
+) VALUES (
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10,
+    $11, $12, $13, $14, $15
+)
+ON CONFLICT (tenant_id, turn_chain_hash) DO NOTHING
+RETURNING turn_id;
+
+-- name: EnqueueMemoryJob :one
+INSERT INTO memory_jobs (
+    tenant_id, job_type, idempotency_key, payload, priority, run_after
+) VALUES (
+    $1, $2, $3, $4, $5, COALESCE($6, now())
+)
+ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+RETURNING job_id;
+
+-- name: ClaimNextJob :one
+WITH next_job AS (
+    SELECT job_id
+    FROM memory_jobs
+    WHERE status = 'pending'
+      AND run_after <= now()
+    ORDER BY priority ASC, run_after ASC
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+UPDATE memory_jobs j
+SET
+    status = 'leased',
+    attempt_count = j.attempt_count + 1,
+    fencing_token = j.fencing_token + 1,
+    lease_expires_at = now() + ($1::INT * INTERVAL '1 second')
+FROM next_job
+WHERE j.job_id = next_job.job_id
+RETURNING j.*;
+
+-- name: CompleteJob :execrows
+UPDATE memory_jobs
+SET
+    status = 'completed',
+    completed_at = now(),
+    lease_expires_at = NULL
+WHERE job_id = $1
+  AND fencing_token = $2
+  AND status = 'leased';
+
+-- name: FailJob :execrows
+UPDATE memory_jobs
+SET
+    status = CASE WHEN attempt_count >= max_attempts THEN 'dead_letter'::job_status_enum ELSE 'pending'::job_status_enum END,
+    last_error = $3,
+    lease_expires_at = NULL,
+    run_after = now() + (POWER(2, LEAST(attempt_count, 6)) * INTERVAL '10 seconds')
+WHERE job_id = $1
+  AND fencing_token = $2
+  AND status = 'leased';
+
+-- name: ReapExpiredLeases :execrows
+UPDATE memory_jobs
+SET
+    status = CASE WHEN attempt_count >= max_attempts THEN 'dead_letter'::job_status_enum ELSE 'pending'::job_status_enum END,
+    last_error = 'lease_expired_reaped',
+    lease_expires_at = NULL
+WHERE status = 'leased'
+  AND lease_expires_at < now();

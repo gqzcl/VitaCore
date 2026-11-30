@@ -1,0 +1,83 @@
+services:
+  # 默认主库：官方 pgvector PG18 镜像（原生兼容 x86_64 与 ARM64，零 AGPL 风险）
+  postgres:
+    image: pgvector/pgvector:pg18
+    container_name: vitacore-pg18
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vitacore}
+      POSTGRES_USER: ${POSTGRES_USER:-pavo_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=1GB"
+      - "-c"
+      - "work_mem=32MB"
+      - "-c"
+      - "maintenance_work_mem=512MB"
+      - "-c"
+      - "io_method=worker"
+      - "-c"
+      - "wal_level=replica"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg18_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pavo_app} -d ${POSTGRES_DB:-vitacore}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # 可选 Profile 1：PGroonga 中英混合全文检索镜像（推荐用于深度中文召回）
+  # 启动方式: docker compose -f deploy/docker-compose.yml --profile pgroonga up -d postgres-pgroonga
+  postgres-pgroonga:
+    image: groonga/pgroonga:latest-debian-18
+    container_name: vitacore-pg18-pgroonga
+    profiles: ["pgroonga"]
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vitacore}
+      POSTGRES_USER: ${POSTGRES_USER:-pavo_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pg18_pgroonga_data:/var/lib/postgresql/data
+
+  # 可选 Profile 2：ParadeDB PG18（内置 pg_search Okapi BM25 + jieba；注意 AGPL-3.0 与 x86_64 优先）
+  # 启动方式: docker compose -f deploy/docker-compose.yml --profile paradedb up -d postgres-paradedb
+  postgres-paradedb:
+    image: paradedb/paradedb:latest-pg18
+    container_name: vitacore-pg18-paradedb
+    profiles: ["paradedb"]
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vitacore}
+      POSTGRES_USER: ${POSTGRES_USER:-pavo_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - pg18_paradedb_data:/var/lib/postgresql/data
+
+  # 可选本地 Embedding 服务（推荐拉取 bge-m3: ollama pull bge-m3）
+  ollama:
+    image: ollama/ollama:latest
+    container_name: vitacore-ollama
+    profiles: ["local-embed"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
+volumes:
+  pg18_data:
+  pg18_pgroonga_data:
+  pg18_paradedb_data:
+  ollama_models:
