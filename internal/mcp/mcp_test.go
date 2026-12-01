@@ -47,61 +47,73 @@ func TestHTTPMiddleware(t *testing.T) {
 		{"valid bearer token", http.Header{"Authorization": {"Bearer " + key}}, 200, 0},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			body := recallBody
-			if tt.headers.Get("Mcp-Protocol-Version") != "" {
-				body = recallBody2026
-			}
-			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "application/json, text/event-stream")
-			for name, values := range tt.headers {
-				for _, value := range values {
-					req.Header.Add(name, value)
+	for _, endpoint := range []string{"/mcp", "/mcp/legacy"} {
+		var sessionID string
+		if endpoint == "/mcp/legacy" {
+			sessionID = initializeLegacy(t, handler, key)
+		}
+		for _, tt := range tests {
+			t.Run(endpoint+"/"+tt.name, func(t *testing.T) {
+				body := recallBody
+				if sessionID == "" && tt.headers.Get("Mcp-Protocol-Version") != "" {
+					body = recallBody2026
 				}
-			}
-			res := httptest.NewRecorder()
-			handler.ServeHTTP(res, req)
-			if res.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d, body = %s", res.Code, tt.wantStatus, res.Body.String())
-			}
-			if cacheControl := res.Result().Header.Get("Cache-Control"); cacheControl != "private, no-store" {
-				t.Errorf("Cache-Control = %q", cacheControl)
-			}
-			if tt.wantCode != 0 {
-				var got struct {
-					JSONRPC string
-					ID      string
-					Error   struct {
-						Code    int
-						Message string
+				req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				if sessionID != "" {
+					req.Header.Set("Mcp-Session-Id", sessionID)
+				}
+				for name, values := range tt.headers {
+					if sessionID != "" && name == "Mcp-Protocol-Version" {
+						continue
+					}
+					for _, value := range values {
+						req.Header.Add(name, value)
 					}
 				}
-				if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
-					t.Fatal(err)
+				res := httptest.NewRecorder()
+				handler.ServeHTTP(res, req)
+				if res.Code != tt.wantStatus {
+					t.Fatalf("status = %d, want %d, body = %s", res.Code, tt.wantStatus, res.Body.String())
 				}
-				if got.JSONRPC != "2.0" || got.ID != "request-7" || got.Error.Code != tt.wantCode ||
-					got.Error.Message != "routing header mismatch" {
-					t.Errorf("unexpected routing error: %+v", got)
+				if cacheControl := res.Result().Header.Get("Cache-Control"); cacheControl != "private, no-store" {
+					t.Errorf("Cache-Control = %q", cacheControl)
 				}
-			}
-			if tt.wantStatus == http.StatusOK {
-				var got struct {
-					Result json.RawMessage
+				if tt.wantCode != 0 {
+					var got struct {
+						JSONRPC string
+						ID      string
+						Error   struct {
+							Code    int
+							Message string
+						}
+					}
+					if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
+						t.Fatal(err)
+					}
+					if got.JSONRPC != "2.0" || got.ID != "request-7" || got.Error.Code != tt.wantCode ||
+						got.Error.Message != "routing header mismatch" {
+						t.Errorf("unexpected routing error: %+v", got)
+					}
 				}
-				if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || len(got.Result) == 0 {
-					t.Fatalf("expected successful MCP result, got %s (%v)", res.Body.String(), err)
+				if tt.wantStatus == http.StatusOK {
+					var got struct {
+						Result json.RawMessage
+					}
+					if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || len(got.Result) == 0 {
+						t.Fatalf("expected successful MCP result, got %s (%v)", res.Body.String(), err)
+					}
+					input := received(t, memory.recalls)
+					if input.QueryText != "project" || input.BudgetTokens != 64 {
+						t.Errorf("forwarded input = %+v", input)
+					}
 				}
-				input := received(t, memory.recalls)
-				if input.QueryText != "project" || input.BudgetTokens != 64 {
-					t.Errorf("forwarded input = %+v", input)
+				if got := len(memory.recalls); got != 0 {
+					t.Fatalf("unexpected backend recall calls: %d", got)
 				}
-			}
-			if got := len(memory.recalls); got != 0 {
-				t.Fatalf("unexpected backend recall calls: %d", got)
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -117,6 +129,7 @@ func TestToolsEndToEnd(t *testing.T) {
 				spoofed = core.TrustSystemRuntime
 			}
 			deps, memory, persona := testDependencies(tier)
+			governance, dream := addPhase23Services(&deps)
 			server := NewServer(deps)
 			var transport mcp.Transport
 			if endpoint == "in-memory" {
@@ -129,7 +142,8 @@ func TestToolsEndToEnd(t *testing.T) {
 				transport = clientTransport
 			} else {
 				transport = &mcp.StreamableClientTransport{
-					Endpoint: "http://127.0.0.1" + endpoint,
+					Endpoint:             "http://127.0.0.1" + endpoint,
+					DisableStandaloneSSE: true,
 					HTTPClient: &http.Client{Transport: handlerTransport{
 						t: t, handler: server.HTTPHandler(),
 					}},
@@ -166,20 +180,23 @@ func TestToolsEndToEnd(t *testing.T) {
 				t.Errorf("recall tenant override was ignored: %+v", in)
 			}
 
+			from, to := testValidityWindow()
 			insight := callTool[core.InsightResult](t, ctx, session, "record_insight", map[string]any{
 				"summary": "A project detail", "scope_domain": "work", "thematic_scope": "planning",
 				"session_id": "session-1", "disclosure_channel": "explicit", "mention_policy": "allowed",
 				"importance_score": 0.75, "arousal_score": 0.5, "subject_entity": "VitaCore",
 				"predicate": "uses", "object_value": "PostgreSQL", "is_object_entity": true,
 				"source_trust_tier": spoofed,
+				"valid_from":        from.Format(time.RFC3339), "valid_to": to.Format(time.RFC3339),
 			})
 			wantInsight := core.InsightInput{
 				TenantID: deps.Config.TenantID, Summary: "A project detail", ScopeDomain: "work",
 				ThematicScope: "planning", SessionID: "session-1", DisclosureChannel: core.ChannelExplicit,
 				MentionPolicy: "allowed", ImportanceScore: 0.75, ArousalScore: 0.5, SubjectEntity: "VitaCore",
 				Predicate: "uses", ObjectValue: "PostgreSQL", IsObjectEntity: true, TrustTier: tier,
+				ValidFrom: &from, ValidTo: &to,
 			}
-			if in := received(t, memory.insights); in != wantInsight || insight.EpisodeID != "episode-1" {
+			if in := received(t, memory.insights); !reflect.DeepEqual(in, wantInsight) || insight.EpisodeID != "episode-1" {
 				t.Errorf("insight input = %+v, want %+v, result = %+v", in, wantInsight, insight)
 			}
 
@@ -210,6 +227,8 @@ func TestToolsEndToEnd(t *testing.T) {
 				personaContext.ActiveMode != core.ModeCasualChat || mode != core.ModeCasualChat {
 				t.Errorf("persona mode = %q, result = %+v", mode, personaContext)
 			}
+			checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
+			checkResources(t, ctx, session, deps.Config.TenantID, persona, governance, dream)
 		})
 	}
 }
@@ -223,6 +242,10 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	want := map[string]struct{ readOnly, destructive bool }{
 		"recall_memory": {true, false}, "record_insight": {false, false},
 		"memory_forget": {false, true}, "get_persona_context": {true, false},
+		"memory_briefing": {true, false}, "query_graph": {true, false},
+		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
+		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
+		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
 	}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("listed %d tools, want %d", len(list.Tools), len(want))
@@ -304,7 +327,7 @@ func (transport handlerTransport) RoundTrip(req *http.Request) (*http.Response, 
 func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPersona) {
 	memory := &testMemory{
 		recalls: make(chan core.RecallRequest, 8), insights: make(chan core.InsightInput, 8),
-		forgets: make(chan core.ForgetRequest, 8),
+		forgets: make(chan core.ForgetRequest, 8), graveyardSearches: make(chan graveyardRequest, 8),
 	}
 	persona := &testPersona{modes: make(chan core.PersonaMode, 8)}
 	return Dependencies{
@@ -317,9 +340,10 @@ func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPers
 
 type testMemory struct {
 	core.MemoryService
-	recalls  chan core.RecallRequest
-	insights chan core.InsightInput
-	forgets  chan core.ForgetRequest
+	recalls           chan core.RecallRequest
+	insights          chan core.InsightInput
+	forgets           chan core.ForgetRequest
+	graveyardSearches chan graveyardRequest
 }
 
 func (m *testMemory) Recall(_ context.Context, in core.RecallRequest) (core.RecallPacket, error) {

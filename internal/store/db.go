@@ -217,6 +217,7 @@ func CleanupTenantForTest(ctx context.Context, pool *pgxpool.Pool, tenantID stri
 	}
 	stmts := []string{
 		`DELETE FROM retrieval_audit_logs WHERE tenant_id = $1`,
+		`DELETE FROM memory_edit_proposals WHERE tenant_id = $1`,
 		`DELETE FROM dream_proposals WHERE dream_run_id IN (SELECT dream_run_id FROM dream_runs WHERE tenant_id = $1)`,
 		`DELETE FROM dream_runs WHERE tenant_id = $1`,
 		`DELETE FROM memory_jobs WHERE tenant_id = $1`,

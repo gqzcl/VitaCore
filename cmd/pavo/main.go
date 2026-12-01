@@ -19,7 +19,7 @@ import (
 	"github.com/vitacore/vitacore/internal/core"
 )
 
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 func main() {
 	var tenantFlag string
@@ -44,8 +44,10 @@ func main() {
 		newMCPStdioCmd(loadCfg),
 		newSyncCmd(loadCfg),
 		newRecallCmd(loadCfg),
+		newReembedCmd(loadCfg),
+		newFactsCmd(loadCfg),
 		newGraveyardCmd(loadCfg),
-		newDreamCmd(),
+		newDreamCmd(loadCfg),
 		newForgetCmd(loadCfg),
 	)
 
@@ -59,11 +61,17 @@ func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 }
 
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
 func newServeCmd(loadCfg func() config.Config) *cobra.Command {
-	var listenAddr, upstreamURL string
+	var listenAddr, upstreamURL, anthropicUpstreamURL string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "启动双轨统一网关（MCP 2026 Streamable HTTP + OpenAI 透明代理 + 管理 API）",
+		Short: "启动双轨统一网关（MCP 2026/Legacy + OpenAI/Anthropic 透明代理 + 管理 API）",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := loadCfg()
 			if listenAddr != "" {
@@ -71,6 +79,9 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 			}
 			if upstreamURL != "" {
 				cfg.UpstreamOpenAIBaseURL = upstreamURL
+			}
+			if anthropicUpstreamURL != "" {
+				cfg.UpstreamAnthropicBaseURL = anthropicUpstreamURL
 			}
 
 			ctx, cancel := signalContext()
@@ -114,13 +125,14 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&listenAddr, "listen", "", "监听地址（默认读取 PAVO_LISTEN_ADDR）")
 	cmd.Flags().StringVar(&upstreamURL, "upstream", "", "上游 OpenAI 兼容地址（默认读取 PAVO_UPSTREAM_OPENAI_BASE_URL）")
+	cmd.Flags().StringVar(&anthropicUpstreamURL, "anthropic-upstream", "", "上游 Anthropic 地址（默认读取 PAVO_UPSTREAM_ANTHROPIC_BASE_URL）")
 	return cmd
 }
 
 func newWorkerCmd(loadCfg func() config.Config) *cobra.Command {
 	return &cobra.Command{
 		Use:   "worker",
-		Short: "启动异步队列消费者（A-MAC 过滤 / 联合抽取 / 租约回收）",
+		Short: "启动异步队列消费者（A-MAC 过滤 / 联合抽取 / 异步做梦 / 租约回收）",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := loadCfg()
 			ctx, cancel := signalContext()
@@ -235,9 +247,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(packet)
+				return printJSON(packet)
 			}
 			fmt.Printf("Recall (tenant=%s mode=%s degraded=%v latency=%dms tokens=%d)\n",
 				cfg.TenantID, modeStr, packet.Degraded, packet.LatencyMS, packet.IncludedTokens)
@@ -265,6 +275,273 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().BoolVar(&graveyard, "graveyard", false, "同时检索 L3 死胡同墓地")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出结果")
 	return cmd
+}
+
+func newReembedCmd(loadCfg func() config.Config) *cobra.Command {
+	var (
+		dryRun      bool
+		apply       bool
+		targetModel string
+		sourceModel string
+		tables      []string
+		batchSize   int
+		limit       int
+		asJSON      bool
+	)
+	cmd := &cobra.Command{
+		Use:   "reembed",
+		Short: "受控回填历史向量或切换至新模型空间（默认 --dry-run 只读预览）",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			if apply {
+				dryRun = false
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+
+			res, err := application.Memory.Reembed(ctx, core.ReembedRequest{
+				TenantID:    cfg.TenantID,
+				TargetModel: targetModel,
+				SourceModel: sourceModel,
+				Tables:      tables,
+				BatchSize:   batchSize,
+				Limit:       limit,
+				DryRun:      dryRun,
+			})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Reembed (tenant=%s target=%s dry_run=%v total_seen=%d total_done=%d)\n",
+				res.TenantID, res.TargetModel, res.DryRun, res.TotalSeen, res.TotalDone)
+			for _, t := range res.Tables {
+				fmt.Printf("  - %s: candidate=%d updated=%d skipped=%d failed=%d\n",
+					t.Table, t.Candidate, t.Updated, t.Skipped, t.Failed)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", true, "仅统计待回填行数，不修改数据库")
+	cmd.Flags().BoolVar(&apply, "apply", false, "实际执行向量回填与空间切换（等价于 --dry-run=false）")
+	cmd.Flags().StringVar(&targetModel, "target-model", "", "目标向量空间模型标识（默认当前 PAVO_EMBEDDING_MODEL）")
+	cmd.Flags().StringVar(&sourceModel, "source-model", "", "仅回填指定旧模型空间（留空匹配所有缺向量或异空间行）")
+	cmd.Flags().StringSliceVar(&tables, "tables", nil, "限定表：episodes,edges,rules,tombstones,entities,style_anchors")
+	cmd.Flags().IntVar(&batchSize, "batch-size", 50, "每批更新行数")
+	cmd.Flags().IntVar(&limit, "limit", 0, "本次最多处理总行数（0 表示使用安全表上限）")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
+}
+
+func newFactsCmd(loadCfg func() config.Config) *cobra.Command {
+	factsCmd := &cobra.Command{
+		Use:   "facts",
+		Short: "L1 双时态事实治理（候选审阅/晋升/驳回、实体别名、图谱查询）",
+	}
+
+	var scopes []string
+	var includeQuarantined, asJSON bool
+	var limit int
+	pendingCmd := &cobra.Command{
+		Use:   "pending",
+		Short: "列出待人工审阅的 L1 候选/冲突事实边",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			items, err := application.Memory.ListCandidateFacts(ctx, cfg.TenantID, scopes, includeQuarantined, limit)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(items)
+			}
+			fmt.Printf("Candidate facts (%d):\n", len(items))
+			for _, f := range items {
+				fmt.Printf("- %s [%s] (%s %s -> %s) conflict=%v tier=%s valid=[%s, upper_inf=%v]\n",
+					f.EdgeID, f.ScopeDomain, f.SrcName, f.Predicate, f.FactSentence, f.ConflictFlag,
+					f.SourceTrustTier, f.ValidFrom.Format(time.RFC3339), f.ValidUpperInf)
+			}
+			return nil
+		},
+	}
+	pendingCmd.Flags().StringSliceVar(&scopes, "scope", nil, "过滤作用域")
+	pendingCmd.Flags().BoolVar(&includeQuarantined, "include-quarantined", false, "包含 quarantined 隔离边")
+	pendingCmd.Flags().IntVar(&limit, "limit", 20, "最大返回条数")
+	pendingCmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+
+	var allowUntrusted bool
+	var approveReason string
+	var approveJSON bool
+	approveCmd := &cobra.Command{
+		Use:   "approve <edge-id>",
+		Short: "人工批准并将候选事实边晋升为 verified（自动截断重叠排他旧边）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			res, err := application.Memory.ReviewCandidateFact(ctx, core.FactReviewRequest{
+				TenantID:             cfg.TenantID,
+				EdgeID:               args[0],
+				Action:               "approve",
+				Reason:               approveReason,
+				AllowUntrustedBypass: allowUntrusted,
+			})
+			if err != nil {
+				return err
+			}
+			if approveJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Approved edge %s -> %s (superseded=%d)\n", res.EdgeID, res.NewTrustState, res.SupersededCount)
+			return nil
+		},
+	}
+	approveCmd.Flags().BoolVar(&allowUntrusted, "allow-untrusted", false, "显式人工覆写：允许晋升 external_tool_untrusted/system_runtime 来源边")
+	approveCmd.Flags().StringVar(&approveReason, "reason", "human_approved", "审阅备注")
+	approveCmd.Flags().BoolVar(&approveJSON, "json", false, "以 JSON 格式输出")
+
+	var rejectReason string
+	var rejectJSON bool
+	rejectCmd := &cobra.Command{
+		Use:   "reject <edge-id>",
+		Short: "驳回候选事实边（关闭 system_period 并铸造防复活墓碑）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			res, err := application.Memory.ReviewCandidateFact(ctx, core.FactReviewRequest{
+				TenantID: cfg.TenantID,
+				EdgeID:   args[0],
+				Action:   "reject",
+				Reason:   rejectReason,
+			})
+			if err != nil {
+				return err
+			}
+			if rejectJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Rejected edge %s -> %s (tombstone=%s)\n", res.EdgeID, res.NewTrustState, res.TombstoneID)
+			return nil
+		},
+	}
+	rejectCmd.Flags().StringVar(&rejectReason, "reason", "human_rejected", "驳回原因")
+	rejectCmd.Flags().BoolVar(&rejectJSON, "json", false, "以 JSON 格式输出")
+
+	var aliasScope, entityType string
+	aliasCmd := &cobra.Command{
+		Use:   "alias <canonical-name> <alias-name>",
+		Short: "注册实体别名以辅助消歧与图谱检索",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			id, err := application.Memory.RegisterAlias(ctx, core.EntityAliasInput{
+				TenantID:      cfg.TenantID,
+				ScopeDomain:   aliasScope,
+				CanonicalName: args[0],
+				EntityType:    entityType,
+				AliasName:     args[1],
+				Confidence:    1.0,
+			})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Registered alias %q -> %q (entity=%s)\n", args[1], args[0], id)
+			return nil
+		},
+	}
+	aliasCmd.Flags().StringVar(&aliasScope, "scope", "general", "作用域")
+	aliasCmd.Flags().StringVar(&entityType, "entity-type", "entity", "实体类型")
+
+	var graphScopes []string
+	var graphMode, asOfStr string
+	var graphDepth, graphMax int
+	var graphJSON bool
+	graphCmd := &cobra.Command{
+		Use:   "graph <query>",
+		Short: "按时间点查询 1-2 跳双时态知识图谱及原文引证",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			var asOf *time.Time
+			if strings.TrimSpace(asOfStr) != "" {
+				t, err := time.Parse(time.RFC3339, strings.TrimSpace(asOfStr))
+				if err != nil {
+					return fmt.Errorf("parse --as-of RFC3339: %w", err)
+				}
+				asOf = &t
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			res, err := application.Memory.QueryGraph(ctx, core.GraphQueryRequest{
+				TenantID:      cfg.TenantID,
+				QueryText:     args[0],
+				AllowedScopes: graphScopes,
+				ActiveMode:    core.PersonaMode(graphMode),
+				AsOfTime:      asOf,
+				MaxDepth:      graphDepth,
+				MaxResults:    graphMax,
+			})
+			if err != nil {
+				return err
+			}
+			if graphJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Graph query %q: seeds=%d edges=%d\n", args[0], len(res.SeedEntities), len(res.Edges))
+			for _, e := range res.Edges {
+				fmt.Printf("  - [depth=%d] %s (%s) valid_from=%s upper_inf=%v\n",
+					e.Depth, e.FactSentence, e.Predicate, e.ValidFrom.Format(time.RFC3339), e.ValidUpperInf)
+			}
+			return nil
+		},
+	}
+	graphCmd.Flags().StringSliceVar(&graphScopes, "scope", nil, "作用域白名单")
+	graphCmd.Flags().StringVar(&graphMode, "mode", string(core.ModeCasualChat), "人格模态")
+	graphCmd.Flags().StringVar(&asOfStr, "as-of", "", "历史时间点（RFC3339）")
+	graphCmd.Flags().IntVar(&graphDepth, "depth", 2, "最大跳数（1-3）")
+	graphCmd.Flags().IntVar(&graphMax, "limit", 20, "最大返回边数")
+	graphCmd.Flags().BoolVar(&graphJSON, "json", false, "以 JSON 格式输出")
+
+	factsCmd.AddCommand(pendingCmd, approveCmd, rejectCmd, aliasCmd, graphCmd)
+	return factsCmd
 }
 
 func newGraveyardCmd(loadCfg func() config.Config) *cobra.Command {
@@ -297,9 +574,7 @@ func newGraveyardCmd(loadCfg func() config.Config) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(entries)
+				return printJSON(entries)
 			}
 			fmt.Printf("Graveyard entries (%d):\n", len(entries))
 			for _, e := range entries {
@@ -314,18 +589,227 @@ func newGraveyardCmd(loadCfg func() config.Config) *cobra.Command {
 	return cmd
 }
 
-func newDreamCmd() *cobra.Command {
-	var dryRun bool
-	cmd := &cobra.Command{
+func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
+	var (
+		dryRun  bool
+		async   bool
+		fromStr string
+		toStr   string
+		asJSON  bool
+	)
+	dreamCmd := &cobra.Command{
 		Use:   "dream",
-		Short: "触发离线三阶段做梦巩固（默认 --dry-run 仅生成暂存 Diff）",
+		Short: "离线三阶段做梦巩固（Light → REM → Deep 只读暂存、审阅、部分接受与回滚）",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Printf("pavo dream (dry-run=%v): 待 Phase 3 实现（Phase 1 基线暂不启用离线做梦引擎）\n", dryRun)
+			cfg := loadCfg()
+			to := time.Now().UTC()
+			from := to.Add(-24 * time.Hour)
+			if strings.TrimSpace(fromStr) != "" {
+				t, err := time.Parse(time.RFC3339, strings.TrimSpace(fromStr))
+				if err != nil {
+					return fmt.Errorf("parse --from RFC3339: %w", err)
+				}
+				from = t
+			}
+			if strings.TrimSpace(toStr) != "" {
+				t, err := time.Parse(time.RFC3339, strings.TrimSpace(toStr))
+				if err != nil {
+					return fmt.Errorf("parse --to RFC3339: %w", err)
+				}
+				to = t
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+
+			if async {
+				res, err := application.Dream.TriggerAsync(ctx, core.DreamTriggerRequest{
+					TenantID: cfg.TenantID,
+					From:     &from,
+					To:       &to,
+				})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(res)
+				}
+				fmt.Printf("Dream job queued: job_id=%s key=%s window=[%s, %s]\n",
+					res.JobID, res.IdempotencyKey, res.From.Format(time.RFC3339), res.To.Format(time.RFC3339))
+				return nil
+			}
+			if !dryRun {
+				return errors.New("high-risk dream changes must be staged first via --dry-run and then approved with `pavo dream accept|partial-accept`")
+			}
+
+			runID, err := application.Dream.RunDry(ctx, cfg.TenantID, from, to)
+			if err != nil {
+				return err
+			}
+			inspected, err := application.Dream.Inspect(ctx, cfg.TenantID, runID)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(inspected)
+			}
+			fmt.Printf("Dream staged: run_id=%s status=%s proposals=%d\n\n%s\n",
+				inspected.Run.DreamRunID, inspected.Run.Status, len(inspected.Proposals), inspected.UnifiedDiffMD)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&dryRun, "dry-run", true, "仅生成暂存 Diff 与梦境日记，不修改主库")
-	return cmd
+	dreamCmd.Flags().BoolVar(&dryRun, "dry-run", true, "仅生成暂存 Diff 与梦境日记，不修改主库")
+	dreamCmd.Flags().BoolVar(&async, "async", false, "向异步队列入队 dream_run 任务由 worker 执行")
+	dreamCmd.Flags().StringVar(&fromStr, "from", "", "窗口起始时间（RFC3339，默认 24 小时前）")
+	dreamCmd.Flags().StringVar(&toStr, "to", "", "窗口结束时间（RFC3339，默认当前时间）")
+	dreamCmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+
+	var inspectJSON bool
+	inspectCmd := &cobra.Command{
+		Use:   "inspect [run-id]",
+		Short: "查看指定或最近一次做梦的提案、Unified Diff 与状态",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			runID := ""
+			if len(args) == 1 {
+				runID = args[0]
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			res, err := application.Dream.Inspect(ctx, cfg.TenantID, runID)
+			if err != nil {
+				return err
+			}
+			if inspectJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Dream run %s (status=%s proposals=%d)\n\n%s\n",
+				res.Run.DreamRunID, res.Run.Status, len(res.Proposals), res.UnifiedDiffMD)
+			return nil
+		},
+	}
+	inspectCmd.Flags().BoolVar(&inspectJSON, "json", false, "以 JSON 格式输出")
+
+	diaryCmd := &cobra.Command{
+		Use:   "diary",
+		Short: "输出最近一次做梦的人类审阅梦境日记（DREAMS.md，严禁注入 LLM）",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			res, err := application.Dream.LatestDiary(ctx, cfg.TenantID)
+			if err != nil {
+				return err
+			}
+			fmt.Println(res.NarrativeDiary)
+			return nil
+		},
+	}
+
+	acceptCmd := &cobra.Command{
+		Use:   "accept <run-id>",
+		Short: "单事务批准并应用该次做梦的全部暂存提案（保留回滚快照）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			if err := application.Dream.ApplyDecision(ctx, args[0], "accept", nil); err != nil {
+				return err
+			}
+			fmt.Printf("Dream run %s accepted.\n", args[0])
+			return nil
+		},
+	}
+
+	var excludeIDs []string
+	partialAcceptCmd := &cobra.Command{
+		Use:   "partial-accept <run-id>",
+		Short: "部分批准提案（通过 --exclude 排除指定 proposal_id）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			if err := application.Dream.ApplyDecision(ctx, args[0], "partial_accept", excludeIDs); err != nil {
+				return err
+			}
+			fmt.Printf("Dream run %s partially accepted (excluded=%d).\n", args[0], len(excludeIDs))
+			return nil
+		},
+	}
+	partialAcceptCmd.Flags().StringSliceVar(&excludeIDs, "exclude", nil, "排除不应用的 proposal_id 列表")
+
+	rejectCmd := &cobra.Command{
+		Use:   "reject <run-id>",
+		Short: "整批拒绝该次做梦暂存提案（零主库修改）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			if err := application.Dream.ApplyDecision(ctx, args[0], "reject", nil); err != nil {
+				return err
+			}
+			fmt.Printf("Dream run %s rejected.\n", args[0])
+			return nil
+		},
+	}
+
+	rollbackCmd := &cobra.Command{
+		Use:   "rollback <run-id>",
+		Short: "按单事务快照一键回滚已应用的做梦变更",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+			if err := application.Dream.Rollback(ctx, args[0]); err != nil {
+				return err
+			}
+			fmt.Printf("Dream run %s rolled back.\n", args[0])
+			return nil
+		},
+	}
+
+	dreamCmd.AddCommand(inspectCmd, diaryCmd, acceptCmd, partialAcceptCmd, rejectCmd, rollbackCmd)
+	return dreamCmd
 }
 
 func newForgetCmd(loadCfg func() config.Config) *cobra.Command {
@@ -360,9 +844,7 @@ func newForgetCmd(loadCfg func() config.Config) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(res)
+				return printJSON(res)
 			}
 			fmt.Printf("Forgot: episodes=%d edges=%d rules=%d turns=%d jobs=%d tombstone=%s session_forgotten=%v\n",
 				res.EpisodesForgotten, res.EdgesRejected, res.RulesQuarantined, res.TurnsErased, res.JobsCancelled, res.TombstoneID, res.SessionForgotten)

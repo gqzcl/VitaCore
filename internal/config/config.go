@@ -24,13 +24,19 @@ type Config struct {
 	EmbeddingModel          string
 	EmbeddingDim            int
 	EmbeddingAPIKey         string
-	ExtractionBaseURL       string
-	ExtractionModel         string
-	ExtractionAPIKey        string
-	UpstreamOpenAIBaseURL   string
-	DefaultOpenAIStoreFalse bool
-	RecallTimeoutMS         int
-	AllowedOrigins          []string
+	ExtractionBaseURL        string
+	ExtractionModel          string
+	ExtractionAPIKey         string
+	DreamBaseURL             string
+	DreamModel               string
+	DreamAPIKey              string
+	DreamCron                string
+	UpstreamOpenAIBaseURL    string
+	UpstreamAnthropicBaseURL string
+	DefaultOpenAIStoreFalse  bool
+	RecallTimeoutMS          int
+	MinOutputTokens          int
+	AllowedOrigins           []string
 }
 
 // Load reads Config from environment variables, falling back to .env only for keys not already set.
@@ -77,6 +83,10 @@ func Load() Config {
 	if recallMS <= 0 {
 		recallMS = 200
 	}
+	minOutTokens, _ := strconv.Atoi(get("PAVO_MIN_OUTPUT_TOKENS", "4096"))
+	if minOutTokens < 4096 {
+		minOutTokens = 4096
+	}
 	storeFalse := strings.EqualFold(get("PAVO_DEFAULT_OPENAI_STORE_FALSE", "true"), "true")
 
 	originsRaw := get("PAVO_ALLOWED_ORIGINS", "http://localhost,https://localhost,http://127.0.0.1,https://127.0.0.1")
@@ -104,13 +114,19 @@ func Load() Config {
 		EmbeddingModel:          get("PAVO_EMBEDDING_MODEL", embeddingModel),
 		EmbeddingDim:            embedDim,
 		EmbeddingAPIKey:         getOptional("PAVO_EMBEDDING_API_KEY", ""),
-		ExtractionBaseURL:       get("PAVO_EXTRACTION_BASE_URL", ""),
-		ExtractionModel:         get("PAVO_EXTRACTION_MODEL", "deepseek-chat"),
-		ExtractionAPIKey:        getOptional("PAVO_EXTRACTION_API_KEY", ""),
-		UpstreamOpenAIBaseURL:   get("PAVO_UPSTREAM_OPENAI_BASE_URL", "https://api.openai.com"),
-		DefaultOpenAIStoreFalse: storeFalse,
-		RecallTimeoutMS:         recallMS,
-		AllowedOrigins:          origins,
+		ExtractionBaseURL:        get("PAVO_EXTRACTION_BASE_URL", ""),
+		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-chat"),
+		ExtractionAPIKey:         getOptional("PAVO_EXTRACTION_API_KEY", ""),
+		DreamBaseURL:             get("PAVO_DREAM_BASE_URL", ""),
+		DreamModel:               get("PAVO_DREAM_MODEL", "claude-sonnet-4-5"),
+		DreamAPIKey:              getOptional("PAVO_DREAM_API_KEY", ""),
+		DreamCron:                get("PAVO_DREAM_CRON", "0 3 * * *"),
+		UpstreamOpenAIBaseURL:    get("PAVO_UPSTREAM_OPENAI_BASE_URL", "https://api.openai.com"),
+		UpstreamAnthropicBaseURL: get("PAVO_UPSTREAM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+		DefaultOpenAIStoreFalse:  storeFalse,
+		RecallTimeoutMS:          recallMS,
+		MinOutputTokens:          minOutTokens,
+		AllowedOrigins:           origins,
 	}
 }
 

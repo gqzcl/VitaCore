@@ -18,6 +18,8 @@ type sseCapture struct {
 	text     strings.Builder
 	failed   bool
 	sawDelta bool
+	name     string
+	parse    func(*sseCapture, string, object)
 }
 
 func (s *sseCapture) add(chunk []byte) {
@@ -37,6 +39,8 @@ func (s *sseCapture) readLine() {
 	switch {
 	case len(line) == 0:
 		s.event()
+	case bytes.HasPrefix(line, []byte("event:")):
+		s.name = string(bytes.TrimSpace(line[len("event:"):]))
 	case bytes.HasPrefix(line, []byte("data:")):
 		if len(s.data) != 0 {
 			s.data = append(s.data, '\n')
@@ -47,8 +51,14 @@ func (s *sseCapture) readLine() {
 }
 
 func (s *sseCapture) event() {
-	event := asObject(s.data)
+	if len(s.data) != 0 || s.name != "" {
+		s.parse(s, s.name, asObject(s.data))
+	}
 	s.data = s.data[:0]
+	s.name = ""
+}
+
+func captureOpenAIEvent(s *sseCapture, _ string, event object) {
 	switch asString(event["type"]) {
 	case "response.output_text.delta":
 		s.text.WriteString(asString(event["delta"]))
@@ -76,7 +86,10 @@ func (s *sseCapture) event() {
 
 // teeStream forwards upstream bytes before parsing any part of the chunk.
 func teeStream(w http.ResponseWriter, upstream io.Reader, collect bool) (string, bool) {
-	var capture sseCapture
+	return teeSSE(w, upstream, collect, &sseCapture{parse: captureOpenAIEvent})
+}
+
+func teeSSE(w http.ResponseWriter, upstream io.Reader, collect bool, capture *sseCapture) (string, bool) {
 	buf := make([]byte, 32*1024)
 	controller := http.NewResponseController(w)
 	for {

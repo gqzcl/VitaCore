@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,10 +24,13 @@ const (
 	jobTimeout   = 45 * time.Second
 )
 
+type DreamJobHandler func(ctx context.Context, tenantID string, payload json.RawMessage) error
+
 type Worker struct {
-	service   *Service
-	extractor Extractor
-	tenantID  string
+	dreamHandler atomic.Pointer[DreamJobHandler]
+	service      *Service
+	extractor    Extractor
+	tenantID     string
 }
 
 func NewWorker(pool *pgxpool.Pool, extractor Extractor, embedder Embedder) *Worker {
@@ -37,6 +42,14 @@ func NewWorkerForTenant(pool *pgxpool.Pool, extractor Extractor, embedder Embedd
 		extractor = RuleBasedExtractor{}
 	}
 	return &Worker{service: NewService(pool, embedder, tenantID), extractor: extractor, tenantID: tenantID}
+}
+
+func (w *Worker) SetDreamHandler(handler DreamJobHandler) {
+	if handler == nil {
+		w.dreamHandler.Store(nil)
+		return
+	}
+	w.dreamHandler.Store(&handler)
 }
 
 func (w *Worker) Run(ctx context.Context) error {
@@ -181,6 +194,20 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 }
 
 func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen.MemoryJob) error {
+	if job.JobType == "dream_run" {
+		handler := w.dreamHandler.Load()
+		if handler == nil {
+			return errors.New("dream job handler is unavailable")
+		}
+		if err := (*handler)(ctx, job.TenantID, job.Payload); err != nil {
+			return err
+		}
+		completed, err := q.CompleteJob(ctx, sqlcgen.CompleteJobParams{JobID: job.JobID, FencingToken: job.FencingToken})
+		if err == nil && completed == 0 {
+			return errors.New("dream job lease was lost")
+		}
+		return err
+	}
 	var payload jobPayload
 	if err := json.Unmarshal(job.Payload, &payload); err != nil ||
 		payload.TenantID != job.TenantID || payload.SessionID == "" || payload.Scope == "" || len(payload.TurnIDs) == 0 {
@@ -227,6 +254,7 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 				return err
 			}
 			batch = cleanExtracted(w.service.Defense, batch)
+			batch.Facts = groundExtractedFacts(batch.Facts, turns)
 		}
 	}
 
@@ -234,6 +262,7 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 	if trustState(tier) == sqlcgen.TrustStateEnumVerified {
 		vector = w.service.embed(ctx, batch.Summary)
 	}
+	vectors := w.service.factVectors(ctx, batch.Facts, func(fact FactTriple) bool { return extractedObjectType(fact) != "" }, trustState(tier), batch.Summary, vector)
 	return store.WithTx(ctx, w.service.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		if err := lockMemoryWrites(ctx, tx, payload.TenantID); err != nil {
 			return err
@@ -247,12 +276,12 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 		if err != nil || completed == 0 || forgotten || batch.Summary == "" {
 			return err
 		}
-		return w.persistExtraction(ctx, tx, q, payload, turns, batch, tier, vector)
+		return w.persistExtraction(ctx, tx, q, payload, turns, batch, tier, vector, vectors)
 	})
 }
 
 func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, payload jobPayload,
-	turns []sqlcgen.ConversationTurn, batch ExtractedBatch, tier sqlcgen.SourceTrustTierEnum, vector *pgvector.HalfVector) error {
+	turns []sqlcgen.ConversationTurn, batch ExtractedBatch, tier sqlcgen.SourceTrustTierEnum, vector *pgvector.HalfVector, vectors map[string]*pgvector.HalfVector) error {
 	model := embeddingSpace(w.service.embedder)
 	blocked, _, err := checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, batch.Summary, model, vector)
 	if err != nil || blocked {
@@ -274,12 +303,15 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	}
 	facts := make([]FactTriple, 0, len(batch.Facts))
 	for _, fact := range batch.Facts {
-		for _, claim := range []string{fact.Sentence, fact.Subject + " " + fact.Predicate + " " + fact.Object} {
-			blocked, _, err := checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, claim, "", nil)
-			if err != nil || blocked {
-				// The episode summarizes this batch and may include the forgotten fact.
-				return err
-			}
+		blocked, _, err := checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, fact.Sentence, model, vectors[fact.Sentence])
+		if err != nil || blocked {
+			return err
+		}
+		claim := fact.Subject + " " + fact.Predicate + " " + fact.Object
+		blocked, _, err = checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, claim, "", nil)
+		if err != nil || blocked {
+			// The episode summarizes this batch and may include the forgotten fact.
+			return err
 		}
 		if _, err := q.GetPredicateInfo(ctx, fact.Predicate); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -319,12 +351,58 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if state == sqlcgen.TrustStateEnumVerified {
 		state = sqlcgen.TrustStateEnumCandidate
 	}
+	if len(facts) == 0 {
+		return nil
+	}
+	entities, err := loadEntityBatch(ctx, tx, episode, state)
+	if err != nil {
+		return err
+	}
 	for _, fact := range facts {
-		if _, err := persistFact(ctx, q, episode, fact, false, "", state); err != nil {
+		factEpisode := episode
+		factEpisode.SourceTurnIds = nil
+		for _, turn := range turns {
+			if (turn.Role == "user" || turn.Role == "") && eligibleTurn(turn) && strings.Contains(turn.CleanContent, fact.Sentence) {
+				if len(factEpisode.SourceTurnIds) == 0 {
+					factEpisode.OccurredAt = turn.CreatedAt
+				}
+				factEpisode.SourceTurnIds = append(factEpisode.SourceTurnIds, turn.TurnID)
+			}
+		}
+		kind := extractedObjectType(fact)
+		if _, err := persistFact(ctx, tx, q, factEpisode, fact, kind != "", kind, state, vectors, &entities); err != nil {
 			return fmt.Errorf("insert extracted fact: %w", err)
 		}
 	}
-	return nil
+	return entities.recordCooccurrences(ctx, q, payload.TenantID, payload.Scope)
+}
+
+// Preferences and decisions retain free-form literal values.
+func extractedObjectType(fact FactTriple) string {
+	switch fact.Predicate {
+	case "lives_in":
+		return "place"
+	case "works_at":
+		return "organization"
+	case "uses_tech":
+		return "entity"
+	default:
+		return ""
+	}
+}
+
+// Accept extracted facts only when the cited sentence is present in a source turn.
+func groundExtractedFacts(facts []FactTriple, turns []sqlcgen.ConversationTurn) []FactTriple {
+	out := facts[:0]
+	for _, fact := range facts {
+		for _, turn := range turns {
+			if (turn.Role == "user" || turn.Role == "") && eligibleTurn(turn) && strings.Contains(turn.CleanContent, fact.Sentence) {
+				out = append(out, groundFact(fact, turn.CreatedAt.Time))
+				break
+			}
+		}
+	}
+	return out
 }
 
 var _ Extractor = RuleBasedExtractor{}

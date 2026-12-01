@@ -1,0 +1,493 @@
+package dream
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vitacore/vitacore/internal/config"
+	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/store"
+	"github.com/vitacore/vitacore/internal/store/sqlcgen"
+)
+
+func TestEbbinghaus(t *testing.T) {
+	s, r := ebbinghaus(30, 3, 0.6, 0.4, 2)
+	expected := 7 * (1 + 1.5*math.Log(4) + 2.5*0.6 + 0.4) / 4
+	if math.Abs(s-expected) > 1e-12 || math.Abs(r-math.Exp(-30/expected)) > 1e-12 {
+		t.Fatalf("strength=%g retention=%g, expected strength=%g", s, r, expected)
+	}
+	_, r = ebbinghaus(2, 0, 0, 0, 12)
+	if r != math.Exp(-2) {
+		t.Fatalf("strength floor was not applied: %g", r)
+	}
+	for _, tc := range []struct {
+		retention float64
+		pinned    bool
+		want      string
+	}{
+		{0.25, false, ""}, {0.249, false, "deprioritised"},
+		{0.08, false, "deprioritised"}, {0.079, false, "archived"},
+		{0.079, true, "deprioritised"}, {0.25, true, ""},
+	} {
+		if got := lifecycleTarget(tc.retention, tc.pinned); got != tc.want {
+			t.Errorf("retention=%g pinned=%t: %q, want %q", tc.retention, tc.pinned, got, tc.want)
+		}
+	}
+}
+
+func TestPromotionGate(t *testing.T) {
+	gate := NewEngine(nil, config.Config{}).gate
+	full := ruleMetrics{evidenceDensity: 1, recurrence: 3, recalls: 3, uniqueQueries: 2, clean: true, specificity: 1}
+	score, passed := gate.evaluate(full)
+	if math.Abs(score-1) > 1e-12 || !passed {
+		t.Fatalf("full score=%g passed=%t", score, passed)
+	}
+	full.recurrence = 2
+	if _, passed := gate.evaluate(full); passed {
+		t.Fatal("score alone waived recurrence")
+	}
+	full.blessed = true
+	if _, passed := gate.evaluate(full); !passed {
+		t.Fatal("blessing did not waive recurrence")
+	}
+	full.evidenceDensity = 0.4
+	full.recalls, full.uniqueQueries, full.specificity = 1, 1, 0.5
+	if score, passed := gate.evaluate(full); math.Abs(score-0.65) > 1e-12 || passed {
+		t.Fatalf("weak calibrated score=%g passed=%t", score, passed)
+	}
+	gate.minScore = 0.6
+	if _, passed := gate.evaluate(full); !passed {
+		t.Fatal("custom gate did not apply")
+	}
+	for _, tier := range []sqlcgen.SourceTrustTierEnum{"external_tool_untrusted", "system_runtime", ""} {
+		if cleanTier(tier) {
+			t.Fatalf("tier %s was classified as clean", tier)
+		}
+		full.clean = cleanTier(tier)
+		gate.minScore = 0
+		if _, passed := gate.evaluate(full); passed {
+			t.Fatal("score bypassed structural taint")
+		}
+	}
+}
+
+func TestMentalModelRetention(t *testing.T) {
+	prior := "## Session checks\n- Keep the timeout\n- Preserve retry history\n1. Calibrate the load\n"
+	atLimit := "## Session checks\n* Keep the timeout\n- Preserve retry history\n"
+	if result, ok := retainModel(prior, atLimit); !ok || result != atLimit {
+		t.Fatalf("25%% loss rejected: %q", result)
+	}
+	draft := "## New finding\n- Keep the timeout\n"
+	if result, ok := retainModel(prior, draft); !ok || !strings.Contains(result, "- Preserve retry history\n1. Calibrate the load") {
+		t.Fatalf("conservative merge failed: %q", result)
+	}
+	attempts := 0
+	_, ok := mergeModel(prior, draft, func(text string, _ []string) string {
+		attempts++
+		return text
+	})
+	if ok || attempts != 3 {
+		t.Fatalf("merge passed=%t after %d attempts", ok, attempts)
+	}
+	if _, ok := retainModel(prior, draft+"\n~~~\n"); ok {
+		t.Fatal("entries appended inside an open code fence were counted")
+	}
+}
+
+func TestREMQuoteGrounding(t *testing.T) {
+	good, other := uuid.New(), uuid.New()
+	turns := map[uuid.UUID]sqlcgen.ConversationTurn{
+		good:  {CleanContent: "原文。 Keep the lock around the write."},
+		other: {CleanContent: "Different text."},
+	}
+	ref := quoteRef{good, "原文。 Keep the lock"}
+	refs := []quoteRef{
+		ref, ref, {good, "keep the lock"}, {other, ref.Text}, {uuid.New(), ref.Text}, {good, " "},
+	}
+	if got := verifiedQuotes(refs, turns); !slices.Equal(got, []quoteRef{ref}) {
+		t.Fatalf("unexpected verified quotes: %+v", got)
+	}
+	if got := verifiedQuotes(refs[2:], turns); len(got) != 0 {
+		t.Fatalf("ungrounded draft retained evidence: %+v", got)
+	}
+}
+
+func TestREMMixedLineage(t *testing.T) {
+	const quote = "Always validate a durable transaction before acknowledgement."
+	good, tool := uuid.New(), uuid.New()
+	data := stageData{
+		tenant: "test", noninteractive: map[string]bool{},
+		byTurn: map[uuid.UUID]sqlcgen.ConversationTurn{
+			good: {TurnID: good, SessionID: "session", ScopeDomain: "work", CleanContent: quote, SourceTrustTier: "user_explicit"},
+			tool: {TurnID: tool, SessionID: "session", ScopeDomain: "work", CleanContent: quote, SourceTrustTier: "external_tool_untrusted"},
+		},
+		episodes: []sqlcgen.MemoryEpisode{
+			{EpisodeID: uuid.New(), SourceTurnIds: []uuid.UUID{good, tool}, SourceSessionID: "session",
+				ScopeDomain: "work", ThematicScope: "commit", SummaryText: quote, SourceTrustTier: "user_explicit",
+				DisclosureChannel: "explicit", MentionPolicy: "proactive_ok"},
+		},
+	}
+	if groups, dropped := data.observations(); len(groups) != 0 || dropped != 1 {
+		t.Fatalf("mixed evidence produced dream claims: %v, dropped=%d", groups, dropped)
+	}
+	data.episodes[0].SourceTurnIds = []uuid.UUID{good}
+	data.episodes[0].SummaryText = "An unsupported paraphrase."
+	if groups, dropped := data.observations(); len(groups) != 0 || dropped != 1 {
+		t.Fatalf("ungrounded source produced dream claims: %v, dropped=%d", groups, dropped)
+	}
+	data.episodes[0].SummaryText = quote
+	if groups, dropped := data.observations(); len(groups) != 1 || dropped != 0 {
+		t.Fatalf("trusted verbatim evidence was dropped: %v, dropped=%d", groups, dropped)
+	}
+}
+
+type dreamDB struct {
+	pool   *pgxpool.Pool
+	ctx    context.Context
+	tenant string
+	now    time.Time
+}
+
+func openDreamDB(t *testing.T) dreamDB {
+	t.Helper()
+	url := os.Getenv("PAVO_DREAM_TEST_DATABASE_URL")
+	if url == "" {
+		url = os.Getenv("PAVO_MEMORY_TEST_DATABASE_URL")
+	}
+	if url == "" {
+		t.Skip("set PAVO_DREAM_TEST_DATABASE_URL to a migrated PostgreSQL 18 test database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	t.Cleanup(cancel)
+	pool, err := store.NewPool(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var version int
+	if err := pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version/10000 != 18 {
+		t.Fatalf("integration test requires PostgreSQL 18, got %d", version)
+	}
+	tenant := "test_dream_" + uuid.NewString()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := store.CleanupTenantForTest(cleanupCtx, pool, tenant); err != nil {
+			t.Error(err)
+		}
+	})
+	return dreamDB{pool, ctx, tenant, time.Now().UTC().Truncate(time.Second)}
+}
+
+func (db dreamDB) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := db.pool.Exec(db.ctx, sql, append([]any{db.tenant}, args...)...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (db dreamDB) insert(t *testing.T, sql string, args ...any) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := db.pool.QueryRow(db.ctx, sql, append([]any{db.tenant}, args...)...).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (db dreamDB) turn(t *testing.T, session, kind, trust, text string) uuid.UUID {
+	t.Helper()
+	return db.insert(t, `INSERT INTO conversation_turns
+		(tenant_id,session_id,session_kind,scope_domain,channel,role,clean_content,source_trust_tier,turn_chain_hash,created_at)
+		VALUES ($1,$2,$3,'work','test','user',$4,$5,$6,$7) RETURNING turn_id`,
+		session, kind, text, trust, uuid.NewString(), db.now.Add(-time.Hour))
+}
+
+func (db dreamDB) episode(t *testing.T, session, theme, trust, text string, last time.Time, pin bool, turns ...uuid.UUID) uuid.UUID {
+	t.Helper()
+	if turns == nil {
+		turns = []uuid.UUID{}
+	}
+	return db.insert(t, `INSERT INTO memory_episodes
+		(tenant_id,scope_domain,thematic_scope,summary_text,source_session_id,source_turn_ids,occurred_at,source_trust_tier,
+		 last_accessed_at,is_pinned,recall_count,unique_query_count)
+		VALUES ($1,'work',$2,$3,$4,$5,$6,$7,$8,$9,3,2) RETURNING episode_id`,
+		theme, text, session, turns, db.now.Add(-time.Hour), trust, last, pin)
+}
+
+func (db dreamDB) graphEdge(t *testing.T, entity uuid.UUID, session, trust, sentence string, turns ...uuid.UUID) uuid.UUID {
+	t.Helper()
+	return db.insert(t, `INSERT INTO kg_edges
+		(tenant_id,scope_domain,src_entity_id,predicate,literal_value,fact_sentence,source_session_id,source_turn_ids,source_trust_tier)
+		VALUES ($1,'work',$2,'uses_tech','lock',$3,$4,$5,$6) RETURNING edge_id`, entity, sentence, session, turns, trust)
+}
+
+func (db dreamDB) liveRows(t *testing.T) map[string]string {
+	t.Helper()
+	statements := map[string]string{
+		episodesTable: `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY episode_id), '[]') FROM memory_episodes t WHERE tenant_id = $1`,
+		edgesTable:    `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY edge_id), '[]') FROM kg_edges t WHERE tenant_id = $1`,
+		rulesTable:    `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY rule_id), '[]') FROM experience_rules t WHERE tenant_id = $1`,
+		modelsTable:   `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY model_page_id), '[]') FROM mental_models t WHERE tenant_id = $1`,
+		pairsTable:    `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY scope_domain, entity_id_1, entity_id_2), '[]') FROM kg_entity_cooccurrences t WHERE tenant_id = $1`,
+	}
+	out := make(map[string]string, len(statements))
+	for table, query := range statements {
+		var result string
+		if err := db.pool.QueryRow(db.ctx, query, db.tenant).Scan(&result); err != nil {
+			t.Fatal(err)
+		}
+		out[table] = result
+	}
+	return out
+}
+
+func TestDreamPG18StageApplyRollback(t *testing.T) {
+	db := openDreamDB(t)
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	e.now = func() time.Time { return db.now }
+	const guidance = "Always use Atlas and Beacon to keep the lock around the write."
+	const graveyard = "Abandoned approach: blind retries; failure reason: duplicate writes; working alternative: durable idempotency keys."
+	var duplicateIDs []uuid.UUID
+	for i := range 3 {
+		session := fmt.Sprintf("case-%d", i)
+		t1 := db.turn(t, session, "interactive", "user_explicit", guidance)
+		t2 := db.turn(t, session, "interactive", "user_explicit", graveyard)
+		duplicateIDs = append(duplicateIDs, db.episode(t, session, "write locks", "user_explicit", guidance, db.now, false, t1))
+		db.episode(t, session, "retries", "user_explicit", graveyard, db.now, false, t2)
+	}
+	valid := db.turn(t, "valid-edge", "interactive", "user_explicit", "Atlas uses the reliable lock.")
+	tool := db.turn(t, "tool", "interactive", "external_tool_untrusted", "Unsafe contaminant from Atlas and Beacon.")
+	toolClean := db.turn(t, "tool", "interactive", "user_explicit", "This verbatim but mixed statement is tainted.")
+	runtime := db.turn(t, "runtime", "interactive", "system_runtime", "System-only contaminant should stay out.")
+	cron := db.turn(t, "cron", "cron", "user_explicit", "Scheduled contaminant mentions Atlas and Beacon.")
+	forgotten := db.turn(t, "forgotten", "interactive", "user_explicit", "Forgotten contaminant mentions Atlas and Beacon.")
+	db.exec(t, `INSERT INTO forgotten_sessions(tenant_id,session_id) VALUES($1,'forgotten')`)
+	db.episode(t, "tool", "tainted topic", "user_explicit", "This verbatim but mixed statement is tainted.", db.now, false, toolClean, tool)
+	db.episode(t, "runtime", "private runtime", "system_runtime", "System-only contaminant should stay out.", db.now, false, runtime)
+	db.episode(t, "cron", "cron topic", "user_explicit", "Scheduled contaminant mentions Atlas and Beacon.", db.now.AddDate(-1, 0, 0), false, cron)
+	db.episode(t, "forgotten", "forgotten topic", "user_explicit", "Forgotten contaminant mentions Atlas and Beacon.", db.now.AddDate(-1, 0, 0), false, forgotten)
+	db.turn(t, "single-forget", "interactive", "user_explicit", "The removed claim must stay out of dream proposals.")
+	db.exec(t, `INSERT INTO memory_tombstones(tenant_id,scope_domain,target_kind,canonical_key_hash,rejected_claim,reason)
+		VALUES($1,'work','episode','test-tombstone','removed claim','test')`)
+	unmatched := db.turn(t, "unmatched", "interactive", "user_explicit", "The original sentence reports ordinary progress.")
+	db.episode(t, "unmatched", "invented topic", "user_explicit", "Invented claim with no verbatim evidence.", db.now, false, unmatched)
+	stale := db.episode(t, "stale", "old episode", "user_explicit", "An old episode.", db.now.AddDate(-1, 0, 0), false)
+	pinned := db.episode(t, "pinned", "old pinned", "user_explicit", "A pinned old episode.", db.now.AddDate(-1, 0, 0), true)
+	entity := db.insert(t, `INSERT INTO kg_entities(tenant_id,scope_domain,canonical_name,entity_type)
+		VALUES($1,'work','Atlas','tool') RETURNING entity_id`)
+	db.insert(t, `INSERT INTO kg_entities(tenant_id,scope_domain,canonical_name,entity_type)
+		VALUES($1,'work','Beacon','tool') RETURNING entity_id`)
+	edge := db.graphEdge(t, entity, "valid-edge", "user_explicit", "Atlas uses the reliable lock.", valid)
+	unverifiedEdge := db.graphEdge(t, entity, "valid-edge", "user_explicit", "Invented edge with no verbatim evidence.", valid)
+	taintedEdge := db.graphEdge(t, entity, "tool", "user_explicit", "This verbatim but mixed statement is tainted.", toolClean, tool)
+	db.exec(t, `INSERT INTO mental_models(tenant_id,scope_domain,topic_slug,title,markdown_content,
+		watermark_ts,version_no,is_pinned_briefing,updated_at)
+		VALUES ($1,'work','write-locks','Write locks',E'## Prior notes\n- One\n- Two\n- Three\n', $2, 7,true,$2)`, db.now.Add(-2*time.Hour))
+
+	before := db.liveRows(t)
+	run, err := e.RunDry(db.ctx, db.tenant, db.now.Add(-2*time.Hour), db.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.LatestDiary(db.ctx, db.tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Run.Status != "staged" || result.Run.DreamRunID != run ||
+		!strings.Contains(result.NarrativeDiary, "NEVER inject this diary into LLM context") ||
+		len(result.UnifiedDiffMD) == 0 {
+		t.Fatalf("invalid staged run: %+v", result.Run)
+	}
+	if got := db.liveRows(t); !reflect.DeepEqual(got, before) {
+		t.Fatal("staging mutated live rows")
+	}
+	counts := make(map[string]int)
+	excluded := ""
+	for _, p := range result.Proposals {
+		counts[p.ActionType]++
+		if p.Decision != "pending" {
+			t.Fatalf("staged proposal %s was %s", p.ProposalID, p.Decision)
+		}
+		if p.Phase == "rem" && (len(p.EvidenceQuotes) == 0 || p.RiskLevel != "high_review") {
+			t.Fatalf("REM proposal lacks evidence or review: %+v", p)
+		}
+		for _, bad := range []string{"contaminant", "is tainted", "Invented claim", "Invented edge", "removed claim",
+			taintedEdge.String(), unverifiedEdge.String()} {
+			if strings.Contains(string(p.AfterState), bad) || p.TargetID == bad {
+				t.Fatalf("excluded data appeared in %s", p.AfterState)
+			}
+		}
+		if p.TargetID == stale.String() {
+			if p.RiskLevel != "high_review" || !strings.Contains(string(p.AfterState), `"archived"`) {
+				t.Fatal("archival decision had incorrect risk or state")
+			}
+			excluded = p.ProposalID
+		}
+	}
+	for _, action := range []string{"dedup_episode", "update_cooccurrence", "promote_l1_edge", "create_l3_rule", "upsert_mental_model", "lifecycle_demote"} {
+		if counts[action] == 0 {
+			t.Errorf("missing %s proposal", action)
+		}
+	}
+	if counts["create_l3_rule"] != 2 || counts["promote_l1_edge"] != 1 || counts["lifecycle_demote"] != 2 || excluded == "" {
+		t.Fatalf("unexpected proposal counts %v, exclusion=%q", counts, excluded)
+	}
+	if err := e.ApplyDecision(db.ctx, run, "partial_accept", []string{excluded}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = e.Inspect(db.ctx, db.tenant, "")
+	if err != nil || result.Run.Status != "partial_applied" {
+		t.Fatalf("partial decision: %s, %v", result.Run.Status, err)
+	}
+	for _, p := range result.Proposals {
+		want := "accepted"
+		if p.ProposalID == excluded {
+			want = "rejected"
+		}
+		if p.Decision != want {
+			t.Errorf("proposal %s = %s, want %s", p.ProposalID, p.Decision, want)
+		}
+	}
+	runID := uuid.MustParse(run)
+	var snapshot []rowSnapshot
+	var raw []byte
+	if err := db.pool.QueryRow(db.ctx, `SELECT rollback_snapshot FROM dream_runs WHERE tenant_id=$1 AND dream_run_id=$2`,
+		db.tenant, runID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil || len(snapshot) != len(result.Proposals)-1 {
+		t.Fatalf("rollback snapshot has %d rows, %v", len(snapshot), err)
+	}
+	for _, row := range snapshot {
+		if row.Key.ID == uuid.Nil || len(row.After) == 0 || row.Key.ID == stale {
+			t.Fatalf("invalid affected row in snapshot: %+v", row.Key)
+		}
+	}
+	var staleState, pinnedState, edgeState string
+	for id, state := range map[uuid.UUID]*string{stale: &staleState, pinned: &pinnedState} {
+		if err := db.pool.QueryRow(db.ctx, `SELECT lifecycle_state FROM memory_episodes WHERE tenant_id=$1 AND episode_id=$2`,
+			db.tenant, id).Scan(state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.pool.QueryRow(db.ctx, `SELECT trust_state FROM kg_edges WHERE tenant_id=$1 AND edge_id=$2`,
+		db.tenant, edge).Scan(&edgeState); err != nil {
+		t.Fatal(err)
+	}
+	if staleState != "active" || pinnedState != "deprioritised" || edgeState != "verified" {
+		t.Fatalf("states after review: stale=%s pinned=%s edge=%s", staleState, pinnedState, edgeState)
+	}
+	var pairs, demoted, rules, version int
+	for _, check := range []struct {
+		query string
+		dest  *int
+		args  []any
+	}{
+		{`SELECT cooccurrence_count FROM kg_entity_cooccurrences WHERE tenant_id=$1`, &pairs, nil},
+		{`SELECT count(*) FROM memory_episodes WHERE tenant_id=$1 AND episode_id=ANY($2::uuid[]) AND lifecycle_state='deprioritised'`, &demoted, []any{duplicateIDs}},
+		{`SELECT count(*) FROM experience_rules WHERE tenant_id=$1 AND trust_state='verified' AND recurrence_sessions=3`, &rules, nil},
+		{`SELECT version_no FROM mental_models WHERE tenant_id=$1 AND topic_slug='write-locks' AND is_pinned_briefing`, &version, nil},
+	} {
+		if err := db.pool.QueryRow(db.ctx, check.query, append([]any{db.tenant}, check.args...)...).Scan(check.dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pairs != 3 || demoted != 2 || rules != 2 || version != 8 {
+		t.Fatalf("expected applied pair, episode, rule, model changes, got %d %d %d %d", pairs, demoted, rules, version)
+	}
+
+	// A concurrent edit must make the whole rollback atomic, including rows
+	// that would otherwise be restored earlier in reverse order.
+	afterReview := db.liveRows(t)
+	db.exec(t, `UPDATE kg_edges SET confidence = 0.9 WHERE tenant_id=$1 AND edge_id=$2`, edge)
+	concurrentEdit := db.liveRows(t)
+	if err := e.Rollback(db.ctx, run); err == nil {
+		t.Fatal("rollback overwrote a subsequent edit")
+	}
+	if got := db.liveRows(t); !reflect.DeepEqual(got, concurrentEdit) {
+		t.Fatal("failed rollback partially changed live rows")
+	}
+	db.exec(t, `UPDATE kg_edges SET confidence = 0.7 WHERE tenant_id=$1 AND edge_id=$2`, edge)
+	if got := db.liveRows(t); !reflect.DeepEqual(got, afterReview) {
+		t.Fatal("test fixture did not restore the post-review state")
+	}
+
+	if err := e.Rollback(db.ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if after := db.liveRows(t); !reflect.DeepEqual(before, after) {
+		for table, want := range before {
+			if after[table] != want {
+				t.Errorf("rollback changed rows in %s", table)
+			}
+		}
+	}
+	result, err = e.Inspect(db.ctx, db.tenant, run)
+	if err != nil || result.Run.Status != "rolled_back" {
+		t.Fatalf("rollback status: %s, %v", result.Run.Status, err)
+	}
+}
+
+func TestDreamPG18QueueAndReject(t *testing.T) {
+	db := openDreamDB(t)
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	from := db.now.Add(-time.Hour)
+	db.episode(t, "queue-old", "old episode", "user_explicit", "Old enough to archive.", db.now.AddDate(-1, 0, 0), false)
+	before := db.liveRows(t)
+	req := core.DreamTriggerRequest{From: &from, To: &db.now}
+	first, err := e.TriggerAsync(db.ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.TriggerAsync(db.ctx, req)
+	if err != nil || first != next {
+		t.Fatalf("queue replay = %+v, %v", next, err)
+	}
+	var payload json.RawMessage
+	var jobType string
+	if err := db.pool.QueryRow(db.ctx, `SELECT job_type,payload FROM memory_jobs WHERE tenant_id=$1 AND job_id=$2`,
+		db.tenant, uuid.MustParse(first.JobID)).Scan(&jobType, &payload); err != nil || jobType != "dream_run" {
+		t.Fatalf("queued job = %s, %v", jobType, err)
+	}
+	for range 2 {
+		if err := e.RunDreamJob(db.ctx, db.tenant, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := db.pool.QueryRow(db.ctx, `SELECT count(*) FROM dream_runs WHERE tenant_id=$1`, db.tenant).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("queued run count = %d, %v", count, err)
+	}
+	result, err := e.Inspect(db.ctx, db.tenant, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := NewEngine(db.pool, config.Config{TenantID: "unrelated_test_tenant"})
+	if err := other.ApplyDecision(db.ctx, result.Run.DreamRunID, "accept", nil); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant review returned %v", err)
+	}
+	if err := e.ApplyDecision(db.ctx, result.Run.DreamRunID, "reject", nil); err != nil {
+		t.Fatal(err)
+	}
+	result, err = e.Inspect(db.ctx, db.tenant, "")
+	if err != nil || result.Run.Status != "discarded" || len(result.Proposals) != 1 ||
+		result.Proposals[0].Decision != "rejected" || !reflect.DeepEqual(before, db.liveRows(t)) {
+		t.Fatalf("reject status = %s, error = %v", result.Run.Status, err)
+	}
+}

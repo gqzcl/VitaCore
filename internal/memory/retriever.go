@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgvector/pgvector-go"
@@ -20,6 +23,7 @@ import (
 const recallTimeout = 200 * time.Millisecond
 
 type PGTRetriever struct {
+	lexicalBackend atomic.Pointer[LexicalBackend]
 	pool           *pgxpool.Pool
 	embedder       Embedder
 	timeout        time.Duration
@@ -64,11 +68,25 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	}
 
 	query, _ := (Defense{}).clean(req.QueryText)
+	configured := string(LexicalFTSSimpleTrgm)
+	if backend := r.lexicalBackend.Load(); backend != nil {
+		configured = string(*backend)
+	}
+	backend, warning, err := ValidateLexicalExtensions(ctx, r.pool, configured)
+	if errors.Is(err, errLexicalExtensionConflict) {
+		packet, _ := degraded()
+		packet.OmittedDiagnostics["lexical_extension_conflict"] = 1
+		return packet, nil
+	}
+	if err != nil {
+		return degraded()
+	}
 	vector := r.recallVector(ctx, query)
 	var rows []sqlcgen.HybridRecallLexicalRow
 	var warnings []sqlcgen.SearchGraveyardLexicalRow
 	var pinned []sqlcgen.ListPinnedMentalModelsRow
-	err := store.WithReadOnlyIterativeScanTx(ctx, r.pool, func(q *sqlcgen.Queries) error {
+	run := func(q *sqlcgen.Queries, tx pgx.Tx) error {
+		rows, warnings, pinned = nil, nil, nil
 		seeds, err := q.FindSeedEntitiesByText(ctx, sqlcgen.FindSeedEntitiesByTextParams{
 			TenantID: req.TenantID, Column2: scopes, Column3: query,
 		})
@@ -80,14 +98,37 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 			asOf = timestamp(*req.AsOfTime)
 		}
 		const limit = 60
-		if vector == nil {
+		lexicalQuery := query
+		if tx != nil {
+			lexicalQuery = ""
+		}
+		if vector == nil && tx != nil {
+			if len(seeds) > 0 {
+				graph, graphErr := q.QueryGraphNeighborhood(ctx, sqlcgen.QueryGraphNeighborhoodParams{
+					TenantID: req.TenantID, AllowedScopes: scopes, SeedEntityIds: seeds, AsOfTs: asOf, MaxDepth: 2, MaxResults: limit,
+				})
+				if graphErr != nil {
+					return graphErr
+				}
+				sort.SliceStable(graph, func(i, j int) bool {
+					if graph[i].Depth != graph[j].Depth {
+						return graph[i].Depth < graph[j].Depth
+					}
+					return graph[i].Confidence > graph[j].Confidence
+				})
+				rows, graphErr = lexicalGraphRows(ctx, tx, req.TenantID, graph[:min(len(graph), 20)])
+				if graphErr != nil {
+					return graphErr
+				}
+			}
+		} else if vector == nil {
 			rows, err = q.HybridRecallLexical(ctx, sqlcgen.HybridRecallLexicalParams{
-				MaxResults: limit, TenantID: req.TenantID, AllowedScopes: scopes, QText: query, SeedEntityIds: seeds, AsOfTs: asOf,
+				MaxResults: limit, TenantID: req.TenantID, AllowedScopes: scopes, QText: lexicalQuery, SeedEntityIds: seeds, AsOfTs: asOf,
 			})
 		} else {
 			var hybrid []sqlcgen.HybridRecallBgeM3Row
 			hybrid, err = q.HybridRecallBgeM3(ctx, sqlcgen.HybridRecallBgeM3Params{
-				MaxResults: limit, TenantID: req.TenantID, AllowedScopes: scopes, QText: query, EmbeddingModel: embeddingSpace(r.embedder), QVec: *vector, SeedEntityIds: seeds, AsOfTs: asOf,
+				MaxResults: limit, TenantID: req.TenantID, AllowedScopes: scopes, QText: lexicalQuery, EmbeddingModel: embeddingSpace(r.embedder), QVec: *vector, SeedEntityIds: seeds, AsOfTs: asOf,
 			})
 			for _, row := range hybrid {
 				rows = append(rows, sqlcgen.HybridRecallLexicalRow(row))
@@ -95,6 +136,12 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		}
 		if err != nil {
 			return err
+		}
+		if tx != nil {
+			rows, err = extensionRecall(ctx, tx, backend, req.TenantID, scopes, query, asOf, vector != nil, rows)
+			if err != nil {
+				return err
+			}
 		}
 		if req.IncludeGraveyard {
 			warnings, err = searchGraveyard(ctx, q, req.TenantID, scopes, query, 10, embeddingSpace(r.embedder), vector)
@@ -105,18 +152,50 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		// This generated query filters by scope and projects only the briefing fields.
 		pinned, err = q.ListPinnedMentalModels(ctx, sqlcgen.ListPinnedMentalModelsParams{TenantID: req.TenantID, Column2: scopes})
 		return err
-	})
+	}
+	baseline := func(q *sqlcgen.Queries) error { return run(q, nil) }
+	if backend != string(LexicalFTSSimpleTrgm) && query != "" {
+		err = r.withLexicalTx(ctx, run)
+		if err != nil && ctx.Err() == nil {
+			warning = "lexical backend unavailable"
+			err = store.WithReadOnlyIterativeScanTx(ctx, r.pool, baseline)
+		}
+	} else {
+		err = store.WithReadOnlyIterativeScanTx(ctx, r.pool, baseline)
+	}
 	if err != nil || ctx.Err() != nil {
-		return degraded()
+		packet, _ := degraded()
+		if warning != "" {
+			packet.OmittedDiagnostics["lexical_backend_fallback"] = 1
+		}
+		return packet, nil
 	}
 
 	packet, included := packRecall(req.BudgetTokens, scopes, rows, warnings, pinned)
 	if ctx.Err() != nil {
 		return degraded()
 	}
+	if warning != "" {
+		packet.OmittedDiagnostics["lexical_backend_fallback"] = 1
+	}
 	packet.LatencyMS = time.Since(start).Milliseconds()
 	r.auditRecall(req, scopes, packet, included)
 	return packet, nil
+}
+
+func (r *PGTRetriever) withLexicalTx(ctx context.Context, run func(*sqlcgen.Queries, pgx.Tx) error) error {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000; SET LOCAL plan_cache_mode = force_custom_plan;"); err != nil {
+		return err
+	}
+	if err = run(sqlcgen.New(tx), tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *PGTRetriever) recallVector(ctx context.Context, query string) *pgvector.HalfVector {

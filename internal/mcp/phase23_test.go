@@ -1,0 +1,390 @@
+package mcp
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/core"
+)
+
+func testValidityWindow() (time.Time, time.Time) {
+	from := time.Date(2026, 10, 1, 9, 30, 0, 0, time.UTC)
+	return from, from.Add(time.Hour)
+}
+
+func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSession, deps Dependencies, memory *testMemory, governance *testGovernance, dream *testDream, spoofed core.TrustTier) {
+	t.Helper()
+	tenant := deps.Config.TenantID
+	scopes := []string{"work", "project"}
+	mode := core.ModeWorkEngineering
+	brief := callTool[core.MemoryBriefing](t, ctx, session, "memory_briefing", map[string]any{
+		"topic": "project", "scopes": scopes, "mode": mode, "has_work_tools": true, "tenant_id": "alternate",
+	})
+	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
+		TenantID: "alternate", Topic: "project", AllowedScopes: scopes, ActiveMode: mode, HasWorkTools: true,
+	})
+	if brief.TenantID != "alternate" || len(brief.KeyFacts) != 1 {
+		t.Errorf("memory_briefing returned %+v", brief)
+	}
+
+	from, to := testValidityWindow()
+	graph := callTool[core.GraphQueryResult](t, ctx, session, "query_graph", map[string]any{
+		"query_text": "VitaCore", "scopes": scopes, "mode": mode, "has_work_tools": true,
+		"as_of": from.Format(time.RFC3339), "max_depth": 2, "max_results": 15,
+	})
+	checkForwarded(t, governance.graphs, core.GraphQueryRequest{
+		TenantID: tenant, QueryText: "VitaCore", AllowedScopes: scopes, ActiveMode: mode, HasWorkTools: true,
+		AsOfTime: &from, MaxDepth: 2, MaxResults: 15,
+	})
+	if len(graph.Edges) != 1 || graph.Edges[0].EdgeID != "edge-1" {
+		t.Errorf("query_graph returned %+v", graph)
+	}
+	expectToolError(t, ctx, session, "query_graph", map[string]any{"query_text": "test", "as_of": "yesterday"}, "")
+	expectToolError(t, ctx, session, "query_graph", map[string]any{"query_text": " "}, "query_text")
+	if len(governance.graphs) != 0 {
+		t.Error("an invalid graph query reached the governance service")
+	}
+
+	found := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{
+		"query": "database", "scopes": scopes, "max_results": 7, "tenant_id": "alternate",
+	})
+	checkForwarded(t, memory.graveyardSearches, graveyardRequest{Tenant: "alternate", Query: "database", Scopes: scopes, Limit: 7})
+	if len(found.Entries) != 1 || found.Entries[0].RuleID != "search-1" {
+		t.Errorf("graveyard search returned %+v", found)
+	}
+	listed := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"scopes": scopes, "max_results": 4})
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: tenant, Scopes: scopes, Limit: 4})
+	if len(listed.Entries) != 1 || listed.Entries[0].RuleID != "active-1" {
+		t.Errorf("graveyard listing returned %+v", listed)
+	}
+
+	for _, runID := range []string{"", "run-2"} {
+		inspected := callTool[core.DreamInspectResult](t, ctx, session, "dream_inspect", map[string]any{
+			"dream_run_id": runID, "tenant_id": "alternate",
+		})
+		checkForwarded(t, dream.inspections, dreamInspection{Tenant: "alternate", RunID: runID})
+		if inspected.NarrativeDiary != "# Dream diary" || len(inspected.Proposals) != 1 ||
+			string(inspected.Proposals[0].AfterState) != `{"confidence":0.9}` {
+			t.Errorf("dream_inspect returned %+v", inspected)
+		}
+	}
+
+	for _, change := range []json.RawMessage{json.RawMessage(`{"count":9007199254740993}`), json.RawMessage(`"rewrite the summary"`)} {
+		proposal := callTool[core.MemoryEditProposalResult](t, ctx, session, "propose_memory_edit", map[string]any{
+			"target_table": "memory_episodes", "target_id": "episode-1", "scope_domain": "work", "tenant_id": "alternate",
+			"proposed_change": change, "reason": "correct a project detail", "trust_tier": spoofed, "source_trust_tier": spoofed,
+		})
+		checkForwarded(t, governance.proposals, core.MemoryEditProposalInput{
+			TenantID: "alternate", TargetTable: "memory_episodes", TargetID: "episode-1", ScopeDomain: "work",
+			ProposedChange: change, Reason: "correct a project detail", TrustTier: deps.DefaultTrustTier,
+		})
+		if proposal.Status != "pending" || proposal.ProposalID != "proposal-1" {
+			t.Errorf("propose_memory_edit returned %+v", proposal)
+		}
+	}
+	for _, target := range []string{"L0", "l0_persona", `public."PERSONA_REVISIONS"`, "style_anchors", "persona-repo/persona.yaml", "immutable_rules.yaml"} {
+		expectToolError(t, ctx, session, "propose_memory_edit", map[string]any{
+			"target_table": target, "proposed_change": "replace", "reason": "test",
+		}, "read-only")
+	}
+	for _, field := range []string{"target_id", "scope_domain"} {
+		expectToolError(t, ctx, session, "propose_memory_edit", map[string]any{
+			"target_table": "memory_episodes", field: "persona://l0/casual_chat", "proposed_change": "replace", "reason": "test",
+		}, "read-only")
+	}
+	expectToolError(t, ctx, session, "propose_memory_edit", map[string]any{
+		"target_table": "memory_episodes", "proposed_change": []string{"invalid"}, "reason": "test",
+	}, "proposed_change")
+	if len(governance.proposals) != 0 {
+		t.Error("an invalid edit reached the governance service")
+	}
+
+	queued := callTool[core.DreamTriggerResult](t, ctx, session, "dream_trigger", map[string]any{
+		"from": from.Format(time.RFC3339), "to": to.Format(time.RFC3339), "tenant_id": "alternate",
+	})
+	checkForwarded(t, dream.triggers, core.DreamTriggerRequest{TenantID: "alternate", From: &from, To: &to})
+	if queued.JobID != "job-1" {
+		t.Errorf("dream_trigger returned %+v", queued)
+	}
+	callTool[core.DreamTriggerResult](t, ctx, session, "dream_trigger", nil)
+	checkForwarded(t, dream.triggers, core.DreamTriggerRequest{TenantID: tenant})
+
+	for _, action := range []string{"accept", "partial_accept", "reject"} {
+		args := map[string]any{"dream_run_id": "run-2", "action": action}
+		var exclude []string
+		if action == "partial_accept" {
+			exclude = []string{"proposal-2"}
+			args["exclude_proposal_ids"] = exclude
+		}
+		decision := callTool[dreamDecisionResult](t, ctx, session, "dream_decide", args)
+		checkForwarded(t, dream.decisions, dreamDecisionInput{DreamRunID: "run-2", Action: action, ExcludeProposalIDs: exclude})
+		if decision != (dreamDecisionResult{DreamRunID: "run-2", Action: action}) {
+			t.Errorf("dream_decide returned %+v", decision)
+		}
+	}
+	expectToolError(t, ctx, session, "dream_decide", map[string]any{"dream_run_id": "run-2", "action": "delete"}, "action")
+	if len(dream.decisions) != 0 {
+		t.Error("an invalid decision reached the dream service")
+	}
+
+	synthesis := callTool[core.ReflectSynthesisResult](t, ctx, session, "reflect_synthesis", map[string]any{
+		"topic": "postgres", "scopes": scopes, "mode": mode, "has_work_tools": true, "tenant_id": "alternate",
+	})
+	checkForwarded(t, governance.syntheses, core.ReflectSynthesisRequest{
+		TenantID: "alternate", Topic: "postgres", AllowedScopes: scopes, ActiveMode: mode, HasWorkTools: true,
+	})
+	if synthesis.Topic != "postgres" || synthesis.StagedProposal != "proposal-1" {
+		t.Errorf("reflect_synthesis returned %+v", synthesis)
+	}
+}
+
+func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSession, tenant string, persona *testPersona, governance *testGovernance, dream *testDream) {
+	t.Helper()
+	list, err := session.ListResources(ctx, nil)
+	if err != nil || len(list.Resources) != 2 {
+		t.Fatalf("resources/list = %+v (%v)", list, err)
+	}
+	templates, err := session.ListResourceTemplates(ctx, nil)
+	if err != nil || len(templates.ResourceTemplates) != 2 {
+		t.Fatalf("resources/templates/list = %+v (%v)", templates, err)
+	}
+	for _, template := range templates.ResourceTemplates {
+		if template.URITemplate != "persona://l0/{mode}" && template.URITemplate != "memory://mental-models/{slug}" {
+			t.Errorf("unexpected template %s", template.URITemplate)
+		}
+	}
+
+	body := readResource(t, ctx, session, "persona://l0/work_engineering", "application/json")
+	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
+	var personaContext core.PersonaContext
+	if err := json.Unmarshal([]byte(body), &personaContext); err != nil || !personaContext.ReadOnlyL0 ||
+		personaContext.DisplayName != "Test persona" || personaContext.ActiveMode != core.ModeWorkEngineering {
+		t.Errorf("persona resource = %s (%v)", body, err)
+	}
+	body = readResource(t, ctx, session, "memory://mental-models/%E6%A3%80%E7%B4%A2", "text/markdown")
+	checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Slug: "检索"})
+	if body != "# Mental model" {
+		t.Errorf("mental model resource = %q", body)
+	}
+	body = readResource(t, ctx, session, "memory://dreams/latest-diary", "text/markdown")
+	checkForwarded(t, dream.diaries, tenant)
+	if body != "# Dream diary" {
+		t.Errorf("dream diary resource = %q", body)
+	}
+	body = readResource(t, ctx, session, "memory://graveyard/active", "application/json")
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: tenant})
+	var entries []core.GraveyardEntry
+	if err := json.Unmarshal([]byte(body), &entries); err != nil || len(entries) != 1 || entries[0].RuleID != "active-1" {
+		t.Errorf("graveyard resource = %s (%v)", body, err)
+	}
+	for _, slug := range []string{"missing", "empty"} {
+		uri := "memory://mental-models/" + slug
+		_, err = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
+		var rpcErr *jsonrpc.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Code != mcp.CodeResourceNotFound || rpcErr.Message != "Resource not found" {
+			t.Errorf("%s: expected SDK resource-not-found error, got %v", uri, err)
+		}
+		checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Slug: slug})
+	}
+}
+
+func TestOptionalServicesUnavailable(t *testing.T) {
+	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.TenantID = ""
+	handler := NewServer(deps).HTTPHandler()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: "http://127.0.0.1/mcp", HTTPClient: &http.Client{Transport: handlerTransport{t: t, handler: handler}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": "database"})
+	checkForwarded(t, memory.graveyardSearches, graveyardRequest{Tenant: core.DefaultTenantID, Query: "database"})
+	for _, test := range []struct {
+		name string
+		args map[string]any
+		want error
+	}{
+		{"memory_briefing", nil, errGovernanceUnavailable},
+		{"query_graph", map[string]any{"query_text": "test"}, errGovernanceUnavailable},
+		{"check_dead_ends", nil, errGovernanceUnavailable},
+		{"propose_memory_edit", map[string]any{"target_table": "memory_episodes", "proposed_change": "edit", "reason": "test"}, errGovernanceUnavailable},
+		{"reflect_synthesis", map[string]any{"topic": "test"}, errGovernanceUnavailable},
+		{"dream_inspect", nil, errDreamUnavailable},
+		{"dream_trigger", nil, errDreamUnavailable},
+		{"dream_decide", map[string]any{"dream_run_id": "run-2", "action": "reject"}, errDreamUnavailable},
+	} {
+		expectToolError(t, ctx, session, test.name, test.args, test.want.Error())
+	}
+	for uri, want := range map[string]error{
+		"memory://mental-models/retrieval": errGovernanceUnavailable,
+		"memory://graveyard/active":        errGovernanceUnavailable,
+		"memory://dreams/latest-diary":     errDreamUnavailable,
+	} {
+		if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err == nil || !strings.Contains(err.Error(), want.Error()) {
+			t.Errorf("%s: wanted %q, got %v", uri, want, err)
+		}
+	}
+}
+
+func expectToolError(t *testing.T, ctx context.Context, session *mcp.ClientSession, name string, args map[string]any, message string) {
+	t.Helper()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil || !result.IsError || len(result.Content) != 1 {
+		t.Fatalf("%s: expected tool error, got %+v (%v)", name, result, err)
+	}
+	if text, ok := result.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, message) {
+		t.Errorf("%s: expected error containing %q, got %+v", name, message, result.Content[0])
+	}
+}
+
+func readResource(t *testing.T, ctx context.Context, session *mcp.ClientSession, uri, mime string) string {
+	t.Helper()
+	result, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		t.Fatalf("ReadResource(%q): %v", uri, err)
+	}
+	if len(result.Contents) != 1 || result.Contents[0].URI != uri || result.Contents[0].MIMEType != mime {
+		t.Fatalf("ReadResource(%q): incorrect content metadata: %+v", uri, result)
+	}
+	return result.Contents[0].Text
+}
+
+func checkForwarded[T any](t *testing.T, calls <-chan T, want T) {
+	t.Helper()
+	if got := received(t, calls); !reflect.DeepEqual(got, want) {
+		t.Errorf("forwarded input = %#v, want %#v", got, want)
+	}
+}
+
+type graveyardRequest struct {
+	Tenant string
+	Query  string
+	Scopes []string
+	Limit  int
+}
+
+func (m *testMemory) SearchGraveyard(_ context.Context, tenant string, scopes []string, query string, limit int) ([]core.GraveyardEntry, error) {
+	m.graveyardSearches <- graveyardRequest{Tenant: tenant, Query: query, Scopes: scopes, Limit: limit}
+	return []core.GraveyardEntry{{RuleID: "search-1"}}, nil
+}
+
+type mentalModelRequest struct {
+	Tenant string
+	Scopes []string
+	Slug   string
+}
+
+type testGovernance struct {
+	core.GovernanceService
+	briefings  chan core.MemoryBriefingRequest
+	graphs     chan core.GraphQueryRequest
+	graveyards chan graveyardRequest
+	models     chan mentalModelRequest
+	proposals  chan core.MemoryEditProposalInput
+	syntheses  chan core.ReflectSynthesisRequest
+}
+
+func (g *testGovernance) Briefing(_ context.Context, in core.MemoryBriefingRequest) (core.MemoryBriefing, error) {
+	g.briefings <- in
+	return core.MemoryBriefing{TenantID: in.TenantID, KeyFacts: []core.MemoryItem{{Content: "Project fact"}}}, nil
+}
+
+func (g *testGovernance) QueryGraph(_ context.Context, in core.GraphQueryRequest) (core.GraphQueryResult, error) {
+	g.graphs <- in
+	return core.GraphQueryResult{Edges: []core.GraphEdgeDetail{{EdgeID: "edge-1"}}}, nil
+}
+
+func (g *testGovernance) ListActiveGraveyard(_ context.Context, tenant string, scopes []string, limit int) ([]core.GraveyardEntry, error) {
+	g.graveyards <- graveyardRequest{Tenant: tenant, Scopes: scopes, Limit: limit}
+	return []core.GraveyardEntry{{RuleID: "active-1"}}, nil
+}
+
+func (g *testGovernance) GetMentalModel(_ context.Context, tenant string, scopes []string, slug string) (core.MentalModelPage, error) {
+	g.models <- mentalModelRequest{Tenant: tenant, Scopes: scopes, Slug: slug}
+	switch slug {
+	case "missing":
+		return core.MentalModelPage{}, fmt.Errorf("lookup: %w", sql.ErrNoRows)
+	case "empty":
+		return core.MentalModelPage{}, nil
+	default:
+		return core.MentalModelPage{TopicSlug: slug, MarkdownContent: "# Mental model"}, nil
+	}
+}
+
+func (g *testGovernance) ProposeMemoryEdit(_ context.Context, in core.MemoryEditProposalInput) (core.MemoryEditProposalResult, error) {
+	g.proposals <- in
+	return core.MemoryEditProposalResult{ProposalID: "proposal-1", Status: "pending"}, nil
+}
+
+func (g *testGovernance) ReflectSynthesis(_ context.Context, in core.ReflectSynthesisRequest) (core.ReflectSynthesisResult, error) {
+	g.syntheses <- in
+	return core.ReflectSynthesisResult{Topic: in.Topic, StagedProposal: "proposal-1"}, nil
+}
+
+type dreamInspection struct {
+	Tenant string
+	RunID  string
+}
+
+type testDream struct {
+	core.DreamService
+	inspections chan dreamInspection
+	diaries     chan string
+	triggers    chan core.DreamTriggerRequest
+	decisions   chan dreamDecisionInput
+}
+
+func (d *testDream) Inspect(_ context.Context, tenant, runID string) (core.DreamInspectResult, error) {
+	d.inspections <- dreamInspection{Tenant: tenant, RunID: runID}
+	return core.DreamInspectResult{
+		NarrativeDiary: "# Dream diary",
+		Proposals: []core.DreamProposalView{{
+			ProposalID: "proposal-1", AfterState: json.RawMessage(`{"confidence":0.9}`),
+		}},
+	}, nil
+}
+
+func (d *testDream) LatestDiary(_ context.Context, tenant string) (core.DreamInspectResult, error) {
+	d.diaries <- tenant
+	return core.DreamInspectResult{NarrativeDiary: "# Dream diary"}, nil
+}
+
+func (d *testDream) TriggerAsync(_ context.Context, in core.DreamTriggerRequest) (core.DreamTriggerResult, error) {
+	d.triggers <- in
+	return core.DreamTriggerResult{JobID: "job-1"}, nil
+}
+
+func (d *testDream) ApplyDecision(_ context.Context, runID, action string, exclude []string) error {
+	d.decisions <- dreamDecisionInput{DreamRunID: runID, Action: action, ExcludeProposalIDs: exclude}
+	return nil
+}
+
+func addPhase23Services(deps *Dependencies) (*testGovernance, *testDream) {
+	governance := &testGovernance{
+		briefings: make(chan core.MemoryBriefingRequest, 8), graphs: make(chan core.GraphQueryRequest, 8),
+		graveyards: make(chan graveyardRequest, 8), models: make(chan mentalModelRequest, 8),
+		proposals: make(chan core.MemoryEditProposalInput, 8), syntheses: make(chan core.ReflectSynthesisRequest, 8),
+	}
+	dream := &testDream{
+		inspections: make(chan dreamInspection, 8), diaries: make(chan string, 8),
+		triggers: make(chan core.DreamTriggerRequest, 8), decisions: make(chan dreamDecisionInput, 8),
+	}
+	deps.Governance, deps.Dream = governance, dream
+	return governance, dream
+}

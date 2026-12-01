@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -12,10 +13,14 @@ import (
 )
 
 type FactTriple struct {
-	Subject   string `json:"subject"`
-	Predicate string `json:"predicate"`
-	Object    string `json:"object"`
-	Sentence  string `json:"sentence"`
+	Subject      string     `json:"subject"`
+	Predicate    string     `json:"predicate"`
+	Object       string     `json:"object"`
+	Sentence     string     `json:"sentence"`
+	ValidFrom    *time.Time `json:"valid_from,omitempty"`
+	ValidTo      *time.Time `json:"valid_to,omitempty"`
+	TimeEvidence string     `json:"time_evidence,omitempty"`
+	StanceDelta  string     `json:"stance_delta,omitempty"`
 }
 
 type ExtractedBatch struct {
@@ -34,16 +39,20 @@ var declarativePatterns = []struct {
 	predicate string
 	expr      *regexp.Regexp
 }{
-	{"lives_in", regexp.MustCompile(`(?i)^(?:我(?:现在)?住在|I live in\s+)(.+)$`)},
+	{"lives_in", regexp.MustCompile(`(?i)^(?:我(?:现在)?住在|我搬到|I (?:live in|lived in|moved to)\s+)(.+)$`)},
 	{"works_at", regexp.MustCompile(`(?i)^(?:我在(.+?)工作|I work at\s+(.+))$`)},
-	{"uses_tech", regexp.MustCompile(`(?i)^(?:我(?:正在)?使用|I use\s+)(.+)$`)},
+	{"uses_tech", regexp.MustCompile(`(?i)^(?:我(?:正在)?使用|我改用|I (?:use|used|switched to)\s+)(.+)$`)},
 	{"prefers_style", regexp.MustCompile(`(?i)^(?:我喜欢|I like\s+)(.+)$`)},
 	{"decided_on", regexp.MustCompile(`(?i)^(?:请?记住|Remember that\s+)[：:,，\s]*(.+)$`)},
 }
 
-func matchFact(sentence string) (FactTriple, bool) {
+func matchFact(sentence string, anchor time.Time) (FactTriple, bool) {
+	declaration := sentence
+	if _, _, evidence := ExtractTemporalBounds(sentence, anchor); evidence != "" {
+		declaration = strings.Trim(strings.Replace(sentence, evidence, "", 1), " ,，")
+	}
 	for _, pattern := range declarativePatterns {
-		matches := pattern.expr.FindStringSubmatch(sentence)
+		matches := pattern.expr.FindStringSubmatch(declaration)
 		if len(matches) == 0 {
 			continue
 		}
@@ -116,7 +125,7 @@ func AMACFilter(turns []sqlcgen.ConversationTurn) bool {
 				continue
 			}
 			if turn.Role == "user" || turn.Role == "" {
-				if _, ok := matchFact(sentence); ok {
+				if _, ok := matchFact(sentence, turn.CreatedAt.Time); ok {
 					return true
 				}
 			}
@@ -160,8 +169,8 @@ func (r RuleBasedExtractor) Extract(ctx context.Context, turns []sqlcgen.Convers
 			seen[sentence] = true
 			sentences = append(sentences, sentence)
 			if turn.Role == "user" || turn.Role == "" {
-				if fact, ok := matchFact(sentence); ok {
-					out.Facts = append(out.Facts, fact)
+				if fact, ok := matchFact(sentence, turn.CreatedAt.Time); ok {
+					out.Facts = append(out.Facts, groundFact(fact, turn.CreatedAt.Time))
 				}
 			}
 		}
@@ -200,6 +209,7 @@ func (e *LLMExtractor) Extract(ctx context.Context, turns []sqlcgen.Conversation
 		Text string `json:"text"`
 	}
 	var transcript []transcriptTurn
+	var anchors []time.Time
 	for _, turn := range turns {
 		if !eligibleTurn(turn) {
 			continue
@@ -209,6 +219,7 @@ func (e *LLMExtractor) Extract(ctx context.Context, turns []sqlcgen.Conversation
 		}
 		text, _ := e.fallback.clean(turn.CleanContent)
 		transcript = append(transcript, transcriptTurn{Role: turn.Role, Text: text})
+		anchors = append(anchors, turn.CreatedAt.Time)
 	}
 	wire, err := json.Marshal(transcript)
 	if err != nil || len(transcript) == 0 {
@@ -239,9 +250,9 @@ func (e *LLMExtractor) Extract(ctx context.Context, turns []sqlcgen.Conversation
 	}
 	facts := out.Facts[:0]
 	for _, fact := range out.Facts {
-		for _, turn := range transcript {
+		for i, turn := range transcript {
 			if turn.Role == "user" && fact.Subject == "User" && strings.Contains(turn.Text, fact.Sentence) && strings.Contains(fact.Sentence, fact.Object) {
-				facts = append(facts, fact)
+				facts = append(facts, groundFact(fact, anchors[i]))
 				break
 			}
 		}
@@ -259,7 +270,8 @@ func cleanExtracted(d Defense, batch ExtractedBatch) ExtractedBatch {
 	batch.OneSentenceSum = clean(batch.OneSentenceSum)
 	facts := make([]FactTriple, 0, len(batch.Facts))
 	for _, fact := range batch.Facts {
-		fact = FactTriple{Subject: clean(fact.Subject), Predicate: clean(fact.Predicate), Object: clean(fact.Object), Sentence: clean(fact.Sentence)}
+		fact.Subject, fact.Predicate, fact.Object, fact.Sentence = clean(fact.Subject), clean(fact.Predicate), clean(fact.Object), clean(fact.Sentence)
+		fact.TimeEvidence, fact.StanceDelta = clean(fact.TimeEvidence), clean(fact.StanceDelta)
 		if fact.Subject != "" && fact.Predicate != "" && fact.Object != "" && fact.Sentence != "" {
 			facts = append(facts, fact)
 		}

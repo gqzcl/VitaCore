@@ -1,0 +1,482 @@
+package dream
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/store/sqlcgen"
+)
+
+type topicKey struct{ scope, theme string }
+
+type observation struct {
+	quoteRef
+	episode *sqlcgen.MemoryEpisode
+}
+
+type modelChange struct {
+	TopicSlug     string      `json:"topic_slug"`
+	Title         string      `json:"title"`
+	Markdown      string      `json:"markdown_content"`
+	EdgeIDs       []uuid.UUID `json:"source_edge_ids"`
+	EvidenceCount int32       `json:"evidence_count"`
+	Pinned        bool        `json:"is_pinned_briefing"`
+	Evidence      evidence    `json:"evidence"`
+}
+
+type ruleChange struct {
+	RuleKind       string            `json:"rule_kind"`
+	Title          string            `json:"title"`
+	Trigger        string            `json:"trigger_condition"`
+	Guidance       string            `json:"guidance_body"`
+	ActionBoundary map[string]string `json:"action_boundary"`
+	Abandoned      string            `json:"abandoned_approach,omitempty"`
+	Failure        string            `json:"failure_reason,omitempty"`
+	Alternative    string            `json:"working_alternative,omitempty"`
+	Blessed        bool              `json:"is_user_blessed"`
+	Recurrence     int               `json:"recurrence_sessions"`
+	Sessions       []string          `json:"evidence_session_ids"`
+	Turns          []uuid.UUID       `json:"evidence_turn_ids"`
+	Score          float64           `json:"promotion_score"`
+	Evidence       evidence          `json:"evidence"`
+}
+
+func keyword(text string) string {
+	for _, word := range words(text) {
+		if utf8.RuneCountInString(word) < 3 {
+			continue
+		}
+		switch word {
+		case "when", "use", "the", "always", "never", "for", "should", "after", "before", "avoid", "this":
+			continue
+		}
+		return word
+	}
+	return ""
+}
+
+func (d stageData) cleanLineage(ids []uuid.UUID, session, scope string) bool {
+	if len(ids) == 0 || d.noninteractive[session] || !d.hasLineage(ids, session, scope) {
+		return false
+	}
+	for _, id := range ids {
+		if !cleanTier(d.byTurn[id].SourceTrustTier) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d stageData) observations() (map[topicKey][]observation, int) {
+	groups := make(map[topicKey][]observation)
+	associated := make(map[uuid.UUID]bool)
+	dropped := 0
+	for i := range d.episodes {
+		ep := &d.episodes[i]
+		for _, id := range ep.SourceTurnIds {
+			associated[id] = true
+		}
+		if !cleanTier(ep.SourceTrustTier) || !d.cleanLineage(ep.SourceTurnIds, ep.SourceSessionID, ep.ScopeDomain) ||
+			ep.TrustState == "rejected" || ep.TrustState == "quarantined" ||
+			ep.DisclosureChannel != "explicit" || ep.MentionPolicy != "proactive_ok" {
+			dropped++
+			continue
+		}
+		theme := strings.Join(words(ep.ThematicScope), " ")
+		if theme == "" || theme == "general" {
+			theme = keyword(ep.SummaryText)
+		}
+		var sources []quoteRef
+		for _, id := range ep.SourceTurnIds {
+			sources = append(sources, quoteRef{id, strings.TrimSpace(ep.SummaryText)})
+		}
+		verified := verifiedQuotes(sources, d.byTurn)
+		if theme == "" || len(verified) == 0 {
+			dropped++
+			continue
+		}
+		key := topicKey{ep.ScopeDomain, theme}
+		for _, ref := range verified {
+			groups[key] = append(groups[key], observation{ref, ep})
+		}
+	}
+	for _, turn := range d.turns {
+		if associated[turn.TurnID] || d.noninteractive[turn.SessionID] {
+			continue
+		}
+		if !cleanTier(turn.SourceTrustTier) {
+			dropped++
+			continue
+		}
+		// Standalone turns contribute bounded, standalone lines of original text.
+		for _, line := range strings.Split(turn.CleanContent, "\n") {
+			line = strings.TrimSpace(line)
+			if len(words(line)) < 4 && utf8.RuneCountInString(line) < 12 || len(line) > 1600 {
+				continue
+			}
+			if theme := keyword(line); theme != "" {
+				key := topicKey{turn.ScopeDomain, theme}
+				groups[key] = append(groups[key], observation{quoteRef{turn.TurnID, line}, nil})
+			}
+		}
+	}
+	return groups, dropped
+}
+
+func collectEvidence(scope string, items []observation, turns map[uuid.UUID]sqlcgen.ConversationTurn) (evidence, []string) {
+	set := evidence{Scope: scope}
+	turnIDs, episodeIDs, sessions := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}, map[string]bool{}
+	var refs []quoteRef
+	for _, item := range items {
+		refs = append(refs, item.quoteRef)
+		if item.episode != nil {
+			episodeIDs[item.episode.EpisodeID] = true
+			for _, id := range item.episode.SourceTurnIds {
+				turnIDs[id] = true
+			}
+		}
+	}
+	set.Quotes = verifiedQuotes(refs, turns)
+	for _, ref := range set.Quotes {
+		turnIDs[ref.TurnID] = true
+		sessions[turns[ref.TurnID].SessionID] = true
+	}
+	set.Turns = slices.SortedFunc(maps.Keys(turnIDs), compareUUID)
+	set.Episodes = slices.SortedFunc(maps.Keys(episodeIDs), compareUUID)
+	return set, slices.Sorted(maps.Keys(sessions))
+}
+
+func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData) ([]proposal, int, error) {
+	groups, dropped := d.observations()
+	var proposals []proposal
+	keys := slices.SortedFunc(maps.Keys(groups), func(a, b topicKey) int {
+		if order := strings.Compare(a.scope, b.scope); order != 0 {
+			return order
+		}
+		return strings.Compare(a.theme, b.theme)
+	})
+	for _, key := range keys {
+		items := groups[key]
+		support, _ := collectEvidence(key.scope, items, d.byTurn)
+		if len(support.Quotes) == 0 {
+			dropped++
+			continue
+		}
+		blocked, err := tombstonedEvidence(ctx, tx, d.tenant, support)
+		if err != nil {
+			return nil, dropped, err
+		}
+		if blocked {
+			dropped++
+			continue
+		}
+		model, ok, err := stageModel(ctx, tx, q, d, key, support)
+		if err != nil {
+			return nil, dropped, err
+		}
+		if ok {
+			proposals = append(proposals, model)
+		} else {
+			dropped++
+		}
+
+		claims := make(map[string][]observation)
+		for _, item := range items {
+			// Keep punctuation and negation boundaries in guidance. Similarity of
+			// topics alone cannot establish recurrence of a particular rule.
+			claim := strings.Join(strings.Fields(item.Text), " ")
+			claims[claim] = append(claims[claim], item)
+		}
+		for _, claim := range slices.Sorted(maps.Keys(claims)) {
+			rule, ok, err := e.stageRule(ctx, tx, d, key, claim, claims[claim])
+			if err != nil {
+				return nil, dropped, err
+			}
+			if ok {
+				proposals = append(proposals, rule)
+			} else {
+				dropped++
+			}
+		}
+	}
+
+	edges, err := q.ListCandidateEdges(ctx, sqlcgen.ListCandidateEdgesParams{
+		TenantID: d.tenant, AllowedScopes: []string{}, MaxResults: 2147483647,
+	})
+	if err != nil {
+		return nil, dropped, err
+	}
+	for _, edge := range edges {
+		if edge.ConflictFlag || !cleanTier(edge.SourceTrustTier) ||
+			!d.cleanLineage(edge.SourceTurnIds, edge.SourceSessionID, edge.ScopeDomain) {
+			dropped++
+			continue
+		}
+		ev := evidence{Scope: edge.ScopeDomain, Turns: edge.SourceTurnIds}
+		for _, id := range ev.Turns {
+			ev.Quotes = append(ev.Quotes, quoteRef{id, strings.TrimSpace(edge.FactSentence)})
+		}
+		ev.Quotes = verifiedQuotes(ev.Quotes, d.byTurn)
+		if len(ev.Quotes) == 0 {
+			dropped++
+			continue
+		}
+		blocked, err := tombstonedEvidence(ctx, tx, d.tenant, ev)
+		if err != nil {
+			return nil, dropped, err
+		}
+		if blocked {
+			dropped++
+			continue
+		}
+		p, err := existingProposal(ctx, tx, d.tenant, "rem", "promote_l1_edge", "high_review",
+			rowKey{Table: edgesTable, ID: edge.EdgeID}, edgeChange{"verified", ev}, ev.Quotes)
+		if err != nil {
+			return nil, dropped, err
+		}
+		proposals = append(proposals, p)
+	}
+	return proposals, dropped, nil
+}
+
+// A single-claim tombstone can outlive the row it removed while its source
+// turns remain available. Check both the canonical hash and literal phrases.
+func tombstonedEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev evidence) (bool, error) {
+	texts := make([]string, 0, len(ev.Quotes))
+	for _, ref := range ev.Quotes {
+		texts = append(texts, ref.Text)
+	}
+	var blocked bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM memory_tombstones t, unnest($3::text[]) AS evidence(quote)
+		WHERE t.tenant_id = $1 AND t.scope_domain = $2
+		AND (t.canonical_key_hash = encode(sha256(convert_to(normalize(btrim(evidence.quote), NFC), 'UTF8')), 'hex')
+			OR (t.rejected_claim <> '' AND strpos(lower(normalize(evidence.quote, NFC)),
+				lower(normalize(t.rejected_claim, NFC))) > 0))
+	)`, tenant, ev.Scope, texts).Scan(&blocked)
+	return blocked, err
+}
+
+func stageModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData, key topicKey, ev evidence) (proposal, bool, error) {
+	slug := strings.ReplaceAll(key.theme, " ", "-")
+	change := modelChange{TopicSlug: slug, Title: key.theme, EdgeIDs: []uuid.UUID{}, Evidence: ev}
+	var draft strings.Builder
+	fmt.Fprintf(&draft, "# %s\n\n## Observations\n", change.Title)
+	seen := make(map[string]bool)
+	for _, ref := range ev.Quotes {
+		if seen[ref.Text] {
+			continue
+		}
+		seen[ref.Text] = true
+		// Keep observations as single Markdown entries even when a source
+		// quotation includes newlines or Markdown control characters.
+		fmt.Fprintf(&draft, "- %q\n", strings.Join(strings.Fields(ref.Text), " "))
+	}
+	edgeIDs, err := groundedModelEdges(ctx, tx, d, key.scope, ev)
+	if err != nil {
+		return proposal{}, false, err
+	}
+	change.EdgeIDs = edgeIDs
+	change.Markdown = draft.String()
+	change.EvidenceCount = int32(len(ev.Quotes))
+	prior, err := q.GetMentalModelBySlug(ctx, sqlcgen.GetMentalModelBySlugParams{
+		TenantID: d.tenant, Column2: []string{key.scope}, TopicSlug: slug,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return proposal{
+			phase: "rem", action: "upsert_mental_model", risk: "high_review",
+			target: rowKey{Table: modelsTable, Scope: key.scope, Slug: slug}, after: change, quotes: ev.Quotes,
+		}, true, nil
+	}
+	if err != nil {
+		return proposal{}, false, err
+	}
+	if prior.WatermarkTs.Time.After(d.watermark) {
+		return proposal{}, false, nil
+	}
+	var ok bool
+	change.Markdown, ok = retainModel(prior.MarkdownContent, change.Markdown)
+	if !ok {
+		return proposal{}, false, nil
+	}
+	change.Title = prior.Title
+	change.Pinned = prior.IsPinnedBriefing
+	change.EvidenceCount = max(prior.EvidenceCount, change.EvidenceCount)
+	priorEdges, err := priorModelEdges(ctx, tx, d.tenant, key.scope, prior.SourceEdgeIds)
+	if err != nil {
+		return proposal{}, false, err
+	}
+	change.EdgeIDs = append(change.EdgeIDs, priorEdges...)
+	slices.SortFunc(change.EdgeIDs, compareUUID)
+	change.EdgeIDs = slices.Compact(change.EdgeIDs)
+	p, err := existingProposal(ctx, tx, d.tenant, "rem", "upsert_mental_model", "high_review",
+		rowKey{Table: modelsTable, ID: prior.ModelPageID}, change, ev.Quotes)
+	return p, err == nil, err
+}
+
+func groundedModelEdges(ctx context.Context, tx pgx.Tx, d stageData, scope string, ev evidence) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT edge_id, source_session_id, source_turn_ids, source_trust_tier, fact_sentence
+		FROM kg_edges WHERE tenant_id = $1 AND scope_domain = $2 AND upper_inf(system_period)
+		AND trust_state IN ('verified', 'corroborated') AND NOT conflict_flag AND source_turn_ids && $3::uuid[]
+		ORDER BY edge_id`, d.tenant, scope, ev.Turns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		var session, fact string
+		var lineage []uuid.UUID
+		var tier sqlcgen.SourceTrustTierEnum
+		if err := rows.Scan(&id, &session, &lineage, &tier, &fact); err != nil {
+			return nil, err
+		}
+		if cleanTier(tier) && d.cleanLineage(lineage, session, scope) && slices.ContainsFunc(ev.Quotes, func(ref quoteRef) bool {
+			return slices.Contains(lineage, ref.TurnID) && strings.Contains(ref.Text, fact) && fact != ""
+		}) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
+}
+
+// Historical links may be retained only when all of their lineage is still
+// eligible. Current proposals require their own, independently verified quotes.
+func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids []uuid.UUID) ([]uuid.UUID, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT e.edge_id FROM kg_edges e
+		WHERE e.tenant_id = $1 AND e.scope_domain = $2 AND e.edge_id = ANY($3::uuid[])
+		AND upper_inf(e.system_period) AND e.trust_state IN ('verified', 'corroborated') AND NOT e.conflict_flag
+		AND e.source_trust_tier IN ('user_explicit', 'user_implicit', 'assistant_derived')
+		AND cardinality(e.source_turn_ids) > 0 AND NOT EXISTS (
+			SELECT 1 FROM unnest(e.source_turn_ids) AS source(turn_id)
+			WHERE NOT EXISTS (
+				SELECT 1 FROM conversation_turns t
+				WHERE t.turn_id = source.turn_id AND t.tenant_id = e.tenant_id
+				AND t.scope_domain = e.scope_domain AND t.session_id = e.source_session_id
+				AND t.session_kind = 'interactive' AND t.erased_at IS NULL
+				AND t.source_trust_tier IN ('user_explicit', 'user_implicit', 'assistant_derived')
+			)
+		) AND NOT EXISTS (
+			SELECT 1 FROM forgotten_sessions s WHERE s.tenant_id = e.tenant_id AND s.session_id = e.source_session_id
+		) ORDER BY e.edge_id`, tenant, scope, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func (e *Engine) stageRule(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, claim string, items []observation) (proposal, bool, error) {
+	change := ruleChange{
+		RuleKind: "rule", Title: key.theme, Trigger: key.theme, Guidance: claim,
+		ActionBoundary: map[string]string{"scope_domain": key.scope, "execution": "requires_explicit_authorization"},
+	}
+	if approach, reason, alternative := graveyardFields(claim); approach != "" && reason != "" && alternative != "" {
+		change.RuleKind, change.Abandoned, change.Failure, change.Alternative = "graveyard", approach, reason, alternative
+		change.Guidance = alternative
+	} else if !ruleCue(claim) {
+		return proposal{}, false, nil
+	}
+	change.Evidence, change.Sessions = collectEvidence(key.scope, items, d.byTurn)
+	change.Recurrence = len(change.Sessions)
+	change.Turns = change.Evidence.Turns
+	if len(change.Evidence.Quotes) == 0 {
+		return proposal{}, false, nil
+	}
+
+	// Only a previously persisted human blessing can waive recurrence.
+	var existing uuid.UUID
+	var trust string
+	err := tx.QueryRow(ctx, `SELECT rule_id, is_user_blessed, trust_state
+		FROM experience_rules WHERE tenant_id = $1 AND scope_domain = $2
+		AND rule_kind = $3 AND title = $4 AND guidance_body = $5 AND superseded_by_id IS NULL
+		AND COALESCE(abandoned_approach, '') = $6 AND COALESCE(failure_reason, '') = $7
+		ORDER BY is_user_blessed DESC, rule_id LIMIT 1`, d.tenant, key.scope, change.RuleKind, change.Title,
+		change.Guidance, change.Abandoned, change.Failure).Scan(&existing, &change.Blessed, &trust)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return proposal{}, false, err
+	}
+	if err == nil && (trust != "candidate" || !change.Blessed) {
+		return proposal{}, false, nil
+	}
+	metrics := ruleMetrics{
+		evidenceDensity: float64(len(change.Evidence.Quotes)) / float64(len(change.Evidence.Turns)),
+		recurrence:      change.Recurrence, blessed: change.Blessed, clean: true,
+		specificity: float64(len(tokenSet(claim))) / 8,
+	}
+	for _, item := range items {
+		if item.episode != nil {
+			metrics.recalls = max(metrics.recalls, int(item.episode.RecallCount))
+			metrics.uniqueQueries = max(metrics.uniqueQueries, int(item.episode.UniqueQueryCount))
+		}
+	}
+	var passed bool
+	change.Score, passed = e.gate.evaluate(metrics)
+	if !passed {
+		return proposal{}, false, nil
+	}
+	keyRow := rowKey{Table: rulesTable, ID: existing}
+	var before json.RawMessage
+	if existing != uuid.Nil {
+		before, err = readRow(ctx, tx, d.tenant, keyRow, false)
+		if err != nil {
+			return proposal{}, false, err
+		}
+	}
+	return proposal{
+		phase: "rem", action: "create_l3_rule", risk: "high_review", target: keyRow,
+		before: before, after: change, quotes: change.Evidence.Quotes,
+	}, true, nil
+}
+
+func ruleCue(text string) bool {
+	lower := strings.ToLower(text)
+	for _, cue := range []string{"when ", "always ", "never ", "use ", "avoid ", "rule:", "should "} {
+		if strings.HasPrefix(lower, cue) || strings.Contains(lower, " "+cue) {
+			return true
+		}
+	}
+	for _, cue := range []string{"必须", "应当", "优先", "避免", "不要", "规则："} {
+		if strings.Contains(lower, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	abandonedCue   = regexp.MustCompile(`(?i)abandoned (?:approach:\s*)?|abandoned:\s*|放弃方案：|放弃了`)
+	failureCue     = regexp.MustCompile(`(?i)failure reason:\s*|failed because |because |失败原因：|因为`)
+	alternativeCue = regexp.MustCompile(`(?i)working alternative:\s*|instead |改用方案：|改用`)
+)
+
+func graveyardFields(text string) (approach, reason, alternative string) {
+	a := abandonedCue.FindStringIndex(text)
+	if a == nil {
+		return "", "", ""
+	}
+	rest := text[a[1]:]
+	b := failureCue.FindStringIndex(rest)
+	if b == nil {
+		return "", "", ""
+	}
+	afterReason := rest[b[1]:]
+	c := alternativeCue.FindStringIndex(afterReason)
+	if c == nil {
+		return "", "", ""
+	}
+	trim := func(s string) string { return strings.Trim(s, " \t:;,.：；，。") }
+	return trim(rest[:b[0]]), trim(afterReason[:c[0]]), trim(afterReason[c[1]:])
+}

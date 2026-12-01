@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/config"
@@ -18,9 +19,11 @@ type Dependencies struct {
 	Memory           core.MemoryService
 	Persona          core.PersonaInspector
 	DefaultTrustTier core.TrustTier
+	Governance       core.GovernanceService
+	Dream            core.DreamService
 }
 
-// Server exposes the Phase 1 tools over HTTP or stdio.
+// Server exposes VitaCore tools and read-only resources over HTTP or stdio.
 type Server struct {
 	deps      Dependencies
 	mcpServer *mcp.Server
@@ -49,6 +52,8 @@ func NewServer(deps Dependencies) *Server {
 		Name: "get_persona_context", Description: "Inspect the read-only L0 persona for a mode.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.getPersonaContext)
+	s.registerExtendedTools()
+	s.registerResources()
 	return s
 }
 
@@ -95,19 +100,21 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 }
 
 type insightInput struct {
-	Summary           string  `json:"summary"`
-	ScopeDomain       string  `json:"scope_domain,omitempty"`
-	ThematicScope     string  `json:"thematic_scope,omitempty"`
-	SessionID         string  `json:"session_id,omitempty"`
-	DisclosureChannel string  `json:"disclosure_channel,omitempty" jsonschema:"explicit or subconscious"`
-	MentionPolicy     string  `json:"mention_policy,omitempty"`
-	ImportanceScore   float32 `json:"importance_score,omitempty"`
-	ArousalScore      float32 `json:"arousal_score,omitempty"`
-	SubjectEntity     string  `json:"subject_entity,omitempty"`
-	Predicate         string  `json:"predicate,omitempty"`
-	ObjectValue       string  `json:"object_value,omitempty"`
-	IsObjectEntity    bool    `json:"is_object_entity,omitempty"`
-	SourceTrustTier   string  `json:"source_trust_tier,omitempty" jsonschema:"Ignored by the server"`
+	Summary           string     `json:"summary"`
+	ScopeDomain       string     `json:"scope_domain,omitempty"`
+	ThematicScope     string     `json:"thematic_scope,omitempty"`
+	SessionID         string     `json:"session_id,omitempty"`
+	DisclosureChannel string     `json:"disclosure_channel,omitempty" jsonschema:"explicit or subconscious"`
+	MentionPolicy     string     `json:"mention_policy,omitempty"`
+	ImportanceScore   float32    `json:"importance_score,omitempty"`
+	ArousalScore      float32    `json:"arousal_score,omitempty"`
+	SubjectEntity     string     `json:"subject_entity,omitempty"`
+	Predicate         string     `json:"predicate,omitempty"`
+	ObjectValue       string     `json:"object_value,omitempty"`
+	IsObjectEntity    bool       `json:"is_object_entity,omitempty"`
+	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start"`
+	ValidTo           *time.Time `json:"valid_to,omitempty" jsonschema:"RFC3339 validity end"`
+	SourceTrustTier   string     `json:"source_trust_tier,omitempty" jsonschema:"Ignored by the server"`
 }
 
 func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in insightInput) (*mcp.CallToolResult, core.InsightResult, error) {
@@ -140,6 +147,8 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		Predicate:         in.Predicate,
 		ObjectValue:       in.ObjectValue,
 		IsObjectEntity:    in.IsObjectEntity,
+		ValidFrom:         in.ValidFrom,
+		ValidTo:           in.ValidTo,
 	})
 	if err != nil {
 		return nil, result, err
@@ -190,11 +199,10 @@ func (s *Server) getPersonaContext(ctx context.Context, _ *mcp.CallToolRequest, 
 	if mode == "" {
 		mode = core.ModeCasualChat
 	}
-	result, err := s.deps.Persona.GetPersonaContext(ctx, mode)
+	result, err := s.readPersonaContext(ctx, mode)
 	if err != nil {
 		return nil, result, err
 	}
-	result.ReadOnlyL0 = true
 	return textResult(fmt.Sprintf("Read-only L0 persona context for %s.", mode)), result, nil
 }
 

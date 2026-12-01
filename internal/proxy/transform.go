@@ -52,6 +52,35 @@ func (c *conversation) save() {
 	c.body[c.key] = encode(c.messages)
 }
 
+func (c *conversation) latestUserText(index int) string {
+	if index < 0 {
+		return ""
+	}
+	_, text, _ := transformText(asObject(c.messages[index])["content"], nil)
+	return text
+}
+
+func (c *conversation) historyTokens() int {
+	tokens := 0
+	for _, raw := range c.messages {
+		tokens += core.EstimateTokens(string(raw))
+	}
+	for _, key := range []string{"system", "instructions"} {
+		tokens += core.EstimateTokens(string(c.body[key]))
+	}
+	return tokens
+}
+
+func ensureOutputReserve(body object, field string, minimum int) int {
+	reserve := max(4096, minimum)
+	var requested int
+	if json.Unmarshal(body[field], &requested) == nil && requested >= reserve {
+		return requested
+	}
+	body[field] = encode(reserve)
+	return reserve
+}
+
 // clean snapshots textual history before modifying the wire representation for the next model.
 func (c *conversation) clean(strip func(string) string) (history []historyTurn, latestUser int, userCount int) {
 	latestUser = -1
@@ -101,19 +130,23 @@ func (c *conversation) clean(strip func(string) string) (history []historyTurn, 
 }
 
 // Responses can replay opaque reasoning items to the same family with store disabled.
-func (c *conversation) dropReasoningItems() {
+func (c *conversation) dropReasoningItems(latestUser int) int {
 	if c.key != "input" {
-		return
+		return latestUser
 	}
 	kept := c.messages[:0]
-	for _, item := range c.messages {
+	for i, item := range c.messages {
 		if asString(asObject(item)["type"]) == "reasoning" {
 			c.dirty = true
 			continue
 		}
+		if i == latestUser {
+			latestUser = len(kept)
+		}
 		kept = append(kept, item)
 	}
 	c.messages = kept
+	return latestUser
 }
 
 func (c *conversation) summarizeHistory() {
@@ -157,18 +190,11 @@ func summarize(text string) string {
 }
 
 func (c *conversation) inject(prompt core.CompiledPrompt, family, model string, latestUser int) {
-	if tail := prompt.EphemeralTailText; tail != "" && latestUser >= 0 {
-		msg := asObject(c.messages[latestUser])
-		if !strings.HasPrefix(strings.TrimSpace(tail), "<vitacore_ephemeral>") {
-			tail = "<vitacore_ephemeral>\n" + tail + "\n</vitacore_ephemeral>"
-		}
-		partType := "text"
-		if c.key == "input" {
-			partType = "input_text"
-		}
-		msg["content"] = extendText(msg["content"], partType, tail, false)
-		c.messages[latestUser], c.dirty = encode(msg), true
+	partType := "text"
+	if c.key == "input" {
+		partType = "input_text"
 	}
+	c.appendTail(prompt.EphemeralTailText, partType, latestUser)
 	if shell := prompt.StaticSystemShell; shell != "" {
 		if c.key == "input" {
 			c.body["instructions"] = extendText(c.body["instructions"], "input_text", shell, true)
@@ -194,6 +220,18 @@ func (c *conversation) inject(prompt core.CompiledPrompt, family, model string, 
 		c.messages = append([]json.RawMessage{encode(object{"role": encode(role), "content": encode(shell)})}, c.messages...)
 		c.dirty = true
 	}
+}
+
+func (c *conversation) appendTail(tail, partType string, latestUser int) {
+	if tail == "" || latestUser < 0 {
+		return
+	}
+	if match := ephemeralOpening.FindStringIndex(strings.TrimSpace(tail)); match == nil || match[0] != 0 {
+		tail = "<vitacore_ephemeral>\n" + tail + "\n</vitacore_ephemeral>"
+	}
+	msg := asObject(c.messages[latestUser])
+	msg["content"] = extendText(msg["content"], partType, tail, false)
+	c.messages[latestUser], c.dirty = encode(msg), true
 }
 
 func extendText(raw json.RawMessage, partType, addition string, prepend bool) json.RawMessage {
@@ -290,7 +328,8 @@ func sortTools(body object) (workTools bool) {
 			switch word {
 			case "bash", "shell", "exec", "execute", "terminal", "code", "interpreter",
 				"edit", "write", "patch", "sql", "git", "kubectl", "docker", "terraform", "python",
-				"file", "filesystem", "finance", "trade", "trading", "stock", "portfolio":
+				"file", "filesystem", "ops", "deploy", "ssh", "ansible",
+				"finance", "trade", "trading", "stock", "portfolio", "payment", "banking":
 				workTools = true
 			}
 		}

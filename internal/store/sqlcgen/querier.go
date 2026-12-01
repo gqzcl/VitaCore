@@ -20,48 +20,98 @@ type Querier interface {
 	CompleteJob(ctx context.Context, arg CompleteJobParams) (int64, error)
 	CountJobsByTenant(ctx context.Context, tenantID string) (int64, error)
 	CountSessionTurns(ctx context.Context, arg CountSessionTurnsParams) (int64, error)
+	CreateDreamRun(ctx context.Context, arg CreateDreamRunParams) (DreamRun, error)
 	DeactivateMissingStyleAnchors(ctx context.Context, arg DeactivateMissingStyleAnchorsParams) error
 	DeactivatePersonaRevisions(ctx context.Context, arg DeactivatePersonaRevisionsParams) error
+	DeleteExperienceRuleByID(ctx context.Context, arg DeleteExperienceRuleByIDParams) error
+	DeleteMentalModelByID(ctx context.Context, arg DeleteMentalModelByIDParams) error
 	EnqueueMemoryJob(ctx context.Context, arg EnqueueMemoryJobParams) (uuid.UUID, error)
 	EraseTurnsBySession(ctx context.Context, arg EraseTurnsBySessionParams) (int64, error)
 	FailJob(ctx context.Context, arg FailJobParams) (int64, error)
 	FindActiveExclusiveEdges(ctx context.Context, arg FindActiveExclusiveEdgesParams) ([]FindActiveExclusiveEdgesRow, error)
+	FindCandidateEntitiesByTrgmOrVec(ctx context.Context, arg FindCandidateEntitiesByTrgmOrVecParams) ([]FindCandidateEntitiesByTrgmOrVecRow, error)
 	FindSeedEntitiesByText(ctx context.Context, arg FindSeedEntitiesByTextParams) ([]uuid.UUID, error)
 	ForgetEpisodeByID(ctx context.Context, arg ForgetEpisodeByIDParams) (int64, error)
 	ForgetEpisodesByClaim(ctx context.Context, arg ForgetEpisodesByClaimParams) (int64, error)
 	ForgetEpisodesBySession(ctx context.Context, arg ForgetEpisodesBySessionParams) (int64, error)
 	GetActivePersonaRevision(ctx context.Context, arg GetActivePersonaRevisionParams) (PersonaRevision, error)
+	GetDreamRunByID(ctx context.Context, arg GetDreamRunByIDParams) (DreamRun, error)
+	GetEdgeByID(ctx context.Context, arg GetEdgeByIDParams) (KgEdge, error)
+	GetEntityByID(ctx context.Context, arg GetEntityByIDParams) (KgEntity, error)
 	GetLatestActivePersonaRevision(ctx context.Context, tenantID string) (PersonaRevision, error)
+	GetLatestDreamDiary(ctx context.Context, tenantID string) (GetLatestDreamDiaryRow, error)
+	GetLatestDreamRun(ctx context.Context, tenantID string) (DreamRun, error)
+	GetMentalModelBySlug(ctx context.Context, arg GetMentalModelBySlugParams) (MentalModel, error)
 	GetPredicateInfo(ctx context.Context, predicate string) (KgPredicateRegistry, error)
 	GetTurnsByIDs(ctx context.Context, arg GetTurnsByIDsParams) ([]ConversationTurn, error)
 	HybridRecallBgeM3(ctx context.Context, arg HybridRecallBgeM3Params) ([]HybridRecallBgeM3Row, error)
 	HybridRecallLexical(ctx context.Context, arg HybridRecallLexicalParams) ([]HybridRecallLexicalRow, error)
+	InsertDreamProposal(ctx context.Context, arg InsertDreamProposalParams) (DreamProposal, error)
 	InsertExperienceRule(ctx context.Context, arg InsertExperienceRuleParams) (uuid.UUID, error)
 	InsertForgottenSession(ctx context.Context, arg InsertForgottenSessionParams) error
 	InsertKGEdge(ctx context.Context, arg InsertKGEdgeParams) (uuid.UUID, error)
+	InsertMemoryEditProposal(ctx context.Context, arg InsertMemoryEditProposalParams) (InsertMemoryEditProposalRow, error)
 	InsertMemoryEpisode(ctx context.Context, arg InsertMemoryEpisodeParams) (uuid.UUID, error)
 	InsertRetrievalAuditLog(ctx context.Context, arg InsertRetrievalAuditLogParams) error
 	InsertTombstone(ctx context.Context, arg InsertTombstoneParams) (uuid.UUID, error)
 	InsertTurnIdempotent(ctx context.Context, arg InsertTurnIdempotentParams) (uuid.UUID, error)
 	IsSessionForgotten(ctx context.Context, arg IsSessionForgottenParams) (bool, error)
+	ListActiveEpisodesForForgetting(ctx context.Context, tenantID string) ([]MemoryEpisode, error)
+	ListActiveGraveyardRules(ctx context.Context, arg ListActiveGraveyardRulesParams) ([]ListActiveGraveyardRulesRow, error)
 	ListActiveStyleAnchors(ctx context.Context, arg ListActiveStyleAnchorsParams) ([]ListActiveStyleAnchorsRow, error)
+	ListCandidateEdges(ctx context.Context, arg ListCandidateEdgesParams) ([]ListCandidateEdgesRow, error)
+	ListCooccurringEntities(ctx context.Context, arg ListCooccurringEntitiesParams) ([]ListCooccurringEntitiesRow, error)
+	ListDreamProposalsByRun(ctx context.Context, dreamRunID uuid.UUID) ([]DreamProposal, error)
+	ListEdgesNeedingEmbedding(ctx context.Context, arg ListEdgesNeedingEmbeddingParams) ([]ListEdgesNeedingEmbeddingRow, error)
+	ListEntitiesNeedingEmbedding(ctx context.Context, arg ListEntitiesNeedingEmbeddingParams) ([]ListEntitiesNeedingEmbeddingRow, error)
+	ListEntityAliases(ctx context.Context, arg ListEntityAliasesParams) ([]ListEntityAliasesRow, error)
+	ListEpisodesNeedingEmbedding(ctx context.Context, arg ListEpisodesNeedingEmbeddingParams) ([]ListEpisodesNeedingEmbeddingRow, error)
+	ListInteractiveEpisodesForDream(ctx context.Context, arg ListInteractiveEpisodesForDreamParams) ([]MemoryEpisode, error)
+	ListInteractiveTurnsForDream(ctx context.Context, arg ListInteractiveTurnsForDreamParams) ([]ConversationTurn, error)
+	ListMentalModelsByScopes(ctx context.Context, arg ListMentalModelsByScopesParams) ([]MentalModel, error)
 	ListModelCalibrationPatches(ctx context.Context) ([]ModelCalibrationPatch, error)
+	ListPendingEditProposals(ctx context.Context, arg ListPendingEditProposalsParams) ([]MemoryEditProposal, error)
 	ListPinnedMentalModels(ctx context.Context, arg ListPinnedMentalModelsParams) ([]ListPinnedMentalModelsRow, error)
+	ListRulesNeedingEmbedding(ctx context.Context, arg ListRulesNeedingEmbeddingParams) ([]ListRulesNeedingEmbeddingRow, error)
 	ListSessionTurns(ctx context.Context, arg ListSessionTurnsParams) ([]ConversationTurn, error)
+	ListStyleAnchorsNeedingEmbedding(ctx context.Context, arg ListStyleAnchorsNeedingEmbeddingParams) ([]ListStyleAnchorsNeedingEmbeddingRow, error)
+	ListTombstonesNeedingEmbedding(ctx context.Context, arg ListTombstonesNeedingEmbeddingParams) ([]ListTombstonesNeedingEmbeddingRow, error)
+	ListTopVerifiedFacts(ctx context.Context, arg ListTopVerifiedFactsParams) ([]ListTopVerifiedFactsRow, error)
+	MarkDreamRunRolledBack(ctx context.Context, arg MarkDreamRunRolledBackParams) error
 	NotifyMemoryJobsWakeup(ctx context.Context, dollar_1 string) error
+	PromoteCandidateEdge(ctx context.Context, arg PromoteCandidateEdgeParams) (KgEdge, error)
 	QuarantineRulesBySession(ctx context.Context, arg QuarantineRulesBySessionParams) (int64, error)
 	QueryEdgesAsOf(ctx context.Context, arg QueryEdgesAsOfParams) ([]QueryEdgesAsOfRow, error)
+	QueryGraphNeighborhood(ctx context.Context, arg QueryGraphNeighborhoodParams) ([]QueryGraphNeighborhoodRow, error)
 	ReapExpiredLeases(ctx context.Context) (int64, error)
+	RejectCandidateEdge(ctx context.Context, arg RejectCandidateEdgeParams) (int64, error)
 	RejectEdgeByID(ctx context.Context, arg RejectEdgeByIDParams) (int64, error)
 	RejectEdgesByClaim(ctx context.Context, arg RejectEdgesByClaimParams) (int64, error)
 	RejectEdgesBySession(ctx context.Context, arg RejectEdgesBySessionParams) (int64, error)
+	ResolveEntityByAlias(ctx context.Context, arg ResolveEntityByAliasParams) (ResolveEntityByAliasRow, error)
+	RestoreEdgeState(ctx context.Context, arg RestoreEdgeStateParams) error
+	RestoreEpisodeState(ctx context.Context, arg RestoreEpisodeStateParams) error
+	RestoreExperienceRuleState(ctx context.Context, arg RestoreExperienceRuleStateParams) error
 	SearchGraveyardBgeM3(ctx context.Context, arg SearchGraveyardBgeM3Params) ([]SearchGraveyardBgeM3Row, error)
 	SearchGraveyardLexical(ctx context.Context, arg SearchGraveyardLexicalParams) ([]SearchGraveyardLexicalRow, error)
 	SetEdgeSupersededBy(ctx context.Context, arg SetEdgeSupersededByParams) error
 	TouchRecalledEpisodes(ctx context.Context, arg TouchRecalledEpisodesParams) error
 	TruncateEdgeValidPeriod(ctx context.Context, arg TruncateEdgeValidPeriodParams) error
+	UpdateDreamProposalDecision(ctx context.Context, arg UpdateDreamProposalDecisionParams) error
+	UpdateDreamRunDecision(ctx context.Context, arg UpdateDreamRunDecisionParams) error
+	UpdateDreamRunStaged(ctx context.Context, arg UpdateDreamRunStagedParams) error
+	UpdateEdgeEmbedding(ctx context.Context, arg UpdateEdgeEmbeddingParams) (int64, error)
+	UpdateEntityEmbedding(ctx context.Context, arg UpdateEntityEmbeddingParams) (int64, error)
+	UpdateEpisodeEmbedding(ctx context.Context, arg UpdateEpisodeEmbeddingParams) (int64, error)
+	UpdateEpisodeLifecycleAndRetention(ctx context.Context, arg UpdateEpisodeLifecycleAndRetentionParams) error
+	UpdateRuleEmbedding(ctx context.Context, arg UpdateRuleEmbeddingParams) (int64, error)
+	UpdateStyleAnchorEmbedding(ctx context.Context, arg UpdateStyleAnchorEmbeddingParams) (int64, error)
+	UpdateTombstoneEmbedding(ctx context.Context, arg UpdateTombstoneEmbeddingParams) (int64, error)
 	UpdateTurnOneSentenceSum(ctx context.Context, arg UpdateTurnOneSentenceSumParams) error
 	UpsertEntity(ctx context.Context, arg UpsertEntityParams) (uuid.UUID, error)
+	UpsertEntityAlias(ctx context.Context, arg UpsertEntityAliasParams) error
+	UpsertEntityCooccurrence(ctx context.Context, arg UpsertEntityCooccurrenceParams) error
+	UpsertMentalModel(ctx context.Context, arg UpsertMentalModelParams) (MentalModel, error)
 	UpsertModelCalibrationPatch(ctx context.Context, arg UpsertModelCalibrationPatchParams) (ModelCalibrationPatch, error)
 	UpsertPersonaRevision(ctx context.Context, arg UpsertPersonaRevisionParams) (PersonaRevision, error)
 	UpsertStyleAnchor(ctx context.Context, arg UpsertStyleAnchorParams) (StyleAnchor, error)

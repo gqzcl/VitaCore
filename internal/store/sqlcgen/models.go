@@ -435,6 +435,20 @@ type KgPredicateRegistry struct {
 	Description   pgtype.Text       `json:"description"`
 }
 
+type MemoryEditProposal struct {
+	ProposalID      uuid.UUID           `json:"proposal_id"`
+	TenantID        string              `json:"tenant_id"`
+	ScopeDomain     string              `json:"scope_domain"`
+	TargetTable     string              `json:"target_table"`
+	TargetID        pgtype.UUID         `json:"target_id"`
+	ProposedChange  []byte              `json:"proposed_change"`
+	Reason          string              `json:"reason"`
+	SourceTrustTier SourceTrustTierEnum `json:"source_trust_tier"`
+	Status          string              `json:"status"`
+	CreatedAt       pgtype.Timestamptz  `json:"created_at"`
+	DecidedAt       pgtype.Timestamptz  `json:"decided_at"`
+}
+
 type MemoryEpisode struct {
 	EpisodeID         uuid.UUID               `json:"episode_id"`
 	TenantID          string                  `json:"tenant_id"`

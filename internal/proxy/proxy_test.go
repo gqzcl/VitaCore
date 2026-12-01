@@ -24,6 +24,7 @@ import (
 
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/persona"
 )
 
 type compileFunc func(context.Context, string, core.PersonaMode, int, bool, core.RecallPacket) (core.CompiledPrompt, error)
@@ -525,7 +526,7 @@ func TestModeHysteresisAndModelSwitch(t *testing.T) {
 	var tracker ModeTracker
 	check := func(session, explicit, text string, tools bool, model string, want core.PersonaMode, switchModel bool) {
 		t.Helper()
-		if got, switched := tracker.observe(session, explicit, text, tools, model, ""); got != want || switched != switchModel {
+		if got, switched, _ := tracker.observe(session, explicit, text, tools, model, "", 1); got != want || switched != switchModel {
 			t.Errorf("observe(%q, %q): mode %q switched %t, want %q %t", session, text, got, switched, want, switchModel)
 		}
 	}
@@ -670,5 +671,96 @@ func TestUpstreamHTTPErrorDoesNotIngest(t *testing.T) {
 	}
 	if ingests.Load() != 0 {
 		t.Fatal("upstream error was ingested")
+	}
+}
+
+type compileOptionsRecorder struct {
+	*persona.Compiler
+	options chan core.CompileOptions
+}
+
+func (c compileOptionsRecorder) CompileWithOptions(ctx context.Context, opts core.CompileOptions) (core.CompiledPromptEx, error) {
+	c.options <- opts
+	return c.Compiler.CompileWithOptions(ctx, opts)
+}
+
+func TestProxyCompactionReanchorsAndReservesOutput(t *testing.T) {
+	for _, route := range []struct {
+		path, model, historyKey, outputKey string
+	}{
+		{chatPath, "gpt-4o", "messages", "max_tokens"},
+		{"/v1/responses", "gpt-5", "input", "max_output_tokens"},
+		{anthropicPath, "claude-sonnet", "messages", "max_tokens"},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			got := make(chan object, 1)
+			compiler := compileOptionsRecorder{
+				Compiler: persona.NewCompiler(nil, "../../persona-repo", "test_persona"),
+				options:  make(chan core.CompileOptions, 1),
+			}
+			h := NewHandler(Dependencies{
+				Config: config.Config{MinOutputTokens: 4800}, Compiler: compiler,
+				HTTPClient: localTransport(func(r *http.Request) (int, string) {
+					got <- bodyOf(t, r)
+					return 200, simpleReply
+				}),
+			})
+			history := []map[string]string{
+				{"role": "user", "content": "first"},
+				{"role": "assistant", "content": "reply"},
+				{"role": "user", "content": "second"},
+				{"role": "assistant", "content": "reply"},
+				{"role": "user", "content": "third"},
+			}
+			short := []map[string]string{{"role": "user", "content": "latest"}}
+			check := func(messages []map[string]string, header, expected bool, requested, reserve int) {
+				t.Helper()
+				headers := map[string]string{"X-Session-Id": "stable-session"}
+				if header {
+					headers["X-Context-Compacted"] = "true"
+				}
+				body := map[string]any{
+					"model": route.model, route.historyKey: messages,
+					"tools": []map[string]string{{"name": "lookup"}},
+				}
+				if requested != 0 {
+					body[route.outputKey] = requested
+				}
+				out := post(h, route.path, string(encode(body)), headers)
+				if out.Code != 200 {
+					t.Fatalf("proxy returned %d %s", out.Code, out.Body.String())
+				}
+				wire := receive(t, got)
+				opts := receive(t, compiler.options)
+				var output int
+				_ = json.Unmarshal(wire[route.outputKey], &output)
+				var turns []json.RawMessage
+				_ = json.Unmarshal(wire[route.historyKey], &turns)
+				var last, query string
+				for i := len(turns) - 1; i >= 0; i-- {
+					msg := asObject(turns[i])
+					if asString(msg["role"]) == "user" {
+						_, last, _ = transformText(msg["content"], nil)
+						break
+					}
+				}
+				for i := len(messages) - 1; i >= 0; i-- {
+					if messages[i]["role"] == "user" {
+						query = messages[i]["content"]
+						break
+					}
+				}
+				if opts.Compacted != expected || strings.Contains(last, "<a_anchor") != expected ||
+					opts.QueryText != query || opts.ToolsTokens <= 0 ||
+					opts.HistoryTokens <= 0 || opts.MinOutputTokens != reserve || output != reserve {
+					t.Errorf("unexpected compaction or output reserve: compacted=%v tail=%q opts=%+v output=%d", expected, last, opts, output)
+				}
+			}
+			check(history, false, false, 0, 4800)
+			check(history[:4], false, false, 4096, 4800)
+			check(short, false, true, 9000, 9000)
+			check(short, false, false, 4200, 4800)
+			check(short, true, true, 120, 4800)
+		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ type Dependencies struct {
 	OnIngestDone func()
 }
 
-// Handler serves the OpenAI-compatible proxy endpoints.
+// Handler serves the OpenAI and Anthropic proxy endpoints.
 type Handler struct {
 	deps         Dependencies
 	client       *http.Client
@@ -72,6 +73,7 @@ func NewHandler(deps Dependencies) *Handler {
 	}
 	h.routes.HandleFunc("POST /v1/chat/completions", h.forward)
 	h.routes.HandleFunc("POST /v1/responses", h.forward)
+	h.routes.HandleFunc("POST /anthropic/v1/messages", h.forward)
 	h.routes.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"status":"ok"}`)
@@ -106,19 +108,30 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 
 	bypass := headerTrue(r.Header.Get("X-Memory-Bypass"))
 	responses := r.URL.Path == "/v1/responses"
+	anthropic := r.URL.Path == "/anthropic/v1/messages"
 	streaming := string(body["stream"]) == "true"
 	c := readConversation(body, responses)
 	history, latest, turnCount := c.clean(h.strip)
+	model := asString(body["model"])
+	family := core.DetectModelFamily(model)
+	if anthropic {
+		clean, _, changed := transformText(body["system"], h.strip)
+		if changed {
+			body["system"], c.dirty = clean, true
+		}
+	}
 	var mode core.PersonaMode
 	var prompt core.CompiledPrompt
 	var batch ingestBatch
 	var degraded bool
 	if !bypass {
 		batch = ingestBatch{
-			history: history, channel: "proxy", model: asString(body["model"]),
+			history: history, channel: "proxy", model: model, family: family,
 			redactor: credentialRedactor(r.Header, h.deps.Config.MemoryAPIKey),
 		}
-		batch.family = core.DetectModelFamily(batch.model)
+		if anthropic {
+			batch.channel = "anthropic_proxy"
+		}
 		var first, query string
 		for _, turn := range history {
 			if turn.role == "user" {
@@ -133,11 +146,19 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			batch.session = batch.redactor.Replace(batch.session)
 		}
 		workTools := sortTools(body)
-		var switched bool
-		mode, switched = h.modes.observe(batch.session, r.Header.Get("X-Persona-Mode"), query,
-			workTools, batch.model, r.Header.Get("X-Prev-Model"))
+		var switched, compacted bool
+		mode, switched, compacted = h.modes.observe(batch.session, r.Header.Get("X-Persona-Mode"), query,
+			workTools, model, r.Header.Get("X-Prev-Model"), len(c.messages))
+		if anthropic && (mode != core.ModeIncognito || family == "claude") {
+			batch.history = c.dropAssistantPrefill(batch.history)
+		}
 		if switched {
 			c.summarizeHistory()
+			if anthropic {
+				latest = c.dropAnthropicThinking(latest)
+			} else {
+				latest = c.dropReasoningItems(latest)
+			}
 		}
 
 		scopes := core.ResolveEffectiveScopes(requestedScopes(r.Header), mode, workTools)
@@ -152,13 +173,38 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			TenantID: h.tenant, QueryText: query, AllowedScopes: scopes,
 			ActiveMode: mode, HasWorkTools: workTools, BudgetTokens: 1500,
 		}
-		prompt, degraded = h.compile(r.Context(), batch.model, turnCount, switched, recall)
-		batch.commit = prompt.PersonaCommitSHA
-		c.inject(prompt, batch.family, batch.model, latest)
-		if switched {
-			c.dropReasoningItems()
+		outputField := "max_tokens"
+		if responses {
+			outputField = "max_output_tokens"
+		} else if !anthropic && body["max_completion_tokens"] != nil {
+			// Chat Completions also supports the newer limit field.
+			outputField = "max_completion_tokens"
 		}
-		applyOverrides(body, prompt.WireOverrides, batch.family, responses)
+		outputTokens := ensureOutputReserve(body, outputField, h.deps.Config.MinOutputTokens)
+		prompt, degraded = h.compile(r.Context(), core.CompileOptions{
+			ModelID: model, Mode: mode, TurnCount: turnCount, SwitchedModel: switched,
+			Compacted: compacted || headerTrue(r.Header.Get("X-Context-Compacted")),
+			QueryText: query, ToolsTokens: core.EstimateTokens(string(body["tools"])),
+			HistoryTokens: c.historyTokens(), MinOutputTokens: outputTokens,
+		}, recall)
+		batch.commit = prompt.PersonaCommitSHA
+		if anthropic {
+			c.injectAnthropic(prompt, latest)
+		} else {
+			c.inject(prompt, family, model, latest)
+			applyOverrides(body, prompt.WireOverrides, family, responses)
+		}
+	} else if anthropic {
+		bypassMode := explicitMode(r.Header.Get("X-Persona-Mode"))
+		if bypassMode == "" {
+			bypassMode = commandMode(c.latestUserText(latest))
+		}
+		if bypassMode != core.ModeIncognito || family == "claude" {
+			c.dropAssistantPrefill(history)
+		}
+		if prev := r.Header.Get("X-Prev-Model"); prev != "" && core.DetectModelFamily(prev) != family {
+			c.dropAnthropicThinking(latest)
+		}
 	}
 	c.save()
 	if !bypass || c.dirty {
@@ -203,14 +249,22 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(resp.StatusCode)
-		reply, complete = teeStream(w, resp.Body, shouldIngest)
+		if anthropic {
+			reply, complete = teeAnthropicStream(w, resp.Body, shouldIngest)
+		} else {
+			reply, complete = teeStream(w, resp.Body, shouldIngest)
+		}
 	} else {
 		data, readErr := io.ReadAll(resp.Body)
 		w.WriteHeader(resp.StatusCode)
 		n, writeErr := w.Write(data)
 		complete = readErr == nil && writeErr == nil && n == len(data)
 		if complete && shouldIngest {
-			reply = replyText(data)
+			if anthropic {
+				reply = anthropicReplyText(data)
+			} else {
+				reply = replyText(data)
+			}
 		}
 	}
 
@@ -227,7 +281,14 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) upstreamURL(incoming *url.URL) (string, error) {
 	rawBase := h.deps.Config.UpstreamOpenAIBaseURL
-	if rawBase == "" {
+	path := incoming.Path
+	if path == "/anthropic/v1/messages" {
+		path = "/v1/messages"
+		rawBase = h.deps.Config.UpstreamAnthropicBaseURL
+		if rawBase == "" {
+			rawBase = "https://api.anthropic.com"
+		}
+	} else if rawBase == "" {
 		rawBase = "https://api.openai.com"
 	}
 	base, err := url.Parse(rawBase)
@@ -237,7 +298,6 @@ func (h *Handler) upstreamURL(incoming *url.URL) (string, error) {
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil {
 		return "", errors.New("invalid upstream URL")
 	}
-	path := incoming.Path
 	if strings.HasSuffix(strings.TrimRight(base.Path, "/"), "/v1") {
 		path = strings.TrimPrefix(path, "/v1")
 	}
@@ -263,10 +323,10 @@ func copyHeaders(dst, src http.Header, request bool) {
 		}
 		switch name {
 		case "connection", "proxy-connection", "keep-alive", "proxy-authorization", "proxy-authenticate",
-			"te", "trailer", "transfer-encoding", "upgrade", "x-session-id", "x-persona-mode", "x-prev-model",
+			"te", "trailer", "transfer-encoding", "upgrade", "x-session-id", "x-persona-mode", "x-prev-model", "x-context-compacted",
 			"cookie", "set-cookie":
 			continue
-		case "authorization":
+		case "authorization", "x-api-key":
 			if !request {
 				continue
 			}
@@ -310,6 +370,13 @@ func sessionID(r *http.Request, firstUser string) string {
 
 func credentialRedactor(headers http.Header, memoryKey string) *strings.Replacer {
 	var pairs []string
+	for _, name := range []string{"X-Api-Key", "Anthropic-Version", "Anthropic-Beta"} {
+		for _, value := range headers.Values(name) {
+			if value != "" {
+				pairs = append(pairs, value, "[REDACTED]")
+			}
+		}
+	}
 	for _, value := range headers.Values("Authorization") {
 		if value != "" {
 			pairs = append(pairs, value, "[REDACTED]")
@@ -338,16 +405,19 @@ func writeDiagnostics(header http.Header, mode core.PersonaMode, prefix string, 
 	header.Set("X-VitaCore-Bypass", strconv.FormatBool(bypass))
 }
 
+var ephemeralOpening = regexp.MustCompile(`<vitacore_ephemeral(?:[\t\r\n ][^>]*)?>`)
+
 func (h *Handler) strip(text string) string {
 	if h.deps.Defense != nil {
 		text = h.deps.Defense.StripEphemeralBlocks(text)
 	}
-	const open, close = "<vitacore_ephemeral>", "</vitacore_ephemeral>"
+	const close = "</vitacore_ephemeral>"
 	for {
-		before, after, found := strings.Cut(text, open)
-		if !found {
+		open := ephemeralOpening.FindStringIndex(text)
+		if open == nil {
 			return text
 		}
+		before, after := text[:open[0]], text[open[1]:]
 		_, rest, found := strings.Cut(after, close)
 		if !found {
 			return before

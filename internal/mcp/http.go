@@ -3,28 +3,38 @@ package mcp
 import (
 	"bytes"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const privateCacheControl = "private, no-store"
 
-// HTTPHandler serves stateless Streamable HTTP on /mcp and /mcp/legacy.
+// HTTPHandler serves stateless /mcp and stateful /mcp/legacy.
 func (s *Server) HTTPHandler() http.Handler {
-	handler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
-		return s.mcpServer
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	getServer := func(_ *http.Request) *mcp.Server { return s.mcpServer }
+	stateless := mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
+		Stateless: true, JSONResponse: true,
+	})
+	legacy := mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
+		Stateless: false, JSONResponse: true, SessionTimeout: 30 * time.Minute,
+	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", privateCacheControl)
+		var handler http.Handler
 		switch req.URL.Path {
-		case "/mcp", "/mcp/legacy":
+		case "/mcp":
+			handler = stateless
+		case "/mcp/legacy":
+			handler = legacy
 		default:
 			http.NotFound(w, req)
 			return
@@ -38,8 +48,11 @@ func (s *Server) HTTPHandler() http.Handler {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if req.Method == http.MethodPost && !checkRoutingHeaders(w, req) {
-			return
+		if req.Method == http.MethodPost {
+			needsSession := handler == legacy && req.Header.Get("Mcp-Session-Id") == ""
+			if !checkRoutingHeaders(w, req, needsSession) {
+				return
+			}
 		}
 		handler.ServeHTTP(privateResponseWriter{w}, req)
 	})
@@ -93,11 +106,12 @@ type routingEnvelope struct {
 	Method *string         `json:"method"`
 	Params struct {
 		Name      *string                    `json:"name"`
+		URI       *string                    `json:"uri"`
 		Arguments map[string]json.RawMessage `json:"arguments"`
 	} `json:"params"`
 }
 
-func checkRoutingHeaders(w http.ResponseWriter, req *http.Request) bool {
+func checkRoutingHeaders(w http.ResponseWriter, req *http.Request, needsSession bool) bool {
 	routing := make(http.Header)
 	for name, values := range req.Header {
 		name = strings.ToLower(name)
@@ -105,7 +119,7 @@ func checkRoutingHeaders(w http.ResponseWriter, req *http.Request) bool {
 			routing[name] = append(routing[name], values...)
 		}
 	}
-	if len(routing) == 0 {
+	if len(routing) == 0 && !needsSession {
 		return true
 	}
 
@@ -124,13 +138,20 @@ func checkRoutingHeaders(w http.ResponseWriter, req *http.Request) bool {
 	req.Body = io.NopCloser(bytes.NewReader(data))
 
 	var envelope routingEnvelope
-	if err := json.Unmarshal(data, &envelope); err != nil || !envelope.matches(routing) {
+	err = json.Unmarshal(data, &envelope)
+	if len(routing) != 0 && (err != nil || !envelope.matches(routing)) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(routingError{
 			JSONRPC: "2.0", ID: envelope.ID,
 			Error: routingErrorDetail{Code: -32020, Message: "routing header mismatch"},
 		})
+		return false
+	}
+	// Permit discovery probes so that modern SDK clients can fall back to initialize.
+	if needsSession && (err != nil || envelope.Method == nil ||
+		(*envelope.Method != "initialize" && *envelope.Method != "server/discover")) {
+		http.Error(w, "Mcp-Session-Id is required", http.StatusBadRequest)
 		return false
 	}
 	return true
@@ -147,10 +168,25 @@ func (e routingEnvelope) matches(headers http.Header) bool {
 			expected = e.Method
 		case "mcp-name":
 			expected = e.Params.Name
+			if e.Method != nil && *e.Method == "resources/read" {
+				expected = e.Params.URI
+			}
 		default:
 			expected = e.argumentHeader(strings.TrimPrefix(name, "mcp-param-"))
 		}
-		if expected == nil || values[0] != *expected {
+		value := values[0]
+		if name != "mcp-method" {
+			if encoded, ok := strings.CutPrefix(value, "=?base64?"); ok {
+				if encoded, ok = strings.CutSuffix(encoded, "?="); ok {
+					decoded, err := base64.StdEncoding.DecodeString(encoded)
+					if err != nil {
+						return false
+					}
+					value = string(decoded)
+				}
+			}
+		}
+		if expected == nil || value != *expected {
 			return false
 		}
 	}

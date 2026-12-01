@@ -22,7 +22,10 @@ import (
 type Service struct {
 	*PGTRetriever
 	Defense
+	reflections reflectionQuota
 }
+
+var errMemoryDB = errors.New("memory database is unavailable")
 
 var _ core.MemoryService = (*Service)(nil)
 
@@ -299,6 +302,10 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	in.Predicate, _ = s.Defense.clean(in.Predicate)
 	in.ObjectValue, _ = s.Defense.clean(in.ObjectValue)
 	in.ObjectEntityType, _ = s.Defense.clean(in.ObjectEntityType)
+	in.SubjectEntity = strings.TrimSpace(in.SubjectEntity)
+	in.Predicate = strings.TrimSpace(in.Predicate)
+	in.ObjectValue = strings.TrimSpace(in.ObjectValue)
+	in.ObjectEntityType = strings.TrimSpace(in.ObjectEntityType)
 	if in.TrustTier != "" && string(trustedTier(in.TrustTier)) != string(in.TrustTier) {
 		return core.InsightResult{}, errors.New("unknown insight trust tier")
 	}
@@ -314,6 +321,18 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 		SourceTrustTier: tier, TrustState: state, DisclosureChannel: disclosure(in.DisclosureChannel), MentionPolicy: mentionPolicy(in.MentionPolicy),
 		ImportanceScore: boundedScore(in.ImportanceScore), ArousalScore: boundedScore(in.ArousalScore),
 		EmbeddingModel: embeddingSpace(s.embedder), EmbeddingDim: embeddingDim, Embedding: vector,
+	}
+	hasFact := in.SubjectEntity != "" && in.Predicate != "" && in.ObjectValue != ""
+	fact := groundFact(FactTriple{Subject: in.SubjectEntity, Predicate: in.Predicate, Object: in.ObjectValue, Sentence: summary}, episode.OccurredAt.Time)
+	if in.ValidFrom != nil || in.ValidTo != nil {
+		fact.ValidFrom, fact.ValidTo = in.ValidFrom, in.ValidTo
+	}
+	if in.StanceDelta != "" {
+		fact.StanceDelta, _ = s.clean(in.StanceDelta)
+	}
+	var vectors map[string]*pgvector.HalfVector
+	if hasFact {
+		vectors = s.factVectors(ctx, []FactTriple{fact}, func(FactTriple) bool { return in.IsObjectEntity }, state, summary, vector)
 	}
 	result := core.InsightResult{TrustState: string(state), RedactedSecrets: redacted}
 	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
@@ -333,7 +352,6 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 			result.BlockedByTombstone, result.TombstoneReason = blocked, reason
 			return err
 		}
-		hasFact := in.SubjectEntity != "" && in.Predicate != "" && in.ObjectValue != ""
 		if hasFact {
 			claim := in.SubjectEntity + " " + in.Predicate + " " + in.ObjectValue
 			blocked, reason, err := checkTombstone(ctx, tx, q, episode.TenantID, episode.ScopeDomain, claim, "", nil)
@@ -350,12 +368,16 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 		if !hasFact {
 			return nil
 		}
-		edge, err := persistFact(ctx, q, episode, FactTriple{Subject: in.SubjectEntity, Predicate: in.Predicate, Object: in.ObjectValue, Sentence: summary},
-			in.IsObjectEntity, in.ObjectEntityType, state)
-		if err == nil {
-			result.EdgeID = edge.String()
+		entities, err := loadEntityBatch(ctx, tx, episode, state)
+		if err != nil {
+			return err
 		}
-		return err
+		edge, err := persistFact(ctx, tx, q, episode, fact, in.IsObjectEntity, in.ObjectEntityType, state, vectors, &entities)
+		if err != nil {
+			return err
+		}
+		result.EdgeID = edge.String()
+		return entities.recordCooccurrences(ctx, q, episode.TenantID, episode.ScopeDomain)
 	})
 	if err != nil {
 		return core.InsightResult{}, err
@@ -406,36 +428,51 @@ func checkTombstone(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant, 
 	return err == nil, similar.Reason, err
 }
 
-func persistFact(ctx context.Context, q *sqlcgen.Queries, ep sqlcgen.InsertMemoryEpisodeParams, fact FactTriple,
-	objectEntity bool, objectType string, state sqlcgen.TrustStateEnum) (uuid.UUID, error) {
+func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.InsertMemoryEpisodeParams, fact FactTriple,
+	objectEntity bool, objectType string, state sqlcgen.TrustStateEnum, vectors map[string]*pgvector.HalfVector, entities *entityBatch) (uuid.UUID, error) {
 	predicate, err := q.GetPredicateInfo(ctx, fact.Predicate)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	upsert := func(name, kind string) (uuid.UUID, error) {
-		return q.UpsertEntity(ctx, sqlcgen.UpsertEntityParams{
-			TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, EntityType: kind,
-			CanonicalName: name, EmbeddingModel: ep.EmbeddingModel, EmbeddingDim: ep.EmbeddingDim,
-		})
+	quarantined := state == sqlcgen.TrustStateEnumQuarantined
+	if !quarantined && len(vectors) > 0 {
+		if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000; SET LOCAL plan_cache_mode = force_custom_plan;"); err != nil {
+			return uuid.Nil, err
+		}
 	}
-	subject, err := upsert(fact.Subject, "person")
+	subject, err := resolveFactEntity(ctx, q, ep, fact.Subject, "person", vectors, entities.peers(), quarantined)
 	if err != nil {
 		return uuid.Nil, err
+	}
+	if !quarantined {
+		addEntity(&entities.current, subject)
+	}
+	validFrom := optionalTimestamp(fact.ValidFrom)
+	if !validFrom.Valid {
+		validFrom = ep.OccurredAt
+	}
+	validTo := optionalTimestamp(fact.ValidTo)
+	if validTo.Valid && !validTo.Time.After(validFrom.Time) {
+		return uuid.Nil, errors.New("fact validity must end after it starts")
 	}
 	edge := sqlcgen.InsertKGEdgeParams{
 		TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, SrcEntityID: subject, Predicate: fact.Predicate,
 		LiteralValue: optionalText(fact.Object), FactSentence: fact.Sentence, IsExclusive: predicate.IsExclusive,
 		SourceSessionID: ep.SourceSessionID, SourceTurnIds: ep.SourceTurnIds, SourceTrustTier: ep.SourceTrustTier, TrustState: state,
 		DisclosureChannel: ep.DisclosureChannel, MentionPolicy: predicate.DefaultPolicy, Confidence: 0.7,
-		EmbeddingModel: ep.EmbeddingModel, EmbeddingDim: ep.EmbeddingDim, ValidFrom: timestamp(time.Now()),
+		EmbeddingModel: ep.EmbeddingModel, EmbeddingDim: embeddingDim, Embedding: vectors[fact.Sentence],
+		ValidFrom: validFrom, ValidTo: validTo, StanceDelta: optionalText(fact.StanceDelta),
 	}
-	if objectEntity {
+	if _, alias := extractEntityAlias(fact.Object); objectEntity || alias != "" {
 		if objectType == "" {
 			objectType = "entity"
 		}
-		id, err := upsert(fact.Object, objectType)
+		id, err := resolveFactEntity(ctx, q, ep, fact.Object, objectType, vectors, entities.peers(), quarantined)
 		if err != nil {
 			return uuid.Nil, err
+		}
+		if !quarantined {
+			addEntity(&entities.current, id)
 		}
 		edge.DstEntityID = pgtype.UUID{Bytes: id, Valid: true}
 		edge.LiteralValue = pgtype.Text{}
@@ -443,9 +480,7 @@ func persistFact(ctx context.Context, q *sqlcgen.Queries, ep sqlcgen.InsertMemor
 	if state == sqlcgen.TrustStateEnumQuarantined || !edge.IsExclusive {
 		return q.InsertKGEdge(ctx, edge)
 	}
-	overlapping, err := q.FindActiveExclusiveEdges(ctx, sqlcgen.FindActiveExclusiveEdgesParams{
-		TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, SrcEntityID: subject, Predicate: fact.Predicate, NewValidFrom: edge.ValidFrom,
-	})
+	overlapping, err := exclusiveOverlaps(ctx, q, ep.TenantID, ep.ScopeDomain, subject, fact.Predicate, edge.ValidFrom, edge.ValidTo)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -453,27 +488,38 @@ func persistFact(ctx context.Context, q *sqlcgen.Queries, ep sqlcgen.InsertMemor
 		edge.ConflictFlag = len(overlapping) > 0
 		return q.InsertKGEdge(ctx, edge)
 	}
-	// Use the same replacement sequence as store.ReplaceExclusiveEdgeTx inside the caller's transaction.
-	for _, old := range overlapping {
-		if old.ValidPeriod.Lower.Valid && old.ValidPeriod.Lower.Time.Before(edge.ValidFrom.Time) {
-			err = q.TruncateEdgeValidPeriod(ctx, sqlcgen.TruncateEdgeValidPeriodParams{TenantID: ep.TenantID, EdgeID: old.EdgeID, EndTs: edge.ValidFrom})
-		} else {
-			err = q.CloseEdgeSystemPeriod(ctx, sqlcgen.CloseEdgeSystemPeriodParams{TenantID: ep.TenantID, EdgeID: old.EdgeID})
-		}
-		if err != nil {
-			return uuid.Nil, err
-		}
+	if err := truncateOverlapping(ctx, q, ep.TenantID, edge.ValidFrom, overlapping); err != nil {
+		return uuid.Nil, err
 	}
 	id, err := q.InsertKGEdge(ctx, edge)
 	if err != nil {
 		return uuid.Nil, err
 	}
+	return id, linkSuperseded(ctx, q, ep.TenantID, id, overlapping)
+}
+
+func truncateOverlapping(ctx context.Context, q *sqlcgen.Queries, tenant string, from pgtype.Timestamptz, overlapping []sqlcgen.FindActiveExclusiveEdgesRow) error {
 	for _, old := range overlapping {
-		if err := q.SetEdgeSupersededBy(ctx, sqlcgen.SetEdgeSupersededByParams{
-			TenantID: ep.TenantID, EdgeID: old.EdgeID, SupersededByEdgeID: pgtype.UUID{Bytes: id, Valid: true},
-		}); err != nil {
-			return uuid.Nil, err
+		var err error
+		if old.ValidPeriod.Lower.Valid && old.ValidPeriod.Lower.Time.Before(from.Time) {
+			err = q.TruncateEdgeValidPeriod(ctx, sqlcgen.TruncateEdgeValidPeriodParams{TenantID: tenant, EdgeID: old.EdgeID, EndTs: from})
+		} else {
+			err = q.CloseEdgeSystemPeriod(ctx, sqlcgen.CloseEdgeSystemPeriodParams{TenantID: tenant, EdgeID: old.EdgeID})
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return id, nil
+	return nil
+}
+
+func linkSuperseded(ctx context.Context, q *sqlcgen.Queries, tenant string, id uuid.UUID, overlapping []sqlcgen.FindActiveExclusiveEdgesRow) error {
+	for _, old := range overlapping {
+		if err := q.SetEdgeSupersededBy(ctx, sqlcgen.SetEdgeSupersededByParams{
+			TenantID: tenant, EdgeID: old.EdgeID, SupersededByEdgeID: pgtype.UUID{Bytes: id, Valid: true},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -25,7 +25,7 @@ type Compiler struct {
 	loadErr  error
 }
 
-var _ core.PersonaInspector = (*Compiler)(nil)
+var _ core.PersonaCompilerEx = (*Compiler)(nil)
 
 // NewCompiler loads the tenant's active revision, falling back to the local repository.
 func NewCompiler(pool *pgxpool.Pool, repoDir string, tenantID string) *Compiler {
@@ -70,24 +70,54 @@ func (c *Compiler) SyncFromGit(ctx context.Context, repoDir string) (string, err
 }
 
 // Compile renders the stable prefix and per-turn tail from a single snapshot.
-func (c *Compiler) Compile(_ context.Context, modelID string, mode core.PersonaMode, turnCount int, switchedModel bool, packet core.RecallPacket) (core.CompiledPrompt, error) {
-	s, mode, config, err := c.resolveMode(mode)
-	if err != nil {
-		return core.CompiledPrompt{}, err
+func (c *Compiler) Compile(ctx context.Context, modelID string, mode core.PersonaMode, turnCount int, switchedModel bool, packet core.RecallPacket) (core.CompiledPrompt, error) {
+	out, err := c.CompileWithOptions(ctx, core.CompileOptions{
+		ModelID: modelID, Mode: mode, TurnCount: turnCount, SwitchedModel: switchedModel, Packet: packet,
+	})
+	return out.CompiledPrompt, err
+}
+
+func (c *Compiler) CompileWithOptions(ctx context.Context, opts core.CompileOptions) (core.CompiledPromptEx, error) {
+	if err := ctx.Err(); err != nil {
+		return core.CompiledPromptEx{}, err
 	}
-	family := core.DetectModelFamily(modelID)
+	return c.compileAt(opts, time.Now())
+}
+
+func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.CompiledPromptEx, error) {
+	s, mode, config, err := c.resolveMode(opts.Mode)
+	if err != nil {
+		return core.CompiledPromptEx{}, err
+	}
+	opts.Mode = mode
+	family := core.DetectModelFamily(opts.ModelID)
 	patch := s.patchFor(family)
-	date := time.Now().UTC().Format(time.DateOnly)
-	shell := renderShell(s, family, mode, config, patch, date, packet.PinnedMentalModels)
+	date := now.UTC().Format(time.DateOnly)
+	l0, anchors := renderPrefix(s, family, mode, config, patch, date, opts.Packet.PinnedMentalModels)
+	shell := l0 + anchors
 	key := strings.Join([]string{family, s.commitSHA, string(mode), date, shell}, "|")
-	return core.CompiledPrompt{
-		TargetModelFamily: family,
-		PersonaCommitSHA:  s.commitSHA,
-		ActiveMode:        mode,
-		PrefixCacheKey:    fmt.Sprintf("%x", sha256.Sum256([]byte(key))),
-		StaticSystemShell: shell,
-		EphemeralTailText: renderTail(s.anchors, mode, config, turnCount, switchedModel, packet),
-		WireOverrides:     wireOverrides(family, mode, patch),
+	budget := core.BucketBudgetReport{
+		Bucket1ToolsTokens: max(0, opts.ToolsTokens), Bucket2ShellTokens: core.EstimateTokens(l0),
+		Bucket3AnchorsTokens: core.EstimateTokens(anchors), Bucket4HistoryTokens: max(0, opts.HistoryTokens),
+		Bucket6OutputReserve: max(4096, opts.MinOutputTokens), TailCapTokens: 1800,
+	}
+	if opts.MaxContextTokens > 0 {
+		remaining := opts.MaxContextTokens
+		for _, used := range []int{budget.Bucket1ToolsTokens, budget.Bucket2ShellTokens,
+			budget.Bucket3AnchorsTokens, budget.Bucket4HistoryTokens, budget.Bucket6OutputReserve} {
+			remaining = max(0, remaining-used)
+		}
+		budget.TailCapTokens = min(budget.TailCapTokens, remaining)
+	}
+	tail := renderTail(s.anchors, family, config, opts, &budget)
+	budget.Bucket5TailTokens = core.EstimateTokens(tail)
+	return core.CompiledPromptEx{
+		CompiledPrompt: core.CompiledPrompt{
+			TargetModelFamily: family, PersonaCommitSHA: s.commitSHA, ActiveMode: mode,
+			PrefixCacheKey: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), StaticSystemShell: shell,
+			EphemeralTailText: tail, WireOverrides: wireOverrides(family, mode, patch),
+		},
+		Budget: budget,
 	}, nil
 }
 

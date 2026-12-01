@@ -40,7 +40,7 @@ func (cache *staticPrompts) fallback(key staticPromptKey) core.CompiledPrompt {
 	return cache.prompts[key]
 }
 
-func (h *Handler) compile(ctx context.Context, model string, turns int, switched bool, req core.RecallRequest) (core.CompiledPrompt, bool) {
+func (h *Handler) compile(ctx context.Context, opts core.CompileOptions, req core.RecallRequest) (core.CompiledPrompt, bool) {
 	limit := maxPromptTime
 	if ms := h.deps.Config.RecallTimeoutMS; ms > 0 && ms < int(maxPromptTime/time.Millisecond) {
 		limit = time.Duration(ms) * time.Millisecond
@@ -69,15 +69,23 @@ func (h *Handler) compile(ctx context.Context, model string, turns int, switched
 		return core.CompiledPrompt{}, packet.Degraded
 	}
 
-	key := staticPromptKey{model: model, mode: req.ActiveMode}
+	opts.Packet = packet
+	compiler, extended := h.deps.Compiler.(core.PersonaCompilerEx)
+	key := staticPromptKey{model: opts.ModelID, mode: opts.Mode}
 	compiled, ok := bounded(ctx, h.compileSlots, func() (core.CompiledPrompt, error) {
-		return h.deps.Compiler.Compile(ctx, model, req.ActiveMode, turns, switched, packet)
+		if extended {
+			out, err := compiler.CompileWithOptions(ctx, opts)
+			return out.CompiledPrompt, err
+		}
+		return h.deps.Compiler.Compile(ctx, opts.ModelID, opts.Mode, opts.TurnCount, opts.SwitchedModel || opts.Compacted, opts.Packet)
 	})
 	if !ok {
 		return h.static.fallback(key), true
 	}
-	h.static.remember(key, compiled)
-	if packet.Degraded || req.ActiveMode == core.ModeIncognito {
+	if len(packet.PinnedMentalModels) == 0 {
+		h.static.remember(key, compiled)
+	}
+	if packet.Degraded || opts.Mode == core.ModeIncognito && (!extended || !opts.Compacted) {
 		compiled.EphemeralTailText = ""
 	}
 	return compiled, packet.Degraded

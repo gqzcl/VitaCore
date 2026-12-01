@@ -22,9 +22,10 @@ type sessionMode struct {
 	mode      core.PersonaMode
 	candidate core.PersonaMode
 	family    string
+	messages  int
 }
 
-func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bool, model, previousModel string) (core.PersonaMode, bool) {
+func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bool, model, previousModel string, messages int) (core.PersonaMode, bool, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -43,6 +44,10 @@ func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bo
 	}
 	t.recent.MoveToFront(entry)
 	state := entry.Value.(*sessionMode)
+	// A one-message fluctuation (e.g. omitted prefill) does not imply compaction.
+	drop := state.messages - messages
+	compacted := messages > 0 && drop >= 2 && drop*3 >= state.messages
+	state.messages = messages
 
 	forced := explicitMode(explicit)
 	if forced == "" {
@@ -70,10 +75,10 @@ func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bo
 		previous = core.DetectModelFamily(previousModel)
 	}
 	if model == "" {
-		return state.mode, false
+		return state.mode, false, compacted
 	}
 	state.family = core.DetectModelFamily(model)
-	return state.mode, previous != "" && previous != state.family
+	return state.mode, previous != "" && previous != state.family, compacted
 }
 
 func explicitMode(value string) core.PersonaMode {

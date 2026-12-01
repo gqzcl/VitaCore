@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -75,6 +76,10 @@ type InsightInput struct {
 	ObjectValue       string
 	IsObjectEntity    bool
 	ObjectEntityType  string
+	ValidFrom         *time.Time
+	ValidTo           *time.Time
+	TimeEvidence      string
+	StanceDelta       string
 }
 
 // InsightResult summarizes the persisted memory write or tombstone rejection.
