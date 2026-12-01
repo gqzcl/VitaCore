@@ -730,12 +730,9 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 			cfg := loadCfg()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			application, err := app.New(ctx, cfg, app.Options{})
-			if err != nil {
-				return err
-			}
-			defer application.Close()
-			if err := application.Dream.ApplyDecision(ctx, args[0], "accept", nil); err != nil {
+			if err := reviewDream(ctx, cfg, func(service core.DreamService) error {
+				return service.ApplyDecisionForTenant(ctx, cfg.TenantID, args[0], "accept", nil)
+			}); err != nil {
 				return err
 			}
 			fmt.Printf("Dream run %s accepted.\n", args[0])
@@ -752,12 +749,9 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 			cfg := loadCfg()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			application, err := app.New(ctx, cfg, app.Options{})
-			if err != nil {
-				return err
-			}
-			defer application.Close()
-			if err := application.Dream.ApplyDecision(ctx, args[0], "partial_accept", excludeIDs); err != nil {
+			if err := reviewDream(ctx, cfg, func(service core.DreamService) error {
+				return service.ApplyDecisionForTenant(ctx, cfg.TenantID, args[0], "partial_accept", excludeIDs)
+			}); err != nil {
 				return err
 			}
 			fmt.Printf("Dream run %s partially accepted (excluded=%d).\n", args[0], len(excludeIDs))
@@ -774,12 +768,9 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 			cfg := loadCfg()
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			application, err := app.New(ctx, cfg, app.Options{})
-			if err != nil {
-				return err
-			}
-			defer application.Close()
-			if err := application.Dream.ApplyDecision(ctx, args[0], "reject", nil); err != nil {
+			if err := reviewDream(ctx, cfg, func(service core.DreamService) error {
+				return service.ApplyDecisionForTenant(ctx, cfg.TenantID, args[0], "reject", nil)
+			}); err != nil {
 				return err
 			}
 			fmt.Printf("Dream run %s rejected.\n", args[0])
@@ -795,12 +786,9 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 			cfg := loadCfg()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			application, err := app.New(ctx, cfg, app.Options{})
-			if err != nil {
-				return err
-			}
-			defer application.Close()
-			if err := application.Dream.Rollback(ctx, args[0]); err != nil {
+			if err := reviewDream(ctx, cfg, func(service core.DreamService) error {
+				return service.RollbackForTenant(ctx, cfg.TenantID, args[0])
+			}); err != nil {
 				return err
 			}
 			fmt.Printf("Dream run %s rolled back.\n", args[0])
@@ -810,6 +798,19 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 
 	dreamCmd.AddCommand(inspectCmd, diaryCmd, acceptCmd, partialAcceptCmd, rejectCmd, rollbackCmd)
 	return dreamCmd
+}
+
+func reviewDream(ctx context.Context, cfg config.Config, review func(core.DreamService) error) error {
+	application, err := app.New(ctx, cfg, app.Options{})
+	if err != nil {
+		return err
+	}
+	defer application.Close()
+	service, ok := any(application.Dream).(core.DreamService)
+	if !ok {
+		return errors.New("tenant-aware dream review is unavailable")
+	}
+	return review(service)
 }
 
 func newForgetCmd(loadCfg func() config.Config) *cobra.Command {

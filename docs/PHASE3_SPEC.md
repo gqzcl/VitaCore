@@ -25,11 +25,15 @@
    - **结构性污点门控**：硬剔除来自 `external_tool_untrusted` 与 `system_runtime` 的提案。
    - **OpenClaw 晋升门控**：综合得分、最小召回次数、最小独立查询数达到门槛（引擎默认配置 `score >= 0.78`、`minRecall >= 3`、`minUniqueQueries >= 2`）才允许进入晋升提案队列。
    - **心智模型保留守卫**：校验新旧条目保留比例，防止归纳阶段意外丢失既有核心事实。
-   - **加权艾宾浩斯遗忘计算**：输出应降档为 `deprioritised` / `archived` 的生命周期提案，连同人类只读 **`DREAMS.md`** 叙事日记与 **`Unified Diff`** 一同暂存至数据库（只读干跑不写主表）。
+   - **加权艾宾浩斯遗忘计算**：输出应降档为 `deprioritised` / `archived` 的生命周期提案，连同人类只读 **`DREAMS.md`** 叙事日记与 **`Unified Diff`** 一同暂存至数据库（只读干跑不写主表）。当配置了 `PAVO_DREAM_BASE_URL` / `MODEL` / `API_KEY` 时，在暂存提交后可选对 `DREAMS.md` 做结构化计数润色，异常或未配置时回退确定性模板。
 
 ---
 
 ## 模块 2：审阅决策、单事务回滚与异步调度 (`internal/dream/review.go`, `engine.go`, `cmd/pavo/main.go`)
+
+- **夜间调度 (`PAVO_DREAM_CRON` + `pavo worker`)**：`worker` 内置 5 段 cron 调度，按设定时间窗口幂等调用 `TriggerAsync` 入队干跑暂存，严禁跳过人工审阅自动 apply；同窗口此前若为 `discarded` 或 `rolled_back`，允许重新触发；REM 候选边扫描有界（上限 500 条）并限定在水位线范围内。
+- **排他校验与规则向量**：`promote_l1_edge` 落地拦截 `conflict_flag = true` 边，并对排他重叠旧边执行安全截断且完整记录至 `rollback_snapshot`；`create_l3_rule` 使用当前配置向量空间（不再硬编码 `bge-m3`）并在写入锁外计算向量。
+- **多租户与日记隔离**：`ApplyDecisionForTenant` / `RollbackForTenant` 与 MCP `dream_decide`、CLI `--tenant` 严格对齐；`dream_inspect` 默认不回吐 `narrative_diary`（需人类管理台显式传 `include_human_diary: true`），`memory://dreams/latest-diary` 标注 MCP `Audience: ["user"]`。
 
 - **CLI 入口 (`pavo dream`)**：
   - `pavo dream [--dry-run] [--from RFC3339] [--to RFC3339] [--json]`：暂存离线做梦运行并输出 Diff；直接关闭 `--dry-run` 时由程序阻断并强制要求先审阅提案。
@@ -49,9 +53,9 @@
 ## 模块 3：本机个人管理员前端控制台 (`web/`)
 
 - **定位与架构边界**：
-  - 面向本机个人管理员，基于 Vite + React 19 + TypeScript（[web/README.md](../web/README.md)），开发服务器绑定 `127.0.0.1:5173`，通过同源代理将 `/healthz`、`/mcp` 与 `/mcp/legacy` 转发至本机 `pavo serve`，不额外增设管理 REST API。
+  - 面向本机个人管理员，基于 Vite + React 19 + TypeScript（[web/README.md](../web/README.md)）：支持开发态 `127.0.0.1:5173` 同源代理，以及通过 `make build-with-web`（`embedweb`）或 `./web/dist` / `PAVO_WEB_DIST_DIR` 由 Go `pavo serve` 直接同源托管在 `/admin/`（附带 CSP、`X-Frame-Options: DENY` 与 `nosniff` 安全头）。
   - **密钥安全**：运行期 `X-Memory-Api-Key` 仅保存在浏览器内存态（不写入源码、构建产物、`localStorage`、`sessionStorage`、Cookie 或日志），页面刷新即清空。
-  - **操作与只读铁律**：L0 人格视图严格物理只读；所有受控写入与破坏性操作（`record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_trigger`、`dream_decide`）均通过支持 `Escape` 取消的确认模态框展示具体影响范围后再执行；绝不自动执行遗忘、回滚、批量重嵌入或历史回填。
+  - **操作与只读铁律**：L0 人格视图严格物理只读；请求具备 15 秒 `AbortController` 超时、数值空防御与 `ErrorBoundary`；所有受控写入与破坏性操作均通过支持 `Escape` 取消的确认模态框展示具体影响范围后再执行；绝不自动执行遗忘、回滚、批量重嵌入或历史回填。
 - **已实现四大视图**：
   1. **健康与连接 ([HealthPage.tsx](../web/src/pages/HealthPage.tsx))**：`/healthz` 状态探活、`/mcp` 握手、12 个工具权限分级展示、4 个只读资源列表、`/mcp/legacy` 会话探测、401/403/断连错误处理与能力边界表。
   2. **记忆与图谱 ([MemoryGraphPage.tsx](../web/src/pages/MemoryGraphPage.tsx))**：`recall_memory`（双通道与 `200ms` 熔断降级提示）、`memory_briefing`、`query_graph`（`as_of` 时间切片、独立展示有效时间 `valid_period` 与系统记录时间 `system_from` 及逐字 `source_quotes`）、候选事实 CLI 边界提示及受控写表单。

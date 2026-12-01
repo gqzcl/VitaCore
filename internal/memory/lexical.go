@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -52,6 +53,9 @@ func ValidateLexicalExtensions(ctx context.Context, pool *pgxpool.Pool, backend 
 	if err != nil {
 		return "", "", err
 	}
+	if requested == LexicalFTSSimpleTrgm {
+		return string(requested), "", nil
+	}
 	if pool == nil {
 		return "", "", errMemoryDB
 	}
@@ -62,6 +66,34 @@ func ValidateLexicalExtensions(ctx context.Context, pool *pgxpool.Pool, backend 
 		return "", "", err
 	}
 	return lexicalExtensions(requested, installed)
+}
+
+type lexicalValidation struct {
+	requested, effective, warning string
+	err                           error
+	expires                       time.Time
+}
+
+func (r *PGTRetriever) recallLexicalBackend(ctx context.Context, configured string) (string, string, error) {
+	if configured == "" || configured == string(LexicalFTSSimpleTrgm) {
+		return string(LexicalFTSSimpleTrgm), "", nil
+	}
+	if entry := r.lexicalValidation.Load(); entry != nil && entry.requested == configured && time.Now().Before(entry.expires) {
+		return entry.effective, entry.warning, entry.err
+	}
+
+	// An optional catalog probe must leave most of the recall deadline for the data paths.
+	deadline, _ := ctx.Deadline()
+	probe, cancel := context.WithTimeout(ctx, min(time.Until(deadline)/4, 20*time.Millisecond))
+	defer cancel()
+	effective, warning, err := ValidateLexicalExtensions(probe, r.pool, configured)
+	ttl := 30 * time.Second
+	if err != nil && !errors.Is(err, errLexicalExtensionConflict) {
+		effective, warning, err = string(LexicalFTSSimpleTrgm), "lexical extension validation unavailable", nil
+		ttl = time.Second
+	}
+	r.lexicalValidation.Store(&lexicalValidation{configured, effective, warning, err, time.Now().Add(ttl)})
+	return effective, warning, err
 }
 
 // SetLexicalBackend changes the configured profile for subsequent recalls.

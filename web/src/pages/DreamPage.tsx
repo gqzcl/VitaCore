@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { decideDream, inspectDream } from '../api/dreamRequests';
 import { VitaCoreMcpClient } from '../api/mcpClient';
 import {
   DreamDecisionResult,
@@ -105,10 +106,10 @@ export const DreamPage: React.FC<DreamPageProps> = ({
     setInspectError(null);
     setIsEmptyHistory(false);
     try {
-      const res = await client.callTool<DreamInspectResult>('dream_inspect', {
-        dream_run_id: (targetRunId ?? runIdQuery).trim() || undefined,
-        tenant_id: tenantOverride.trim() || undefined,
-      });
+      const res = await inspectDream(client, targetRunId ?? runIdQuery, tenantOverride);
+      if (!res.result?.run?.dream_run_id) {
+        throw new McpClientError('invalid_response', '响应缺少做梦运行 ID');
+      }
       setInspectResult(res.result);
       setExcludeIds([]);
     } catch (err) {
@@ -151,7 +152,7 @@ export const DreamPage: React.FC<DreamPageProps> = ({
     }));
   };
 
-  const proposals: DreamProposalView[] = inspectResult?.proposals ?? [];
+  const proposals: DreamProposalView[] = Array.isArray(inspectResult?.proposals) ? inspectResult.proposals : [];
   const isStaged = inspectResult?.run.status === 'staged';
   const includedCount = Math.max(0, proposals.length - excludeIds.length);
 
@@ -231,12 +232,13 @@ export const DreamPage: React.FC<DreamPageProps> = ({
     setActionError(null);
     try {
       if (confirmState.kind === 'decide' && confirmState.action && inspectResult) {
-        const res = await client.callTool<DreamDecisionResult>('dream_decide', {
-          dream_run_id: inspectResult.run.dream_run_id,
-          action: confirmState.action,
-          exclude_proposal_ids:
-            confirmState.action === 'partial_accept' ? excludeIds : undefined,
-        });
+        const res = await decideDream(
+          client,
+          inspectResult.run.dream_run_id,
+          tenantOverride,
+          confirmState.action,
+          excludeIds
+        );
         setDecideResult(res.result);
         const targetId = inspectResult.run.dream_run_id;
         setConfirmState(null);
@@ -450,7 +452,7 @@ export const DreamPage: React.FC<DreamPageProps> = ({
                           <div className="vc-field-label" style={{ marginBottom: 4 }}>
                             原文证据引证 (evidence_quotes)
                           </div>
-                          {prop.evidence_quotes && prop.evidence_quotes.length > 0 ? (
+                          {Array.isArray(prop.evidence_quotes) && prop.evidence_quotes.length > 0 ? (
                             <ul className="vc-quote-list">
                               {prop.evidence_quotes.map((q, i) => (
                                 <li key={i}>{q}</li>

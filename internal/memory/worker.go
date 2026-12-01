@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,8 @@ type DreamJobHandler func(ctx context.Context, tenantID string, payload json.Raw
 
 type Worker struct {
 	dreamHandler atomic.Pointer[DreamJobHandler]
+	dreamCron    atomic.Pointer[dreamCron]
+	dreamMinute  atomic.Int64
 	service      *Service
 	extractor    Extractor
 	tenantID     string
@@ -61,6 +64,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	wakeup := make(chan struct{}, 1)
 	listenerDone := make(chan struct{})
 	reaperDone := make(chan struct{})
+	cronDone := make(chan struct{})
+	go func() {
+		defer close(cronDone)
+		w.runDreamCron(ctx)
+	}()
 	go func() {
 		defer close(reaperDone)
 		w.reap(ctx)
@@ -73,6 +81,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		cancel()
 		<-listenerDone
 		<-reaperDone
+		<-cronDone
 	}()
 	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
@@ -283,11 +292,24 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, payload jobPayload,
 	turns []sqlcgen.ConversationTurn, batch ExtractedBatch, tier sqlcgen.SourceTrustTierEnum, vector *pgvector.HalfVector, vectors map[string]*pgvector.HalfVector) error {
 	model := embeddingSpace(w.service.embedder)
-	blocked, _, err := checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, batch.Summary, model, vector)
-	if err != nil || blocked {
+	claims, err := q.ListActiveTombstoneClaims(ctx, sqlcgen.ListActiveTombstoneClaimsParams{
+		TenantID: payload.TenantID, ScopeDomain: payload.Scope,
+	})
+	if err != nil {
 		return err
 	}
+	blocked := batchTombstoneMatcher(claims)
+	if blocked(batch.Summary) {
+		return nil
+	}
 	state := trustState(tier)
+	usesNonUserSources := slices.ContainsFunc(turns, func(turn sqlcgen.ConversationTurn) bool {
+		return turn.Role != "user"
+	})
+	if state == sqlcgen.TrustStateEnumVerified && (len(batch.Facts) == 0 || usesNonUserSources) &&
+		!episodeGroundedInUserTurns(batch.Summary, turns) {
+		state = sqlcgen.TrustStateEnumCandidate
+	}
 	channel := sqlcgen.DisclosureChannelEnumSubconscious
 	policy := sqlcgen.MentionPolicyEnumImplicitOnly
 	if len(batch.Facts) > 0 {
@@ -302,16 +324,18 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		EmbeddingModel: model, EmbeddingDim: embeddingDim, Embedding: vector,
 	}
 	facts := make([]FactTriple, 0, len(batch.Facts))
+	var tombstoneVectors []string
+	if vector != nil {
+		tombstoneVectors = append(tombstoneVectors, vector.String())
+	}
 	for _, fact := range batch.Facts {
-		blocked, _, err := checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, fact.Sentence, model, vectors[fact.Sentence])
-		if err != nil || blocked {
-			return err
-		}
 		claim := fact.Subject + " " + fact.Predicate + " " + fact.Object
-		blocked, _, err = checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, claim, "", nil)
-		if err != nil || blocked {
+		if blocked(fact.Sentence) || blocked(claim) {
 			// The episode summarizes this batch and may include the forgotten fact.
-			return err
+			return nil
+		}
+		if v := vectors[fact.Sentence]; v != nil {
+			tombstoneVectors = append(tombstoneVectors, v.String())
 		}
 		if _, err := q.GetPredicateInfo(ctx, fact.Predicate); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -320,6 +344,12 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 			return err
 		}
 		facts = append(facts, fact)
+	}
+	if len(tombstoneVectors) > 0 {
+		match, err := batchVectorTombstone(ctx, tx, payload, model, tombstoneVectors)
+		if err != nil || match {
+			return err
+		}
 	}
 	for _, turn := range turns {
 		local, err := (RuleBasedExtractor{}).Extract(ctx, []sqlcgen.ConversationTurn{turn})
@@ -333,11 +363,7 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		if sentence == "" {
 			continue
 		}
-		blocked, _, err := checkTombstone(ctx, tx, q, payload.TenantID, payload.Scope, sentence, "", nil)
-		if err != nil {
-			return err
-		}
-		if !blocked {
+		if !blocked(sentence) {
 			if err := q.UpdateTurnOneSentenceSum(ctx, sqlcgen.UpdateTurnOneSentenceSumParams{
 				TenantID: payload.TenantID, TurnID: turn.TurnID, OneSentenceSum: optionalText(sentence),
 			}); err != nil {
@@ -375,6 +401,70 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		}
 	}
 	return entities.recordCooccurrences(ctx, q, payload.TenantID, payload.Scope)
+}
+
+func batchTombstoneMatcher(rows []sqlcgen.ListActiveTombstoneClaimsRow) func(string) bool {
+	claims := make([]string, len(rows))
+	hashes := make(map[string]bool, len(rows))
+	for i, row := range rows {
+		claims[i] = strings.ToLower(row.RejectedClaim)
+		hashes[canonicalHash(row.RejectedClaim)] = true
+	}
+	return func(text string) bool {
+		if len(claims) == 0 {
+			return false
+		}
+		if hashes[canonicalHash(text)] {
+			return true
+		}
+		text = strings.ToLower(text)
+		for _, claim := range claims {
+			if strings.Contains(text, claim) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func batchVectorTombstone(ctx context.Context, tx pgx.Tx, payload jobPayload, model string, vectors []string) (bool, error) {
+	if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000; SET LOCAL plan_cache_mode = force_custom_plan;"); err != nil {
+		return false, err
+	}
+	var match bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM unnest($4::text[]) AS query(vec)
+		CROSS JOIN LATERAL (
+			SELECT 1 FROM memory_tombstones t
+			WHERE t.tenant_id = $1 AND t.scope_domain = $2 AND t.embedding_model = $3
+			  AND t.embedding IS NOT NULL AND t.embedding_dim = 1024
+			  AND 1.0 - (t.embedding::halfvec(1024) <=> query.vec::halfvec(1024)) >= 0.90
+			ORDER BY t.embedding::halfvec(1024) <=> query.vec::halfvec(1024)
+			LIMIT 1
+		) AS matching
+	)`, payload.TenantID, payload.Scope, model, vectors).Scan(&match)
+	return match, err
+}
+
+func episodeGroundedInUserTurns(summary string, turns []sqlcgen.ConversationTurn) bool {
+	sentences := splitSentences(summary)
+	if len(sentences) == 0 {
+		return false
+	}
+	for _, sentence := range sentences {
+		grounded := false
+		for _, turn := range turns {
+			if turn.Role == "user" && eligibleTurn(turn) && cleanProofTier(turn.SourceTrustTier) &&
+				strings.Contains(turn.CleanContent, sentence) {
+				grounded = true
+				break
+			}
+		}
+		if !grounded {
+			return false
+		}
+	}
+	return true
 }
 
 // Preferences and decisions retain free-form literal values.

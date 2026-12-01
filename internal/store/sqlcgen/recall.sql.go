@@ -559,6 +559,209 @@ func (q *Queries) InsertRetrievalAuditLog(ctx context.Context, arg InsertRetriev
 	return err
 }
 
+const searchActiveRulesBgeM3 = `-- name: SearchActiveRulesBgeM3 :many
+SELECT
+    rule_id, scope_domain, title, trigger_condition, guidance_body,
+    (1.0 - ((embedding::halfvec(1024)) <=> $1::halfvec(1024)))::DOUBLE PRECISION AS similarity
+FROM experience_rules
+WHERE tenant_id = $2
+  AND scope_domain = ANY($3::TEXT[])
+  AND rule_kind IN ('rule', 'judgment')
+  AND trust_state IN ('verified', 'corroborated')
+  AND superseded_by_id IS NULL
+  AND embedding IS NOT NULL
+  AND embedding_model = $4::TEXT AND embedding_dim = 1024
+ORDER BY (embedding::halfvec(1024)) <=> $1::halfvec(1024)
+LIMIT $5::INT
+`
+
+type SearchActiveRulesBgeM3Params struct {
+	QVec           pgvector_go.HalfVector `json:"q_vec"`
+	TenantID       string                 `json:"tenant_id"`
+	AllowedScopes  []string               `json:"allowed_scopes"`
+	EmbeddingModel string                 `json:"embedding_model"`
+	MaxResults     int32                  `json:"max_results"`
+}
+
+type SearchActiveRulesBgeM3Row struct {
+	RuleID           uuid.UUID `json:"rule_id"`
+	ScopeDomain      string    `json:"scope_domain"`
+	Title            string    `json:"title"`
+	TriggerCondition string    `json:"trigger_condition"`
+	GuidanceBody     string    `json:"guidance_body"`
+	Similarity       float64   `json:"similarity"`
+}
+
+func (q *Queries) SearchActiveRulesBgeM3(ctx context.Context, arg SearchActiveRulesBgeM3Params) ([]SearchActiveRulesBgeM3Row, error) {
+	rows, err := q.db.Query(ctx, searchActiveRulesBgeM3,
+		arg.QVec,
+		arg.TenantID,
+		arg.AllowedScopes,
+		arg.EmbeddingModel,
+		arg.MaxResults,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchActiveRulesBgeM3Row{}
+	for rows.Next() {
+		var i SearchActiveRulesBgeM3Row
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.ScopeDomain,
+			&i.Title,
+			&i.TriggerCondition,
+			&i.GuidanceBody,
+			&i.Similarity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchActiveRulesLexical = `-- name: SearchActiveRulesLexical :many
+SELECT
+    rule_id, scope_domain, title, trigger_condition, guidance_body,
+    GREATEST(
+        ts_rank_cd(fts_tsv, plainto_tsquery('simple', $1::TEXT)),
+        similarity(title || ' ' || trigger_condition || ' ' || guidance_body, $1::TEXT),
+        word_similarity($1::TEXT, title || ' ' || trigger_condition || ' ' || guidance_body)
+    )::DOUBLE PRECISION AS similarity
+FROM experience_rules
+WHERE tenant_id = $2
+  AND scope_domain = ANY($3::TEXT[])
+  AND rule_kind IN ('rule', 'judgment')
+  AND trust_state IN ('verified', 'corroborated')
+  AND superseded_by_id IS NULL
+  AND $1::TEXT <> ''
+  AND (
+      fts_tsv @@ plainto_tsquery('simple', $1::TEXT)
+      OR (title || ' ' || trigger_condition || ' ' || guidance_body) % $1::TEXT
+      OR word_similarity($1::TEXT, title || ' ' || trigger_condition || ' ' || guidance_body) >= 0.2
+      OR (length($1::TEXT) >= 2 AND (title || ' ' || trigger_condition || ' ' || guidance_body) ILIKE ('%' || $1::TEXT || '%'))
+  )
+ORDER BY similarity DESC, recurrence_sessions DESC, created_at DESC
+LIMIT $4::INT
+`
+
+type SearchActiveRulesLexicalParams struct {
+	QText         string   `json:"q_text"`
+	TenantID      string   `json:"tenant_id"`
+	AllowedScopes []string `json:"allowed_scopes"`
+	MaxResults    int32    `json:"max_results"`
+}
+
+type SearchActiveRulesLexicalRow struct {
+	RuleID           uuid.UUID `json:"rule_id"`
+	ScopeDomain      string    `json:"scope_domain"`
+	Title            string    `json:"title"`
+	TriggerCondition string    `json:"trigger_condition"`
+	GuidanceBody     string    `json:"guidance_body"`
+	Similarity       float64   `json:"similarity"`
+}
+
+func (q *Queries) SearchActiveRulesLexical(ctx context.Context, arg SearchActiveRulesLexicalParams) ([]SearchActiveRulesLexicalRow, error) {
+	rows, err := q.db.Query(ctx, searchActiveRulesLexical,
+		arg.QText,
+		arg.TenantID,
+		arg.AllowedScopes,
+		arg.MaxResults,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchActiveRulesLexicalRow{}
+	for rows.Next() {
+		var i SearchActiveRulesLexicalRow
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.ScopeDomain,
+			&i.Title,
+			&i.TriggerCondition,
+			&i.GuidanceBody,
+			&i.Similarity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchRelevantMentalModels = `-- name: SearchRelevantMentalModels :many
+SELECT model_page_id, scope_domain, topic_slug, title, markdown_content, updated_at
+FROM mental_models
+WHERE tenant_id = $1
+  AND scope_domain = ANY($2::TEXT[])
+  AND is_pinned_briefing = false
+  AND $3::TEXT <> ''
+  AND (
+      topic_slug ILIKE ('%' || $3::TEXT || '%')
+      OR title ILIKE ('%' || $3::TEXT || '%')
+      OR markdown_content ILIKE ('%' || $3::TEXT || '%')
+  )
+ORDER BY evidence_count DESC, updated_at DESC
+LIMIT $4
+`
+
+type SearchRelevantMentalModelsParams struct {
+	TenantID string   `json:"tenant_id"`
+	Column2  []string `json:"column_2"`
+	Column3  string   `json:"column_3"`
+	Limit    int32    `json:"limit"`
+}
+
+type SearchRelevantMentalModelsRow struct {
+	ModelPageID     uuid.UUID          `json:"model_page_id"`
+	ScopeDomain     string             `json:"scope_domain"`
+	TopicSlug       string             `json:"topic_slug"`
+	Title           string             `json:"title"`
+	MarkdownContent string             `json:"markdown_content"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) SearchRelevantMentalModels(ctx context.Context, arg SearchRelevantMentalModelsParams) ([]SearchRelevantMentalModelsRow, error) {
+	rows, err := q.db.Query(ctx, searchRelevantMentalModels,
+		arg.TenantID,
+		arg.Column2,
+		arg.Column3,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchRelevantMentalModelsRow{}
+	for rows.Next() {
+		var i SearchRelevantMentalModelsRow
+		if err := rows.Scan(
+			&i.ModelPageID,
+			&i.ScopeDomain,
+			&i.TopicSlug,
+			&i.Title,
+			&i.MarkdownContent,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchRecalledEpisodes = `-- name: TouchRecalledEpisodes :exec
 UPDATE memory_episodes
 SET
@@ -575,5 +778,31 @@ type TouchRecalledEpisodesParams struct {
 
 func (q *Queries) TouchRecalledEpisodes(ctx context.Context, arg TouchRecalledEpisodesParams) error {
 	_, err := q.db.Exec(ctx, touchRecalledEpisodes, arg.TenantID, arg.Column2)
+	return err
+}
+
+const updateRetrievalAuditCacheTokens = `-- name: UpdateRetrievalAuditCacheTokens :exec
+UPDATE retrieval_audit_logs
+SET
+    cache_read_tokens  = COALESCE($3::INT, cache_read_tokens),
+    cache_write_tokens = COALESCE($4::INT, cache_write_tokens)
+WHERE tenant_id = $1
+  AND request_id = $2
+`
+
+type UpdateRetrievalAuditCacheTokensParams struct {
+	TenantID         string      `json:"tenant_id"`
+	RequestID        string      `json:"request_id"`
+	CacheReadTokens  pgtype.Int4 `json:"cache_read_tokens"`
+	CacheWriteTokens pgtype.Int4 `json:"cache_write_tokens"`
+}
+
+func (q *Queries) UpdateRetrievalAuditCacheTokens(ctx context.Context, arg UpdateRetrievalAuditCacheTokensParams) error {
+	_, err := q.db.Exec(ctx, updateRetrievalAuditCacheTokens,
+		arg.TenantID,
+		arg.RequestID,
+		arg.CacheReadTokens,
+		arg.CacheWriteTokens,
+	)
 	return err
 }

@@ -167,21 +167,42 @@ func renderTail(anchors []styleAnchor, family string, config modeConfig, opts co
 		return open + anchor + close
 	}
 
+	var moved []core.MemoryItem
+	proactive := func(items []core.MemoryItem) []core.MemoryItem {
+		var visible []core.MemoryItem
+		for _, item := range items {
+			switch item.MentionPolicy {
+			case "do_not_mention":
+			case "implicit_only":
+				moved = append(moved, item)
+			default:
+				visible = append(visible, item)
+			}
+		}
+		return visible
+	}
+	warnings := proactive(packet.GraveyardWarnings)
+	explicit := proactive(packet.ExplicitFacts)
+	subconscious := append(slices.Clone(packet.SubconsciousHints), moved...)
+
 	var body strings.Builder
 	for _, section := range []struct {
 		tag   string
 		note  string
 		items []core.MemoryItem
 	}{
-		{tag: "graveyard_warnings", items: packet.GraveyardWarnings},
-		{tag: "explicit_facts", items: packet.ExplicitFacts},
-		{tag: "subconscious_context", note: "仅用于静默校准语气与深度，不得主动引用。\n", items: packet.SubconsciousHints},
+		{tag: "graveyard_warnings", items: warnings},
+		{tag: "explicit_facts", items: explicit},
+		{tag: "subconscious_context", note: "仅用于静默校准语气与深度，不得主动引用。\n", items: subconscious},
 	} {
 		start := "<" + section.tag + ">\n" + section.note
 		end := "</" + section.tag + ">\n"
 		overhead := core.EstimateTokens(start + end)
 		var items strings.Builder
 		for _, item := range section.items {
+			if item.MentionPolicy == "do_not_mention" {
+				continue
+			}
 			domain := strings.ToLower(strings.TrimSpace(item.ScopeDomain))
 			if slices.Contains(config.BlockedDomains, domain) || slices.Contains(config.BlockedDomains, "*") {
 				continue

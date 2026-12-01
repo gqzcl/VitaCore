@@ -378,3 +378,65 @@ INSERT INTO retrieval_audit_logs (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11
 );
+
+-- name: UpdateRetrievalAuditCacheTokens :exec
+UPDATE retrieval_audit_logs
+SET
+    cache_read_tokens  = COALESCE(sqlc.narg(cache_read_tokens)::INT, cache_read_tokens),
+    cache_write_tokens = COALESCE(sqlc.narg(cache_write_tokens)::INT, cache_write_tokens)
+WHERE tenant_id = $1
+  AND request_id = $2;
+
+-- name: SearchRelevantMentalModels :many
+SELECT model_page_id, scope_domain, topic_slug, title, markdown_content, updated_at
+FROM mental_models
+WHERE tenant_id = $1
+  AND scope_domain = ANY($2::TEXT[])
+  AND is_pinned_briefing = false
+  AND $3::TEXT <> ''
+  AND (
+      topic_slug ILIKE ('%' || $3::TEXT || '%')
+      OR title ILIKE ('%' || $3::TEXT || '%')
+      OR markdown_content ILIKE ('%' || $3::TEXT || '%')
+  )
+ORDER BY evidence_count DESC, updated_at DESC
+LIMIT $4;
+
+-- name: SearchActiveRulesBgeM3 :many
+SELECT
+    rule_id, scope_domain, title, trigger_condition, guidance_body,
+    (1.0 - ((embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)))::DOUBLE PRECISION AS similarity
+FROM experience_rules
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND scope_domain = ANY(sqlc.arg(allowed_scopes)::TEXT[])
+  AND rule_kind IN ('rule', 'judgment')
+  AND trust_state IN ('verified', 'corroborated')
+  AND superseded_by_id IS NULL
+  AND embedding IS NOT NULL
+  AND embedding_model = sqlc.arg(embedding_model)::TEXT AND embedding_dim = 1024
+ORDER BY (embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)
+LIMIT sqlc.arg(max_results)::INT;
+
+-- name: SearchActiveRulesLexical :many
+SELECT
+    rule_id, scope_domain, title, trigger_condition, guidance_body,
+    GREATEST(
+        ts_rank_cd(fts_tsv, plainto_tsquery('simple', sqlc.arg(q_text)::TEXT)),
+        similarity(title || ' ' || trigger_condition || ' ' || guidance_body, sqlc.arg(q_text)::TEXT),
+        word_similarity(sqlc.arg(q_text)::TEXT, title || ' ' || trigger_condition || ' ' || guidance_body)
+    )::DOUBLE PRECISION AS similarity
+FROM experience_rules
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND scope_domain = ANY(sqlc.arg(allowed_scopes)::TEXT[])
+  AND rule_kind IN ('rule', 'judgment')
+  AND trust_state IN ('verified', 'corroborated')
+  AND superseded_by_id IS NULL
+  AND sqlc.arg(q_text)::TEXT <> ''
+  AND (
+      fts_tsv @@ plainto_tsquery('simple', sqlc.arg(q_text)::TEXT)
+      OR (title || ' ' || trigger_condition || ' ' || guidance_body) % sqlc.arg(q_text)::TEXT
+      OR word_similarity(sqlc.arg(q_text)::TEXT, title || ' ' || trigger_condition || ' ' || guidance_body) >= 0.2
+      OR (length(sqlc.arg(q_text)::TEXT) >= 2 AND (title || ' ' || trigger_condition || ' ' || guidance_body) ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%'))
+  )
+ORDER BY similarity DESC, recurrence_sessions DESC, created_at DESC
+LIMIT sqlc.arg(max_results)::INT;

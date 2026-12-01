@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import viteConfig from '../../vite.config';
+import { decideDream, inspectDream } from './dreamRequests';
 import { VitaCoreMcpClient } from './mcpClient';
 import { McpClientError, RecallPacket } from './types';
 
@@ -13,6 +15,11 @@ function jsonResponse(body: unknown, status = 200, headers?: Record<string, stri
 }
 
 describe('VitaCoreMcpClient', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it('checks /healthz and handles unreachable backend cleanly', async () => {
     const okClient = new VitaCoreMcpClient({
       fetchImpl: vi.fn(async () => jsonResponse({ status: 'ok' })),
@@ -126,38 +133,180 @@ describe('VitaCoreMcpClient', () => {
     }
   });
 
-  it('reads resources and never writes to global browser storage', async () => {
-    const setItemSpy = vi.fn();
-    Object.defineProperty(globalThis, 'localStorage', {
-      value: { setItem: setItemSpy },
-      configurable: true,
+  it('reads resources without accessing browser storage', async () => {
+    const access = vi.fn(() => { throw new Error('Unexpected browser storage access'); });
+    const keys = ['localStorage', 'sessionStorage'] as const;
+    const descriptors = keys.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
+    for (const key of keys) {
+      Object.defineProperty(globalThis, key, { configurable: true, get: access });
+    }
+
+    try {
+      const client = new VitaCoreMcpClient({
+        fetchImpl: vi.fn(async () =>
+          jsonResponse({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              contents: [
+                {
+                  uri: 'memory://dreams/latest-diary',
+                  mimeType: 'text/markdown',
+                  text: '# Dream Diary\nAll calm.',
+                },
+              ],
+            },
+          })
+        ),
+      });
+      client.setApiKey('ephemeral-runtime-key');
+      const doc = await client.readResource('memory://dreams/latest-diary');
+      expect(doc.text).toContain('# Dream Diary');
+      client.clearApiKey();
+      expect(access).not.toHaveBeenCalled();
+    } finally {
+      keys.forEach((key, index) => {
+        const descriptor = descriptors[index];
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      });
+    }
+  });
+
+  it('aborts at the default 15s deadline and clears the timer', async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }));
+    const request = new VitaCoreMcpClient({ fetchImpl }).listTools();
+    const failure = expect(request).rejects.toMatchObject({
+      kind: 'disconnected',
+      message: '请求超时（15000 ms）',
     });
-    Object.defineProperty(globalThis, 'sessionStorage', {
-      value: { setItem: setItemSpy },
-      configurable: true,
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await failure;
+    expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('applies the per-request deadline while reading a streaming response', async () => {
+    vi.useFakeTimers();
+    const client = new VitaCoreMcpClient({
+      timeoutMs: 500,
+      fetchImpl: async (_input, init) => new Response(new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => {
+            controller.error(new DOMException('Aborted', 'AbortError'));
+          }, { once: true });
+        },
+      }), { headers: { 'Content-Type': 'text/event-stream' } }),
+    });
+    const request = client.callTool('dream_inspect', {}, { timeoutMs: 25 });
+    const failure = expect(request).rejects.toMatchObject({
+      kind: 'disconnected',
+      message: '请求超时（25 ms）',
+    });
+    await vi.advanceTimersByTimeAsync(25);
+    await failure;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['client', 'request'])('honors cancellation from the %s signal', async (source) => {
+    vi.useFakeTimers();
+    const clientController = new AbortController();
+    const requestController = new AbortController();
+    const client = new VitaCoreMcpClient({
+      signal: clientController.signal,
+      fetchImpl: (_input, init) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      }),
+    });
+    const request = client.checkHealth({ signal: requestController.signal });
+    const controller = source === 'client' ? clientController : requestController;
+    controller.abort(new Error('caller stopped the request'));
+    await expect(request).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'disconnected', message: '请求已取消' },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('skips fetch if already cancelled and clears successful request timers', async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(async () => jsonResponse({ status: 'ok' }));
+    const client = new VitaCoreMcpClient({ fetchImpl });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(client.checkHealth({ signal: controller.signal })).resolves.toMatchObject({
+      error: { kind: 'disconnected', message: '请求已取消' },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await expect(client.checkHealth()).resolves.toMatchObject({ ok: true });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('handles omitted and malformed optional lists', async () => {
+    const client = new VitaCoreMcpClient({
+      fetchImpl: async () => jsonResponse({
+        jsonrpc: '2.0',
+        result: {
+          resources: null,
+          resourceTemplates: {},
+          contents: { 0: { text: 'not an array' } },
+          content: { text: 'not an array' },
+          structuredContent: { ok: true },
+        },
+      }),
+    });
+    await expect(client.listTools()).resolves.toEqual([]);
+    await expect(client.listResources()).resolves.toEqual([]);
+    await expect(client.listResourceTemplates()).resolves.toEqual([]);
+    await expect(client.readResource('memory://test')).rejects.toMatchObject({ kind: 'not_found' });
+    await expect(client.callTool('test')).resolves.toEqual({ result: { ok: true } });
+  });
+
+  it('uses relative asset base with root-relative health and MCP routes', async () => {
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL) =>
+      jsonResponse({ status: 'ok', jsonrpc: '2.0', result: {} }));
+    const client = new VitaCoreMcpClient({ fetchImpl });
+
+    await client.checkHealth();
+    await client.listTools();
+    await client.probeLegacyEndpoint();
+
+    expect(viteConfig.base).toBe('./');
+    expect(Object.keys(viteConfig.server?.proxy ?? {})).toEqual(['/healthz', '/mcp']);
+    expect(fetchImpl.mock.calls.map(([input]) => input)).toEqual(['/healthz', '/mcp', '/mcp/legacy']);
+  });
+
+  it('opts in to the human diary and sends the same trimmed tenant for both dream tools', async () => {
+    const requests: unknown[] = [];
+    const client = new VitaCoreMcpClient({
+      fetchImpl: async (_input, init) => {
+        requests.push(JSON.parse(String(init?.body)).params);
+        return jsonResponse({ jsonrpc: '2.0', result: { structuredContent: {} } });
+      },
     });
 
-    const client = new VitaCoreMcpClient({
-      fetchImpl: vi.fn(async () =>
-        jsonResponse({
-          jsonrpc: '2.0',
-          id: 1,
-          result: {
-            contents: [
-              {
-                uri: 'memory://dreams/latest-diary',
-                mimeType: 'text/markdown',
-                text: '# Dream Diary\nAll calm.',
-              },
-            ],
-          },
-        })
-      ),
-    });
-    client.setApiKey('ephemeral-runtime-key');
-    const doc = await client.readResource('memory://dreams/latest-diary');
-    expect(doc.text).toContain('# Dream Diary');
-    client.clearApiKey();
-    expect(setItemSpy).not.toHaveBeenCalled();
+    await inspectDream(client, ' run-1 ', ' tenant-1 ');
+    await decideDream(client, 'run-1', ' tenant-1 ', 'partial_accept', ['proposal-1']);
+    await inspectDream(client, '', ' ');
+    await decideDream(client, 'run-1', ' ', 'reject', ['proposal-1']);
+
+    expect(requests).toEqual([
+      { name: 'dream_inspect', arguments: {
+        dream_run_id: 'run-1', tenant_id: 'tenant-1', include_human_diary: true,
+      } },
+      { name: 'dream_decide', arguments: {
+        dream_run_id: 'run-1', tenant_id: 'tenant-1', action: 'partial_accept',
+        exclude_proposal_ids: ['proposal-1'],
+      } },
+      { name: 'dream_inspect', arguments: { include_human_diary: true } },
+      { name: 'dream_decide', arguments: { dream_run_id: 'run-1', action: 'reject' } },
+    ]);
   });
 });

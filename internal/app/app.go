@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,6 +17,7 @@ import (
 	"github.com/vitacore/vitacore/internal/persona"
 	"github.com/vitacore/vitacore/internal/proxy"
 	"github.com/vitacore/vitacore/internal/store"
+	"github.com/vitacore/vitacore/web"
 )
 
 // App holds wired runtime dependencies for all pavo commands.
@@ -84,8 +87,30 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	compiler := persona.NewCompiler(pool, cfg.PersonaRepoDir, cfg.TenantID)
 	extractor := memory.NewLLMExtractor(cfg.ExtractionBaseURL, cfg.ExtractionModel, cfg.ExtractionAPIKey)
 	dreamEngine := dream.NewEngine(pool, cfg)
+	if engine, ok := any(dreamEngine).(interface {
+		SetEmbedder(core.VectorEmbedder, string)
+	}); ok && embedder != nil {
+		engine.SetEmbedder(embedder, cfg.EmbeddingModel)
+	}
 	worker := memory.NewWorkerForTenant(pool, extractor, embedder, cfg.TenantID)
 	worker.SetDreamHandler(dreamEngine.RunDreamJob)
+	if scheduler, ok := any(worker).(interface {
+		SetDreamCron(string, func(context.Context, string) error) error
+	}); ok {
+		err := scheduler.SetDreamCron(cfg.DreamCron, func(ctx context.Context, tenantID string) error {
+			// Workers firing in the same minute must enqueue the same run window.
+			to := time.Now().UTC().Truncate(time.Minute)
+			_, err := dreamEngine.TriggerAsync(ctx, core.DreamTriggerRequest{TenantID: tenantID, To: &to})
+			return err
+		})
+		if err != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, fmt.Errorf("configure dream cron: %w", err)
+		}
+	}
+	dreamService, _ := any(dreamEngine).(core.DreamService)
 
 	proxyHandler := proxy.NewHandler(proxy.Dependencies{
 		Config:    cfg,
@@ -100,7 +125,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Memory:           memSvc,
 		Persona:          compiler,
 		Governance:       memSvc,
-		Dream:            dreamEngine,
+		Dream:            dreamService,
 		DefaultTrustTier: core.TrustAssistantDerived,
 	})
 	mcpStdio := mcp.NewServer(mcp.Dependencies{
@@ -108,7 +133,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Memory:           memSvc,
 		Persona:          compiler,
 		Governance:       memSvc,
-		Dream:            dreamEngine,
+		Dream:            dreamService,
 		DefaultTrustTier: core.TrustUserExplicit,
 	})
 
@@ -135,7 +160,7 @@ func (a *App) Close() {
 	}
 }
 
-// HTTPHandler returns the unified HTTP router for Proxy (OpenAI + Anthropic) + MCP 2026 + Stateful Legacy + Health.
+// HTTPHandler routes the proxy, MCP, health check and admin console.
 func (a *App) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/chat/completions", a.Proxy)
@@ -145,5 +170,68 @@ func (a *App) HTTPHandler() http.Handler {
 	mcpHandler := a.MCPHTTP.HTTPHandler()
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/legacy", mcpHandler)
+	mux.Handle("/admin/", http.StripPrefix("/admin", adminHandler(web.AdminHandler())))
 	return mux
+}
+
+func adminHandler(files http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers := w.Header()
+		headers.Set("X-Content-Type-Options", "nosniff")
+		headers.Set("X-Frame-Options", "DENY")
+		headers.Set("Referrer-Policy", "no-referrer")
+		headers.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			headers.Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if files == nil {
+			http.Error(w, "admin console unavailable: run make build-web or set PAVO_WEB_DIST_DIR", http.StatusNotFound)
+			return
+		}
+
+		requestPath := r.URL.Path
+		switch {
+		case requestPath == "/" || requestPath == "/index.html":
+			serveAdminIndex(files, w, r)
+		case strings.HasPrefix(requestPath, "/assets/") || path.Ext(strings.TrimSuffix(requestPath, "/")) != "":
+			files.ServeHTTP(w, r)
+		default:
+			fallback := &adminFallbackWriter{ResponseWriter: w}
+			files.ServeHTTP(fallback, r)
+			if fallback.notFound {
+				headers.Del("Content-Type")
+				serveAdminIndex(files, w, r)
+			}
+		}
+	})
+}
+
+func serveAdminIndex(files http.Handler, w http.ResponseWriter, r *http.Request) {
+	request := r.Clone(r.Context())
+	request.URL.Path = "/"
+	request.URL.RawPath = ""
+	w.Header().Set("Cache-Control", "no-store")
+	files.ServeHTTP(w, request)
+}
+
+type adminFallbackWriter struct {
+	http.ResponseWriter
+	notFound bool
+}
+
+func (w *adminFallbackWriter) WriteHeader(status int) {
+	w.notFound = status == http.StatusNotFound
+	if !w.notFound {
+		w.ResponseWriter.WriteHeader(status)
+	}
+}
+
+func (w *adminFallbackWriter) Write(body []byte) (int, error) {
+	if w.notFound {
+		return len(body), nil
+	}
+	return w.ResponseWriter.Write(body)
 }

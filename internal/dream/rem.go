@@ -2,8 +2,6 @@ package dream
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -155,7 +153,31 @@ func collectEvidence(scope string, items []observation, turns map[uuid.UUID]sqlc
 	return set, slices.Sorted(maps.Keys(sessions))
 }
 
+type ruleKey struct {
+	scope, kind, title, guidance, abandoned, failure string
+}
+
 func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData) ([]proposal, int, error) {
+	rules, err := q.ListExistingRulesForDream(ctx, d.tenant)
+	if err != nil {
+		return nil, 0, err
+	}
+	rulesByKey := make(map[ruleKey]sqlcgen.ListExistingRulesForDreamRow, len(rules))
+	for _, rule := range rules {
+		key := ruleKey{rule.ScopeDomain, rule.RuleKind, rule.Title, rule.GuidanceBody, rule.AbandonedApproach, rule.FailureReason}
+		// The query orders blessings first, then by ID.
+		if _, exists := rulesByKey[key]; !exists {
+			rulesByKey[key] = rule
+		}
+	}
+	models, err := q.ListMentalModelsForDream(ctx, d.tenant)
+	if err != nil {
+		return nil, 0, err
+	}
+	modelsByTopic := make(map[topicKey]sqlcgen.MentalModel, len(models))
+	for _, model := range models {
+		modelsByTopic[topicKey{scope: model.ScopeDomain, theme: model.TopicSlug}] = model
+	}
 	groups, dropped := d.observations()
 	var proposals []proposal
 	keys := slices.SortedFunc(maps.Keys(groups), func(a, b topicKey) int {
@@ -179,7 +201,7 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 			dropped++
 			continue
 		}
-		model, ok, err := stageModel(ctx, tx, q, d, key, support)
+		model, ok, err := stageModel(ctx, tx, d, key, support, modelsByTopic)
 		if err != nil {
 			return nil, dropped, err
 		}
@@ -197,10 +219,7 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 			claims[claim] = append(claims[claim], item)
 		}
 		for _, claim := range slices.Sorted(maps.Keys(claims)) {
-			rule, ok, err := e.stageRule(ctx, tx, d, key, claim, claims[claim])
-			if err != nil {
-				return nil, dropped, err
-			}
+			rule, ok := e.stageRule(d, key, claim, claims[claim], rulesByKey)
 			if ok {
 				proposals = append(proposals, rule)
 			} else {
@@ -209,14 +228,21 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 		}
 	}
 
-	edges, err := q.ListCandidateEdges(ctx, sqlcgen.ListCandidateEdgesParams{
-		TenantID: d.tenant, AllowedScopes: []string{}, MaxResults: 2147483647,
-	})
-	if err != nil {
-		return nil, dropped, err
+	scopes := make(map[string]bool)
+	for _, turn := range d.byTurn {
+		scopes[turn.ScopeDomain] = true
+	}
+	var edges []sqlcgen.ListCandidateEdgesRow
+	if len(scopes) > 0 {
+		edges, err = q.ListCandidateEdges(ctx, sqlcgen.ListCandidateEdgesParams{
+			TenantID: d.tenant, AllowedScopes: slices.Sorted(maps.Keys(scopes)), MaxResults: 500,
+		})
+		if err != nil {
+			return nil, dropped, err
+		}
 	}
 	for _, edge := range edges {
-		if edge.ConflictFlag || !cleanTier(edge.SourceTrustTier) ||
+		if edge.CreatedAt.Time.After(d.watermark) || edge.ConflictFlag || !cleanTier(edge.SourceTrustTier) ||
 			!d.cleanLineage(edge.SourceTurnIds, edge.SourceSessionID, edge.ScopeDomain) {
 			dropped++
 			continue
@@ -238,12 +264,13 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 			dropped++
 			continue
 		}
-		p, err := existingProposal(ctx, tx, d.tenant, "rem", "promote_l1_edge", "high_review",
-			rowKey{Table: edgesTable, ID: edge.EdgeID}, edgeChange{"verified", ev}, ev.Quotes)
-		if err != nil {
-			return nil, dropped, err
-		}
-		proposals = append(proposals, p)
+		proposals = append(proposals, proposal{
+			phase: "rem", action: "promote_l1_edge", risk: "high_review",
+			target: rowKey{Table: edgesTable, ID: edge.EdgeID}, after: edgeChange{"verified", ev}, quotes: ev.Quotes,
+		})
+	}
+	if err := loadBeforeStates(ctx, tx, d.tenant, proposals); err != nil {
+		return nil, dropped, err
 	}
 	return proposals, dropped, nil
 }
@@ -266,7 +293,7 @@ func tombstonedEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev eviden
 	return blocked, err
 }
 
-func stageModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData, key topicKey, ev evidence) (proposal, bool, error) {
+func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev evidence, models map[topicKey]sqlcgen.MentalModel) (proposal, bool, error) {
 	slug := strings.ReplaceAll(key.theme, " ", "-")
 	change := modelChange{TopicSlug: slug, Title: key.theme, EdgeIDs: []uuid.UUID{}, Evidence: ev}
 	var draft strings.Builder
@@ -288,17 +315,12 @@ func stageModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData,
 	change.EdgeIDs = edgeIDs
 	change.Markdown = draft.String()
 	change.EvidenceCount = int32(len(ev.Quotes))
-	prior, err := q.GetMentalModelBySlug(ctx, sqlcgen.GetMentalModelBySlugParams{
-		TenantID: d.tenant, Column2: []string{key.scope}, TopicSlug: slug,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
+	prior, exists := models[topicKey{scope: key.scope, theme: slug}]
+	if !exists {
 		return proposal{
 			phase: "rem", action: "upsert_mental_model", risk: "high_review",
 			target: rowKey{Table: modelsTable, Scope: key.scope, Slug: slug}, after: change, quotes: ev.Quotes,
 		}, true, nil
-	}
-	if err != nil {
-		return proposal{}, false, err
 	}
 	if prior.WatermarkTs.Time.After(d.watermark) {
 		return proposal{}, false, nil
@@ -318,9 +340,10 @@ func stageModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData,
 	change.EdgeIDs = append(change.EdgeIDs, priorEdges...)
 	slices.SortFunc(change.EdgeIDs, compareUUID)
 	change.EdgeIDs = slices.Compact(change.EdgeIDs)
-	p, err := existingProposal(ctx, tx, d.tenant, "rem", "upsert_mental_model", "high_review",
-		rowKey{Table: modelsTable, ID: prior.ModelPageID}, change, ev.Quotes)
-	return p, err == nil, err
+	return proposal{
+		phase: "rem", action: "upsert_mental_model", risk: "high_review",
+		target: rowKey{Table: modelsTable, ID: prior.ModelPageID}, after: change, quotes: ev.Quotes,
+	}, true, nil
 }
 
 func groundedModelEdges(ctx context.Context, tx pgx.Tx, d stageData, scope string, ev evidence) ([]uuid.UUID, error) {
@@ -378,7 +401,7 @@ func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids [
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
-func (e *Engine) stageRule(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, claim string, items []observation) (proposal, bool, error) {
+func (e *Engine) stageRule(d stageData, key topicKey, claim string, items []observation, rules map[ruleKey]sqlcgen.ListExistingRulesForDreamRow) (proposal, bool) {
 	change := ruleChange{
 		RuleKind: "rule", Title: key.theme, Trigger: key.theme, Guidance: claim,
 		ActionBoundary: map[string]string{"scope_domain": key.scope, "execution": "requires_explicit_authorization"},
@@ -387,30 +410,21 @@ func (e *Engine) stageRule(ctx context.Context, tx pgx.Tx, d stageData, key topi
 		change.RuleKind, change.Abandoned, change.Failure, change.Alternative = "graveyard", approach, reason, alternative
 		change.Guidance = alternative
 	} else if !ruleCue(claim) {
-		return proposal{}, false, nil
+		return proposal{}, false
 	}
 	change.Evidence, change.Sessions = collectEvidence(key.scope, items, d.byTurn)
 	change.Recurrence = len(change.Sessions)
 	change.Turns = change.Evidence.Turns
 	if len(change.Evidence.Quotes) == 0 {
-		return proposal{}, false, nil
+		return proposal{}, false
 	}
 
 	// Only a previously persisted human blessing can waive recurrence.
-	var existing uuid.UUID
-	var trust string
-	err := tx.QueryRow(ctx, `SELECT rule_id, is_user_blessed, trust_state
-		FROM experience_rules WHERE tenant_id = $1 AND scope_domain = $2
-		AND rule_kind = $3 AND title = $4 AND guidance_body = $5 AND superseded_by_id IS NULL
-		AND COALESCE(abandoned_approach, '') = $6 AND COALESCE(failure_reason, '') = $7
-		ORDER BY is_user_blessed DESC, rule_id LIMIT 1`, d.tenant, key.scope, change.RuleKind, change.Title,
-		change.Guidance, change.Abandoned, change.Failure).Scan(&existing, &change.Blessed, &trust)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return proposal{}, false, err
+	existing, exists := rules[ruleKey{key.scope, change.RuleKind, change.Title, change.Guidance, change.Abandoned, change.Failure}]
+	if exists && (existing.TrustState != "candidate" || !existing.IsUserBlessed) {
+		return proposal{}, false
 	}
-	if err == nil && (trust != "candidate" || !change.Blessed) {
-		return proposal{}, false, nil
-	}
+	change.Blessed = existing.IsUserBlessed
 	metrics := ruleMetrics{
 		evidenceDensity: float64(len(change.Evidence.Quotes)) / float64(len(change.Evidence.Turns)),
 		recurrence:      change.Recurrence, blessed: change.Blessed, clean: true,
@@ -425,20 +439,12 @@ func (e *Engine) stageRule(ctx context.Context, tx pgx.Tx, d stageData, key topi
 	var passed bool
 	change.Score, passed = e.gate.evaluate(metrics)
 	if !passed {
-		return proposal{}, false, nil
+		return proposal{}, false
 	}
-	keyRow := rowKey{Table: rulesTable, ID: existing}
-	var before json.RawMessage
-	if existing != uuid.Nil {
-		before, err = readRow(ctx, tx, d.tenant, keyRow, false)
-		if err != nil {
-			return proposal{}, false, err
-		}
-	}
+
 	return proposal{
-		phase: "rem", action: "create_l3_rule", risk: "high_review", target: keyRow,
-		before: before, after: change, quotes: change.Evidence.Quotes,
-	}, true, nil
+		phase: "rem", action: "create_l3_rule", risk: "high_review", target: rowKey{Table: rulesTable, ID: existing.RuleID}, after: change, quotes: change.Evidence.Quotes,
+	}, true
 }
 
 func ruleCue(text string) bool {

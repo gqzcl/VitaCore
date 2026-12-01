@@ -233,8 +233,8 @@ func (db dreamDB) episode(t *testing.T, session, theme, trust, text string, last
 func (db dreamDB) graphEdge(t *testing.T, entity uuid.UUID, session, trust, sentence string, turns ...uuid.UUID) uuid.UUID {
 	t.Helper()
 	return db.insert(t, `INSERT INTO kg_edges
-		(tenant_id,scope_domain,src_entity_id,predicate,literal_value,fact_sentence,source_session_id,source_turn_ids,source_trust_tier)
-		VALUES ($1,'work',$2,'uses_tech','lock',$3,$4,$5,$6) RETURNING edge_id`, entity, sentence, session, turns, trust)
+		(tenant_id,scope_domain,src_entity_id,predicate,literal_value,fact_sentence,source_session_id,source_turn_ids,source_trust_tier,created_at)
+		VALUES ($1,'work',$2,'uses_tech','lock',$3,$4,$5,$6,$7) RETURNING edge_id`, entity, sentence, session, turns, trust, db.now)
 }
 
 func (db dreamDB) liveRows(t *testing.T) map[string]string {
@@ -257,9 +257,20 @@ func (db dreamDB) liveRows(t *testing.T) map[string]string {
 	return out
 }
 
+type testRuleEmbedder struct{}
+
+func (testRuleEmbedder) EmbeddingSpace() string { return "bge-m3-int8" }
+
+func (testRuleEmbedder) Embed(_ context.Context, _ string) ([]float32, error) {
+	values := make([]float32, ruleEmbeddingDim)
+	values[0], values[1] = 3, 4
+	return values, nil
+}
+
 func TestDreamPG18StageApplyRollback(t *testing.T) {
 	db := openDreamDB(t)
-	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant, EmbeddingModel: "bge-m3-int8"})
+	e.SetEmbedder(testRuleEmbedder{}, "")
 	e.now = func() time.Time { return db.now }
 	const guidance = "Always use Atlas and Beacon to keep the lock around the write."
 	const graveyard = "Abandoned approach: blind retries; failure reason: duplicate writes; working alternative: durable idempotency keys."
@@ -300,6 +311,8 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 		watermark_ts,version_no,is_pinned_briefing,updated_at)
 		VALUES ($1,'work','write-locks','Write locks',E'## Prior notes\n- One\n- Two\n- Three\n', $2, 7,true,$2)`, db.now.Add(-2*time.Hour))
 
+	future := db.graphEdge(t, entity, "valid-edge", "user_explicit", "Atlas uses the reliable lock.", valid)
+	db.exec(t, `UPDATE kg_edges SET created_at = $3 WHERE tenant_id = $1 AND edge_id = $2`, future, db.now.Add(time.Second))
 	before := db.liveRows(t)
 	run, err := e.RunDry(db.ctx, db.tenant, db.now.Add(-2*time.Hour), db.now)
 	if err != nil {
@@ -313,6 +326,16 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 		!strings.Contains(result.NarrativeDiary, "NEVER inject this diary into LLM context") ||
 		len(result.UnifiedDiffMD) == 0 {
 		t.Fatalf("invalid staged run: %+v", result.Run)
+	}
+	for _, include := range []bool{false, true} {
+		inspected, err := e.InspectWithOptions(db.ctx, db.tenant, run, include)
+		want := ""
+		if include {
+			want = result.NarrativeDiary
+		}
+		if err != nil || inspected.NarrativeDiary != want || len(inspected.Proposals) != len(result.Proposals) {
+			t.Fatalf("inspect with diary=%v: %v", include, err)
+		}
 	}
 	if got := db.liveRows(t); !reflect.DeepEqual(got, before) {
 		t.Fatal("staging mutated live rows")
@@ -328,7 +351,7 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 			t.Fatalf("REM proposal lacks evidence or review: %+v", p)
 		}
 		for _, bad := range []string{"contaminant", "is tainted", "Invented claim", "Invented edge", "removed claim",
-			taintedEdge.String(), unverifiedEdge.String()} {
+			taintedEdge.String(), unverifiedEdge.String(), future.String()} {
 			if strings.Contains(string(p.AfterState), bad) || p.TargetID == bad {
 				t.Fatalf("excluded data appeared in %s", p.AfterState)
 			}
@@ -401,7 +424,9 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 	}{
 		{`SELECT cooccurrence_count FROM kg_entity_cooccurrences WHERE tenant_id=$1`, &pairs, nil},
 		{`SELECT count(*) FROM memory_episodes WHERE tenant_id=$1 AND episode_id=ANY($2::uuid[]) AND lifecycle_state='deprioritised'`, &demoted, []any{duplicateIDs}},
-		{`SELECT count(*) FROM experience_rules WHERE tenant_id=$1 AND trust_state='verified' AND recurrence_sessions=3`, &rules, nil},
+		{`SELECT count(*) FROM experience_rules WHERE tenant_id=$1 AND trust_state='verified' AND recurrence_sessions=3
+			AND embedding_model='bge-m3-int8' AND embedding_dim=1024 AND vector_dims(embedding)=1024
+			AND abs(l2_norm(embedding)-1) < 0.001`, &rules, nil},
 		{`SELECT version_no FROM mental_models WHERE tenant_id=$1 AND topic_slug='write-locks' AND is_pinned_briefing`, &version, nil},
 	} {
 		if err := db.pool.QueryRow(db.ctx, check.query, append([]any{db.tenant}, check.args...)...).Scan(check.dest); err != nil {
@@ -489,5 +514,50 @@ func TestDreamPG18QueueAndReject(t *testing.T) {
 	if err != nil || result.Run.Status != "discarded" || len(result.Proposals) != 1 ||
 		result.Proposals[0].Decision != "rejected" || !reflect.DeepEqual(before, db.liveRows(t)) {
 		t.Fatalf("reject status = %s, error = %v", result.Run.Status, err)
+	}
+
+	discarded := result.Run.DreamRunID
+	retry, err := e.TriggerAsync(db.ctx, req)
+	if err != nil || retry.JobID == first.JobID {
+		t.Fatalf("discarded run did not yield a fresh job: %v", err)
+	}
+	replayed, err := e.TriggerAsync(db.ctx, req)
+	if err != nil || replayed != retry {
+		t.Fatalf("fresh job was duplicated: %v", err)
+	}
+	if err := e.RunDreamJob(db.ctx, db.tenant, payload); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := e.Inspect(db.ctx, db.tenant, "")
+	if err != nil || applied.Run.DreamRunID == discarded || applied.Run.Status != "staged" {
+		t.Fatalf("discarded window was not restaged: %+v, %v", applied.Run, err)
+	}
+	if err := other.ApplyDecisionForTenant(db.ctx, db.tenant, applied.Run.DreamRunID, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.RollbackForTenant(db.ctx, other.tenantID, applied.Run.DreamRunID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant rollback returned %v", err)
+	}
+	if err := other.RollbackForTenant(db.ctx, db.tenant, applied.Run.DreamRunID); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []sqlcgen.JobStatusEnum{sqlcgen.JobStatusEnumDeadLetter, sqlcgen.JobStatusEnumCompleted} {
+		fresh, err := e.TriggerAsync(db.ctx, req)
+		if err != nil || fresh.JobID == retry.JobID {
+			t.Fatalf("window could not be retriggered: %v", err)
+		}
+		db.exec(t, `UPDATE memory_jobs SET status=$3 WHERE tenant_id=$1 AND job_id=$2`, uuid.MustParse(fresh.JobID), status)
+		retry = fresh
+	}
+	fresh, err := e.TriggerAsync(db.ctx, req)
+	if err != nil || fresh.JobID == retry.JobID {
+		t.Fatalf("completed job prevented retriggering: %v", err)
+	}
+	if err := e.RunDreamJob(db.ctx, db.tenant, payload); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := e.Inspect(db.ctx, db.tenant, "")
+	if err != nil || restarted.Run.DreamRunID == applied.Run.DreamRunID || restarted.Run.Status != "staged" {
+		t.Fatalf("rolled-back window was not restaged: %+v, %v", restarted.Run, err)
 	}
 }

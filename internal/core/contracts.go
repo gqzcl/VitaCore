@@ -57,6 +57,11 @@ type RecallRequest struct {
 	AsOfTime         *time.Time
 	BudgetTokens     int
 	IncludeGraveyard bool
+	RequestID        string
+	AccessTrack      string // "mcp" | "openai_proxy" | "anthropic_proxy"
+	TargetModel      string
+	PersonaCommitSHA string
+	PrefixCacheKey   string
 }
 
 // RecallPacket 包含双通道预算打包后的记忆结果与省略诊断。

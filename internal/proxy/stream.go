@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ type sseCapture struct {
 	text     strings.Builder
 	failed   bool
 	sawDelta bool
+	usage    cacheUsage
 	name     string
 	parse    func(*sseCapture, string, object)
 }
@@ -58,7 +60,31 @@ func (s *sseCapture) event() {
 	s.name = ""
 }
 
+type cacheUsage struct{ read, write int }
+
+func usageCount(value json.RawMessage) int {
+	var count int
+	if err := json.Unmarshal(value, &count); err != nil {
+		return 0
+	}
+	return max(0, count)
+}
+
+func (u *cacheUsage) merge(next cacheUsage) {
+	u.read, u.write = max(u.read, next.read), max(u.write, next.write)
+}
+
+func openAICacheUsage(response object) cacheUsage {
+	usage := asObject(response["usage"])
+	return cacheUsage{read: max(
+		usageCount(asObject(usage["prompt_tokens_details"])["cached_tokens"]),
+		usageCount(asObject(usage["input_tokens_details"])["cached_tokens"]),
+	)}
+}
+
 func captureOpenAIEvent(s *sseCapture, _ string, event object) {
+	s.usage.merge(openAICacheUsage(event))
+	s.usage.merge(openAICacheUsage(asObject(event["response"])))
 	switch asString(event["type"]) {
 	case "response.output_text.delta":
 		s.text.WriteString(asString(event["delta"]))
@@ -84,11 +110,7 @@ func captureOpenAIEvent(s *sseCapture, _ string, event object) {
 	}
 }
 
-// teeStream forwards upstream bytes before parsing any part of the chunk.
-func teeStream(w http.ResponseWriter, upstream io.Reader, collect bool) (string, bool) {
-	return teeSSE(w, upstream, collect, &sseCapture{parse: captureOpenAIEvent})
-}
-
+// teeSSE forwards upstream bytes before parsing any part of the chunk.
 func teeSSE(w http.ResponseWriter, upstream io.Reader, collect bool, capture *sseCapture) (string, bool) {
 	buf := make([]byte, 32*1024)
 	controller := http.NewResponseController(w)
@@ -206,6 +228,8 @@ func (h *Handler) ingest(batch ingestBatch) {
 	}
 	if len(records) > 0 && ctx.Err() == nil {
 		// The ingestor owns the atomic write and recomputes idempotency hashes from the full sequence.
-		_, _ = h.deps.Ingestor.IngestTurnsAtomic(ctx, records, "extract_turns")
+		if _, err := h.deps.Ingestor.IngestTurnsAtomic(ctx, records, "extract_turns"); err != nil {
+			slog.Warn("proxy turn ingestion failed", "session", batch.session, "err", err)
+		}
 	}
 }

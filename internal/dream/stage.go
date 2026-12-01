@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -71,7 +70,7 @@ type stageData struct {
 	noninteractive map[string]bool
 }
 
-func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run sqlcgen.DreamRun) error {
+func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run sqlcgen.DreamRun, summary *diarySummary) error {
 	data, err := loadStageData(ctx, tx, q, run)
 	if err != nil {
 		return err
@@ -133,13 +132,10 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 		}
 		writeDiff(&diff, row.ProposalID, p, after)
 	}
-	diary := fmt.Sprintf("# DREAMS.md\n\n> **For human inspection only. NEVER inject this diary into LLM context.**\n\n"+
-		"## Light\n\n%d proposals for duplicates and co-occurrences.\n\n"+
-		"## REM\n\n%d grounded proposals passed the Deep gates. %d candidates were dropped.\n\n"+
-		"## Deep\n\n%d lifecycle proposals. All staged proposals await human review.\n", len(light), len(rem), dropped, len(deep))
+	*summary = summarizeDiary(light, rem, deep, dropped)
 	return q.UpdateDreamRunStaged(ctx, sqlcgen.UpdateDreamRunStagedParams{
 		TenantID: run.TenantID, DreamRunID: run.DreamRunID,
-		NarrativeDiary: optionalText(diary), UnifiedDiffMd: pgtype.Text{String: diff.String(), Valid: true},
+		NarrativeDiary: optionalText(summary.template()), UnifiedDiffMd: pgtype.Text{String: diff.String(), Valid: true},
 	})
 }
 
@@ -299,15 +295,14 @@ func (d stageData) forgetting(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries
 		if target == "archived" {
 			risk = "high_review"
 		}
-		p, err := existingProposal(ctx, tx, d.tenant, "deep", "lifecycle_demote", risk,
-			rowKey{Table: episodesTable, ID: ep.EpisodeID}, episodeChange{TargetState: target, Retention: float32(retention)}, nil)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		proposals = append(proposals, p)
+		proposals = append(proposals, proposal{
+			phase: "deep", action: "lifecycle_demote", risk: risk,
+			target: rowKey{Table: episodesTable, ID: ep.EpisodeID},
+			after:  episodeChange{TargetState: target, Retention: float32(retention)},
+		})
+	}
+	if err := loadBeforeStates(ctx, tx, d.tenant, proposals); err != nil {
+		return nil, err
 	}
 	return proposals, nil
 }

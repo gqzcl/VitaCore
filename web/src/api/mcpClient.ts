@@ -36,16 +36,24 @@ interface ReadResourceEnvelope {
   }>;
 }
 
-export interface McpClientOptions {
+export interface McpRequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface McpClientOptions extends McpRequestOptions {
   basePath?: string;
   fetchImpl?: typeof fetch;
 }
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
+const DEFAULT_TIMEOUT_MS = 15_000;
 
 export class VitaCoreMcpClient {
   private readonly basePath: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+  private readonly signal?: AbortSignal;
   // Runtime API key lives exclusively in JS heap memory; never persisted or logged.
   private apiKey = '';
   private nextId = 1;
@@ -53,6 +61,8 @@ export class VitaCoreMcpClient {
   constructor(options: McpClientOptions = {}) {
     this.basePath = (options.basePath ?? '').replace(/\/+$/, '');
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.signal = options.signal;
   }
 
   setApiKey(key: string): void {
@@ -67,84 +77,94 @@ export class VitaCoreMcpClient {
     this.apiKey = '';
   }
 
-  async checkHealth(): Promise<HealthCheckResult> {
+  async checkHealth(options?: McpRequestOptions): Promise<HealthCheckResult> {
     const started = Date.now();
+    const elapsed = () => Math.max(0, Date.now() - started);
     try {
-      const response = await this.fetchImpl(`${this.basePath}/healthz`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-      });
-      const latencyMs = Math.max(0, Date.now() - started);
-      if (!response.ok) {
-        return {
-          ok: false,
-          statusText: `HTTP ${response.status}`,
-          latencyMs,
-          error: new McpClientError(
-            'disconnected',
-            `健康检查返回 HTTP ${response.status}`,
-            { httpStatus: response.status }
-          ),
-        };
-      }
-      const payload = (await response.json()) as HealthStatus;
-      return {
-        ok: payload?.status === 'ok',
-        statusText: payload?.status || 'unknown',
-        latencyMs,
-        payload,
-      };
+      return await this.request(
+        '/healthz',
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        async (response) => {
+          if (!response.ok) {
+            void response.body?.cancel().catch(() => {});
+            return {
+              ok: false,
+              statusText: `HTTP ${response.status}`,
+              latencyMs: elapsed(),
+              error: new McpClientError(
+                'disconnected',
+                `健康检查返回 HTTP ${response.status}`,
+                { httpStatus: response.status }
+              ),
+            };
+          }
+          const payload = (await response.json()) as HealthStatus;
+          const status = typeof payload?.status === 'string' ? payload.status : 'unknown';
+          return {
+            ok: status === 'ok',
+            statusText: status || 'unknown',
+            latencyMs: elapsed(),
+            payload,
+          };
+        },
+        options
+      );
     } catch (err) {
-      const latencyMs = Math.max(0, Date.now() - started);
       return {
         ok: false,
         statusText: 'unreachable',
-        latencyMs,
+        latencyMs: elapsed(),
         error: classifyTransportError(err),
       };
     }
   }
 
-  async initialize(): Promise<McpInitializeResult> {
-    return this.rpc<McpInitializeResult>('initialize', {
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: {
-        name: 'vitacore-admin-web',
-        version: '0.1.0',
+  async initialize(options?: McpRequestOptions): Promise<McpInitializeResult> {
+    return this.rpc<McpInitializeResult>(
+      'initialize',
+      {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: {
+          name: 'vitacore-admin-web',
+          version: '0.1.0',
+        },
       },
-    });
+      options
+    );
   }
 
-  async listTools(): Promise<McpToolInfo[]> {
-    const res = await this.rpc<{ tools?: McpToolInfo[] }>('tools/list', {});
-    return res.tools ?? [];
+  async listTools(options?: McpRequestOptions): Promise<McpToolInfo[]> {
+    const res = await this.rpc<{ tools?: McpToolInfo[] }>('tools/list', {}, options);
+    return Array.isArray(res.tools) ? res.tools : [];
   }
 
-  async listResources(): Promise<McpResourceInfo[]> {
+  async listResources(options?: McpRequestOptions): Promise<McpResourceInfo[]> {
     const res = await this.rpc<{ resources?: McpResourceInfo[] }>(
       'resources/list',
-      {}
+      {},
+      options
     );
-    return res.resources ?? [];
+    return Array.isArray(res.resources) ? res.resources : [];
   }
 
-  async listResourceTemplates(): Promise<McpResourceTemplateInfo[]> {
+  async listResourceTemplates(options?: McpRequestOptions): Promise<McpResourceTemplateInfo[]> {
     const res = await this.rpc<{
       resourceTemplates?: McpResourceTemplateInfo[];
-    }>('resources/templates/list', {});
-    return res.resourceTemplates ?? [];
+    }>('resources/templates/list', {}, options);
+    return Array.isArray(res.resourceTemplates) ? res.resourceTemplates : [];
   }
 
   async callTool<T>(
     name: string,
-    args: Record<string, unknown> = {}
+    args: Record<string, unknown> = {},
+    options?: McpRequestOptions
   ): Promise<{ result: T; summaryText?: string }> {
-    const envelope = await this.rpc<CallToolEnvelope<T>>('tools/call', {
-      name,
-      arguments: compactArgs(args),
-    });
+    const envelope = await this.rpc<CallToolEnvelope<T>>(
+      'tools/call',
+      { name, arguments: compactArgs(args) },
+      options
+    );
 
     const summaryText = extractFirstText(envelope.content);
     if (envelope.isError) {
@@ -176,11 +196,9 @@ export class VitaCoreMcpClient {
     );
   }
 
-  async readResource(uri: string): Promise<McpResourceContent> {
-    const envelope = await this.rpc<ReadResourceEnvelope>('resources/read', {
-      uri,
-    });
-    const item = envelope.contents?.[0];
+  async readResource(uri: string, options?: McpRequestOptions): Promise<McpResourceContent> {
+    const envelope = await this.rpc<ReadResourceEnvelope>('resources/read', { uri }, options);
+    const item = Array.isArray(envelope.contents) ? envelope.contents[0] : undefined;
     if (!item || typeof item.text !== 'string') {
       throw new McpClientError(
         'not_found',
@@ -194,29 +212,36 @@ export class VitaCoreMcpClient {
     };
   }
 
-  async probeLegacyEndpoint(): Promise<{
+  async probeLegacyEndpoint(options?: McpRequestOptions): Promise<{
     reachable: boolean;
     httpStatus?: number;
     sessionId?: string;
     detail: string;
   }> {
     try {
-      const headers = this.buildHeaders();
-      const response = await this.fetchImpl(`${this.basePath}/mcp/legacy`, {
-        method: 'POST',
-        headers,
-        cache: 'no-store',
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: this.nextId++,
-          method: 'initialize',
-          params: {
-            protocolVersion: MCP_PROTOCOL_VERSION,
-            capabilities: {},
-            clientInfo: { name: 'vitacore-admin-web-probe', version: '0.1.0' },
-          },
-        }),
-      });
+      const response = await this.request(
+        '/mcp/legacy',
+        {
+          method: 'POST',
+          headers: this.buildHeaders(),
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: this.nextId++,
+            method: 'initialize',
+            params: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              capabilities: {},
+              clientInfo: { name: 'vitacore-admin-web-probe', version: '0.1.0' },
+            },
+          }),
+        },
+        (response) => {
+          // The probe only needs status and headers, even for a streaming response.
+          void response.body?.cancel().catch(() => {});
+          return response;
+        },
+        options
+      );
       if (response.status === 401) {
         return {
           reachable: false,
@@ -262,28 +287,66 @@ export class VitaCoreMcpClient {
     return headers;
   }
 
+  private async request<T>(
+    path: string,
+    init: RequestInit,
+    readResponse: (response: Response) => T | Promise<T>,
+    options?: McpRequestOptions
+  ): Promise<T> {
+    const controller = new AbortController();
+    const signals = [controller.signal];
+    if (this.signal) signals.push(this.signal);
+    if (options?.signal) signals.push(options.signal);
+    const signal = signals.length === 1 ? controller.signal : AbortSignal.any(signals);
+    const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
+    const timeoutError = new McpClientError('disconnected', `请求超时（${timeoutMs} ms）`);
+    const timer = setTimeout(() => controller.abort(timeoutError), timeoutMs);
+    try {
+      signal.throwIfAborted();
+      const response = await this.fetchImpl(`${this.basePath}${path}`, {
+        ...init,
+        cache: 'no-store',
+        signal,
+      });
+      const result = await readResponse(response);
+      signal.throwIfAborted();
+      return result;
+    } catch (err) {
+      if (signal.aborted) {
+        if (signal.reason === timeoutError) throw timeoutError;
+        throw new McpClientError('disconnected', '请求已取消');
+      }
+      throw classifyTransportError(err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async rpc<T>(
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    options?: McpRequestOptions
   ): Promise<T> {
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.basePath}/mcp`, {
+    return this.request(
+      '/mcp',
+      {
         method: 'POST',
         headers: this.buildHeaders(),
-        cache: 'no-store',
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: this.nextId++,
           method,
           params,
         }),
-      });
-    } catch (err) {
-      throw classifyTransportError(err);
-    }
+      },
+      (response) => this.readRpcResponse<T>(response, method),
+      options
+    );
+  }
 
+  private async readRpcResponse<T>(response: Response, method: string): Promise<T> {
     if (response.status === 401) {
+      void response.body?.cancel().catch(() => {});
       throw new McpClientError(
         'unauthorized',
         '认证失败 (HTTP 401)：请在顶部输入有效的运行期 X-Memory-Api-Key。',
@@ -291,6 +354,7 @@ export class VitaCoreMcpClient {
       );
     }
     if (response.status === 403) {
+      void response.body?.cancel().catch(() => {});
       throw new McpClientError(
         'forbidden',
         '访问被拒绝 (HTTP 403)：请求 Origin 未通过后端校验或权限不足。',
@@ -307,7 +371,7 @@ export class VitaCoreMcpClient {
     }
 
     const contentType = response.headers.get('content-type') || '';
-    const rawBody = await safeReadText(response);
+    const rawBody = await response.text();
     const envelope = parseMcpPayload<T>(rawBody, contentType);
 
     if (envelope.error) {
@@ -316,7 +380,7 @@ export class VitaCoreMcpClient {
         envelope.error.code
       );
     }
-    if (envelope.result === undefined) {
+    if (envelope.result === undefined || envelope.result === null) {
       throw new McpClientError(
         'invalid_response',
         `方法 ${method} 返回缺少 result 字段`
@@ -339,9 +403,9 @@ function compactArgs(args: Record<string, unknown>): Record<string, unknown> {
 function extractFirstText(
   content?: Array<{ type?: string; text?: string }>
 ): string | undefined {
-  if (!content) return undefined;
+  if (!Array.isArray(content)) return undefined;
   for (const item of content) {
-    if (typeof item.text === 'string') {
+    if (typeof item?.text === 'string') {
       return item.text;
     }
   }
@@ -352,21 +416,20 @@ function parseMcpPayload<T>(
   rawBody: string,
   contentType: string
 ): JsonRpcEnvelope<T> {
-  if (contentType.includes('text/event-stream')) {
-    const lines = rawBody.split(/\r?\n/);
-    const dataLines: string[] = [];
-    for (const line of lines) {
-      if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart());
+  try {
+    let candidate: string | undefined;
+    if (contentType.includes('text/event-stream')) {
+      for (const line of rawBody.split(/\r?\n/)) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trimStart();
+        if (data.startsWith('{')) candidate = data;
       }
     }
-    const candidate = dataLines.reverse().find((l) => l.startsWith('{'));
-    if (candidate) {
-      return JSON.parse(candidate) as JsonRpcEnvelope<T>;
+    const envelope: unknown = JSON.parse(candidate ?? rawBody);
+    if (envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) {
+      throw new Error('Invalid JSON-RPC envelope');
     }
-  }
-  try {
-    return JSON.parse(rawBody) as JsonRpcEnvelope<T>;
+    return envelope as JsonRpcEnvelope<T>;
   } catch {
     throw new McpClientError(
       'invalid_response',
@@ -377,6 +440,10 @@ function parseMcpPayload<T>(
 }
 
 function classifyTransportError(err: unknown): McpClientError {
+  if (err instanceof McpClientError) return err;
+  if (err instanceof Error && err.name === 'AbortError') {
+    return new McpClientError('disconnected', '请求已取消');
+  }
   const msg = err instanceof Error ? err.message : String(err);
   return new McpClientError(
     'disconnected',

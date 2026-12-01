@@ -227,7 +227,7 @@ export interface DreamRunSummary {
 
 export interface DreamInspectResult {
   run: DreamRunSummary;
-  narrative_diary: string;
+  narrative_diary?: string;
   unified_diff_md: string;
   proposals: DreamProposalView[] | null;
 }

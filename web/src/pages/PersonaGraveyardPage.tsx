@@ -15,6 +15,7 @@ import {
   PERSONA_MODE_LABELS,
   SCOPE_OPTIONS,
   formatDateTime,
+  formatNumber,
 } from '../utils/format';
 
 export interface PersonaGraveyardPageProps {
@@ -88,7 +89,7 @@ export const PersonaGraveyardPage: React.FC<PersonaGraveyardPageProps> = ({
         max_results: 20,
         tenant_id: tenantOverride.trim() || undefined,
       });
-      setGraveyardEntries(res.result.entries ?? []);
+      setGraveyardEntries(Array.isArray(res.result.entries) ? res.result.entries : []);
     } catch (err) {
       setGraveyardError(err);
     } finally {
@@ -103,7 +104,7 @@ export const PersonaGraveyardPage: React.FC<PersonaGraveyardPageProps> = ({
     try {
       const res = await client.readResource('memory://graveyard/active');
       const parsed = JSON.parse(res.text) as GraveyardEntry[];
-      setGraveyardEntries(parsed ?? []);
+      setGraveyardEntries(Array.isArray(parsed) ? parsed : []);
     } catch (err) {
       setGraveyardError(err);
     } finally {
@@ -118,7 +119,7 @@ export const PersonaGraveyardPage: React.FC<PersonaGraveyardPageProps> = ({
       const res = await client.callTool<MemoryBriefing>('memory_briefing', {
         tenant_id: tenantOverride.trim() || undefined,
       });
-      setBriefingModels(res.result.mental_models ?? []);
+      setBriefingModels(Array.isArray(res.result.mental_models) ? res.result.mental_models : []);
     } catch (err) {
       setModelsError(err);
     } finally {
@@ -259,13 +260,13 @@ export const PersonaGraveyardPage: React.FC<PersonaGraveyardPageProps> = ({
             <div className="vc-item-card">
               <div className="vc-meta-row">
                 <span>
-                  允许域: <code className="vc-code-inline">{personaData.allowed_domains?.join(', ') || '无'}</code>
+                  允许域: <code className="vc-code-inline">{(Array.isArray(personaData.allowed_domains) && personaData.allowed_domains.join(', ')) || '无'}</code>
                 </span>
                 <span>
-                  屏蔽域: <code className="vc-code-inline">{personaData.blocked_domains?.join(', ') || '无'}</code>
+                  屏蔽域: <code className="vc-code-inline">{(Array.isArray(personaData.blocked_domains) && personaData.blocked_domains.join(', ')) || '无'}</code>
                 </span>
                 <span>
-                  不可变规则 ID: <code className="vc-code-inline">{personaData.immutable_rule_ids?.join(', ') || '无'}</code>
+                  不可变规则 ID: <code className="vc-code-inline">{(Array.isArray(personaData.immutable_rule_ids) && personaData.immutable_rule_ids.join(', ')) || '无'}</code>
                 </span>
               </div>
               <div>
@@ -350,7 +351,7 @@ export const PersonaGraveyardPage: React.FC<PersonaGraveyardPageProps> = ({
                       </span>
                       {entry.similarity > 0 && (
                         <span className="vc-badge vc-badge--neutral">
-                          相似度 {entry.similarity.toFixed(3)}
+                          相似度 {formatNumber(entry.similarity, 3)}
                         </span>
                       )}
                     </div>

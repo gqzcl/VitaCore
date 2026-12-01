@@ -8,13 +8,20 @@ import {
   McpResourceTemplateInfo,
   McpToolInfo,
 } from './api/types';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout, NavTab } from './components/Layout';
 import { DreamPage } from './pages/DreamPage';
 import { HealthPage } from './pages/HealthPage';
 import { MemoryGraphPage } from './pages/MemoryGraphPage';
 import { PersonaGraveyardPage } from './pages/PersonaGraveyardPage';
 
-export const App: React.FC = () => {
+export const App: React.FC = () => (
+  <ErrorBoundary>
+    <AdminConsole />
+  </ErrorBoundary>
+);
+
+const AdminConsole: React.FC = () => {
   const client = useMemo(() => new VitaCoreMcpClient(), []);
 
   const [activeTab, setActiveTab] = useState<NavTab>('health');
@@ -125,7 +132,11 @@ export const App: React.FC = () => {
         <MemoryGraphPage client={client} tenantOverride={tenantOverride} />
       )}
       {activeTab === 'dream' && (
-        <DreamPage client={client} tenantOverride={tenantOverride} />
+        <DreamPage
+          key={tenantOverride.trim()}
+          client={client}
+          tenantOverride={tenantOverride}
+        />
       )}
       {activeTab === 'persona' && (
         <PersonaGraveyardPage client={client} tenantOverride={tenantOverride} />

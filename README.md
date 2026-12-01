@@ -22,8 +22,8 @@ VitaCore/
 ├── internal/
 │   ├── core/                        # 零依赖领域模型与接口契约（contracts.go / types.go / phase23.go）
 │   ├── config/                      # 运行时配置加载（环境变量与 .env 回退）
-│   ├── app/                         # 运行时依赖装配与 HTTP 路由接线
-│   ├── store/                       # Goose SQL 迁移（0001–0003）、sqlc 查询与生成代码
+│   ├── app/                         # 运行时依赖装配与 HTTP 路由接线（含 /admin/ 静态托管）
+│   ├── store/                       # Goose SQL 迁移（0001–0004）、sqlc 查询与生成代码
 │   ├── persona/                     # Git IR 同步、6 桶跨模型编译器、压缩重锚定与语风回归矩阵
 │   ├── proxy/                       # OpenAI Chat/Responses 与 Anthropic Messages 透明代理 + SSE TeeStream
 │   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、12 工具、4 资源与 stdio
@@ -49,7 +49,7 @@ cp -n .env.example .env
 # 启动默认 PG18 (pgvector/pgvector:pg18，兼容 x86_64 与 ARM64)
 make up
 
-# 执行数据库迁移（0001–0003）与 sqlc 代码生成检查
+# 执行数据库迁移（0001–0004）与 sqlc 代码生成检查
 make migrate
 make sqlc
 ```
@@ -69,14 +69,16 @@ curl -fsS http://127.0.0.1:11435/v1/embeddings \
 ### 4. 启动后端、CLI 与管理台前端
 
 ```bash
-make build
+make build          # 构建后端与 CLI 二进制（若本地存在 ./web/dist 或设置 PAVO_WEB_DIST_DIR，/admin/ 自动托管）
+# 或一步打包前端并内嵌进单二进制：
+make build-with-web
 ./bin/pavo sync
 ./bin/pavo serve
 ```
 
-- 另开终端运行 `./bin/pavo worker` 处理异步抽取与 `dream_run` 队列，或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。
+- 另开终端运行 `./bin/pavo worker` 处理异步抽取与 `dream_run` 队列（按 `PAVO_DREAM_CRON` 自动定时入队干跑，仅暂存待审），或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。
 - 常用治理命令：`pavo recall`、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
-- 启动本地管理台前端（同源代理转发 `/healthz` 与 `/mcp` 到本机 `pavo serve`，详见 [web/README.md](web/README.md)）：
+- 启动开发期管理台（同源代理转发 `/healthz` 与 `/mcp`）或直接访问 `pavo serve` 托管的 `http://127.0.0.1:8080/admin/`，详见 [web/README.md](web/README.md)：
 
 ```bash
 cd web

@@ -35,7 +35,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `cmd/pavo/`：CLI 与进程入口（`serve`, `worker`, `mcp-stdio`, `sync`, `recall`, `reembed`, `facts`, `graveyard`, `dream`, `forget`）
 - `internal/core/`：零外部依赖的领域模型与接口契约（所有包以此对齐）
 - `internal/config/` 与 `internal/app/`：配置加载与服务装配接线
-- `internal/store/`：Goose 迁移（`0001–0003`）、sqlc 查询与生成代码
+- `internal/store/`：Goose 迁移（`0001–0004`）、sqlc 查询与生成代码
 - `internal/persona/`：Git IR 同步、跨模型编译器、滞回切档、五大模型补丁、压缩重锚定与 A-Anchor
 - `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
 - `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、12 工具、4 只读资源与 `stdio`

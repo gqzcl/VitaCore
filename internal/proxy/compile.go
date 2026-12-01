@@ -40,7 +40,7 @@ func (cache *staticPrompts) fallback(key staticPromptKey) core.CompiledPrompt {
 	return cache.prompts[key]
 }
 
-func (h *Handler) compile(ctx context.Context, opts core.CompileOptions, req core.RecallRequest) (core.CompiledPrompt, bool) {
+func (h *Handler) compile(ctx context.Context, opts core.CompileOptions, req *core.RecallRequest) (core.CompiledPrompt, bool) {
 	limit := maxPromptTime
 	if ms := h.deps.Config.RecallTimeoutMS; ms > 0 && ms < int(maxPromptTime/time.Millisecond) {
 		limit = time.Duration(ms) * time.Millisecond
@@ -48,15 +48,40 @@ func (h *Handler) compile(ctx context.Context, opts core.CompileOptions, req cor
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var packet core.RecallPacket
+	compiler, extended := h.deps.Compiler.(core.PersonaCompilerEx)
+	key := staticPromptKey{model: opts.ModelID, mode: opts.Mode}
+	compile := func(ctx context.Context, opts core.CompileOptions) (core.CompiledPrompt, bool) {
+		return bounded(ctx, h.compileSlots, func() (core.CompiledPrompt, error) {
+			if extended {
+				out, err := compiler.CompileWithOptions(ctx, opts)
+				return out.CompiledPrompt, err
+			}
+			return h.deps.Compiler.Compile(ctx, opts.ModelID, opts.Mode, opts.TurnCount, opts.SwitchedModel || opts.Compacted, opts.Packet)
+		})
+	}
+	static := h.static.fallback(key)
 	if h.deps.Retriever != nil && req.QueryText != "" && len(req.AllowedScopes) > 0 {
+		if h.cacheRecorder != nil && h.deps.Compiler != nil {
+			// Resolve the base prefix before recall. A pinned briefing can change
+			// the final key, which the proxy records after the second compile.
+			prefixCtx, stopPrefix := context.WithTimeout(ctx, min(10*time.Millisecond, limit/4))
+			prefixOpts := core.CompileOptions{ModelID: opts.ModelID, Mode: opts.Mode}
+			if prefix, ok := compile(prefixCtx, prefixOpts); ok {
+				prefix.EphemeralTailText = ""
+				static = prefix
+			}
+			stopPrefix()
+			req.PersonaCommitSHA, req.PrefixCacheKey = static.PersonaCommitSHA, static.PrefixCacheKey
+		}
 		// Leave time to render the static shell even if retrieval ignores cancellation.
 		recallLimit := limit
 		if h.deps.Compiler != nil {
 			recallLimit -= min(10*time.Millisecond, limit/4)
 		}
 		recallCtx, stopRecall := context.WithTimeout(ctx, recallLimit)
+		recallReq := *req
 		recalled, ok := bounded(recallCtx, h.recallSlots, func() (core.RecallPacket, error) {
-			return h.deps.Retriever.Recall(recallCtx, req)
+			return h.deps.Retriever.Recall(recallCtx, recallReq)
 		})
 		stopRecall()
 		if !ok || recalled.Degraded {
@@ -70,17 +95,9 @@ func (h *Handler) compile(ctx context.Context, opts core.CompileOptions, req cor
 	}
 
 	opts.Packet = packet
-	compiler, extended := h.deps.Compiler.(core.PersonaCompilerEx)
-	key := staticPromptKey{model: opts.ModelID, mode: opts.Mode}
-	compiled, ok := bounded(ctx, h.compileSlots, func() (core.CompiledPrompt, error) {
-		if extended {
-			out, err := compiler.CompileWithOptions(ctx, opts)
-			return out.CompiledPrompt, err
-		}
-		return h.deps.Compiler.Compile(ctx, opts.ModelID, opts.Mode, opts.TurnCount, opts.SwitchedModel || opts.Compacted, opts.Packet)
-	})
+	compiled, ok := compile(ctx, opts)
 	if !ok {
-		return h.static.fallback(key), true
+		return static, true
 	}
 	if len(packet.PinnedMentalModels) == 0 {
 		h.static.remember(key, compiled)

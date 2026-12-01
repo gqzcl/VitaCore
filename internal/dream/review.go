@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/pgvector/pgvector-go"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -79,6 +80,10 @@ func lockRun(ctx context.Context, tx pgx.Tx, tenant string, id uuid.UUID) (strin
 }
 
 func (e *Engine) ApplyDecision(ctx context.Context, dreamRunID, action string, excludeProposalIDs []string) error {
+	return e.ApplyDecisionForTenant(ctx, "", dreamRunID, action, excludeProposalIDs)
+}
+
+func (e *Engine) ApplyDecisionForTenant(ctx context.Context, tenantID, dreamRunID, action string, excludeProposalIDs []string) error {
 	switch action {
 	case "accept", "partial_accept", "reject":
 	default:
@@ -99,7 +104,17 @@ func (e *Engine) ApplyDecision(ctx context.Context, dreamRunID, action string, e
 		}
 	}
 
-	tenant := e.tenantID
+	tenant := tenantOrDefault(tenantID, e.tenantID)
+	e.embeddingMu.RLock()
+	embedder, embeddingModel := e.embedder, e.embeddingModel
+	e.embeddingMu.RUnlock()
+	var vectors map[uuid.UUID]*pgvector.HalfVector
+	if action != "reject" && embedder != nil {
+		vectors, err = e.prepareRuleVectors(ctx, embedder, embeddingModel, tenant, id, excluded)
+		if err != nil {
+			return err
+		}
+	}
 	return store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		status, _, watermark, err := lockRun(ctx, tx, tenant, id)
 		if err != nil {
@@ -129,11 +144,11 @@ func (e *Engine) ApplyDecision(ctx context.Context, dreamRunID, action string, e
 			}
 			decision := "rejected"
 			if action != "reject" && !excluded[p.ProposalID] {
-				change, err := e.applyProposal(ctx, tx, q, tenant, watermark, p)
+				change, err := e.applyProposal(ctx, tx, q, tenant, watermark, p, embeddingModel, vectors[p.ProposalID])
 				if err != nil {
 					return fmt.Errorf("apply %s %s: %w", p.ActionType, p.ProposalID, err)
 				}
-				snapshot = append(snapshot, change)
+				snapshot = append(snapshot, change...)
 				decision = "accepted"
 			}
 			if err := q.UpdateDreamProposalDecision(ctx, sqlcgen.UpdateDreamProposalDecisionParams{
@@ -160,7 +175,7 @@ func (e *Engine) ApplyDecision(ctx context.Context, dreamRunID, action string, e
 	})
 }
 
-func (e *Engine) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, watermark time.Time, p sqlcgen.DreamProposal) (rowSnapshot, error) {
+func (e *Engine) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, watermark time.Time, p sqlcgen.DreamProposal, embeddingModel string, vector *pgvector.HalfVector) ([]rowSnapshot, error) {
 	change := rowSnapshot{Key: rowKey{Table: p.TargetTable, ID: uuid.UUID(p.TargetID.Bytes)}}
 	var (
 		episode episodeChange
@@ -182,10 +197,10 @@ func (e *Engine) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Querie
 	case "update_cooccurrence":
 		payload = &pair
 	default:
-		return change, fmt.Errorf("unsupported dream action %q", p.ActionType)
+		return nil, fmt.Errorf("unsupported dream action %q", p.ActionType)
 	}
 	if err := json.Unmarshal(p.AfterState, payload); err != nil {
-		return change, err
+		return nil, err
 	}
 	key := &change.Key
 	switch payload {
@@ -200,40 +215,39 @@ func (e *Engine) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Querie
 		"upsert_mental_model": modelsTable, "update_cooccurrence": pairsTable,
 	}
 	if p.TargetTable != expected[p.ActionType] {
-		return change, fmt.Errorf("unexpected table %q for %s", p.TargetTable, p.ActionType)
+		return nil, fmt.Errorf("unexpected table %q for %s", p.TargetTable, p.ActionType)
+	}
+
+	if payload == &edge {
+		return promoteEdge(ctx, tx, q, tenant, key.ID, edge, p.BeforeState)
 	}
 
 	var err error
 	if key.Table != rulesTable || key.ID != uuid.Nil {
 		change.Before, err = readRow(ctx, tx, tenant, *key, true)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return change, err
+			return nil, err
 		}
 	}
 	if !bytes.Equal(change.Before, p.BeforeState) {
-		return change, fmt.Errorf("target changed since staging")
+		return nil, fmt.Errorf("target changed since staging")
 	}
 
 	switch payload {
 	case &episode:
 		err = applyEpisode(ctx, tx, q, tenant, *key, change.Before, episode)
-	case &edge:
-		if err = checkEvidence(ctx, tx, tenant, edge.Evidence); err == nil {
-			_, err = tx.Exec(ctx, `UPDATE kg_edges SET trust_state = 'verified'
-				WHERE tenant_id = $1 AND edge_id = $2`, tenant, key.ID)
-		}
 	case &rule:
-		key.ID, err = e.applyRule(ctx, tx, q, tenant, key.ID, rule)
+		key.ID, err = e.applyRule(ctx, tx, q, tenant, key.ID, rule, embeddingModel, vector)
 	case &model:
 		key.ID, err = applyModel(ctx, tx, q, tenant, key.ID, watermark, change.Before, model)
 	case &pair:
 		err = applyPair(ctx, tx, tenant, change.Before != nil, pair)
 	}
 	if err != nil {
-		return change, err
+		return nil, err
 	}
 	change.After, err = readRow(ctx, tx, tenant, *key, false)
-	return change, err
+	return []rowSnapshot{change}, err
 }
 
 func applyEpisode(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, key rowKey, before json.RawMessage, change episodeChange) error {
@@ -389,7 +403,7 @@ func applyPair(ctx context.Context, tx pgx.Tx, tenant string, existed bool, chan
 	return err
 }
 
-func (e *Engine) applyRule(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, id uuid.UUID, change ruleChange) (uuid.UUID, error) {
+func (e *Engine) applyRule(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, id uuid.UUID, change ruleChange, embeddingModel string, vector *pgvector.HalfVector) (uuid.UUID, error) {
 	if err := checkEvidence(ctx, tx, tenant, change.Evidence); err != nil {
 		return id, err
 	}
@@ -418,7 +432,7 @@ func (e *Engine) applyRule(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, t
 			AbandonedApproach: optionalText(change.Abandoned), FailureReason: optionalText(change.Failure),
 			WorkingAlternative: optionalText(change.Alternative), RecurrenceSessions: int32(change.Recurrence),
 			IsUserBlessed: change.Blessed, TrustState: "candidate", EvidenceSessionIds: change.Sessions,
-			EvidenceTurnIds: change.Turns, EmbeddingModel: "bge-m3", EmbeddingDim: 1024,
+			EvidenceTurnIds: change.Turns, EmbeddingModel: embeddingModel, EmbeddingDim: ruleEmbeddingDim, Embedding: vector,
 		})
 		if err != nil {
 			return id, err
@@ -468,11 +482,15 @@ func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 }
 
 func (e *Engine) Rollback(ctx context.Context, dreamRunID string) error {
+	return e.RollbackForTenant(ctx, "", dreamRunID)
+}
+
+func (e *Engine) RollbackForTenant(ctx context.Context, tenantID, dreamRunID string) error {
 	id, err := uuid.Parse(dreamRunID)
 	if err != nil {
 		return err
 	}
-	tenant := e.tenantID
+	tenant := tenantOrDefault(tenantID, e.tenantID)
 	return store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		status, raw, _, err := lockRun(ctx, tx, tenant, id)
 		if err != nil {
@@ -533,7 +551,8 @@ func restoreRow(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 		// The generated restore reconstructs the range. Restore the exact
 		// original range instead, including its lower-bound inclusivity.
 		_, err := tx.Exec(ctx, `UPDATE kg_edges t SET trust_state = prior.trust_state, conflict_flag = prior.conflict_flag,
-			system_period = prior.system_period FROM jsonb_populate_record(NULL::kg_edges, $3) prior
+			system_period = prior.system_period, valid_period = prior.valid_period,
+			superseded_by_edge_id = prior.superseded_by_edge_id FROM jsonb_populate_record(NULL::kg_edges, $3) prior
 			WHERE t.tenant_id = $1 AND t.edge_id = $2`, tenant, key.ID, snap.Before)
 		return err
 	case rulesTable:

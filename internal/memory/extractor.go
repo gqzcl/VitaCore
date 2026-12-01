@@ -152,8 +152,8 @@ type RuleBasedExtractor struct {
 
 func (r RuleBasedExtractor) Extract(ctx context.Context, turns []sqlcgen.ConversationTurn) (ExtractedBatch, error) {
 	var out ExtractedBatch
-	var sentences []string
-	seen := make(map[string]bool)
+	var sentences, userSentences []string
+	seen, seenUser := make(map[string]bool), make(map[string]bool)
 	for _, turn := range turns {
 		if err := ctx.Err(); err != nil {
 			return ExtractedBatch{}, err
@@ -163,17 +163,26 @@ func (r RuleBasedExtractor) Extract(ctx context.Context, turns []sqlcgen.Convers
 		}
 		text, _ := r.clean(turn.CleanContent)
 		for _, sentence := range splitSentences(text) {
-			if isFiller(sentence) || seen[sentence] {
+			if isFiller(sentence) {
 				continue
 			}
-			seen[sentence] = true
-			sentences = append(sentences, sentence)
-			if turn.Role == "user" || turn.Role == "" {
+			if !seen[sentence] {
+				seen[sentence] = true
+				sentences = append(sentences, sentence)
+			}
+			if (turn.Role == "user" || turn.Role == "") && cleanProofTier(turn.SourceTrustTier) && !seenUser[sentence] {
+				seenUser[sentence] = true
+				userSentences = append(userSentences, sentence)
 				if fact, ok := matchFact(sentence, turn.CreatedAt.Time); ok {
 					out.Facts = append(out.Facts, groundFact(fact, turn.CreatedAt.Time))
 				}
 			}
 		}
+	}
+	// When direct user evidence exists, leave assistant text out of the
+	// episode summary so it can be traced entirely to the user's turns.
+	if len(userSentences) > 0 {
+		sentences = userSentences
 	}
 	if len(sentences) == 0 {
 		return out, ctx.Err()

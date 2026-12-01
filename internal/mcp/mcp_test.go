@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
@@ -166,8 +167,15 @@ func TestToolsEndToEnd(t *testing.T) {
 			wantRecall := core.RecallRequest{
 				TenantID: deps.Config.TenantID, QueryText: "项目", AllowedScopes: []string{"work"},
 				ActiveMode: core.ModeWorkEngineering, HasWorkTools: true, BudgetTokens: 256, IncludeGraveyard: true,
+				AccessTrack: "mcp",
 			}
-			if in := received(t, memory.recalls); !reflect.DeepEqual(in, wantRecall) {
+			in := received(t, memory.recalls)
+			requestID := in.RequestID
+			if _, err := uuid.Parse(requestID); err != nil {
+				t.Errorf("request ID = %q: %v", requestID, err)
+			}
+			in.RequestID = ""
+			if !reflect.DeepEqual(in, wantRecall) {
 				t.Errorf("recall input = %+v, want %+v", in, wantRecall)
 			}
 			if len(recall.ExplicitFacts) != 1 || recall.ExplicitFacts[0].Content != "项目事实" {
@@ -176,8 +184,9 @@ func TestToolsEndToEnd(t *testing.T) {
 			callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
 				"query": "override tenant", "tenant_id": "alternate-tenant",
 			})
-			if in := received(t, memory.recalls); in.TenantID != "alternate-tenant" {
-				t.Errorf("recall tenant override was ignored: %+v", in)
+			if in := received(t, memory.recalls); in.TenantID != "alternate-tenant" ||
+				in.AccessTrack != "mcp" || in.RequestID == "" || in.RequestID == requestID {
+				t.Errorf("unexpected second recall request: %+v", in)
 			}
 
 			from, to := testValidityWindow()

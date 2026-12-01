@@ -1,4 +1,4 @@
-.PHONY: up down logs migrate migrate-down sqlc tidy test build run-serve run-worker
+.PHONY: up down logs migrate migrate-down sqlc tidy test build build-web build-with-web run-serve run-worker
 
 include .env.example
 -include .env
@@ -33,6 +33,12 @@ test:
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/pavo ./cmd/pavo
+
+build-web:
+	cd web && npm ci --no-audit --no-fund && npm run build -- --base=/admin/
+
+build-with-web: build-web
+	CGO_ENABLED=0 go build -tags embedweb -trimpath -ldflags="-s -w" -o bin/pavo ./cmd/pavo
 
 run-serve:
 	go run ./cmd/pavo serve

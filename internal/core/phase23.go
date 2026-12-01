@@ -294,11 +294,25 @@ type DreamTriggerResult struct {
 	To             time.Time `json:"to"`
 }
 
-// DreamService extends DreamEngine with inspection, diary lookup, and async job integration.
+// VectorEmbedder supplies vectors in the configured embedding space.
+type VectorEmbedder interface {
+	Embed(ctx context.Context, text string) ([]float32, error)
+	EmbeddingSpace() string
+}
+
+// RetrievalAuditCacheRecorder updates upstream prompt cache token telemetry on retrieval audit logs.
+type RetrievalAuditCacheRecorder interface {
+	RecordRetrievalCacheUsage(ctx context.Context, tenantID, requestID string, cacheReadTokens, cacheWriteTokens int) error
+}
+
+// DreamService extends DreamEngine with inspection, diary lookup, tenant-aware review, and async job integration.
 type DreamService interface {
 	DreamEngine
 	Inspect(ctx context.Context, tenantID string, dreamRunID string) (DreamInspectResult, error)
+	InspectWithOptions(ctx context.Context, tenantID string, dreamRunID string, includeHumanDiary bool) (DreamInspectResult, error)
 	LatestDiary(ctx context.Context, tenantID string) (DreamInspectResult, error)
+	ApplyDecisionForTenant(ctx context.Context, tenantID string, dreamRunID string, action string, excludeProposalIDs []string) error
+	RollbackForTenant(ctx context.Context, tenantID string, dreamRunID string) error
 	TriggerAsync(ctx context.Context, req DreamTriggerRequest) (DreamTriggerResult, error)
 	RunDreamJob(ctx context.Context, tenantID string, payload json.RawMessage) error
 }

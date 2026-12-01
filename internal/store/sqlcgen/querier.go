@@ -30,6 +30,7 @@ type Querier interface {
 	FailJob(ctx context.Context, arg FailJobParams) (int64, error)
 	FindActiveExclusiveEdges(ctx context.Context, arg FindActiveExclusiveEdgesParams) ([]FindActiveExclusiveEdgesRow, error)
 	FindCandidateEntitiesByTrgmOrVec(ctx context.Context, arg FindCandidateEntitiesByTrgmOrVecParams) ([]FindCandidateEntitiesByTrgmOrVecRow, error)
+	FindCorroboratingEdge(ctx context.Context, arg FindCorroboratingEdgeParams) (FindCorroboratingEdgeRow, error)
 	FindSeedEntitiesByText(ctx context.Context, arg FindSeedEntitiesByTextParams) ([]uuid.UUID, error)
 	ForgetEpisodeByID(ctx context.Context, arg ForgetEpisodeByIDParams) (int64, error)
 	ForgetEpisodesByClaim(ctx context.Context, arg ForgetEpisodesByClaimParams) (int64, error)
@@ -46,6 +47,7 @@ type Querier interface {
 	GetTurnsByIDs(ctx context.Context, arg GetTurnsByIDsParams) ([]ConversationTurn, error)
 	HybridRecallBgeM3(ctx context.Context, arg HybridRecallBgeM3Params) ([]HybridRecallBgeM3Row, error)
 	HybridRecallLexical(ctx context.Context, arg HybridRecallLexicalParams) ([]HybridRecallLexicalRow, error)
+	IncrementEdgeProof(ctx context.Context, arg IncrementEdgeProofParams) (IncrementEdgeProofRow, error)
 	InsertDreamProposal(ctx context.Context, arg InsertDreamProposalParams) (DreamProposal, error)
 	InsertExperienceRule(ctx context.Context, arg InsertExperienceRuleParams) (uuid.UUID, error)
 	InsertForgottenSession(ctx context.Context, arg InsertForgottenSessionParams) error
@@ -59,6 +61,7 @@ type Querier interface {
 	ListActiveEpisodesForForgetting(ctx context.Context, tenantID string) ([]MemoryEpisode, error)
 	ListActiveGraveyardRules(ctx context.Context, arg ListActiveGraveyardRulesParams) ([]ListActiveGraveyardRulesRow, error)
 	ListActiveStyleAnchors(ctx context.Context, arg ListActiveStyleAnchorsParams) ([]ListActiveStyleAnchorsRow, error)
+	ListActiveTombstoneClaims(ctx context.Context, arg ListActiveTombstoneClaimsParams) ([]ListActiveTombstoneClaimsRow, error)
 	ListCandidateEdges(ctx context.Context, arg ListCandidateEdgesParams) ([]ListCandidateEdgesRow, error)
 	ListCooccurringEntities(ctx context.Context, arg ListCooccurringEntitiesParams) ([]ListCooccurringEntitiesRow, error)
 	ListDreamProposalsByRun(ctx context.Context, dreamRunID uuid.UUID) ([]DreamProposal, error)
@@ -66,9 +69,11 @@ type Querier interface {
 	ListEntitiesNeedingEmbedding(ctx context.Context, arg ListEntitiesNeedingEmbeddingParams) ([]ListEntitiesNeedingEmbeddingRow, error)
 	ListEntityAliases(ctx context.Context, arg ListEntityAliasesParams) ([]ListEntityAliasesRow, error)
 	ListEpisodesNeedingEmbedding(ctx context.Context, arg ListEpisodesNeedingEmbeddingParams) ([]ListEpisodesNeedingEmbeddingRow, error)
+	ListExistingRulesForDream(ctx context.Context, tenantID string) ([]ListExistingRulesForDreamRow, error)
 	ListInteractiveEpisodesForDream(ctx context.Context, arg ListInteractiveEpisodesForDreamParams) ([]MemoryEpisode, error)
 	ListInteractiveTurnsForDream(ctx context.Context, arg ListInteractiveTurnsForDreamParams) ([]ConversationTurn, error)
 	ListMentalModelsByScopes(ctx context.Context, arg ListMentalModelsByScopesParams) ([]MentalModel, error)
+	ListMentalModelsForDream(ctx context.Context, tenantID string) ([]MentalModel, error)
 	ListModelCalibrationPatches(ctx context.Context) ([]ModelCalibrationPatch, error)
 	ListPendingEditProposals(ctx context.Context, arg ListPendingEditProposalsParams) ([]MemoryEditProposal, error)
 	ListPinnedMentalModels(ctx context.Context, arg ListPinnedMentalModelsParams) ([]ListPinnedMentalModelsRow, error)
@@ -92,8 +97,11 @@ type Querier interface {
 	RestoreEdgeState(ctx context.Context, arg RestoreEdgeStateParams) error
 	RestoreEpisodeState(ctx context.Context, arg RestoreEpisodeStateParams) error
 	RestoreExperienceRuleState(ctx context.Context, arg RestoreExperienceRuleStateParams) error
+	SearchActiveRulesBgeM3(ctx context.Context, arg SearchActiveRulesBgeM3Params) ([]SearchActiveRulesBgeM3Row, error)
+	SearchActiveRulesLexical(ctx context.Context, arg SearchActiveRulesLexicalParams) ([]SearchActiveRulesLexicalRow, error)
 	SearchGraveyardBgeM3(ctx context.Context, arg SearchGraveyardBgeM3Params) ([]SearchGraveyardBgeM3Row, error)
 	SearchGraveyardLexical(ctx context.Context, arg SearchGraveyardLexicalParams) ([]SearchGraveyardLexicalRow, error)
+	SearchRelevantMentalModels(ctx context.Context, arg SearchRelevantMentalModelsParams) ([]SearchRelevantMentalModelsRow, error)
 	SetEdgeSupersededBy(ctx context.Context, arg SetEdgeSupersededByParams) error
 	TouchRecalledEpisodes(ctx context.Context, arg TouchRecalledEpisodesParams) error
 	TruncateEdgeValidPeriod(ctx context.Context, arg TruncateEdgeValidPeriodParams) error
@@ -104,6 +112,7 @@ type Querier interface {
 	UpdateEntityEmbedding(ctx context.Context, arg UpdateEntityEmbeddingParams) (int64, error)
 	UpdateEpisodeEmbedding(ctx context.Context, arg UpdateEpisodeEmbeddingParams) (int64, error)
 	UpdateEpisodeLifecycleAndRetention(ctx context.Context, arg UpdateEpisodeLifecycleAndRetentionParams) error
+	UpdateRetrievalAuditCacheTokens(ctx context.Context, arg UpdateRetrievalAuditCacheTokensParams) error
 	UpdateRuleEmbedding(ctx context.Context, arg UpdateRuleEmbeddingParams) (int64, error)
 	UpdateStyleAnchorEmbedding(ctx context.Context, arg UpdateStyleAnchorEmbeddingParams) (int64, error)
 	UpdateTombstoneEmbedding(ctx context.Context, arg UpdateTombstoneEmbeddingParams) (int64, error)

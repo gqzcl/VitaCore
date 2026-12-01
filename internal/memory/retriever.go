@@ -7,8 +7,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,13 +25,15 @@ import (
 const recallTimeout = 200 * time.Millisecond
 
 type PGTRetriever struct {
-	lexicalBackend atomic.Pointer[LexicalBackend]
-	pool           *pgxpool.Pool
-	embedder       Embedder
-	timeout        time.Duration
-	tenantID       string
-	audit          chan struct{}
-	embeddingSlots chan struct{}
+	lexicalBackend    atomic.Pointer[LexicalBackend]
+	lexicalValidation atomic.Pointer[lexicalValidation]
+	pendingAudits     sync.Map
+	pool              *pgxpool.Pool
+	embedder          Embedder
+	timeout           time.Duration
+	tenantID          string
+	audit             chan struct{}
+	embeddingSlots    chan struct{}
 }
 
 var _ core.Retriever = (*PGTRetriever)(nil)
@@ -72,21 +76,20 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	if backend := r.lexicalBackend.Load(); backend != nil {
 		configured = string(*backend)
 	}
-	backend, warning, err := ValidateLexicalExtensions(ctx, r.pool, configured)
+	backend, warning, err := r.recallLexicalBackend(ctx, configured)
 	if errors.Is(err, errLexicalExtensionConflict) {
 		packet, _ := degraded()
 		packet.OmittedDiagnostics["lexical_extension_conflict"] = 1
 		return packet, nil
 	}
-	if err != nil {
-		return degraded()
-	}
 	vector := r.recallVector(ctx, query)
 	var rows []sqlcgen.HybridRecallLexicalRow
 	var warnings []sqlcgen.SearchGraveyardLexicalRow
 	var pinned []sqlcgen.ListPinnedMentalModelsRow
+	var relevant []sqlcgen.SearchRelevantMentalModelsRow
+	var rules []sqlcgen.SearchActiveRulesLexicalRow
 	run := func(q *sqlcgen.Queries, tx pgx.Tx) error {
-		rows, warnings, pinned = nil, nil, nil
+		rows, warnings, pinned, relevant, rules = nil, nil, nil, nil, nil
 		seeds, err := q.FindSeedEntitiesByText(ctx, sqlcgen.FindSeedEntitiesByTextParams{
 			TenantID: req.TenantID, Column2: scopes, Column3: query,
 		})
@@ -149,6 +152,18 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 				return err
 			}
 		}
+		if query != "" {
+			rules, err = searchActiveRules(ctx, q, req.TenantID, scopes, query, 10, embeddingSpace(r.embedder), vector)
+			if err != nil {
+				return err
+			}
+			relevant, err = q.SearchRelevantMentalModels(ctx, sqlcgen.SearchRelevantMentalModelsParams{
+				TenantID: req.TenantID, Column2: scopes, Column3: query, Limit: 2,
+			})
+			if err != nil {
+				return err
+			}
+		}
 		// This generated query filters by scope and projects only the briefing fields.
 		pinned, err = q.ListPinnedMentalModels(ctx, sqlcgen.ListPinnedMentalModelsParams{TenantID: req.TenantID, Column2: scopes})
 		return err
@@ -171,7 +186,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		return packet, nil
 	}
 
-	packet, included := packRecall(req.BudgetTokens, scopes, rows, warnings, pinned)
+	packet, included := packRecall(req, scopes, rows, warnings, pinned, rules, relevant)
 	if ctx.Err() != nil {
 		return degraded()
 	}
@@ -224,22 +239,66 @@ func (r *PGTRetriever) recallVector(ctx context.Context, query string) *pgvector
 }
 
 func searchGraveyard(ctx context.Context, q *sqlcgen.Queries, tenant string, scopes []string, query string, limit int32, model string, vector *pgvector.HalfVector) ([]sqlcgen.SearchGraveyardLexicalRow, error) {
-	if vector == nil {
-		return q.SearchGraveyardLexical(ctx, sqlcgen.SearchGraveyardLexicalParams{
-			TenantID: tenant, AllowedScopes: scopes, QText: query, MaxResults: limit,
-		})
+	lexical, err := q.SearchGraveyardLexical(ctx, sqlcgen.SearchGraveyardLexicalParams{
+		TenantID: tenant, AllowedScopes: scopes, QText: query, MaxResults: limit,
+	})
+	if err != nil || vector == nil {
+		return lexical, err
 	}
-	rows, err := q.SearchGraveyardBgeM3(ctx, sqlcgen.SearchGraveyardBgeM3Params{
+	semantic, err := q.SearchGraveyardBgeM3(ctx, sqlcgen.SearchGraveyardBgeM3Params{
 		TenantID: tenant, AllowedScopes: scopes, EmbeddingModel: model, QVec: *vector, MaxResults: limit,
 	})
-	out := make([]sqlcgen.SearchGraveyardLexicalRow, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, sqlcgen.SearchGraveyardLexicalRow(row))
-	}
-	return out, err
+	return mergeRules(lexical, semantic, int(limit),
+		func(row sqlcgen.SearchGraveyardLexicalRow) uuid.UUID { return row.RuleID },
+		func(row sqlcgen.SearchGraveyardBgeM3Row) sqlcgen.SearchGraveyardLexicalRow {
+			return sqlcgen.SearchGraveyardLexicalRow(row)
+		}), err
 }
 
-func packRecall(budget int, scopes []string, rows []sqlcgen.HybridRecallLexicalRow, warnings []sqlcgen.SearchGraveyardLexicalRow, pinned []sqlcgen.ListPinnedMentalModelsRow) (core.RecallPacket, []uuid.UUID) {
+func searchActiveRules(ctx context.Context, q *sqlcgen.Queries, tenant string, scopes []string, query string, limit int32, model string, vector *pgvector.HalfVector) ([]sqlcgen.SearchActiveRulesLexicalRow, error) {
+	lexical, err := q.SearchActiveRulesLexical(ctx, sqlcgen.SearchActiveRulesLexicalParams{
+		TenantID: tenant, AllowedScopes: scopes, QText: query, MaxResults: limit,
+	})
+	if err != nil || vector == nil {
+		return lexical, err
+	}
+	semantic, err := q.SearchActiveRulesBgeM3(ctx, sqlcgen.SearchActiveRulesBgeM3Params{
+		TenantID: tenant, AllowedScopes: scopes, EmbeddingModel: model, QVec: *vector, MaxResults: limit,
+	})
+	return mergeRules(lexical, semantic, int(limit),
+		func(row sqlcgen.SearchActiveRulesLexicalRow) uuid.UUID { return row.RuleID },
+		func(row sqlcgen.SearchActiveRulesBgeM3Row) sqlcgen.SearchActiveRulesLexicalRow {
+			return sqlcgen.SearchActiveRulesLexicalRow(row)
+		}), err
+}
+
+// Reserve result slots for lexical matches even when the vector index is full.
+// Keep each arm's ranking and give the lexical arm the first slot.
+func mergeRules[L, V any](lexical []L, semantic []V, limit int, id func(L) uuid.UUID, convert func(V) L) []L {
+	out := make([]L, 0, limit)
+	seen := make(map[uuid.UUID]bool, limit)
+	add := func(row L) {
+		key := id(row)
+		if len(out) < limit && !seen[key] {
+			seen[key] = true
+			out = append(out, row)
+		}
+	}
+	for i := 0; i < max(len(lexical), len(semantic)) && len(out) < limit; i++ {
+		if i < len(lexical) {
+			add(lexical[i])
+		}
+		if i < len(semantic) {
+			add(convert(semantic[i]))
+		}
+	}
+	return out
+}
+
+func packRecall(req core.RecallRequest, scopes []string, rows []sqlcgen.HybridRecallLexicalRow,
+	warnings []sqlcgen.SearchGraveyardLexicalRow, pinned []sqlcgen.ListPinnedMentalModelsRow,
+	rules []sqlcgen.SearchActiveRulesLexicalRow, models []sqlcgen.SearchRelevantMentalModelsRow) (core.RecallPacket, []uuid.UUID) {
+	budget := req.BudgetTokens
 	if budget <= 0 {
 		budget = 1500
 	}
@@ -282,22 +341,48 @@ func packRecall(budget int, scopes []string, rows []sqlcgen.HybridRecallLexicalR
 		}
 		return &packet.SubconsciousHints, &subconsciousBudget, "subconscious"
 	}
-	seen := make(map[uuid.UUID]bool)
-	for _, row := range rows {
-		if !slices.Contains(scopes, row.ScopeDomain) {
+	seen := make(map[string]bool)
+	pack := func(item core.MemoryItem) {
+		if !slices.Contains(scopes, item.ScopeDomain) {
 			packet.OmittedDiagnostics["scope"]++
-			continue
+			return
 		}
-		if seen[row.ItemID] {
-			continue
+		if seen[item.ID] {
+			return
 		}
-		seen[row.ItemID] = true
-		item := core.MemoryItem{ID: row.ItemID.String(), Kind: row.ItemKind, Content: row.Content, ScopeDomain: row.ScopeDomain,
-			DisclosureChannel: core.DisclosureChannel(row.DisclosureChannel), MentionPolicy: string(row.MentionPolicy), Score: row.FinalScore}
+		seen[item.ID] = true
+		switch item.MentionPolicy {
+		case "do_not_mention":
+			packet.OmittedDiagnostics["mention_policy_blocked"]++
+			return
+		case "implicit_only":
+			item.DisclosureChannel = core.ChannelSubconscious
+		case "explicit_ask_only":
+			if !queryMentionsItem(req.QueryText, item.Content) {
+				item.DisclosureChannel = core.ChannelSubconscious
+			}
+		}
 		dst, remaining, _ := channel(item)
 		if !appendItem(item, dst, remaining) {
 			overflow = append(overflow, item)
 		}
+	}
+	for _, rule := range rules {
+		pack(core.MemoryItem{ID: rule.RuleID.String(), Kind: "rule", ScopeDomain: rule.ScopeDomain,
+			Content:           strings.Join([]string{rule.Title, rule.TriggerCondition, rule.GuidanceBody}, "\n"),
+			DisclosureChannel: core.ChannelExplicit, MentionPolicy: "proactive_ok", Score: rule.Similarity})
+	}
+	for _, model := range models {
+		summary := []rune(strings.Join(strings.Fields(model.MarkdownContent), " "))
+		if len(summary) > 320 {
+			summary = append(summary[:320], '…')
+		}
+		pack(core.MemoryItem{ID: model.ModelPageID.String(), Kind: "mental_model", ScopeDomain: model.ScopeDomain,
+			Content: strings.TrimSpace(model.Title + "\n" + string(summary)), DisclosureChannel: core.ChannelExplicit})
+	}
+	for _, row := range rows {
+		pack(core.MemoryItem{ID: row.ItemID.String(), Kind: row.ItemKind, Content: row.Content, ScopeDomain: row.ScopeDomain,
+			DisclosureChannel: core.DisclosureChannel(row.DisclosureChannel), MentionPolicy: string(row.MentionPolicy), Score: row.FinalScore})
 	}
 	budget = explicitBudget + subconsciousBudget
 	for _, item := range overflow {
@@ -319,12 +404,60 @@ func packRecall(budget int, scopes []string, rows []sqlcgen.HybridRecallLexicalR
 	return packet, touched
 }
 
+// Match complete lexical terms so substrings of unrelated Latin words cannot
+// open the explicit channel. Han text typically has no word separators.
+func queryMentionsItem(query, content string) bool {
+	words := func(text string) []string {
+		return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+		})
+	}
+	queryWords := words(query)
+	for _, term := range words(content) {
+		switch term {
+		case "about", "also", "am", "an", "and", "any", "are", "as", "at", "be", "by", "can", "could", "do", "does", "for", "from", "have", "he", "how", "if", "in", "is", "it", "its", "me", "my", "no", "of", "on", "or", "our", "please", "she", "should", "so", "that", "the", "their", "them", "there", "they", "this", "to", "up", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "would", "you", "your":
+			continue
+		}
+		runes := []rune(term)
+		if slices.Contains(queryWords, term) && len(runes) >= 2 {
+			return true
+		}
+		for i, r := range runes {
+			if !unicode.Is(unicode.Han, r) {
+				continue
+			}
+			if i+1 < len(runes) && unicode.Is(unicode.Han, runes[i+1]) {
+				part := string(runes[i : i+2])
+				switch part {
+				case "我在", "我们", "你们", "的是", "什么", "这个", "那个", "可以", "我的", "你的", "怎么", "如何":
+					continue
+				}
+				if strings.Contains(query, part) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+type retrievalAuditKey struct{ tenant, request string }
+
 func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, packet core.RecallPacket, episodes []uuid.UUID) {
 	select {
 	case r.audit <- struct{}{}:
 	default:
 		return
 	}
+	if req.RequestID == "" {
+		req.RequestID = uuid.NewString()
+	}
+	if req.AccessTrack == "" {
+		req.AccessTrack = "mcp"
+	}
+	key := retrievalAuditKey{req.TenantID, req.RequestID}
+	inserted := make(chan struct{})
+	r.pendingAudits.Store(key, inserted)
 	var ids = []string{}
 	for _, bucket := range [][]core.MemoryItem{packet.GraveyardWarnings, packet.ExplicitFacts, packet.SubconsciousHints} {
 		for _, item := range bucket {
@@ -339,9 +472,13 @@ func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, pack
 		defer cancel()
 		q := sqlcgen.New(r.pool)
 		_ = q.InsertRetrievalAuditLog(ctx, sqlcgen.InsertRetrievalAuditLogParams{
-			TenantID: req.TenantID, RequestID: uuid.NewString(), AccessTrack: "mcp", ActiveMode: optionalText(string(req.ActiveMode)),
-			ScopeDomains: scopes, IncludedIds: included, OmittedSummary: omitted, LatencyMs: int32(packet.LatencyMS),
+			TenantID: req.TenantID, RequestID: req.RequestID, AccessTrack: req.AccessTrack, ActiveMode: optionalText(string(req.ActiveMode)),
+			TargetModel: optionalText(req.TargetModel), PersonaCommitSha: optionalText(req.PersonaCommitSHA),
+			PrefixCacheKey: optionalText(req.PrefixCacheKey),
+			ScopeDomains:   scopes, IncludedIds: included, OmittedSummary: omitted, LatencyMs: int32(packet.LatencyMS),
 		})
+		close(inserted)
+		r.pendingAudits.CompareAndDelete(key, inserted)
 		if len(episodes) != 0 {
 			_ = q.TouchRecalledEpisodes(ctx, sqlcgen.TouchRecalledEpisodesParams{TenantID: req.TenantID, Column2: episodes})
 		}

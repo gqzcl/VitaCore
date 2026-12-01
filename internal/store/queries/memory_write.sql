@@ -167,3 +167,41 @@ INSERT INTO experience_rules (
     $17, $18, $19
 )
 RETURNING rule_id;
+
+-- name: FindCorroboratingEdge :one
+SELECT edge_id, proof_count, trust_state, is_exclusive, conflict_flag, valid_period, source_session_id, source_turn_ids
+FROM kg_edges
+WHERE tenant_id = $1
+  AND scope_domain = $2
+  AND src_entity_id = $3
+  AND predicate = $4
+  AND (
+      (sqlc.narg(dst_entity_id)::UUID IS NULL AND dst_entity_id IS NULL AND lower(COALESCE(literal_value, '')) = lower(COALESCE(sqlc.narg(literal_value)::TEXT, '')))
+      OR (sqlc.narg(dst_entity_id)::UUID IS NOT NULL AND dst_entity_id = sqlc.narg(dst_entity_id)::UUID)
+  )
+  AND upper_inf(system_period)
+  AND trust_state IN ('candidate', 'verified', 'corroborated')
+ORDER BY created_at ASC
+LIMIT 1;
+
+-- name: IncrementEdgeProof :one
+UPDATE kg_edges
+SET
+    proof_count = kg_edges.proof_count + 1,
+    trust_state = sqlc.arg(new_trust_state)::trust_state_enum,
+    confidence  = LEAST(1.0::REAL, kg_edges.confidence + 0.08::REAL),
+    source_turn_ids = CASE
+        WHEN sqlc.arg(new_turn_id)::UUID = ANY(kg_edges.source_turn_ids) THEN kg_edges.source_turn_ids
+        ELSE array_append(kg_edges.source_turn_ids, sqlc.arg(new_turn_id)::UUID)
+    END
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND edge_id = sqlc.arg(edge_id)
+RETURNING edge_id, proof_count, trust_state;
+
+-- name: ListActiveTombstoneClaims :many
+SELECT tombstone_id, rejected_claim, reason
+FROM memory_tombstones
+WHERE tenant_id = $1
+  AND scope_domain = $2
+  AND rejected_claim <> ''
+ORDER BY created_at DESC;

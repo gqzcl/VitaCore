@@ -87,6 +87,66 @@ func (q *Queries) FindActiveExclusiveEdges(ctx context.Context, arg FindActiveEx
 	return items, nil
 }
 
+const findCorroboratingEdge = `-- name: FindCorroboratingEdge :one
+SELECT edge_id, proof_count, trust_state, is_exclusive, conflict_flag, valid_period, source_session_id, source_turn_ids
+FROM kg_edges
+WHERE tenant_id = $1
+  AND scope_domain = $2
+  AND src_entity_id = $3
+  AND predicate = $4
+  AND (
+      ($5::UUID IS NULL AND dst_entity_id IS NULL AND lower(COALESCE(literal_value, '')) = lower(COALESCE($6::TEXT, '')))
+      OR ($5::UUID IS NOT NULL AND dst_entity_id = $5::UUID)
+  )
+  AND upper_inf(system_period)
+  AND trust_state IN ('candidate', 'verified', 'corroborated')
+ORDER BY created_at ASC
+LIMIT 1
+`
+
+type FindCorroboratingEdgeParams struct {
+	TenantID     string      `json:"tenant_id"`
+	ScopeDomain  string      `json:"scope_domain"`
+	SrcEntityID  uuid.UUID   `json:"src_entity_id"`
+	Predicate    string      `json:"predicate"`
+	DstEntityID  pgtype.UUID `json:"dst_entity_id"`
+	LiteralValue pgtype.Text `json:"literal_value"`
+}
+
+type FindCorroboratingEdgeRow struct {
+	EdgeID          uuid.UUID                        `json:"edge_id"`
+	ProofCount      int32                            `json:"proof_count"`
+	TrustState      TrustStateEnum                   `json:"trust_state"`
+	IsExclusive     bool                             `json:"is_exclusive"`
+	ConflictFlag    bool                             `json:"conflict_flag"`
+	ValidPeriod     pgtype.Range[pgtype.Timestamptz] `json:"valid_period"`
+	SourceSessionID string                           `json:"source_session_id"`
+	SourceTurnIds   []uuid.UUID                      `json:"source_turn_ids"`
+}
+
+func (q *Queries) FindCorroboratingEdge(ctx context.Context, arg FindCorroboratingEdgeParams) (FindCorroboratingEdgeRow, error) {
+	row := q.db.QueryRow(ctx, findCorroboratingEdge,
+		arg.TenantID,
+		arg.ScopeDomain,
+		arg.SrcEntityID,
+		arg.Predicate,
+		arg.DstEntityID,
+		arg.LiteralValue,
+	)
+	var i FindCorroboratingEdgeRow
+	err := row.Scan(
+		&i.EdgeID,
+		&i.ProofCount,
+		&i.TrustState,
+		&i.IsExclusive,
+		&i.ConflictFlag,
+		&i.ValidPeriod,
+		&i.SourceSessionID,
+		&i.SourceTurnIds,
+	)
+	return i, err
+}
+
 const forgetEpisodeByID = `-- name: ForgetEpisodeByID :execrows
 UPDATE memory_episodes
 SET lifecycle_state = 'forgotten'
@@ -168,6 +228,46 @@ func (q *Queries) GetPredicateInfo(ctx context.Context, predicate string) (KgPre
 		&i.DefaultPolicy,
 		&i.Description,
 	)
+	return i, err
+}
+
+const incrementEdgeProof = `-- name: IncrementEdgeProof :one
+UPDATE kg_edges
+SET
+    proof_count = kg_edges.proof_count + 1,
+    trust_state = $1::trust_state_enum,
+    confidence  = LEAST(1.0::REAL, kg_edges.confidence + 0.08::REAL),
+    source_turn_ids = CASE
+        WHEN $2::UUID = ANY(kg_edges.source_turn_ids) THEN kg_edges.source_turn_ids
+        ELSE array_append(kg_edges.source_turn_ids, $2::UUID)
+    END
+WHERE tenant_id = $3
+  AND edge_id = $4
+RETURNING edge_id, proof_count, trust_state
+`
+
+type IncrementEdgeProofParams struct {
+	NewTrustState TrustStateEnum `json:"new_trust_state"`
+	NewTurnID     uuid.UUID      `json:"new_turn_id"`
+	TenantID      string         `json:"tenant_id"`
+	EdgeID        uuid.UUID      `json:"edge_id"`
+}
+
+type IncrementEdgeProofRow struct {
+	EdgeID     uuid.UUID      `json:"edge_id"`
+	ProofCount int32          `json:"proof_count"`
+	TrustState TrustStateEnum `json:"trust_state"`
+}
+
+func (q *Queries) IncrementEdgeProof(ctx context.Context, arg IncrementEdgeProofParams) (IncrementEdgeProofRow, error) {
+	row := q.db.QueryRow(ctx, incrementEdgeProof,
+		arg.NewTrustState,
+		arg.NewTurnID,
+		arg.TenantID,
+		arg.EdgeID,
+	)
+	var i IncrementEdgeProofRow
+	err := row.Scan(&i.EdgeID, &i.ProofCount, &i.TrustState)
 	return i, err
 }
 
@@ -367,6 +467,46 @@ func (q *Queries) InsertMemoryEpisode(ctx context.Context, arg InsertMemoryEpiso
 	var episode_id uuid.UUID
 	err := row.Scan(&episode_id)
 	return episode_id, err
+}
+
+const listActiveTombstoneClaims = `-- name: ListActiveTombstoneClaims :many
+SELECT tombstone_id, rejected_claim, reason
+FROM memory_tombstones
+WHERE tenant_id = $1
+  AND scope_domain = $2
+  AND rejected_claim <> ''
+ORDER BY created_at DESC
+`
+
+type ListActiveTombstoneClaimsParams struct {
+	TenantID    string `json:"tenant_id"`
+	ScopeDomain string `json:"scope_domain"`
+}
+
+type ListActiveTombstoneClaimsRow struct {
+	TombstoneID   uuid.UUID `json:"tombstone_id"`
+	RejectedClaim string    `json:"rejected_claim"`
+	Reason        string    `json:"reason"`
+}
+
+func (q *Queries) ListActiveTombstoneClaims(ctx context.Context, arg ListActiveTombstoneClaimsParams) ([]ListActiveTombstoneClaimsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveTombstoneClaims, arg.TenantID, arg.ScopeDomain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveTombstoneClaimsRow{}
+	for rows.Next() {
+		var i ListActiveTombstoneClaimsRow
+		if err := rows.Scan(&i.TombstoneID, &i.RejectedClaim, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const quarantineRulesBySession = `-- name: QuarantineRulesBySession :execrows

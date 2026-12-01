@@ -325,6 +325,60 @@ func (q *Queries) ListDreamProposalsByRun(ctx context.Context, dreamRunID uuid.U
 	return items, nil
 }
 
+const listExistingRulesForDream = `-- name: ListExistingRulesForDream :many
+SELECT
+    rule_id, scope_domain, rule_kind, title, guidance_body,
+    COALESCE(abandoned_approach, '')::TEXT AS abandoned_approach,
+    COALESCE(failure_reason, '')::TEXT AS failure_reason,
+    is_user_blessed, trust_state
+FROM experience_rules
+WHERE tenant_id = $1
+  AND superseded_by_id IS NULL
+ORDER BY is_user_blessed DESC, rule_id ASC
+`
+
+type ListExistingRulesForDreamRow struct {
+	RuleID            uuid.UUID      `json:"rule_id"`
+	ScopeDomain       string         `json:"scope_domain"`
+	RuleKind          string         `json:"rule_kind"`
+	Title             string         `json:"title"`
+	GuidanceBody      string         `json:"guidance_body"`
+	AbandonedApproach string         `json:"abandoned_approach"`
+	FailureReason     string         `json:"failure_reason"`
+	IsUserBlessed     bool           `json:"is_user_blessed"`
+	TrustState        TrustStateEnum `json:"trust_state"`
+}
+
+func (q *Queries) ListExistingRulesForDream(ctx context.Context, tenantID string) ([]ListExistingRulesForDreamRow, error) {
+	rows, err := q.db.Query(ctx, listExistingRulesForDream, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExistingRulesForDreamRow{}
+	for rows.Next() {
+		var i ListExistingRulesForDreamRow
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.ScopeDomain,
+			&i.RuleKind,
+			&i.Title,
+			&i.GuidanceBody,
+			&i.AbandonedApproach,
+			&i.FailureReason,
+			&i.IsUserBlessed,
+			&i.TrustState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInteractiveEpisodesForDream = `-- name: ListInteractiveEpisodesForDream :many
 SELECT e.episode_id, e.tenant_id, e.scope_domain, e.thematic_scope, e.summary_text, e.source_session_id, e.source_turn_ids, e.occurred_at, e.source_trust_tier, e.trust_state, e.lifecycle_state, e.disclosure_channel, e.mention_policy, e.importance_score, e.arousal_score, e.recall_count, e.unique_query_count, e.contradiction_cnt, e.retention_score, e.is_pinned, e.last_accessed_at, e.fts_tsv, e.embedding_model, e.embedding_dim, e.embedding, e.created_at
 FROM memory_episodes e
@@ -453,6 +507,46 @@ func (q *Queries) ListInteractiveTurnsForDream(ctx context.Context, arg ListInte
 			&i.TokenCount,
 			&i.CreatedAt,
 			&i.ErasedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMentalModelsForDream = `-- name: ListMentalModelsForDream :many
+SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at
+FROM mental_models
+WHERE tenant_id = $1
+ORDER BY updated_at DESC
+`
+
+func (q *Queries) ListMentalModelsForDream(ctx context.Context, tenantID string) ([]MentalModel, error) {
+	rows, err := q.db.Query(ctx, listMentalModelsForDream, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MentalModel{}
+	for rows.Next() {
+		var i MentalModel
+		if err := rows.Scan(
+			&i.ModelPageID,
+			&i.TenantID,
+			&i.ScopeDomain,
+			&i.TopicSlug,
+			&i.Title,
+			&i.MarkdownContent,
+			&i.SourceEdgeIds,
+			&i.EvidenceCount,
+			&i.WatermarkTs,
+			&i.VersionNo,
+			&i.IsPinnedBriefing,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

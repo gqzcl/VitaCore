@@ -2,39 +2,44 @@
 
 本目录为 VitaCore 的本机个人管理员前端控制台（Vite + React + TypeScript），完全通过 Go 后端实际挂载的 `/healthz` 与 `/mcp`（及可选探测 `/mcp/legacy`）接入，未扩展额外管理 REST API，严格保留 L0 人格物理只读边界与运行期内存凭据策略。
 
-## 本地启动命令
+## 本地开发
 
-### 1. 启动后端服务 (`pavo serve`)
-
-在仓库根目录确认已编译 `bin/pavo` 且 PostgreSQL 18 处于运行状态后：
+在仓库根目录启动已构建的后端，并确保 PostgreSQL 18 正在运行。
 
 ```bash
-# 如需指定隔离测试租户、监听端口或运行期 API Key，通过环境变量传入（切勿提交真实密钥）
-PAVO_LISTEN_ADDR=127.0.0.1:8080 \
-PAVO_MEMORY_API_KEY=<runtime-secret> \
 ./bin/pavo serve
 ```
 
-> 若未设置 `PAVO_LISTEN_ADDR`，默认监听 `127.0.0.1:8080`。若设置了 `PAVO_MEMORY_API_KEY`，请在前端顶栏运行期输入框中填写同一 Key 并点击“应用 Key”。
-
-### 2. 启动前端开发服务器 (`web/`)
+另开终端，从仓库根目录启动 Vite。
 
 ```bash
-cd /home/gqzcl/workspace/code/VitaCore/web
-npm install
-# 默认代理目标为 http://127.0.0.1:8080；若后端在其他本机端口运行，可设置 VITACORE_BACKEND_URL
-VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev
+cd web
+npm ci
+npm run dev
 ```
 
-打开浏览器访问 `http://127.0.0.1:5173`。
+访问 `http://127.0.0.1:5173/`。Vite 将 `/healthz` 和 `/mcp`（含 `/mcp/legacy`）代理至 `http://127.0.0.1:8080`，可通过 `VITACORE_BACKEND_URL` 调整目标。开发时修改代码后手动刷新页面，以兼容管理台的 CSP。
 
-### 3. 测试与生产构建
+## Go 同源托管
+
+使用提供 `build-with-web` 目标的 Go 集成版本，在仓库根目录执行：
 
 ```bash
-cd /home/gqzcl/workspace/code/VitaCore/web
-npm run test       # 运行 Vitest 单元测试
-npm run build      # 运行 tsc --noEmit 类型检查与 Vite 打包（输出至 web/dist/）
+make build-with-web
+./bin/pavo serve
 ```
+
+访问 `http://127.0.0.1:8080/admin/`。管理台通过同源根路径访问 `/healthz` 和 `/mcp`。后端启用 `PAVO_MEMORY_API_KEY` 时，在顶栏输入对应的运行期 Key 并点击“应用 Key”。
+
+## 验证前端
+
+```bash
+cd web
+npm run test
+npm run build
+```
+
+构建产物位于 `web/dist/`。
 
 ## 安全与凭据约束
 

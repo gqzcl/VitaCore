@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,10 +21,14 @@ import (
 )
 
 type Engine struct {
-	pool     *pgxpool.Pool
-	tenantID string
-	now      func() time.Time
-	gate     promotionGate
+	pool           *pgxpool.Pool
+	tenantID       string
+	now            func() time.Time
+	gate           promotionGate
+	llm            dreamLLM
+	embeddingMu    sync.RWMutex
+	embedder       core.VectorEmbedder
+	embeddingModel string
 }
 
 var (
@@ -34,7 +39,22 @@ var (
 func NewEngine(pool *pgxpool.Pool, cfg config.Config) *Engine {
 	engine := &Engine{pool: pool, now: time.Now, gate: promotionGate{0.78, 3, 3, 2}}
 	engine.tenantID = tenantOrDefault(cfg.TenantID, core.DefaultTenantID)
+	engine.embeddingModel = cfg.EmbeddingModel
+	if engine.embeddingModel == "" {
+		engine.embeddingModel = "bge-m3"
+	}
+	engine.llm = dreamLLM{baseURL: cfg.DreamBaseURL, model: cfg.DreamModel, apiKey: cfg.DreamAPIKey}
 	return engine
+}
+
+// SetEmbedder configures rule vectors. An empty model name keeps the current space.
+func (e *Engine) SetEmbedder(embedder core.VectorEmbedder, modelName string) {
+	e.embeddingMu.Lock()
+	defer e.embeddingMu.Unlock()
+	e.embedder = embedder
+	if modelName != "" {
+		e.embeddingModel = modelName
+	}
 }
 
 func tenantOrDefault(tenantID, fallback string) string {
@@ -71,6 +91,7 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 	}
 
 	var runID uuid.UUID
+	var summary diarySummary
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		if !queued {
 			if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
@@ -85,7 +106,7 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 			}
 			err := tx.QueryRow(ctx, `SELECT dream_run_id FROM dream_runs
 				WHERE tenant_id = $1 AND watermark_from = $2 AND watermark_to = $3
-				AND status <> 'running' ORDER BY started_at DESC LIMIT 1`, tenant, w.From, w.To).Scan(&runID)
+				AND status IN ('staged', 'applied', 'partial_applied') ORDER BY started_at DESC LIMIT 1`, tenant, w.From, w.To).Scan(&runID)
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -100,23 +121,28 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 			return err
 		}
 		runID = run.DreamRunID
-		return e.stage(ctx, tx, q, run)
+		return e.stage(ctx, tx, q, run, &summary)
 	})
 	if err != nil {
 		return "", fmt.Errorf("stage dream: %w", err)
 	}
+	e.polishDiary(ctx, tenant, runID, summary)
 	return runID.String(), nil
 }
 
 func (e *Engine) Inspect(ctx context.Context, tenantID, dreamRunID string) (core.DreamInspectResult, error) {
-	return e.inspect(ctx, tenantOrDefault(tenantID, e.tenantID), dreamRunID, false)
+	return e.InspectWithOptions(ctx, tenantID, dreamRunID, true)
+}
+
+func (e *Engine) InspectWithOptions(ctx context.Context, tenantID, dreamRunID string, includeHumanDiary bool) (core.DreamInspectResult, error) {
+	return e.inspect(ctx, tenantOrDefault(tenantID, e.tenantID), dreamRunID, false, includeHumanDiary)
 }
 
 func (e *Engine) LatestDiary(ctx context.Context, tenantID string) (core.DreamInspectResult, error) {
-	return e.inspect(ctx, tenantOrDefault(tenantID, e.tenantID), "", true)
+	return e.inspect(ctx, tenantOrDefault(tenantID, e.tenantID), "", true, true)
 }
 
-func (e *Engine) inspect(ctx context.Context, tenant, id string, diary bool) (core.DreamInspectResult, error) {
+func (e *Engine) inspect(ctx context.Context, tenant, id string, latestDiary, includeHumanDiary bool) (core.DreamInspectResult, error) {
 	var result core.DreamInspectResult
 	tx, err := e.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -127,7 +153,7 @@ func (e *Engine) inspect(ctx context.Context, tenant, id string, diary bool) (co
 
 	var run sqlcgen.DreamRun
 	switch {
-	case diary:
+	case latestDiary:
 		var latest sqlcgen.GetLatestDreamDiaryRow
 		latest, err = q.GetLatestDreamDiary(ctx, tenant)
 		if err == nil {
@@ -154,8 +180,11 @@ func (e *Engine) inspect(ctx context.Context, tenant, id string, diary bool) (co
 			DreamRunID: run.DreamRunID.String(), TenantID: run.TenantID, Status: run.Status,
 			WatermarkFrom: run.WatermarkFrom.Time, WatermarkTo: run.WatermarkTo.Time, StartedAt: run.StartedAt.Time,
 		},
-		NarrativeDiary: run.NarrativeDiary.String, UnifiedDiffMD: run.UnifiedDiffMd.String,
-		Proposals: make([]core.DreamProposalView, 0, len(proposals)),
+		UnifiedDiffMD: run.UnifiedDiffMd.String,
+		Proposals:     make([]core.DreamProposalView, 0, len(proposals)),
+	}
+	if includeHumanDiary {
+		result.NarrativeDiary = run.NarrativeDiary.String
 	}
 	if run.DecidedAt.Valid {
 		result.Run.DecidedAt = &run.DecidedAt.Time
@@ -202,14 +231,42 @@ func (e *Engine) TriggerAsync(ctx context.Context, req core.DreamTriggerRequest)
 	key := windowKey(w)
 	var jobID uuid.UUID
 	err = store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, tenant+"/"+key); err != nil {
+			return err
+		}
+		var priorRun uuid.UUID
+		var runStatus string
+		err := tx.QueryRow(ctx, `SELECT dream_run_id, status
+			FROM dream_runs WHERE tenant_id = $1 AND watermark_from = $2 AND watermark_to = $3
+			ORDER BY started_at DESC, dream_run_id DESC LIMIT 1`, tenant, w.From, w.To).Scan(&priorRun, &runStatus)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		retryPrefix := key + ":"
+		if runStatus == "discarded" || runStatus == "rolled_back" {
+			key += ":reset:" + priorRun.String()
+			retryPrefix = key + ":retry:"
+		}
+
+		var priorKey string
+		var status sqlcgen.JobStatusEnum
+		err = tx.QueryRow(ctx, `SELECT job_id, idempotency_key, status FROM memory_jobs
+			WHERE tenant_id = $1 AND job_type = 'dream_run'
+			AND (idempotency_key = $2 OR starts_with(idempotency_key, $3))
+			ORDER BY job_id DESC LIMIT 1`, tenant, key, retryPrefix).Scan(&jobID, &priorKey, &status)
+		if err == nil {
+			if status != sqlcgen.JobStatusEnumCompleted && status != sqlcgen.JobStatusEnumDeadLetter {
+				key = priorKey
+				return nil
+			}
+			key += ":retry:" + uuid.NewString()
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		jobID, err = q.EnqueueMemoryJob(ctx, sqlcgen.EnqueueMemoryJobParams{
 			TenantID: tenant, JobType: "dream_run", IdempotencyKey: key,
 			Payload: payload, Priority: 50,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tx.QueryRow(ctx, `SELECT job_id FROM memory_jobs
-				WHERE tenant_id = $1 AND idempotency_key = $2 AND job_type = 'dream_run'`, tenant, key).Scan(&jobID)
-		}
 		if err != nil {
 			return err
 		}

@@ -38,9 +38,10 @@ func (s *Service) Reembed(ctx context.Context, req core.ReembedRequest) (core.Re
 		return result, errors.New("batch size and limit must be nonnegative")
 	}
 	if req.BatchSize == 0 {
-		req.BatchSize = 50
+		req.BatchSize = 25
 	}
-	req.BatchSize = min(req.BatchSize, 200)
+	// Small transactions limit the row locks held against ingestion and forgetting.
+	req.BatchSize = min(req.BatchSize, 25)
 	if len(req.Tables) == 0 {
 		req.Tables = reembedTables
 	}
@@ -57,7 +58,7 @@ func (s *Service) Reembed(ctx context.Context, req core.ReembedRequest) (core.Re
 			return result, errors.New("reembed requires an embedder")
 		}
 		if req.TargetModel != active {
-			return result, fmt.Errorf("target embedding space %q differs from configured space %q", req.TargetModel, active)
+			return result, fmt.Errorf("target embedding space %q differs from configured space %q. Configure the target embedder to prefill or use dry-run to preview", req.TargetModel, active)
 		}
 	}
 	if s.pool == nil {
@@ -204,7 +205,7 @@ func (s *Service) reembedBatch(ctx context.Context, tenant, target, table string
 	}
 	var updated, skipped int
 	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		if err := lockMemoryWrites(ctx, tx, tenant); err != nil {
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
 			return err
 		}
 		for _, row := range updates {

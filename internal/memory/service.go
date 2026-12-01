@@ -140,21 +140,42 @@ func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngest
 		if err != nil {
 			return err
 		}
+		var lastInsertedHash string
 		for i := skip; i < len(sanitized); i++ {
 			turn := sanitized[i]
-			turn.TurnChainHash = s.ComputeChainHash(previous, turn.Role, turn.CleanContent)
-			id, err := q.InsertTurnIdempotent(ctx, turn)
-			if errors.Is(err, pgx.ErrNoRows) && previous == "genesis" {
-				// The unique index spans the tenant. Disambiguate identical openings in separate sessions.
-				genesis := canonicalHash("genesis\x1f" + p.SessionID)
-				turn.TurnChainHash = s.ComputeChainHash(genesis, turn.Role, turn.CleanContent)
-				id, err = q.InsertTurnIdempotent(ctx, turn)
+			hash := s.ComputeChainHash(previous, turn.Role, turn.CleanContent)
+			branch := canonicalHash(previous + "\x1f" + p.SessionID + "\x1f" + fmt.Sprintf("%d", i))
+			if previous == "genesis" {
+				// Preserve the established hash for identical session openings.
+				branch = canonicalHash("genesis\x1f" + p.SessionID)
 			}
-			if err != nil {
-				return fmt.Errorf("insert conversation turn: %w", err)
+			for attempt := 0; ; attempt++ {
+				turn.TurnChainHash = hash
+				id, err := q.InsertTurnIdempotent(ctx, turn)
+				if err == nil {
+					p.TurnIDs = append(p.TurnIDs, id)
+					lastInsertedHash = hash
+					break
+				}
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("insert conversation turn: %w", err)
+				}
+				var replay bool
+				err = tx.QueryRow(ctx, `SELECT EXISTS (
+					SELECT 1 FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2
+					  AND turn_chain_hash = $3 AND erased_at IS NULL
+					  AND role = $4 AND clean_content = $5 AND scope_domain = $6
+				)`, p.TenantID, p.SessionID, hash, turn.Role, turn.CleanContent, turn.ScopeDomain).Scan(&replay)
+				if err != nil {
+					return err
+				}
+				if replay {
+					break
+				}
+				hash = s.ComputeChainHash(branch, turn.Role, turn.CleanContent)
+				branch = canonicalHash(branch + "\x1f" + fmt.Sprintf("%d", attempt))
 			}
-			p.TurnIDs = append(p.TurnIDs, id)
-			previous = turn.TurnChainHash
+			previous = hash
 		}
 		if len(p.TurnIDs) == 0 {
 			return nil
@@ -164,7 +185,7 @@ func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngest
 			return err
 		}
 		if _, err := q.EnqueueMemoryJob(ctx, sqlcgen.EnqueueMemoryJobParams{
-			TenantID: p.TenantID, JobType: jobType, IdempotencyKey: "extract:" + previous, Payload: payload, Priority: 100,
+			TenantID: p.TenantID, JobType: jobType, IdempotencyKey: "extract:" + lastInsertedHash, Payload: payload, Priority: 100,
 		}); err != nil {
 			return err
 		}
@@ -476,6 +497,12 @@ func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.
 		}
 		edge.DstEntityID = pgtype.UUID{Bytes: id, Valid: true}
 		edge.LiteralValue = pgtype.Text{}
+	}
+	if !quarantined && edge.SourceSessionID != "" && cleanProofTier(edge.SourceTrustTier) {
+		id, err := corroborateFact(ctx, tx, q, edge)
+		if err != nil || id != uuid.Nil {
+			return id, err
+		}
 	}
 	if state == sqlcgen.TrustStateEnumQuarantined || !edge.IsExclusive {
 		return q.InsertKGEdge(ctx, edge)

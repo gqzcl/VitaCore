@@ -187,3 +187,20 @@ SET
     system_period = tstzrange(lower(system_period), NULL, '[)')
 WHERE tenant_id = $1
   AND edge_id = $2;
+
+-- name: ListExistingRulesForDream :many
+SELECT
+    rule_id, scope_domain, rule_kind, title, guidance_body,
+    COALESCE(abandoned_approach, '')::TEXT AS abandoned_approach,
+    COALESCE(failure_reason, '')::TEXT AS failure_reason,
+    is_user_blessed, trust_state
+FROM experience_rules
+WHERE tenant_id = $1
+  AND superseded_by_id IS NULL
+ORDER BY is_user_blessed DESC, rule_id ASC;
+
+-- name: ListMentalModelsForDream :many
+SELECT *
+FROM mental_models
+WHERE tenant_id = $1
+ORDER BY updated_at DESC;

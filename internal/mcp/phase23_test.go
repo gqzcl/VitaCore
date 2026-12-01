@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,12 +69,19 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 		t.Errorf("graveyard listing returned %+v", listed)
 	}
 
-	for _, runID := range []string{"", "run-2"} {
-		inspected := callTool[core.DreamInspectResult](t, ctx, session, "dream_inspect", map[string]any{
-			"dream_run_id": runID, "tenant_id": "alternate",
-		})
-		checkForwarded(t, dream.inspections, dreamInspection{Tenant: "alternate", RunID: runID})
-		if inspected.NarrativeDiary != "# Dream diary" || len(inspected.Proposals) != 1 ||
+	for _, diary := range []any{nil, false, true} {
+		args := map[string]any{"dream_run_id": "run-2", "tenant_id": "alternate"}
+		if diary != nil {
+			args["include_human_diary"] = diary
+		}
+		inspected := callTool[core.DreamInspectResult](t, ctx, session, "dream_inspect", args)
+		include := diary == true
+		checkForwarded(t, dream.inspections, dreamInspection{Tenant: "alternate", RunID: "run-2", IncludeHumanDiary: include})
+		wantDiary := ""
+		if include {
+			wantDiary = "# Dream diary"
+		}
+		if inspected.NarrativeDiary != wantDiary || len(inspected.Proposals) != 1 ||
 			string(inspected.Proposals[0].AfterState) != `{"confidence":0.9}` {
 			t.Errorf("dream_inspect returned %+v", inspected)
 		}
@@ -122,12 +130,17 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	for _, action := range []string{"accept", "partial_accept", "reject"} {
 		args := map[string]any{"dream_run_id": "run-2", "action": action}
 		var exclude []string
+		wantTenant := tenant
 		if action == "partial_accept" {
 			exclude = []string{"proposal-2"}
 			args["exclude_proposal_ids"] = exclude
+			args["tenant_id"] = "alternate"
+			wantTenant = "alternate"
 		}
 		decision := callTool[dreamDecisionResult](t, ctx, session, "dream_decide", args)
-		checkForwarded(t, dream.decisions, dreamDecisionInput{DreamRunID: "run-2", Action: action, ExcludeProposalIDs: exclude})
+		checkForwarded(t, dream.decisions, dreamDecisionInput{
+			DreamRunID: "run-2", Action: action, ExcludeProposalIDs: exclude, TenantID: wantTenant,
+		})
 		if decision != (dreamDecisionResult{DreamRunID: "run-2", Action: action}) {
 			t.Errorf("dream_decide returned %+v", decision)
 		}
@@ -153,6 +166,16 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 	list, err := session.ListResources(ctx, nil)
 	if err != nil || len(list.Resources) != 2 {
 		t.Fatalf("resources/list = %+v (%v)", list, err)
+	}
+	diaryIndex := slices.IndexFunc(list.Resources, func(resource *mcp.Resource) bool {
+		return resource.URI == latestDiaryResourceURI
+	})
+	if diaryIndex < 0 {
+		t.Fatal("latest dream diary resource missing")
+	}
+	annotations := list.Resources[diaryIndex].Annotations
+	if annotations == nil || !slices.Equal(annotations.Audience, []mcp.Role{"user"}) {
+		t.Errorf("latest dream diary annotations = %+v", annotations)
 	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
 	if err != nil || len(templates.ResourceTemplates) != 2 {
@@ -338,8 +361,9 @@ func (g *testGovernance) ReflectSynthesis(_ context.Context, in core.ReflectSynt
 }
 
 type dreamInspection struct {
-	Tenant string
-	RunID  string
+	Tenant            string
+	RunID             string
+	IncludeHumanDiary bool
 }
 
 type testDream struct {
@@ -350,9 +374,10 @@ type testDream struct {
 	decisions   chan dreamDecisionInput
 }
 
-func (d *testDream) Inspect(_ context.Context, tenant, runID string) (core.DreamInspectResult, error) {
-	d.inspections <- dreamInspection{Tenant: tenant, RunID: runID}
+func (d *testDream) InspectWithOptions(_ context.Context, tenant, runID string, includeHumanDiary bool) (core.DreamInspectResult, error) {
+	d.inspections <- dreamInspection{Tenant: tenant, RunID: runID, IncludeHumanDiary: includeHumanDiary}
 	return core.DreamInspectResult{
+		// Return the diary even when omitted to check the MCP boundary itself.
 		NarrativeDiary: "# Dream diary",
 		Proposals: []core.DreamProposalView{{
 			ProposalID: "proposal-1", AfterState: json.RawMessage(`{"confidence":0.9}`),
@@ -370,9 +395,13 @@ func (d *testDream) TriggerAsync(_ context.Context, in core.DreamTriggerRequest)
 	return core.DreamTriggerResult{JobID: "job-1"}, nil
 }
 
-func (d *testDream) ApplyDecision(_ context.Context, runID, action string, exclude []string) error {
-	d.decisions <- dreamDecisionInput{DreamRunID: runID, Action: action, ExcludeProposalIDs: exclude}
+func (d *testDream) ApplyDecisionForTenant(_ context.Context, tenant, runID, action string, exclude []string) error {
+	d.decisions <- dreamDecisionInput{TenantID: tenant, DreamRunID: runID, Action: action, ExcludeProposalIDs: exclude}
 	return nil
+}
+
+func (d *testDream) RollbackForTenant(context.Context, string, string) error {
+	return errors.New("unexpected dream rollback")
 }
 
 func addPhase23Services(deps *Dependencies) (*testGovernance, *testDream) {

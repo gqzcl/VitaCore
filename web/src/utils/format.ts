@@ -52,3 +52,7 @@ export const SCOPE_OPTIONS = [
   'general',
   'personal_life',
 ];
+export function formatNumber(value: unknown, digits = 2): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  return value.toFixed(digits);
+}

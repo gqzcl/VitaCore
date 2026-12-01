@@ -29,6 +29,7 @@ func (s *Server) registerResources() {
 	}, s.mentalModelResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name: "Latest dream diary", URI: latestDiaryResourceURI, MIMEType: "text/markdown",
+		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},
 	}, s.latestDiaryResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name: "Active graveyard", URI: activeGraveyardResourceURI, MIMEType: "application/json",

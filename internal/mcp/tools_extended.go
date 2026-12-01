@@ -151,15 +151,19 @@ func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in d
 }
 
 type dreamInspectInput struct {
-	DreamRunID string `json:"dream_run_id,omitempty"`
-	TenantID   string `json:"tenant_id,omitempty"`
+	DreamRunID        string `json:"dream_run_id,omitempty"`
+	TenantID          string `json:"tenant_id,omitempty"`
+	IncludeHumanDiary bool   `json:"include_human_diary,omitempty" jsonschema:"Include the diary for human review only"`
 }
 
 func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dreamInspectInput) (*mcp.CallToolResult, core.DreamInspectResult, error) {
 	if s.deps.Dream == nil {
 		return nil, core.DreamInspectResult{}, errDreamUnavailable
 	}
-	result, err := s.deps.Dream.Inspect(ctx, s.tenant(in.TenantID), in.DreamRunID)
+	result, err := s.deps.Dream.InspectWithOptions(ctx, s.tenant(in.TenantID), in.DreamRunID, in.IncludeHumanDiary)
+	if !in.IncludeHumanDiary {
+		result.NarrativeDiary = ""
+	}
 	return nil, result, err
 }
 
@@ -215,6 +219,7 @@ type dreamDecisionInput struct {
 	DreamRunID         string   `json:"dream_run_id"`
 	Action             string   `json:"action" jsonschema:"accept, partial_accept, or reject"`
 	ExcludeProposalIDs []string `json:"exclude_proposal_ids,omitempty"`
+	TenantID           string   `json:"tenant_id,omitempty"`
 }
 
 type dreamDecisionResult struct {
@@ -234,7 +239,7 @@ func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dre
 	default:
 		return nil, dreamDecisionResult{}, errors.New("action must be accept, partial_accept, or reject")
 	}
-	err := s.deps.Dream.ApplyDecision(ctx, in.DreamRunID, in.Action, in.ExcludeProposalIDs)
+	err := s.deps.Dream.ApplyDecisionForTenant(ctx, s.tenant(in.TenantID), in.DreamRunID, in.Action, in.ExcludeProposalIDs)
 	return nil, dreamDecisionResult{DreamRunID: in.DreamRunID, Action: in.Action}, err
 }
 

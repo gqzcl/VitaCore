@@ -6,25 +6,28 @@
 
 ## 数据库与契约扩展
 
-- **新增迁移**：[0003_phase2_3_governance_and_indexes.sql](../internal/store/migrations/0003_phase2_3_governance_and_indexes.sql)
-  - 为 `kg_entities` 与活跃 `style_anchors` 补全 `bge-m3-int8` 1024 维部分 `halfvec_cosine_ops` HNSW 索引。
-  - 为艾宾浩斯遗忘（`idx_episodes_ebbinghaus`）、候选事实审阅（`idx_edges_candidate_review`）与做梦运行查询（`idx_dream_runs_tenant_time`）补充部分/复合索引。
-  - 新增 `memory_edit_proposals` 表（存储 `propose_memory_edit` 暂存的记忆修订提案及 `pending` / `accepted` / `rejected` 状态）。
+- **新增迁移**：
+  - [0003_phase2_3_governance_and_indexes.sql](../internal/store/migrations/0003_phase2_3_governance_and_indexes.sql)：为 `kg_entities` 与活跃 `style_anchors` 补全 `bge-m3-int8` 1024 维部分 `halfvec_cosine_ops` HNSW 索引；补充艾宾浩斯遗忘（`idx_episodes_ebbinghaus`）、候选事实审阅（`idx_edges_candidate_review`）与做梦运行查询（`idx_dream_runs_tenant_time`）索引；新增 `memory_edit_proposals` 表。
+  - [0004_alignment_hardening.sql](../internal/store/migrations/0004_alignment_hardening.sql)：为 `retrieval_audit_logs` 补充 `(tenant_id, created_at DESC)` 与 `(tenant_id, request_id)` 索引，为 `memory_tombstones` 补充 `(tenant_id, scope_domain, created_at DESC)` 索引，为 `mental_models` 补充 `(tenant_id, scope_domain, updated_at DESC)` 索引。
 - **sqlc 查询与领域契约**：
-  - 查询文件：[internal/store/queries/graph_governance.sql](../internal/store/queries/graph_governance.sql)
-  - 共享契约：[internal/core/phase23.go](../internal/core/phase23.go)（定义 `GovernanceService`、`PersonaCompilerEx`、`ReembedRequest/Result`、`GraphQueryRequest/Result`、`CandidateFact`、`FactReviewRequest/Result`、`MemoryBriefing`、`BucketBudgetReport` 等）
+  - 查询文件：[internal/store/queries/graph_governance.sql](../internal/store/queries/graph_governance.sql)、[recall.sql](../internal/store/queries/recall.sql)、[memory_write.sql](../internal/store/queries/memory_write.sql)
+  - 共享契约：[internal/core/phase23.go](../internal/core/phase23.go)（定义 `GovernanceService`、`PersonaCompilerEx`、`VectorEmbedder`、`RetrievalAuditCacheRecorder`、`ReembedRequest/Result`、`GraphQueryRequest/Result`、`CandidateFact`、`FactReviewRequest/Result`、`MemoryBriefing`、`BucketBudgetReport` 等）
 
 ---
 
 ## 模块清单与实现范围
 
 ### 模块 1：检索扩展与向量空间维护 (`internal/memory/lexical.go`, `reembed.go`, `service.go`, `worker.go`)
-- **L1 事实边嵌入与向量召回**：
+- **L1 事实边嵌入与向量/规则召回**：
   - `RecordInsight` 与异步 Worker 抽取写入 L1 边与实体时同步生成向量并标注当前 `embedding_model`（默认 `bge-m3-int8`）。
-  - 混合召回在不跨越模型空间混算的前提下支持 L1 事实向量通道检索。
+  - 混合召回在支持 L1 事实向量检索的同时，兼顾 `rule_kind IN ('rule','judgment')` 规则向量+词法召回与墓地词法兜底；非 pinned 心智模型按查询关键词匹配后以低配额注入动态尾部（Bucket 5），不污染 Bucket 3 静态前缀缓存。
 - **可切换中文词法后端 (`internal/memory/lexical.go`)**：
   - 通过 `PAVO_LEXICAL_BACKEND` 支持 `fts_simple_trgm`（默认）、`pgroonga`、`pg_search`。
-  - `ValidateLexicalExtensions` 检查数据库真实扩展：若检测到 `pg_search` 与 `vchord_bm25` 同库并存则返回明确错误拦截；若启用 `pgroonga` / `pg_search` 但目标扩展未安装，自动安全降级至 `fts_simple_trgm` 并给出警告。
+  - 默认 `fts_simple_trgm` 免查 `pg_catalog.pg_extension`；非默认后端校验结果带缓存，探测异常时仅降级词法臂而不中断向量/图谱召回；若同时检测到 `pg_search` 与 `vchord_bm25` 并存则显式报错拦截。
+- **信任晋升、策略生效与审计遥测**：
+  - 跨会话独立复现同一事实时自增 `proof_count` 并于无排他冲突且 `proof_count >= 2` 时晋升为 `corroborated`；非用户原文支撑的纯派生情景摘要在 `worker` 降级为 `candidate`。
+  - 召回打包与尾部渲染落实 `mention_policy`：`do_not_mention` 直接拦截、`implicit_only` 强制入 `subconscious_hints`、`explicit_ask_only` 仅在直接问及关键实体时进入显式通道。
+  - `retrieval_audit_logs` 按真实通道记录 `access_track`（`mcp` / `openai_proxy` / `anthropic_proxy`）、`target_model`、`persona_commit_sha`、`prefix_cache_key` 与上游返回的 `cache_read_tokens` / `cache_write_tokens`。
 - **受控历史向量回填与切换 (`internal/memory/reembed.go` + `pavo reembed`)**：
   - 支持 `--dry-run`（默认仅计数不改库）与 `--apply`（等价 `--dry-run=false`）。
   - 支持按 `--target-model`、`--source-model`、`--tables`（`episodes,edges,rules,tombstones,entities,style_anchors`）、`--batch-size`、`--limit` 分批补算或切换向量空间，**绝不在启动或查询时自动全库重算**。

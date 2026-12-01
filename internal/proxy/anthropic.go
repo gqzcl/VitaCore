@@ -84,7 +84,17 @@ func teeAnthropicStream(w http.ResponseWriter, upstream io.Reader, collect bool)
 	return teeSSE(w, upstream, collect, &sseCapture{parse: captureAnthropicEvent})
 }
 
+func anthropicCacheUsage(response object) cacheUsage {
+	usage := asObject(response["usage"])
+	return cacheUsage{
+		read:  usageCount(usage["cache_read_input_tokens"]),
+		write: usageCount(usage["cache_creation_input_tokens"]),
+	}
+}
+
 func captureAnthropicEvent(s *sseCapture, name string, event object) {
+	s.usage.merge(anthropicCacheUsage(event))
+	s.usage.merge(anthropicCacheUsage(asObject(event["message"])))
 	kind := asString(event["type"])
 	if name == "error" || kind == "error" {
 		s.failed = true

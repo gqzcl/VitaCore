@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
 )
@@ -32,14 +34,16 @@ type Dependencies struct {
 
 // Handler serves the OpenAI and Anthropic proxy endpoints.
 type Handler struct {
-	deps         Dependencies
-	client       *http.Client
-	tenant       string
-	modes        ModeTracker
-	static       staticPrompts
-	routes       *http.ServeMux
-	recallSlots  chan struct{}
-	compileSlots chan struct{}
+	deps          Dependencies
+	client        *http.Client
+	tenant        string
+	modes         ModeTracker
+	static        staticPrompts
+	routes        *http.ServeMux
+	recallSlots   chan struct{}
+	compileSlots  chan struct{}
+	auditSlots    chan struct{}
+	cacheRecorder core.RetrievalAuditCacheRecorder
 }
 
 func NewHandler(deps Dependencies) *Handler {
@@ -70,6 +74,11 @@ func NewHandler(deps Dependencies) *Handler {
 	h := &Handler{
 		deps: deps, tenant: tenant, client: &client, routes: http.NewServeMux(),
 		recallSlots: make(chan struct{}, 64), compileSlots: make(chan struct{}, 64),
+	}
+	h.auditSlots = make(chan struct{}, 64)
+	h.cacheRecorder, _ = deps.Retriever.(core.RetrievalAuditCacheRecorder)
+	if h.cacheRecorder == nil {
+		h.cacheRecorder, _ = deps.Ingestor.(core.RetrievalAuditCacheRecorder)
 	}
 	h.routes.HandleFunc("POST /v1/chat/completions", h.forward)
 	h.routes.HandleFunc("POST /v1/responses", h.forward)
@@ -124,6 +133,7 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 	var prompt core.CompiledPrompt
 	var batch ingestBatch
 	var degraded bool
+	var recall core.RecallRequest
 	if !bypass {
 		batch = ingestBatch{
 			history: history, channel: "proxy", model: model, family: family,
@@ -169,9 +179,18 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		if batch.redactor != nil {
 			query = batch.redactor.Replace(query)
 		}
-		recall := core.RecallRequest{
-			TenantID: h.tenant, QueryText: query, AllowedScopes: scopes,
-			ActiveMode: mode, HasWorkTools: workTools, BudgetTokens: 1500,
+		if h.deps.Retriever != nil && query != "" && len(scopes) > 0 && mode != core.ModeIncognito {
+			track := "openai_proxy"
+			if anthropic {
+				track = "anthropic_proxy"
+			}
+			recall.RequestID, recall.AccessTrack = uuid.NewString(), track
+		}
+		recall.TenantID, recall.QueryText, recall.AllowedScopes = h.tenant, query, scopes
+		recall.ActiveMode, recall.HasWorkTools, recall.BudgetTokens = mode, workTools, 1500
+		recall.TargetModel = model
+		if batch.redactor != nil {
+			recall.TargetModel = batch.redactor.Replace(model)
 		}
 		outputField := "max_tokens"
 		if responses {
@@ -186,7 +205,8 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			Compacted: compacted || headerTrue(r.Header.Get("X-Context-Compacted")),
 			QueryText: query, ToolsTokens: core.EstimateTokens(string(body["tools"])),
 			HistoryTokens: c.historyTokens(), MinOutputTokens: outputTokens,
-		}, recall)
+		}, &recall)
+		h.recordFinalPrompt(recall, prompt)
 		batch.commit = prompt.PersonaCommitSHA
 		if anthropic {
 			c.injectAnthropic(prompt, latest)
@@ -241,24 +261,35 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 
 	var reply string
 	var complete bool
+	var usage cacheUsage
 	isSSE := strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
 	shouldIngest := !bypass && mode != core.ModeIncognito && resp.StatusCode < http.StatusBadRequest &&
 		h.deps.Ingestor != nil && h.deps.Defense != nil
+	shouldAudit := recall.RequestID != "" && h.cacheRecorder != nil && resp.StatusCode < http.StatusBadRequest
 	if isSSE || (streaming && resp.StatusCode < http.StatusBadRequest) {
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(resp.StatusCode)
+		capture := sseCapture{parse: captureOpenAIEvent}
 		if anthropic {
-			reply, complete = teeAnthropicStream(w, resp.Body, shouldIngest)
-		} else {
-			reply, complete = teeStream(w, resp.Body, shouldIngest)
+			capture.parse = captureAnthropicEvent
 		}
+		reply, complete = teeSSE(w, resp.Body, shouldIngest || shouldAudit, &capture)
+		usage = capture.usage
 	} else {
 		data, readErr := io.ReadAll(resp.Body)
 		w.WriteHeader(resp.StatusCode)
 		n, writeErr := w.Write(data)
 		complete = readErr == nil && writeErr == nil && n == len(data)
+		if complete && shouldAudit {
+			response := asObject(data)
+			if anthropic {
+				usage = anthropicCacheUsage(response)
+			} else {
+				usage = openAICacheUsage(response)
+			}
+		}
 		if complete && shouldIngest {
 			if anthropic {
 				reply = anthropicReplyText(data)
@@ -268,6 +299,11 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if shouldAudit && (usage.read > 0 || usage.write > 0) {
+		h.backgroundAudit(func(ctx context.Context) {
+			_ = h.cacheRecorder.RecordRetrievalCacheUsage(ctx, h.tenant, recall.RequestID, usage.read, usage.write)
+		})
+	}
 	if complete && shouldIngest {
 		batch.reply = reply
 		if batch.redactor != nil {
@@ -277,6 +313,34 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		}
 		go h.ingest(batch)
 	}
+}
+
+type retrievalPromptRecorder interface {
+	RecordRetrievalPrompt(ctx context.Context, tenantID, requestID, commit, prefix string) error
+}
+
+func (h *Handler) recordFinalPrompt(req core.RecallRequest, prompt core.CompiledPrompt) {
+	recorder, ok := h.cacheRecorder.(retrievalPromptRecorder)
+	if !ok || req.RequestID == "" || req.PersonaCommitSHA == prompt.PersonaCommitSHA && req.PrefixCacheKey == prompt.PrefixCacheKey {
+		return
+	}
+	h.backgroundAudit(func(ctx context.Context) {
+		_ = recorder.RecordRetrievalPrompt(ctx, req.TenantID, req.RequestID, prompt.PersonaCommitSHA, prompt.PrefixCacheKey)
+	})
+}
+
+func (h *Handler) backgroundAudit(run func(context.Context)) {
+	select {
+	case h.auditSlots <- struct{}{}:
+	default:
+		return
+	}
+	go func() {
+		defer func() { <-h.auditSlots }()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		run(ctx)
+	}()
 }
 
 func (h *Handler) upstreamURL(incoming *url.URL) (string, error) {

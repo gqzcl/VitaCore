@@ -19,6 +19,7 @@ import {
   PERSONA_MODE_LABELS,
   SCOPE_OPTIONS,
   formatDateTime,
+  formatNumber,
   formatValidWindow,
   safeJsonPretty,
 } from '../utils/format';
@@ -69,7 +70,8 @@ function formatGraphObject(edge: { dst_name?: string; literal_value?: string }):
   return edge.dst_name || edge.literal_value || '—';
 }
 
-function renderMemoryBucket(title: string, items: MemoryItem[], emptyText: string) {
+function renderMemoryBucket(title: string, bucket: MemoryItem[] | null | undefined, emptyText: string) {
+  const items = Array.isArray(bucket) ? bucket : [];
   return (
     <div className="vc-card">
       <div className="vc-card__head">
@@ -94,7 +96,7 @@ function renderMemoryBucket(title: string, items: MemoryItem[], emptyText: strin
                   )}
                 </div>
                 <span className="vc-mono vc-small vc-muted">
-                  score {item.score.toFixed(3)} · ~{item.token_estimate} tok
+                  score {formatNumber(item.score, 3)} · ~{item.token_estimate} tok
                 </span>
               </div>
               <div>{item.content}</div>
@@ -440,6 +442,10 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
     }
   };
 
+  const seedEntities = Array.isArray(graphResult?.seed_entities) ? graphResult.seed_entities : [];
+  const graphEdges = Array.isArray(graphResult?.edges) ? graphResult.edges : [];
+  const cooccurring = Array.isArray(graphResult?.cooccurring) ? graphResult.cooccurring : [];
+
   return (
     <div className="vc-list">
       <div className="vc-page-head">
@@ -625,9 +631,8 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
                 <div className="vc-stat">
                   <div className="vc-stat__label">置顶心智模型</div>
                   <div className="vc-stat__value">
-                    {recallResult.pinned_mental_models?.length
-                      ? recallResult.pinned_mental_models.join(', ')
-                      : '无'}
+                    {(Array.isArray(recallResult.pinned_mental_models) &&
+                      recallResult.pinned_mental_models.join(', ')) || '无'}
                   </div>
                 </div>
                 <div className="vc-stat">
@@ -644,21 +649,22 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
 
               {renderMemoryBucket(
                 '显式事实 (explicit_facts)',
-                recallResult.explicit_facts ?? [],
+                recallResult.explicit_facts,
                 '本次检索未命中显式事实。'
               )}
               {renderMemoryBucket(
                 '潜意识提示 (subconscious_hints)',
-                recallResult.subconscious_hints ?? [],
+                recallResult.subconscious_hints,
                 '本次检索未命中潜意识提示。'
               )}
               {renderMemoryBucket(
                 '墓地避坑警示 (graveyard_warnings)',
-                recallResult.graveyard_warnings ?? [],
+                recallResult.graveyard_warnings,
                 '本次检索未命中经验墓地警示。'
               )}
 
               {recallResult.omitted_diagnostics &&
+                typeof recallResult.omitted_diagnostics === 'object' &&
                 Object.keys(recallResult.omitted_diagnostics).length > 0 && (
                   <div className="vc-card">
                     <h4 className="vc-card__title">裁剪诊断 (omitted_diagnostics)</h4>
@@ -679,33 +685,33 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
                   主题简报 (memory_briefing · 租户 {briefingResult.tenant_id})
                 </h3>
                 <span className="vc-muted vc-small">
-                  生效域: {briefingResult.active_scopes?.join(', ') || '无'}
+                  生效域: {(Array.isArray(briefingResult.active_scopes) && briefingResult.active_scopes.join(', ')) || '无'}
                 </span>
               </div>
               <div className="vc-grid vc-grid--3">
                 <div className="vc-stat">
                   <div className="vc-stat__label">心智模型页</div>
                   <div className="vc-stat__value">
-                    {briefingResult.mental_models?.length ?? 0} 页
+                    {Array.isArray(briefingResult.mental_models) ? briefingResult.mental_models.length : 0} 页
                   </div>
                 </div>
                 <div className="vc-stat">
                   <div className="vc-stat__label">关键事实</div>
                   <div className="vc-stat__value">
-                    {briefingResult.key_facts?.length ?? 0} 条
+                    {Array.isArray(briefingResult.key_facts) ? briefingResult.key_facts.length : 0} 条
                   </div>
                 </div>
                 <div className="vc-stat">
                   <div className="vc-stat__label">活跃避坑</div>
                   <div className="vc-stat__value">
-                    {briefingResult.dead_ends?.length ?? 0} 条
+                    {Array.isArray(briefingResult.dead_ends) ? briefingResult.dead_ends.length : 0} 条
                   </div>
                 </div>
               </div>
-              {(briefingResult.key_facts ?? []).length > 0 &&
+              {Array.isArray(briefingResult.key_facts) && briefingResult.key_facts.length > 0 &&
                 renderMemoryBucket(
                   '简报关键事实',
-                  briefingResult.key_facts ?? [],
+                  briefingResult.key_facts,
                   '无关键事实'
                 )}
             </section>
@@ -853,13 +859,13 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
             <div className="vc-list">
               <section className="vc-card">
                 <h4 className="vc-card__title">
-                  命中种子实体 ({graphResult.seed_entities?.length ?? 0})
+                  命中种子实体 ({seedEntities.length})
                 </h4>
-                {!graphResult.seed_entities || graphResult.seed_entities.length === 0 ? (
+                {seedEntities.length === 0 ? (
                   <div className="vc-empty">未匹配到种子实体（仅检索当前作用域内实体及其别名）。</div>
                 ) : (
                   <div className="vc-grid vc-grid--2">
-                    {graphResult.seed_entities.map((node) => (
+                    {seedEntities.map((node) => (
                       <div key={node.entity_id} className="vc-item-card">
                         <div className="vc-item-card__top">
                           <strong>{node.canonical_name}</strong>
@@ -871,7 +877,7 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
                         <div className="vc-meta-row">
                           <span>提及次数: {node.mention_count ?? 0}</span>
                           <span>
-                            别名: {node.aliases?.length ? node.aliases.join(' / ') : '无已注册别名'}
+                            别名: {(Array.isArray(node.aliases) && node.aliases.join(' / ')) || '无已注册别名'}
                           </span>
                         </div>
                       </div>
@@ -879,10 +885,10 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
                   </div>
                 )}
 
-                {graphResult.cooccurring && graphResult.cooccurring.length > 0 && (
+                {cooccurring.length > 0 && (
                   <div className="vc-actions">
                     <span className="vc-field-label">共现关联实体：</span>
-                    {graphResult.cooccurring.map((name) => (
+                    {cooccurring.map((name) => (
                       <span key={name} className="vc-badge vc-badge--neutral">
                         {name}
                       </span>
@@ -894,18 +900,18 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
               <section className="vc-card">
                 <div className="vc-card__head">
                   <h4 className="vc-card__title">
-                    双时态关系边与原文依据 ({graphResult.edges?.length ?? 0})
+                    双时态关系边与原文依据 ({graphEdges.length})
                   </h4>
                   <span className="vc-muted vc-small">
                     注：query_graph 仅返回已验证/已佐证且系统时间未退出的边
                   </span>
                 </div>
 
-                {!graphResult.edges || graphResult.edges.length === 0 ? (
+                {graphEdges.length === 0 ? (
                   <div className="vc-empty">当前过滤条件与时间切片下暂无匹配边。</div>
                 ) : (
                   <div className="vc-list">
-                    {graphResult.edges.map((edge) => (
+                    {graphEdges.map((edge) => (
                       <article key={edge.edge_id} className="vc-item-card">
                         <div className="vc-item-card__top">
                           <div>
@@ -946,18 +952,18 @@ export const MemoryGraphPage: React.FC<MemoryGraphPageProps> = ({
 
                         <div className="vc-meta-row">
                           <span>来源等级: <code className="vc-code-inline">{edge.source_trust_tier}</code></span>
-                          <span>置信度: {edge.confidence.toFixed(2)}</span>
+                          <span>置信度: {formatNumber(edge.confidence)}</span>
                           <span>排他边: {edge.is_exclusive ? '是' : '否'}</span>
                           <span>立场变化: {edge.stance_delta || '无'}</span>
                           <span>会话: <code className="vc-code-inline">{edge.source_session_id}</code></span>
-                          <span>轮次: {edge.source_turn_ids?.join(', ') || '—'}</span>
+                          <span>轮次: {(Array.isArray(edge.source_turn_ids) && edge.source_turn_ids.join(', ')) || '—'}</span>
                         </div>
 
                         <div>
                           <div className="vc-field-label" style={{ marginBottom: 4 }}>
                             原文依据 (source_quotes)
                           </div>
-                          {edge.source_quotes && edge.source_quotes.length > 0 ? (
+                          {Array.isArray(edge.source_quotes) && edge.source_quotes.length > 0 ? (
                             <ul className="vc-quote-list">
                               {edge.source_quotes.map((q, idx) => (
                                 <li key={idx}>{q}</li>

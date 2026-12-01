@@ -115,6 +115,22 @@ func (s *Service) forgetSession(ctx context.Context, tenant, session, reason str
 		if err != nil {
 			return err
 		}
+		// Corroborated edges can also derive from turns or merged insights
+		// whose session differs from the edge's original source session.
+		tag, err := tx.Exec(ctx, `UPDATE kg_edges e SET trust_state = 'rejected'
+			WHERE e.tenant_id = $1 AND e.trust_state <> 'rejected'
+			AND (EXISTS (SELECT 1 FROM conversation_turns t WHERE t.tenant_id = $1
+				AND t.session_id = $2 AND t.turn_id = ANY(e.source_turn_ids))
+			OR EXISTS (SELECT 1 FROM kg_edges proof WHERE proof.tenant_id = $1
+				AND proof.source_session_id = $2 AND proof.superseded_by_edge_id = e.edge_id
+				AND proof.trust_state = 'rejected' AND NOT upper_inf(proof.system_period)
+				AND proof.src_entity_id = e.src_entity_id AND proof.predicate = e.predicate
+				AND proof.dst_entity_id IS NOT DISTINCT FROM e.dst_entity_id
+				AND lower(proof.literal_value) IS NOT DISTINCT FROM lower(e.literal_value)))`, tenant, session)
+		if err != nil {
+			return err
+		}
+		result.EdgesRejected += tag.RowsAffected()
 		result.RulesQuarantined, err = q.QuarantineRulesBySession(ctx, sqlcgen.QuarantineRulesBySessionParams{TenantID: tenant, Column2: session})
 		if err != nil {
 			return err

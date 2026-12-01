@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
@@ -83,6 +84,8 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 		HasWorkTools:     in.HasWorkTools,
 		BudgetTokens:     in.BudgetTokens,
 		IncludeGraveyard: in.IncludeGraveyard,
+		AccessTrack:      "mcp",
+		RequestID:        uuid.NewString(),
 	})
 	if err != nil {
 		return nil, packet, err
