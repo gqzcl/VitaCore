@@ -4,3 +4,5 @@ bin/
 *.log
 .DS_Store
 coverage.out
+web/node_modules/
+web/dist/
