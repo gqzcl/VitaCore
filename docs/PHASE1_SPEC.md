@@ -25,7 +25,7 @@
   - 至少 20 条高频密钥/私钥/Token 正则与高熵脱敏规则；
   - 剥离 `<vitacore_ephemeral>...</vitacore_ephemeral>` 瞬态块；
   - 基于 NFC 规范化完整 UTF-8 计算链式 SHA-256（单测必须验证纯中文不同句子绝不哈希碰撞）。
-- [ ] 实现 Embedding 客户端（支持本地 Ollama `bge-m3` 与 OpenAI 兼容 `/v1/embeddings` 接口）。
+- [ ] 实现 Embedding 客户端（默认使用本机 OpenAI 兼容 `/v1/embeddings` 的 `bge-m3-int8`，也支持显式配置独立的 Ollama）。
 - [ ] 实现 `Retriever.Recall`：
   - 强制 `200ms` `context.WithTimeout` 熔断降级；
   - `work_*` 模态或 `HasWorkTools == true` 时硬性剔除 `personal_life`；
@@ -51,3 +51,16 @@
 3. **无痕模式**：携带 `X-Memory-Bypass: true` 发送 5 轮对话，数据库零新增轮次、零召回注入、零异步任务。
 4. **防 MemDrift**：在 `work_engineering` 模式下检索，预埋的 `personal_life` 域测试记忆召回数为 **0**。
 5. **跨端联通**：同时在本地 CLI（`pavo mcp-stdio` 接入 Claude Code/Codex）与任意 OpenAI 客户端（通过 `pavo serve` 代理）写入和读取同一条事实，两端共享同一份记忆。
+
+## 当前验收记录
+
+Phase 1 已集成 CLI、L0 Git 同步与人格编译、OpenAI Chat/Responses 代理、四项 MCP 工具和异步 Worker。全量竞态测试在独立 PostgreSQL 18 测试库通过，包含五项自动化验收测试。代理上游使用本地 HTTP 模拟，抽取使用规则引擎。
+
+已用真实的宿主机 `bge-m3-int8` 服务验证 `pavo mcp-stdio` 写入、PostgreSQL 存储和 `pavo recall` 向量召回。新向量以 `bge-m3-int8` 作为空间标识，旧 `bge-m3` 向量保留原标签。可用 `PAVO_MEMORY_TEST_EMBEDDING_URL` 指向真实服务，并设置 `PAVO_MEMORY_TEST_DATABASE_URL` 指向已迁移的独立测试库，复跑 `TestMemoryDBEmbeddingSpace`。
+
+### 后续工作
+
+- 用真实上游验证 OpenAI 代理和 LLM 联合抽取，并在实际客户端中复核 MCP 与代理共享记忆的工作流。
+- 给 L1 事实写入路径生成向量，补齐事实向量召回的覆盖。当前新旧向量空间隔离，历史向量的重算和回填尚未实现。
+- 将 PGroonga / ParadeDB 的配置接入实际词法查询。目前运行查询使用 PostgreSQL 原生全文与 trigram。
+- 实现后续阶段的 Anthropic 代理、扩展 MCP 工具，以及 `pavo dream` 的离线综合、人工审阅和生命周期更新流程。

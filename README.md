@@ -16,22 +16,20 @@ VitaCore/
 │   ├── PHASE1_SPEC.md               # Phase 0 & Phase 1 任务清单与 SLO 验收门槛
 │   └── VITA_PERSONA_GUIDE.md        # 脱敏人格设定与防 OOC 校验参考
 ├── persona-repo/                    # L0 Git 托管人格仓库（运行时只读挂载 :ro）
-├── deploy/docker-compose.yml        # PostgreSQL 18 + 可选 PGroonga/ParadeDB/Ollama
+├── deploy/docker-compose.yml        # PostgreSQL 18 + 可选 PGroonga/ParadeDB
 ├── internal/
 │   ├── core/contracts.go            # 零依赖核心领域接口契约
 │   └── store/                       # Goose SQL 迁移 + sqlc 查询
-└── cmd/pavo/main.go                 # 单二进制 CLI 骨架
+└── cmd/pavo/main.go                 # 单二进制 CLI 入口
 ```
 
-## 快速启动（对接 Google Antigravity `agy`）
+## 快速启动
 
-### 1. 初始化本地 Git 仓库
+### 1. 准备本地配置
+
 ```bash
 cd VitaCore
-cp .env.example .env
-git init
-git add .
-git commit -m "chore: bootstrap VitaCore starter pack"
+cp -n .env.example .env
 ```
 
 ### 2. 启动 PostgreSQL 18 并验证数据库迁移
@@ -44,13 +42,24 @@ make migrate
 make sqlc
 ```
 
-> 可选中文检索扩展 Profile：
-> - 推荐中英混合（零 AGPL 顾虑）：`docker compose -f deploy/docker-compose.yml --profile pgroonga up -d`
-> - 可选严格 BM25（ParadeDB，注意 AGPL 与 x86_64 优先）：`docker compose -f deploy/docker-compose.yml --profile paradedb up -d`
-> - 可选本地 Ollama（运行 `bge-m3`）：`docker compose -f deploy/docker-compose.yml --profile local-embed up -d`
+### 3. 接入本机 Embedding 服务
 
-### 3. 在 `agy` 中开始开发
-在 `VitaCore` 目录启动 `agy` 后：
-1. 执行 `/context` 确认根目录 `AGENTS.md` 与 `.agents/rules/*.md` 已自动挂载。
-2. 进入 `/plan` 模式，输入以下首轮提示词启动 Phase 1：
-   > 请阅读 `@docs/PHASE1_SPEC.md`、`@internal/core/contracts.go` 和 `@internal/store/migrations/0001_init_pg18.sql`，先完成 `go mod tidy` 与 `sqlc generate`，再给出 Phase 1（L0 Git 同步 + PG18 仓储实现 + OpenAI 透明代理 + MCP 2026 基础工具 + 异步抽取队列）的分步实现计划。
+`pavo` 在宿主机运行，默认向 `http://127.0.0.1:11435/v1/embeddings` 请求 `bge-m3-int8`，并把 1024 维向量存入 PostgreSQL。启动现有的本机 Embedding 服务后，可以用以下命令检查接口。
+
+```bash
+curl -fsS http://127.0.0.1:11435/v1/embeddings \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"bge-m3-int8","input":"VitaCore 本地嵌入检查"}'
+```
+
+如需使用其他服务，请设置 `PAVO_EMBEDDING_PROVIDER`、`PAVO_EMBEDDING_BASE_URL` 和 `PAVO_EMBEDDING_MODEL`。也可以显式选择已有的独立 Ollama 服务。模型名同时是 PostgreSQL 的向量空间标识，不同的模型或量化版本应使用各自的标识。旧 `bge-m3` 向量保留原标签并继续支持词法召回，切换后不会自动补算为 INT8 向量。服务超时时，召回会回退到词法检索。
+
+### 4. 启动与检查
+
+```bash
+make build
+./bin/pavo sync
+./bin/pavo serve
+```
+
+另开终端运行 `./bin/pavo worker` 处理异步队列，或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。当前验收范围见 [Phase 1 规格](docs/PHASE1_SPEC.md)。

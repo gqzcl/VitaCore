@@ -1,0 +1,479 @@
+package memory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pgvector/pgvector-go"
+	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/store"
+	"github.com/vitacore/vitacore/internal/store/sqlcgen"
+)
+
+type Service struct {
+	*PGTRetriever
+	Defense
+}
+
+var _ core.MemoryService = (*Service)(nil)
+
+func NewService(pool *pgxpool.Pool, embedder Embedder, tenantID string) *Service {
+	retriever := NewPGTRetriever(pool, embedder, recallTimeout)
+	retriever.tenantID = tenantID
+	return &Service{PGTRetriever: retriever}
+}
+
+func (s *Service) tenant(requested string) string {
+	if requested != "" {
+		return requested
+	}
+	if s.tenantID != "" {
+		return s.tenantID
+	}
+	return core.DefaultTenantID
+}
+
+type jobPayload struct {
+	TenantID  string      `json:"tenant_id"`
+	SessionID string      `json:"session_id"`
+	Scope     string      `json:"scope_domain"`
+	TurnIDs   []uuid.UUID `json:"turn_ids"`
+}
+
+// Lock tenant writes so session erasure and tombstone creation serialize with persistence.
+func lockMemoryWrites(ctx context.Context, tx pgx.Tx, tenant string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "vitacore:memory:"+tenant)
+	return err
+}
+
+func sessionForgotten(ctx context.Context, q *sqlcgen.Queries, tenant, session string) (bool, error) {
+	return q.IsSessionForgotten(ctx, sqlcgen.IsSessionForgottenParams{TenantID: tenant, SessionID: session})
+}
+
+func scopeDomain(s string) string {
+	if scope := strings.ToLower(strings.TrimSpace(s)); scope != "" {
+		return scope
+	}
+	return "general"
+}
+
+func trustedTier(tier core.TrustTier) sqlcgen.SourceTrustTierEnum {
+	switch tier {
+	case core.TrustUserExplicit, core.TrustUserImplicit, core.TrustAssistantDerived, core.TrustExternalUntrusted, core.TrustSystemRuntime:
+		return sqlcgen.SourceTrustTierEnum(tier)
+	default:
+		return sqlcgen.SourceTrustTierEnumAssistantDerived
+	}
+}
+
+func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngestRecord, jobType string) (int, error) {
+	if len(turns) == 0 {
+		return 0, nil
+	}
+	if s.pool == nil {
+		return 0, errors.New("memory database is unavailable")
+	}
+	p := jobPayload{TenantID: s.tenant(turns[0].TenantID), SessionID: turns[0].SessionID, Scope: scopeDomain(turns[0].ScopeDomain)}
+	if p.SessionID == "" {
+		return 0, errors.New("session ID is required")
+	}
+	if jobType == "" {
+		jobType = "extract"
+	}
+	forgotten, err := sessionForgotten(ctx, sqlcgen.New(s.pool), p.TenantID, p.SessionID)
+	if err != nil || forgotten {
+		return 0, err
+	}
+	sanitized := make([]sqlcgen.InsertTurnIdempotentParams, 0, len(turns))
+	for _, input := range turns {
+		if s.tenant(input.TenantID) != p.TenantID || input.SessionID != p.SessionID || scopeDomain(input.ScopeDomain) != p.Scope {
+			return 0, errors.New("all turns must belong to one tenant, session and scope")
+		}
+		kind := input.SessionKind
+		if kind == "" {
+			kind = "interactive"
+		}
+		tier := trustedTier(input.TrustTier)
+		if input.Role == "tool" {
+			tier = sqlcgen.SourceTrustTierEnumExternalToolUntrusted
+		}
+		turn, err := s.SanitizeTurn(ctx, input.RawContent, "genesis", core.SanitizedTurn{Role: input.Role, ReasoningText: input.ReasoningSummary})
+		if err != nil {
+			return 0, err
+		}
+		tools, err := s.cleanToolCalls(input.ToolCallsJSON)
+		if err != nil {
+			return 0, err
+		}
+		tokenCount := input.TokenCount
+		if tokenCount <= 0 {
+			tokenCount = core.EstimateTokens(turn.CleanContent)
+		}
+		sanitized = append(sanitized, sqlcgen.InsertTurnIdempotentParams{
+			TenantID: p.TenantID, SessionID: p.SessionID, ScopeDomain: p.Scope, SessionKind: kind,
+			Channel: input.Channel, Role: input.Role, ModelFamily: optionalText(input.ModelFamily), ModelID: optionalText(input.ModelID),
+			PersonaCommitSha: optionalText(input.PersonaCommitSHA), CleanContent: turn.CleanContent, ReasoningSummary: optionalText(turn.ReasoningText),
+			ToolCallsJson: tools, SourceTrustTier: tier, TokenCount: int32(min(tokenCount, math.MaxInt32)),
+		})
+	}
+	err = store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+		if err := lockMemoryWrites(ctx, tx, p.TenantID); err != nil {
+			return err
+		}
+		forgotten, err := sessionForgotten(ctx, q, p.TenantID, p.SessionID)
+		if err != nil || forgotten {
+			return err
+		}
+		previous, skip, err := sessionChain(ctx, tx, p, sanitized)
+		if err != nil {
+			return err
+		}
+		for i := skip; i < len(sanitized); i++ {
+			turn := sanitized[i]
+			turn.TurnChainHash = s.ComputeChainHash(previous, turn.Role, turn.CleanContent)
+			id, err := q.InsertTurnIdempotent(ctx, turn)
+			if errors.Is(err, pgx.ErrNoRows) && previous == "genesis" {
+				// The unique index spans the tenant. Disambiguate identical openings in separate sessions.
+				genesis := canonicalHash("genesis\x1f" + p.SessionID)
+				turn.TurnChainHash = s.ComputeChainHash(genesis, turn.Role, turn.CleanContent)
+				id, err = q.InsertTurnIdempotent(ctx, turn)
+			}
+			if err != nil {
+				return fmt.Errorf("insert conversation turn: %w", err)
+			}
+			p.TurnIDs = append(p.TurnIDs, id)
+			previous = turn.TurnChainHash
+		}
+		if len(p.TurnIDs) == 0 {
+			return nil
+		}
+		payload, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if _, err := q.EnqueueMemoryJob(ctx, sqlcgen.EnqueueMemoryJobParams{
+			TenantID: p.TenantID, JobType: jobType, IdempotencyKey: "extract:" + previous, Payload: payload, Priority: 100,
+		}); err != nil {
+			return err
+		}
+		return q.NotifyMemoryJobsWakeup(ctx, p.TenantID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(p.TurnIDs), nil
+}
+
+func sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, incoming []sqlcgen.InsertTurnIdempotentParams) (string, int, error) {
+	rows, err := tx.Query(ctx, `SELECT turn_chain_hash, role, clean_content, scope_domain
+		FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2 AND erased_at IS NULL
+		ORDER BY created_at DESC, turn_id DESC LIMIT $3`, p.TenantID, p.SessionID, len(incoming))
+	if err != nil {
+		return "", 0, err
+	}
+	type turnKey struct{ hash, role, content, scope string }
+	history := make([]turnKey, 0, len(incoming))
+	for rows.Next() {
+		var turn turnKey
+		if err := rows.Scan(&turn.hash, &turn.role, &turn.content, &turn.scope); err != nil {
+			rows.Close()
+			return "", 0, err
+		}
+		history = append(history, turn)
+	}
+	if err := rows.Err(); err != nil {
+		return "", 0, err
+	}
+	if len(history) == 0 {
+		return "genesis", 0, nil
+	}
+	// Full-history resends and retried batches can overlap the persisted suffix.
+	for overlap := len(history); overlap > 0; overlap-- {
+		match := true
+		for i := range overlap {
+			old, next := history[overlap-1-i], incoming[i]
+			if old.role != next.Role || old.content != next.CleanContent || old.scope != next.ScopeDomain {
+				match = false
+				break
+			}
+		}
+		if match {
+			return history[0].hash, overlap, nil
+		}
+	}
+	return history[0].hash, 0, nil
+}
+
+func (d Defense) cleanToolCalls(raw json.RawMessage) ([]byte, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var value any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if !json.Valid(raw) || decoder.Decode(&value) != nil {
+		return nil, errors.New("invalid tool calls JSON")
+	}
+	var cleanValue func(any) any
+	cleanValue = func(value any) any {
+		switch v := value.(type) {
+		case string:
+			if json.Valid([]byte(v)) && strings.HasPrefix(strings.TrimSpace(v), "{") {
+				if nested, err := d.cleanToolCalls([]byte(v)); err == nil {
+					return string(nested)
+				}
+			}
+			clean, _ := d.clean(v)
+			return clean
+		case []any:
+			for i := range v {
+				v[i] = cleanValue(v[i])
+			}
+		case map[string]any:
+			cleaned := make(map[string]any, len(v))
+			for key, item := range v {
+				key, _ = d.clean(key)
+				if _, count := d.RedactSecrets(key + "=placeholder"); count != 0 {
+					cleaned[key] = redactedSecret
+				} else {
+					cleaned[key] = cleanValue(item)
+				}
+			}
+			return cleaned
+		}
+		return value
+	}
+	return json.Marshal(cleanValue(value))
+}
+
+func trustState(tier sqlcgen.SourceTrustTierEnum) sqlcgen.TrustStateEnum {
+	if tier == sqlcgen.SourceTrustTierEnumExternalToolUntrusted || tier == sqlcgen.SourceTrustTierEnumSystemRuntime {
+		return sqlcgen.TrustStateEnumQuarantined
+	}
+	return sqlcgen.TrustStateEnumVerified
+}
+
+func disclosure(channel core.DisclosureChannel) sqlcgen.DisclosureChannelEnum {
+	if channel == "" || channel == core.ChannelExplicit {
+		return sqlcgen.DisclosureChannelEnumExplicit
+	}
+	return sqlcgen.DisclosureChannelEnumSubconscious
+}
+
+func mentionPolicy(policy string) sqlcgen.MentionPolicyEnum {
+	switch policy {
+	case "proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain":
+		return sqlcgen.MentionPolicyEnum(policy)
+	default:
+		return sqlcgen.MentionPolicyEnumExplicitAskOnly
+	}
+}
+
+func boundedScore(score float32) float32 {
+	if math.IsNaN(float64(score)) {
+		return 0
+	}
+	return min(1, max(0, score))
+}
+
+func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core.InsightResult, error) {
+	if s.pool == nil {
+		return core.InsightResult{}, errors.New("memory database is unavailable")
+	}
+	summary, redacted := s.Defense.clean(in.Summary)
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return core.InsightResult{}, errors.New("insight summary is required")
+	}
+	in.ThematicScope, _ = s.Defense.clean(in.ThematicScope)
+	in.SubjectEntity, _ = s.Defense.clean(in.SubjectEntity)
+	in.Predicate, _ = s.Defense.clean(in.Predicate)
+	in.ObjectValue, _ = s.Defense.clean(in.ObjectValue)
+	in.ObjectEntityType, _ = s.Defense.clean(in.ObjectEntityType)
+	if in.TrustTier != "" && string(trustedTier(in.TrustTier)) != string(in.TrustTier) {
+		return core.InsightResult{}, errors.New("unknown insight trust tier")
+	}
+	tier := trustedTier(in.TrustTier)
+	state := trustState(tier)
+	var vector *pgvector.HalfVector
+	if state != sqlcgen.TrustStateEnumQuarantined {
+		vector = s.embed(ctx, summary)
+	}
+	episode := sqlcgen.InsertMemoryEpisodeParams{
+		TenantID: s.tenant(in.TenantID), ScopeDomain: scopeDomain(in.ScopeDomain), ThematicScope: in.ThematicScope,
+		SummaryText: summary, SourceSessionID: in.SessionID, SourceTurnIds: []uuid.UUID{}, OccurredAt: timestamp(time.Now()),
+		SourceTrustTier: tier, TrustState: state, DisclosureChannel: disclosure(in.DisclosureChannel), MentionPolicy: mentionPolicy(in.MentionPolicy),
+		ImportanceScore: boundedScore(in.ImportanceScore), ArousalScore: boundedScore(in.ArousalScore),
+		EmbeddingModel: embeddingSpace(s.embedder), EmbeddingDim: embeddingDim, Embedding: vector,
+	}
+	result := core.InsightResult{TrustState: string(state), RedactedSecrets: redacted}
+	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+		if err := lockMemoryWrites(ctx, tx, episode.TenantID); err != nil {
+			return err
+		}
+		forgotten, err := sessionForgotten(ctx, q, episode.TenantID, in.SessionID)
+		if err != nil || forgotten {
+			result.BlockedByTombstone = forgotten
+			if forgotten {
+				result.TombstoneReason = "forgotten session"
+			}
+			return err
+		}
+		blocked, reason, err := checkTombstone(ctx, tx, q, episode.TenantID, episode.ScopeDomain, summary, episode.EmbeddingModel, vector)
+		if err != nil || blocked {
+			result.BlockedByTombstone, result.TombstoneReason = blocked, reason
+			return err
+		}
+		hasFact := in.SubjectEntity != "" && in.Predicate != "" && in.ObjectValue != ""
+		if hasFact {
+			claim := in.SubjectEntity + " " + in.Predicate + " " + in.ObjectValue
+			blocked, reason, err := checkTombstone(ctx, tx, q, episode.TenantID, episode.ScopeDomain, claim, "", nil)
+			if err != nil || blocked {
+				result.BlockedByTombstone, result.TombstoneReason = blocked, reason
+				return err
+			}
+		}
+		id, err := q.InsertMemoryEpisode(ctx, episode)
+		if err != nil {
+			return err
+		}
+		result.EpisodeID = id.String()
+		if !hasFact {
+			return nil
+		}
+		edge, err := persistFact(ctx, q, episode, FactTriple{Subject: in.SubjectEntity, Predicate: in.Predicate, Object: in.ObjectValue, Sentence: summary},
+			in.IsObjectEntity, in.ObjectEntityType, state)
+		if err == nil {
+			result.EdgeID = edge.String()
+		}
+		return err
+	})
+	if err != nil {
+		return core.InsightResult{}, err
+	}
+	return result, nil
+}
+
+func (s *Service) embed(ctx context.Context, text string) *pgvector.HalfVector {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return bgeVector(ctx, s.embedder, text)
+}
+
+func checkTombstone(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant, scope, summary, model string, vector *pgvector.HalfVector) (bool, string, error) {
+	exact, err := q.CheckTombstoneByHash(ctx, sqlcgen.CheckTombstoneByHashParams{
+		TenantID: tenant, ScopeDomain: scope, CanonicalKeyHash: canonicalHash(summary),
+	})
+	if err == nil {
+		return true, exact.Reason, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, "", err
+	}
+	// Claim forgetting also removes containing summaries. Apply the same literal match on writes.
+	var reason string
+	err = tx.QueryRow(ctx, `SELECT reason FROM memory_tombstones
+		WHERE tenant_id = $1 AND scope_domain = $2 AND rejected_claim <> ''
+		  AND strpos(lower($3::text), lower(rejected_claim)) > 0
+		ORDER BY created_at DESC LIMIT 1`, tenant, scope, summary).Scan(&reason)
+	if err == nil {
+		return true, reason, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) || vector == nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+		return false, "", err
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000; SET LOCAL plan_cache_mode = force_custom_plan;"); err != nil {
+		return false, "", err
+	}
+	similar, err := q.CheckTombstoneByVectorBgeM3(ctx, sqlcgen.CheckTombstoneByVectorBgeM3Params{
+		TenantID: tenant, ScopeDomain: scope, EmbeddingModel: model, QVec: *vector, Threshold: 0.90,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	return err == nil, similar.Reason, err
+}
+
+func persistFact(ctx context.Context, q *sqlcgen.Queries, ep sqlcgen.InsertMemoryEpisodeParams, fact FactTriple,
+	objectEntity bool, objectType string, state sqlcgen.TrustStateEnum) (uuid.UUID, error) {
+	predicate, err := q.GetPredicateInfo(ctx, fact.Predicate)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	upsert := func(name, kind string) (uuid.UUID, error) {
+		return q.UpsertEntity(ctx, sqlcgen.UpsertEntityParams{
+			TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, EntityType: kind,
+			CanonicalName: name, EmbeddingModel: ep.EmbeddingModel, EmbeddingDim: ep.EmbeddingDim,
+		})
+	}
+	subject, err := upsert(fact.Subject, "person")
+	if err != nil {
+		return uuid.Nil, err
+	}
+	edge := sqlcgen.InsertKGEdgeParams{
+		TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, SrcEntityID: subject, Predicate: fact.Predicate,
+		LiteralValue: optionalText(fact.Object), FactSentence: fact.Sentence, IsExclusive: predicate.IsExclusive,
+		SourceSessionID: ep.SourceSessionID, SourceTurnIds: ep.SourceTurnIds, SourceTrustTier: ep.SourceTrustTier, TrustState: state,
+		DisclosureChannel: ep.DisclosureChannel, MentionPolicy: predicate.DefaultPolicy, Confidence: 0.7,
+		EmbeddingModel: ep.EmbeddingModel, EmbeddingDim: ep.EmbeddingDim, ValidFrom: timestamp(time.Now()),
+	}
+	if objectEntity {
+		if objectType == "" {
+			objectType = "entity"
+		}
+		id, err := upsert(fact.Object, objectType)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		edge.DstEntityID = pgtype.UUID{Bytes: id, Valid: true}
+		edge.LiteralValue = pgtype.Text{}
+	}
+	if state == sqlcgen.TrustStateEnumQuarantined || !edge.IsExclusive {
+		return q.InsertKGEdge(ctx, edge)
+	}
+	overlapping, err := q.FindActiveExclusiveEdges(ctx, sqlcgen.FindActiveExclusiveEdgesParams{
+		TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, SrcEntityID: subject, Predicate: fact.Predicate, NewValidFrom: edge.ValidFrom,
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if state == sqlcgen.TrustStateEnumCandidate {
+		edge.ConflictFlag = len(overlapping) > 0
+		return q.InsertKGEdge(ctx, edge)
+	}
+	// Use the same replacement sequence as store.ReplaceExclusiveEdgeTx inside the caller's transaction.
+	for _, old := range overlapping {
+		if old.ValidPeriod.Lower.Valid && old.ValidPeriod.Lower.Time.Before(edge.ValidFrom.Time) {
+			err = q.TruncateEdgeValidPeriod(ctx, sqlcgen.TruncateEdgeValidPeriodParams{TenantID: ep.TenantID, EdgeID: old.EdgeID, EndTs: edge.ValidFrom})
+		} else {
+			err = q.CloseEdgeSystemPeriod(ctx, sqlcgen.CloseEdgeSystemPeriodParams{TenantID: ep.TenantID, EdgeID: old.EdgeID})
+		}
+		if err != nil {
+			return uuid.Nil, err
+		}
+	}
+	id, err := q.InsertKGEdge(ctx, edge)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	for _, old := range overlapping {
+		if err := q.SetEdgeSupersededBy(ctx, sqlcgen.SetEdgeSupersededByParams{
+			TenantID: ep.TenantID, EdgeID: old.EdgeID, SupersededByEdgeID: pgtype.UUID{Bytes: id, Valid: true},
+		}); err != nil {
+			return uuid.Nil, err
+		}
+	}
+	return id, nil
+}

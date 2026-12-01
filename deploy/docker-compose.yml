@@ -65,19 +65,7 @@ services:
     volumes:
       - pg18_paradedb_data:/var/lib/postgresql/data
 
-  # 可选本地 Embedding 服务（推荐拉取 bge-m3: ollama pull bge-m3）
-  ollama:
-    image: ollama/ollama:latest
-    container_name: vitacore-ollama
-    profiles: ["local-embed"]
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:11434:11434"
-    volumes:
-      - ollama_models:/root/.ollama
-
 volumes:
   pg18_data:
   pg18_pgroonga_data:
   pg18_paradedb_data:
-  ollama_models:

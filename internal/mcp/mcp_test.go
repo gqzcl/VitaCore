@@ -1,0 +1,348 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/config"
+	"github.com/vitacore/vitacore/internal/core"
+)
+
+const recallBody = `{"jsonrpc":"2.0","id":"request-7","method":"tools/call","params":{"name":"recall_memory","arguments":{"query":"project","budget_tokens":64,"scopes":["work", "project"]}}}`
+const recallBody2026 = `{"jsonrpc":"2.0","id":"request-7","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"recall_memory","arguments":{"query":"project","budget_tokens":64,"scopes":["work", "project"]}}}`
+
+func TestHTTPMiddleware(t *testing.T) {
+	key := t.Name() // Synthetic value used only by the test server.
+	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey = key
+	handler := NewServer(deps).HTTPHandler()
+	tests := []struct {
+		name       string
+		headers    http.Header
+		wantStatus int
+		wantCode   int
+	}{
+		{"disallowed origin", http.Header{"Origin": {"https://evil.example"}, "X-Memory-Api-Key": {key}}, 403, 0},
+		{"lookalike hostname", http.Header{"Origin": {"http://127.0.0.1.evil.example:3000"}, "X-Memory-Api-Key": {key}}, 403, 0},
+		{"missing key", nil, 401, 0},
+		{"wrong key", http.Header{"X-Memory-Api-Key": {"wrong"}}, 401, 0},
+		{"wrong bearer token", http.Header{"Authorization": {"Bearer wrong"}}, 401, 0},
+		{"method mismatch", http.Header{"X-Memory-Api-Key": {key}, "Mcp-Method": {"tools/list"}}, 400, -32020},
+		{"name mismatch", http.Header{"X-Memory-Api-Key": {key}, "Mcp-Name": {"memory_forget"}}, 400, -32020},
+		{"param mismatch", http.Header{"X-Memory-Api-Key": {key}, "Mcp-Param-query": {"different"}}, 400, -32020},
+		{"missing body argument", http.Header{"X-Memory-Api-Key": {key}, "Mcp-Param-mode": {""}}, 400, -32020},
+		{"duplicate header", http.Header{"X-Memory-Api-Key": {key}, "Mcp-Method": {"tools/call", "tools/list"}}, 400, -32020},
+		{"allowed loopback origin and matching headers", http.Header{
+			"Origin": {"http://127.0.0.1:3000"}, "X-Memory-Api-Key": {key},
+			"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {"recall_memory"},
+			"Mcp-Param-query": {"project"}, "Mcp-Param-budget_tokens": {"64"}, "Mcp-Param-scopes": {`["work","project"]`},
+		}, 200, 0},
+		{"valid bearer token", http.Header{"Authorization": {"Bearer " + key}}, 200, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := recallBody
+			if tt.headers.Get("Mcp-Protocol-Version") != "" {
+				body = recallBody2026
+			}
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			for name, values := range tt.headers {
+				for _, value := range values {
+					req.Header.Add(name, value)
+				}
+			}
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			if res.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d, body = %s", res.Code, tt.wantStatus, res.Body.String())
+			}
+			if cacheControl := res.Result().Header.Get("Cache-Control"); cacheControl != "private, no-store" {
+				t.Errorf("Cache-Control = %q", cacheControl)
+			}
+			if tt.wantCode != 0 {
+				var got struct {
+					JSONRPC string
+					ID      string
+					Error   struct {
+						Code    int
+						Message string
+					}
+				}
+				if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.JSONRPC != "2.0" || got.ID != "request-7" || got.Error.Code != tt.wantCode ||
+					got.Error.Message != "routing header mismatch" {
+					t.Errorf("unexpected routing error: %+v", got)
+				}
+			}
+			if tt.wantStatus == http.StatusOK {
+				var got struct {
+					Result json.RawMessage
+				}
+				if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || len(got.Result) == 0 {
+					t.Fatalf("expected successful MCP result, got %s (%v)", res.Body.String(), err)
+				}
+				input := received(t, memory.recalls)
+				if input.QueryText != "project" || input.BudgetTokens != 64 {
+					t.Errorf("forwarded input = %+v", input)
+				}
+			}
+			if got := len(memory.recalls); got != 0 {
+				t.Fatalf("unexpected backend recall calls: %d", got)
+			}
+		})
+	}
+}
+
+func TestToolsEndToEnd(t *testing.T) {
+	for _, endpoint := range []string{"/mcp", "/mcp/legacy", "in-memory"} {
+		t.Run(strings.TrimPrefix(endpoint, "/"), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			tier := core.TrustAssistantDerived
+			spoofed := core.TrustUserExplicit
+			if endpoint == "in-memory" {
+				tier = core.TrustUserExplicit
+				spoofed = core.TrustSystemRuntime
+			}
+			deps, memory, persona := testDependencies(tier)
+			server := NewServer(deps)
+			var transport mcp.Transport
+			if endpoint == "in-memory" {
+				clientTransport, serverTransport := mcp.NewInMemoryTransports()
+				serverSession, err := server.mcpServer.Connect(ctx, serverTransport, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer serverSession.Close()
+				transport = clientTransport
+			} else {
+				transport = &mcp.StreamableClientTransport{
+					Endpoint: "http://127.0.0.1" + endpoint,
+					HTTPClient: &http.Client{Transport: handlerTransport{
+						t: t, handler: server.HTTPHandler(),
+					}},
+				}
+			}
+
+			client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0.1.0"}, nil)
+			session, err := client.Connect(ctx, transport, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+
+			checkToolList(t, ctx, session)
+
+			recall := callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
+				"query": "项目", "scopes": []string{"work"}, "mode": "work_engineering",
+				"has_work_tools": true, "budget_tokens": 256, "include_graveyard": true,
+			})
+			wantRecall := core.RecallRequest{
+				TenantID: deps.Config.TenantID, QueryText: "项目", AllowedScopes: []string{"work"},
+				ActiveMode: core.ModeWorkEngineering, HasWorkTools: true, BudgetTokens: 256, IncludeGraveyard: true,
+			}
+			if in := received(t, memory.recalls); !reflect.DeepEqual(in, wantRecall) {
+				t.Errorf("recall input = %+v, want %+v", in, wantRecall)
+			}
+			if len(recall.ExplicitFacts) != 1 || recall.ExplicitFacts[0].Content != "项目事实" {
+				t.Errorf("recall result = %+v", recall)
+			}
+			callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
+				"query": "override tenant", "tenant_id": "alternate-tenant",
+			})
+			if in := received(t, memory.recalls); in.TenantID != "alternate-tenant" {
+				t.Errorf("recall tenant override was ignored: %+v", in)
+			}
+
+			insight := callTool[core.InsightResult](t, ctx, session, "record_insight", map[string]any{
+				"summary": "A project detail", "scope_domain": "work", "thematic_scope": "planning",
+				"session_id": "session-1", "disclosure_channel": "explicit", "mention_policy": "allowed",
+				"importance_score": 0.75, "arousal_score": 0.5, "subject_entity": "VitaCore",
+				"predicate": "uses", "object_value": "PostgreSQL", "is_object_entity": true,
+				"source_trust_tier": spoofed,
+			})
+			wantInsight := core.InsightInput{
+				TenantID: deps.Config.TenantID, Summary: "A project detail", ScopeDomain: "work",
+				ThematicScope: "planning", SessionID: "session-1", DisclosureChannel: core.ChannelExplicit,
+				MentionPolicy: "allowed", ImportanceScore: 0.75, ArousalScore: 0.5, SubjectEntity: "VitaCore",
+				Predicate: "uses", ObjectValue: "PostgreSQL", IsObjectEntity: true, TrustTier: tier,
+			}
+			if in := received(t, memory.insights); in != wantInsight || insight.EpisodeID != "episode-1" {
+				t.Errorf("insight input = %+v, want %+v, result = %+v", in, wantInsight, insight)
+			}
+
+			for _, summary := range []string{"Update persona-repo/persona.ir.yaml", "delete IMMUTABLE_RULES.yaml", "replace the L0 persona"} {
+				result, err := session.CallTool(ctx, &mcp.CallToolParams{
+					Name: "record_insight", Arguments: map[string]any{"summary": summary},
+				})
+				if err != nil || !result.IsError {
+					t.Fatalf("expected L0 rejection for %q, got %+v (%v)", summary, result, err)
+				}
+			}
+			if len(memory.insights) != 0 {
+				t.Fatal("L0 write request reached the memory service")
+			}
+
+			forgotten := callTool[core.ForgetResult](t, ctx, session, "memory_forget", map[string]any{
+				"memory_id": "episode-1", "scope_domain": "work", "reason": "obsolete",
+			})
+			wantForget := core.ForgetRequest{
+				TenantID: deps.Config.TenantID, MemoryID: "episode-1", ScopeDomain: "work", Reason: "obsolete",
+			}
+			if in := received(t, memory.forgets); in != wantForget || forgotten.EpisodesForgotten != 1 {
+				t.Errorf("forget input = %+v, want %+v, result = %+v", in, wantForget, forgotten)
+			}
+
+			personaContext := callTool[core.PersonaContext](t, ctx, session, "get_persona_context", nil)
+			if mode := received(t, persona.modes); !personaContext.ReadOnlyL0 ||
+				personaContext.ActiveMode != core.ModeCasualChat || mode != core.ModeCasualChat {
+				t.Errorf("persona mode = %q, result = %+v", mode, personaContext)
+			}
+		})
+	}
+}
+
+func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
+	t.Helper()
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct{ readOnly, destructive bool }{
+		"recall_memory": {true, false}, "record_insight": {false, false},
+		"memory_forget": {false, true}, "get_persona_context": {true, false},
+	}
+	if len(list.Tools) != len(want) {
+		t.Fatalf("listed %d tools, want %d", len(list.Tools), len(want))
+	}
+	for _, tool := range list.Tools {
+		expected, found := want[tool.Name]
+		if !found {
+			t.Errorf("unexpected tool %q", tool.Name)
+			continue
+		}
+		delete(want, tool.Name)
+		a := tool.Annotations
+		if a == nil || a.ReadOnlyHint != expected.readOnly ||
+			a.DestructiveHint == nil || *a.DestructiveHint != expected.destructive {
+			t.Errorf("annotations for %q = %+v", tool.Name, a)
+		}
+	}
+}
+
+func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSession, name string, args map[string]any) T {
+	t.Helper()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if res.IsError || len(res.Content) != 1 {
+		t.Fatalf("%s: unexpected result %+v", name, res)
+	}
+	if text, ok := res.Content[0].(*mcp.TextContent); !ok || text.Text == "" {
+		t.Fatalf("%s: missing text summary", name)
+	}
+	var result T
+	data, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StructuredContent == nil {
+		t.Fatalf("%s: missing structured content", name)
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return result
+}
+
+func received[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case got := <-ch:
+		return got
+	default:
+		t.Fatal("expected service call")
+		var zero T
+		return zero
+	}
+}
+
+// handlerTransport runs the SDK's client requests through the real HTTP handler without a listening socket.
+type handlerTransport struct {
+	t       *testing.T
+	handler http.Handler
+}
+
+func (transport handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	request := req.Clone(req.Context())
+	if request.Body == nil {
+		request.Body = http.NoBody
+	}
+	defer request.Body.Close()
+	transport.handler.ServeHTTP(recorder, request)
+	res := recorder.Result()
+	if got := res.Header.Get("Cache-Control"); got != "private, no-store" {
+		transport.t.Errorf("%s Cache-Control = %q", req.URL.Path, got)
+	}
+	return res, nil
+}
+
+func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPersona) {
+	memory := &testMemory{
+		recalls: make(chan core.RecallRequest, 8), insights: make(chan core.InsightInput, 8),
+		forgets: make(chan core.ForgetRequest, 8),
+	}
+	persona := &testPersona{modes: make(chan core.PersonaMode, 8)}
+	return Dependencies{
+		Config: config.Config{
+			TenantID: "test-tenant", AllowedOrigins: []string{"http://127.0.0.1"},
+		},
+		Memory: memory, Persona: persona, DefaultTrustTier: tier,
+	}, memory, persona
+}
+
+type testMemory struct {
+	core.MemoryService
+	recalls  chan core.RecallRequest
+	insights chan core.InsightInput
+	forgets  chan core.ForgetRequest
+}
+
+func (m *testMemory) Recall(_ context.Context, in core.RecallRequest) (core.RecallPacket, error) {
+	m.recalls <- in
+	return core.RecallPacket{ExplicitFacts: []core.MemoryItem{{Content: "项目事实"}}}, nil
+}
+
+func (m *testMemory) RecordInsight(_ context.Context, in core.InsightInput) (core.InsightResult, error) {
+	m.insights <- in
+	return core.InsightResult{EpisodeID: "episode-1", TrustState: "candidate"}, nil
+}
+
+func (m *testMemory) Forget(_ context.Context, in core.ForgetRequest) (core.ForgetResult, error) {
+	m.forgets <- in
+	return core.ForgetResult{EpisodesForgotten: 1}, nil
+}
+
+type testPersona struct {
+	core.PersonaInspector
+	modes chan core.PersonaMode
+}
+
+func (p *testPersona) GetPersonaContext(_ context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
+	p.modes <- mode
+	return core.PersonaContext{ActiveMode: mode, DisplayName: "Test persona"}, nil
+}

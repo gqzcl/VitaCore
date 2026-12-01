@@ -27,3 +27,4 @@ sql:
             go_type:
               import: "github.com/pgvector/pgvector-go"
               type: "HalfVector"
+              pointer: true
