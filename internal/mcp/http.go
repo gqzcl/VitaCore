@@ -39,9 +39,25 @@ func (s *Server) HTTPHandler() http.Handler {
 			http.NotFound(w, req)
 			return
 		}
-		if origins := req.Header.Values("Origin"); len(origins) != 0 &&
-			(len(origins) != 1 || !originAllowed(origins[0], s.deps.Config.AllowedOrigins)) {
-			http.Error(w, "Forbidden", http.StatusForbidden)
+		w.Header().Add("Vary", "Origin")
+		origins := req.Header.Values("Origin")
+		if len(origins) > 0 {
+			if len(origins) != 1 || !originAllowed(origins[0], s.deps.Config.AllowedOrigins) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origins[0])
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
+			w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+		if req.Method == http.MethodOptions {
+			if len(origins) == 0 {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if key := s.deps.Config.MemoryAPIKey; key != "" && !authenticated(req.Header, key) {
@@ -83,6 +99,9 @@ func originAllowed(origin string, allowedOrigins []string) bool {
 }
 
 func parseOrigin(value string) *url.URL {
+	if strings.ContainsAny(value, "*, \t\r\n") {
+		return nil
+	}
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" ||

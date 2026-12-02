@@ -12,6 +12,7 @@ import (
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/dream"
+	"github.com/vitacore/vitacore/internal/internalapi"
 	"github.com/vitacore/vitacore/internal/mcp"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/persona"
@@ -31,9 +32,10 @@ type App struct {
 	Persona   *persona.Compiler
 	Extractor memory.Extractor
 	Worker    *memory.Worker
-	Proxy     *proxy.Handler
-	MCPHTTP   *mcp.Server
-	MCPStdio  *mcp.Server
+	Proxy       *proxy.Handler
+	MCPHTTP     *mcp.Server
+	MCPStdio    *mcp.Server
+	InternalAPI *internalapi.Handler
 }
 
 // Options configures App construction.
@@ -136,20 +138,29 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Dream:            dreamService,
 		DefaultTrustTier: core.TrustUserExplicit,
 	})
+	internalHandler := internalapi.NewHandler(internalapi.Dependencies{
+		Config:           cfg,
+		Retriever:        memSvc,
+		Ingestor:         memSvc,
+		Defense:          memory.Defense{},
+		Persona:          compiler,
+		DefaultTrustTier: core.TrustAssistantDerived,
+	})
 
 	return &App{
-		Cfg:       cfg,
-		Pool:      pool,
-		Defense:   memory.Defense{},
-		Embedder:  embedder,
-		Memory:    memSvc,
-		Dream:     dreamEngine,
-		Persona:   compiler,
-		Extractor: extractor,
-		Worker:    worker,
-		Proxy:     proxyHandler,
-		MCPHTTP:   mcpHTTP,
-		MCPStdio:  mcpStdio,
+		Cfg:         cfg,
+		Pool:        pool,
+		Defense:     memory.Defense{},
+		Embedder:    embedder,
+		Memory:      memSvc,
+		Dream:       dreamEngine,
+		Persona:     compiler,
+		Extractor:   extractor,
+		Worker:      worker,
+		Proxy:       proxyHandler,
+		MCPHTTP:     mcpHTTP,
+		MCPStdio:    mcpStdio,
+		InternalAPI: internalHandler,
 	}, nil
 }
 
@@ -170,6 +181,10 @@ func (a *App) HTTPHandler() http.Handler {
 	mcpHandler := a.MCPHTTP.HTTPHandler()
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/legacy", mcpHandler)
+	if a.InternalAPI != nil {
+		mux.Handle("/internal/recall", a.InternalAPI)
+		mux.Handle("/internal/ingest", a.InternalAPI)
+	}
 	mux.Handle("/admin/", http.StripPrefix("/admin", adminHandler(web.AdminHandler())))
 	return mux
 }

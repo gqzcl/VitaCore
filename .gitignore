@@ -4,5 +4,7 @@ bin/
 *.log
 .DS_Store
 coverage.out
+__pycache__/
+*.pyc
 web/node_modules/
 web/dist/

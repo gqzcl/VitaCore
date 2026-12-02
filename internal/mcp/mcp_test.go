@@ -33,6 +33,7 @@ func TestHTTPMiddleware(t *testing.T) {
 		{"disallowed origin", http.Header{"Origin": {"https://evil.example"}, "X-Memory-Api-Key": {key}}, 403, 0},
 		{"lookalike hostname", http.Header{"Origin": {"http://127.0.0.1.evil.example:3000"}, "X-Memory-Api-Key": {key}}, 403, 0},
 		{"missing key", nil, 401, 0},
+		{"missing key for allowed origin", http.Header{"Origin": {"http://127.0.0.1:3000"}}, 401, 0},
 		{"wrong key", http.Header{"X-Memory-Api-Key": {"wrong"}}, 401, 0},
 		{"wrong bearer token", http.Header{"Authorization": {"Bearer wrong"}}, 401, 0},
 		{"method mismatch", http.Header{"X-Memory-Api-Key": {key}, "Mcp-Method": {"tools/list"}}, 400, -32020},
@@ -80,6 +81,13 @@ func TestHTTPMiddleware(t *testing.T) {
 				}
 				if cacheControl := res.Result().Header.Get("Cache-Control"); cacheControl != "private, no-store" {
 					t.Errorf("Cache-Control = %q", cacheControl)
+				}
+				wantOrigin := tt.headers.Get("Origin")
+				if tt.wantStatus == http.StatusForbidden {
+					wantOrigin = ""
+				}
+				if got := res.Result().Header.Get("Access-Control-Allow-Origin"); got != wantOrigin {
+					t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, wantOrigin)
 				}
 				if tt.wantCode != 0 {
 					var got struct {
@@ -255,6 +263,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
+		"bootstrap_session": {true, false}, "commit_memory": {false, false},
 	}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("listed %d tools, want %d", len(list.Tools), len(want))
@@ -279,6 +288,11 @@ func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
+	}
+	if res.IsError && len(res.Content) == 1 {
+		if message, ok := res.Content[0].(*mcp.TextContent); ok {
+			t.Fatalf("%s: %s", name, message.Text)
+		}
 	}
 	if res.IsError || len(res.Content) != 1 {
 		t.Fatalf("%s: unexpected result %+v", name, res)
@@ -377,5 +391,5 @@ type testPersona struct {
 
 func (p *testPersona) GetPersonaContext(_ context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
 	p.modes <- mode
-	return core.PersonaContext{ActiveMode: mode, DisplayName: "Test persona"}, nil
+	return core.PersonaContext{ActiveMode: mode, DisplayName: "Test persona", StaticShell: "Static shell for " + string(mode)}, nil
 }

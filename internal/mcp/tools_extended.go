@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/core"
 )
@@ -20,6 +22,14 @@ var (
 )
 
 func (s *Server) registerExtendedTools() {
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name: "bootstrap_session", Description: "Read persona instructions and scoped memory for the requested session mode.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
+	}, s.bootstrapSession)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name: "commit_memory", Description: "Submit conversation turns or a summary for asynchronous memory extraction.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
+	}, s.commitMemory)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name: "memory_briefing", Description: "Read pinned mental models, verified facts, and active dead ends.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
@@ -89,15 +99,139 @@ type briefingInput struct {
 	Topic string `json:"topic,omitempty"`
 }
 
+type bootstrapInput struct {
+	briefingInput
+	Compact bool `json:"compact,omitempty"`
+}
+
+func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
+	var result core.BootstrapSessionResult
+	if in.Mode == "" {
+		in.Mode = core.ModeCasualChat
+	}
+	persona, err := s.readPersonaContext(ctx, in.Mode)
+	if err != nil {
+		return nil, result, err
+	}
+	result.Persona = persona
+	result.CompiledShell = persona.StaticShell
+	if exporter, ok := s.deps.Persona.(core.PersonaExporter); ok {
+		request := core.PersonaExportRequest{Target: "openai", Mode: in.Mode, Format: "full"}
+		if in.Compact {
+			request.Target, request.Format = "compact", "compact"
+		}
+		export, err := exporter.ExportPersona(ctx, request)
+		if err != nil {
+			return nil, result, err
+		}
+		result.CompiledShell = export.Content
+		result.TokenEstimate = export.TokenEstimate
+	}
+	if result.TokenEstimate <= 0 {
+		result.TokenEstimate = core.EstimateTokens(result.CompiledShell)
+	}
+	if s.deps.Governance != nil {
+		brief, err := s.loadBriefing(ctx, in.briefingInput)
+		if err != nil {
+			return nil, result, err
+		}
+		result.ActiveScopes = brief.ActiveScopes
+		result.MentalModels = brief.MentalModels
+		result.KeyFacts = brief.KeyFacts
+		result.DeadEnds = brief.DeadEnds
+	}
+	result.StatelessMode = true
+	result.RecommendedNext = "Pass the mode explicitly on subsequent memory reads. Use recall_memory for details or commit_memory to submit turns for extraction."
+	return textResult(fmt.Sprintf("Prepared read-only session context for %s.", in.Mode)), result, nil
+}
+
+type commitTurnInput struct {
+	Role    string `json:"role,omitempty" jsonschema:"user, assistant, or tool. Defaults to user."`
+	Content string `json:"content"`
+}
+
+type commitMemoryInput struct {
+	SessionID   string            `json:"session_id,omitempty" jsonschema:"Reuse this ID when retrying a submission."`
+	ScopeDomain string            `json:"scope_domain,omitempty"`
+	Summary     string            `json:"summary,omitempty" jsonschema:"Used when no turn has content."`
+	Turns       []commitTurnInput `json:"turns,omitempty"`
+	Channel     string            `json:"channel,omitempty"`
+}
+
+func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in commitMemoryInput) (*mcp.CallToolResult, core.CommitMemoryResult, error) {
+	var result core.CommitMemoryResult
+	if protectedEditTarget.MatchString(in.SessionID) || protectedEditTarget.MatchString(in.ScopeDomain) ||
+		protectedEditTarget.MatchString(in.Summary) {
+		return nil, result, errors.New("L0 persona and immutable rules are read-only")
+	}
+	template := core.TurnIngestRecord{
+		TenantID: s.tenant(""), SessionID: strings.TrimSpace(in.SessionID),
+		ScopeDomain: strings.ToLower(strings.TrimSpace(in.ScopeDomain)), Channel: strings.TrimSpace(in.Channel),
+		Role: "user", TrustTier: s.deps.DefaultTrustTier,
+	}
+	if template.SessionID == "" {
+		template.SessionID = uuid.NewString()
+	}
+	if template.ScopeDomain == "" {
+		template.ScopeDomain = "general"
+	}
+	if template.Channel == "" {
+		template.Channel = "mcp"
+	}
+	records := make([]core.TurnIngestRecord, 0, len(in.Turns))
+	for _, turn := range in.Turns {
+		if protectedEditTarget.MatchString(turn.Content) {
+			return nil, result, errors.New("L0 persona and immutable rules are read-only")
+		}
+		record := template
+		switch role := strings.TrimSpace(turn.Role); role {
+		case "", "user":
+		case "assistant":
+			record.Role, record.TrustTier = role, core.TrustAssistantDerived
+		case "tool":
+			record.Role, record.TrustTier = role, core.TrustExternalUntrusted
+		default:
+			return nil, result, errors.New("turn role must be user, assistant, or tool")
+		}
+		if strings.TrimSpace(turn.Content) != "" {
+			record.RawContent = turn.Content
+			records = append(records, record)
+		}
+	}
+	if len(records) == 0 {
+		if strings.TrimSpace(in.Summary) == "" {
+			return nil, result, errors.New("summary or at least one non-blank turn is required")
+		}
+		template.RawContent = in.Summary
+		records = append(records, template)
+	}
+	if s.deps.Memory == nil {
+		return nil, result, errors.New("memory service is unavailable")
+	}
+	inserted, err := s.deps.Memory.IngestTurnsAtomic(ctx, records, "extract_turns")
+	if err != nil {
+		return nil, result, err
+	}
+	result = core.CommitMemoryResult{
+		TenantID: template.TenantID, SessionID: template.SessionID, ScopeDomain: template.ScopeDomain,
+		TurnsIngested: inserted, QueuedAsync: inserted > 0, TrustTier: string(template.TrustTier),
+	}
+	return textResult(fmt.Sprintf("Ingested %d new turns for session %s.", inserted, result.SessionID)), result, nil
+}
+
 func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in briefingInput) (*mcp.CallToolResult, core.MemoryBriefing, error) {
 	if s.deps.Governance == nil {
 		return nil, core.MemoryBriefing{}, errGovernanceUnavailable
 	}
-	result, err := s.deps.Governance.Briefing(ctx, core.MemoryBriefingRequest{
+	result, err := s.loadBriefing(ctx, in)
+	return nil, result, err
+}
+
+func (s *Server) loadBriefing(ctx context.Context, in briefingInput) (core.MemoryBriefing, error) {
+	return s.deps.Governance.Briefing(ctx, core.MemoryBriefingRequest{
 		TenantID: s.tenant(in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
 		ActiveMode: in.Mode, HasWorkTools: in.HasWorkTools,
 	})
-	return nil, result, err
 }
 
 type graphInput struct {

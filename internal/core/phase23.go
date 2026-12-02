@@ -316,3 +316,53 @@ type DreamService interface {
 	TriggerAsync(ctx context.Context, req DreamTriggerRequest) (DreamTriggerResult, error)
 	RunDreamJob(ctx context.Context, tenantID string, payload json.RawMessage) error
 }
+
+// PersonaExportRequest configures multi-target read-only L0 persona export for external clients.
+type PersonaExportRequest struct {
+	Target             string      `json:"target"` // "gemini" | "claude" | "openai" | "deepseek" | "qwen" | "gemini-skill" | "compact"
+	Mode               PersonaMode `json:"mode,omitempty"`
+	Format             string      `json:"format,omitempty"` // "full" | "compact"
+	IncludeMCPProtocol bool        `json:"include_mcp_protocol"`
+	SkillName          string      `json:"skill_name,omitempty"`
+}
+
+// PersonaExportResult returns the rendered static or compact persona payload.
+type PersonaExportResult struct {
+	Target        string      `json:"target"`
+	Format        string      `json:"format"`
+	Mode          PersonaMode `json:"mode"`
+	PersonaID     string      `json:"persona_id"`
+	GitCommitSHA  string      `json:"git_commit_sha"`
+	CanonicalHash string      `json:"canonical_hash"`
+	Content       string      `json:"content"`
+	TokenEstimate int         `json:"token_estimate"`
+	ReadOnlyL0    bool        `json:"read_only_l0"`
+}
+
+// PersonaExporter compiles read-only L0 snapshots into target client rule/instruction formats.
+type PersonaExporter interface {
+	ExportPersona(ctx context.Context, req PersonaExportRequest) (PersonaExportResult, error)
+}
+
+// BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
+type BootstrapSessionResult struct {
+	Persona         PersonaContext    `json:"persona"`
+	CompiledShell   string            `json:"compiled_shell"`
+	ActiveScopes    []string          `json:"active_scopes"`
+	MentalModels    []MentalModelPage `json:"mental_models"`
+	KeyFacts        []MemoryItem      `json:"key_facts"`
+	DeadEnds        []GraveyardEntry  `json:"dead_ends"`
+	TokenEstimate   int               `json:"token_estimate"`
+	StatelessMode   bool              `json:"stateless_mode"`
+	RecommendedNext string            `json:"recommended_next,omitempty"`
+}
+
+// CommitMemoryResult summarizes asynchronous turn ingestion triggered via MCP commit_memory or internal ingest.
+type CommitMemoryResult struct {
+	TenantID      string `json:"tenant_id"`
+	SessionID     string `json:"session_id"`
+	ScopeDomain   string `json:"scope_domain"`
+	TurnsIngested int    `json:"turns_ingested"`
+	QueuedAsync   bool   `json:"queued_async"`
+	TrustTier     string `json:"trust_tier"`
+}

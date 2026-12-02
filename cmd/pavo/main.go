@@ -5,18 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/vitacore/vitacore/internal/app"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/internalapi"
+	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/persona"
 )
 
 var version = "0.2.0-dev"
@@ -43,7 +49,9 @@ func main() {
 		newWorkerCmd(loadCfg),
 		newMCPStdioCmd(loadCfg),
 		newSyncCmd(loadCfg),
+		newExportPersonaCmd(loadCfg),
 		newRecallCmd(loadCfg),
+		newIngestCmd(loadCfg),
 		newReembedCmd(loadCfg),
 		newFactsCmd(loadCfg),
 		newGraveyardCmd(loadCfg),
@@ -218,6 +226,8 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 		budget    int
 		graveyard bool
 		asJSON    bool
+		format    string
+		timeoutMS int
 	)
 	cmd := &cobra.Command{
 		Use:   "recall [query]",
@@ -225,28 +235,80 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := loadCfg()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			outFormat := strings.ToLower(strings.TrimSpace(format))
+			if asJSON {
+				outFormat = "json"
+			}
+			switch outFormat {
+			case "", "text":
+				outFormat = "text"
+			case "json", "ephemeral":
+			default:
+				return fmt.Errorf("unsupported format %q (expected text, json, or ephemeral)", format)
+			}
+
+			effectiveMode := core.PersonaMode(strings.ToLower(strings.TrimSpace(modeStr)))
+			workScope := workTools || strings.HasPrefix(string(effectiveMode), "work_")
+			effectiveScopes := core.ResolveEffectiveScopes(scopes, effectiveMode, workScope)
+			if outFormat == "ephemeral" && (strings.TrimSpace(args[0]) == "" || len(effectiveScopes) == 0) {
+				return nil
+			}
+
+			timeout := 5 * time.Second
+			if outFormat == "ephemeral" {
+				limit := 200 * time.Millisecond
+				if cfg.RecallTimeoutMS > 0 && cfg.RecallTimeoutMS < 200 {
+					limit = time.Duration(cfg.RecallTimeoutMS) * time.Millisecond
+				}
+				if timeoutMS > 0 {
+					limit = time.Duration(timeoutMS) * time.Millisecond
+				}
+				timeout = limit
+			} else if timeoutMS > 0 {
+				timeout = time.Duration(timeoutMS) * time.Millisecond
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 
 			application, err := app.New(ctx, cfg, app.Options{AllowDegradedDB: true})
 			if err != nil {
+				if outFormat == "ephemeral" {
+					return nil
+				}
 				return err
 			}
 			defer application.Close()
+			if application.Memory == nil {
+				if outFormat == "ephemeral" {
+					return nil
+				}
+				return errors.New("memory service unavailable")
+			}
 
 			packet, err := application.Memory.Recall(ctx, core.RecallRequest{
 				TenantID:         cfg.TenantID,
 				QueryText:        args[0],
-				AllowedScopes:    scopes,
-				ActiveMode:       core.PersonaMode(modeStr),
+				AllowedScopes:    effectiveScopes,
+				ActiveMode:       effectiveMode,
 				HasWorkTools:     workTools,
 				BudgetTokens:     budget,
 				IncludeGraveyard: graveyard,
 			})
 			if err != nil {
+				if outFormat == "ephemeral" {
+					return nil
+				}
 				return err
 			}
-			if asJSON {
+			if outFormat == "ephemeral" {
+				filtered := internalapi.FilterPacket(packet, effectiveScopes, graveyard)
+				if rendered := internalapi.RenderEphemeral(filtered); rendered != "" {
+					fmt.Println(rendered)
+				}
+				return nil
+			}
+			if outFormat == "json" {
 				return printJSON(packet)
 			}
 			fmt.Printf("Recall (tenant=%s mode=%s degraded=%v latency=%dms tokens=%d)\n",
@@ -274,6 +336,8 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().IntVar(&budget, "budget", 1500, "记忆打包 Token 预算上限")
 	cmd.Flags().BoolVar(&graveyard, "graveyard", false, "同时检索 L3 死胡同墓地")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出结果")
+	cmd.Flags().StringVar(&format, "format", "text", "输出格式（text|json|ephemeral）")
+	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "召回超时上限（毫秒；ephemeral 模式默认 200ms 失败静默降级）")
 	return cmd
 }
 
@@ -858,5 +922,322 @@ func newForgetCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().StringVar(&scope, "scope", "general", "作用域（按 --claim 遗忘时使用）")
 	cmd.Flags().StringVar(&reason, "reason", "user_requested", "遗忘原因说明")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
+}
+
+func newExportPersonaCmd(loadCfg func() config.Config) *cobra.Command {
+	var (
+		target         string
+		modeStr        string
+		format         string
+		outPath        string
+		replaceMarkers bool
+		overwrite      bool
+		skillName      string
+		noMCPProtocol  bool
+		asJSON         bool
+	)
+	cmd := &cobra.Command{
+		Use:   "export-persona",
+		Short: "只读导出适配外部 Agent/平台的 L0 编译人格（支持 marker 区块安全合并）",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			application, err := app.New(ctx, cfg, app.Options{SkipDB: true})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+
+			res, err := application.Persona.ExportPersona(ctx, core.PersonaExportRequest{
+				Target:             target,
+				Mode:               core.PersonaMode(strings.TrimSpace(modeStr)),
+				Format:             format,
+				IncludeMCPProtocol: !noMCPProtocol,
+				SkillName:          skillName,
+			})
+			if err != nil {
+				return err
+			}
+
+			dest := strings.TrimSpace(outPath)
+			if dest == "" || dest == "-" {
+				if asJSON {
+					return printJSON(res)
+				}
+				fmt.Print(res.Content)
+				if !strings.HasSuffix(res.Content, "\n") {
+					fmt.Println()
+				}
+				return nil
+			}
+
+			finalContent := res.Content
+			existing, readErr := os.ReadFile(dest)
+			switch {
+			case readErr == nil:
+				if replaceMarkers {
+					finalContent = persona.MergeMarkedBlock(string(existing), res.Content)
+				} else if !overwrite {
+					return fmt.Errorf("refusing to overwrite existing %s without --replace-markers or --overwrite", dest)
+				}
+			case errors.Is(readErr, os.ErrNotExist):
+				if replaceMarkers {
+					finalContent = persona.MergeMarkedBlock("", res.Content)
+				}
+			default:
+				return fmt.Errorf("read target %s: %w", dest, readErr)
+			}
+			if !strings.HasSuffix(finalContent, "\n") {
+				finalContent += "\n"
+			}
+			if dir := filepath.Dir(dest); dir != "" && dir != "." {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return fmt.Errorf("create output directory: %w", err)
+				}
+			}
+			if err := os.WriteFile(dest, []byte(finalContent), 0o644); err != nil {
+				return fmt.Errorf("write %s: %w", dest, err)
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("persona exported: target=%s mode=%s tokens=%d path=%s\n", res.Target, res.Mode, res.TokenEstimate, dest)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&target, "target", "openai", "导出目标（gemini|claude|openai|deepseek|qwen|gemini-skill|compact）")
+	cmd.Flags().StringVar(&modeStr, "mode", string(core.ModeCasualChat), "编译人格模态（work_engineering|work_analysis|casual_chat|incognito）")
+	cmd.Flags().StringVar(&format, "format", "", "导出格式（full|compact）")
+	cmd.Flags().StringVar(&outPath, "out", "", "输出文件路径（留空或 '-' 输出到标准输出）")
+	cmd.Flags().BoolVar(&replaceMarkers, "replace-markers", false, "仅替换文件中的 <!-- VITACORE:BEGIN/END --> 区块，保留宿主规则其余内容")
+	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "允许全量覆盖已存在目标文件（推荐优先使用 --replace-markers）")
+	cmd.Flags().StringVar(&skillName, "skill-name", "", "当 --target gemini-skill 时自定义 SKILL.md 名称")
+	cmd.Flags().BoolVar(&noMCPProtocol, "no-mcp-protocol", false, "不附加 MCP 无状态协议提示")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出结果")
+	return cmd
+}
+
+type cliIngestTurn struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type cliIngestPayload struct {
+	SessionID     string          `json:"session_id"`
+	ScopeDomain   string          `json:"scope_domain"`
+	Channel       string          `json:"channel"`
+	ModelFamily   string          `json:"model_family"`
+	ModelID       string          `json:"model_id"`
+	Turns         []cliIngestTurn `json:"turns"`
+	UserText      string          `json:"user_text"`
+	AssistantText string          `json:"assistant_text"`
+}
+
+func newIngestCmd(loadCfg func() config.Config) *cobra.Command {
+	var (
+		sessionID string
+		scope     string
+		channel   string
+		role      string
+		content   string
+		useStdin  bool
+		dryRun    bool
+		asJSON    bool
+	)
+	cmd := &cobra.Command{
+		Use:   "ingest",
+		Short: "将外部 Agent / 归档对话安全去噪并异步入库提取记忆",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			var payload cliIngestPayload
+			if useStdin {
+				raw, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+				if err != nil {
+					return fmt.Errorf("read stdin: %w", err)
+				}
+				trimmed := strings.TrimSpace(string(raw))
+				switch {
+				case strings.HasPrefix(trimmed, "{"):
+					if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+						return fmt.Errorf("decode stdin ingest json: %w", err)
+					}
+				case strings.HasPrefix(trimmed, "["):
+					if err := json.Unmarshal([]byte(trimmed), &payload.Turns); err != nil {
+						return fmt.Errorf("decode stdin turns json: %w", err)
+					}
+				case trimmed != "":
+					payload.Turns = append(payload.Turns, cliIngestTurn{Role: role, Content: string(raw)})
+				}
+			}
+			if strings.TrimSpace(content) != "" {
+				payload.Turns = append(payload.Turns, cliIngestTurn{Role: role, Content: content})
+			}
+			if strings.TrimSpace(payload.UserText) != "" {
+				payload.Turns = append(payload.Turns, cliIngestTurn{Role: "user", Content: payload.UserText})
+			}
+			if strings.TrimSpace(payload.AssistantText) != "" {
+				payload.Turns = append(payload.Turns, cliIngestTurn{Role: "assistant", Content: payload.AssistantText})
+			}
+			if len(payload.Turns) == 0 {
+				return errors.New("no turns supplied: use --stdin or --content")
+			}
+
+			if cmd.Flags().Changed("session") || strings.TrimSpace(payload.SessionID) == "" {
+				payload.SessionID = strings.TrimSpace(sessionID)
+			}
+			if payload.SessionID == "" {
+				payload.SessionID = uuid.NewString()
+			}
+			if cmd.Flags().Changed("scope") || strings.TrimSpace(payload.ScopeDomain) == "" {
+				payload.ScopeDomain = scope
+			}
+			effectiveScope := strings.ToLower(strings.TrimSpace(payload.ScopeDomain))
+			if effectiveScope == "" {
+				effectiveScope = "general"
+			}
+			if cmd.Flags().Changed("channel") || strings.TrimSpace(payload.Channel) == "" {
+				payload.Channel = channel
+			}
+			effectiveChannel := strings.TrimSpace(payload.Channel)
+			if effectiveChannel == "" {
+				effectiveChannel = "cli"
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			defense := memory.Defense{}
+			previousHash := "genesis"
+			records := make([]core.TurnIngestRecord, 0, len(payload.Turns))
+			for _, turn := range payload.Turns {
+				stripped := strings.TrimSpace(defense.StripEphemeralBlocks(turn.Content))
+				if stripped == "" {
+					continue
+				}
+				turnRole := strings.ToLower(strings.TrimSpace(turn.Role))
+				if turnRole == "" {
+					turnRole = strings.ToLower(strings.TrimSpace(role))
+				}
+				var tier core.TrustTier
+				switch turnRole {
+				case "user":
+					tier = core.TrustUserExplicit
+				case "assistant":
+					tier = core.TrustAssistantDerived
+				case "tool":
+					tier = core.TrustExternalUntrusted
+				default:
+					return fmt.Errorf("invalid turn role %q (expected user|assistant|tool)", turn.Role)
+				}
+				meta := core.SanitizedTurn{
+					TenantID:    cfg.TenantID,
+					SessionID:   payload.SessionID,
+					SessionKind: "interactive",
+					ScopeDomain: effectiveScope,
+					Channel:     effectiveChannel,
+					Role:        turnRole,
+					TrustTier:   tier,
+					ModelFamily: strings.TrimSpace(payload.ModelFamily),
+					ModelID:     strings.TrimSpace(payload.ModelID),
+				}
+				clean, err := defense.SanitizeTurn(ctx, stripped, previousHash, meta)
+				if err != nil {
+					return fmt.Errorf("sanitize turn: %w", err)
+				}
+				if strings.TrimSpace(clean.CleanContent) == "" {
+					continue
+				}
+				previousHash = clean.TurnChainHash
+				records = append(records, core.TurnIngestRecord{
+					TenantID:    meta.TenantID,
+					SessionID:   meta.SessionID,
+					SessionKind: meta.SessionKind,
+					ScopeDomain: meta.ScopeDomain,
+					Channel:     meta.Channel,
+					Role:        meta.Role,
+					TrustTier:   meta.TrustTier,
+					ModelFamily: meta.ModelFamily,
+					ModelID:     meta.ModelID,
+					RawContent:  clean.CleanContent,
+					TokenCount:  core.EstimateTokens(clean.CleanContent),
+				})
+			}
+			if len(records) == 0 {
+				return errors.New("at least one non-empty sanitized turn is required")
+			}
+
+			summaryTier := string(records[0].TrustTier)
+			for _, rec := range records[1:] {
+				if string(rec.TrustTier) != summaryTier {
+					summaryTier = string(core.TrustUserExplicit)
+					break
+				}
+			}
+
+			if dryRun {
+				preview := struct {
+					DryRun         bool                    `json:"dry_run"`
+					TenantID       string                  `json:"tenant_id"`
+					SessionID      string                  `json:"session_id"`
+					ScopeDomain    string                  `json:"scope_domain"`
+					Channel        string                  `json:"channel"`
+					TurnsPrepared  int                     `json:"turns_prepared"`
+					TrustTier      string                  `json:"trust_tier"`
+					PreparedRecord []core.TurnIngestRecord `json:"records,omitempty"`
+				}{
+					DryRun:         true,
+					TenantID:       cfg.TenantID,
+					SessionID:      payload.SessionID,
+					ScopeDomain:    effectiveScope,
+					Channel:        effectiveChannel,
+					TurnsPrepared:  len(records),
+					TrustTier:      summaryTier,
+					PreparedRecord: records,
+				}
+				if asJSON {
+					return printJSON(preview)
+				}
+				fmt.Printf("Dry-run ingest: tenant=%s session=%s scope=%s channel=%s prepared=%d tier=%s\n",
+					preview.TenantID, preview.SessionID, preview.ScopeDomain, preview.Channel, preview.TurnsPrepared, preview.TrustTier)
+				return nil
+			}
+
+			application, err := app.New(ctx, cfg, app.Options{})
+			if err != nil {
+				return err
+			}
+			defer application.Close()
+
+			inserted, err := application.Memory.IngestTurnsAtomic(ctx, records, "extract_turns")
+			if err != nil {
+				return err
+			}
+			res := core.CommitMemoryResult{
+				TenantID:      cfg.TenantID,
+				SessionID:     payload.SessionID,
+				ScopeDomain:   effectiveScope,
+				TurnsIngested: inserted,
+				QueuedAsync:   inserted > 0,
+				TrustTier:     summaryTier,
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("Ingested: tenant=%s session=%s scope=%s turns=%d queued=%v\n",
+				res.TenantID, res.SessionID, res.ScopeDomain, res.TurnsIngested, res.QueuedAsync)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&sessionID, "session", "", "会话 ID（留空时自动生成 UUID）")
+	cmd.Flags().StringVar(&scope, "scope", "general", "记忆作用域（general|work|learning|personal_life|health|relationship）")
+	cmd.Flags().StringVar(&channel, "channel", "cli", "来源通道标识（cli|hook|claude|codex|antigravity|chatgpt_export 等）")
+	cmd.Flags().StringVar(&role, "role", "user", "单条内容角色（user|assistant|tool）")
+	cmd.Flags().StringVar(&content, "content", "", "单条待写入内容（可与 --stdin 组合使用）")
+	cmd.Flags().BoolVar(&useStdin, "stdin", false, "从标准输入读取 JSON 载荷、turns 数组或纯文本")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "仅本地清洗与预览条数，不写入数据库")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出结果")
 	return cmd
 }

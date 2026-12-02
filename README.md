@@ -16,17 +16,20 @@ VitaCore/
 │   ├── PHASE1_SPEC.md               # Phase 0 & Phase 1 任务清单、验收门禁与演进状态
 │   ├── PHASE2_SPEC.md               # Phase 2 向量维护、L1 图谱治理、Anthropic/MCP 扩展与编译增强
 │   ├── PHASE3_SPEC.md               # Phase 3 Light → REM → Deep 做梦引擎与管理台前端
+│   ├── INTEGRATION_PITFALLS.md      # 跨平台接入（Antigravity/Claude/Codex/归档导入）避坑工程约束
 │   └── VITA_PERSONA_GUIDE.md        # 脱敏人格设定与防 OOC 校验参考
 ├── persona-repo/                    # L0 Git 托管人格仓库（运行时只读挂载 :ro）
+├── integrations/                    # 外部客户端 Hooks 脚本、配置模板（hooks/）与 ChatGPT/Claude 冷同步工具（cold-sync/）
 ├── deploy/docker-compose.yml        # PostgreSQL 18 + 可选 PGroonga/ParadeDB
 ├── internal/
 │   ├── core/                        # 零依赖领域模型与接口契约（contracts.go / types.go / phase23.go）
 │   ├── config/                      # 运行时配置加载（环境变量与 .env 回退）
-│   ├── app/                         # 运行时依赖装配与 HTTP 路由接线（含 /admin/ 静态托管）
+│   ├── app/                         # 运行时依赖装配与 HTTP 路由接线（含 /admin/ 与 /internal/*）
+│   ├── internalapi/                 # 轻量 /internal/recall 与 /internal/ingest 路由（严格白名单 CORS）
 │   ├── store/                       # Goose SQL 迁移（0001–0004）、sqlc 查询与生成代码
-│   ├── persona/                     # Git IR 同步、6 桶跨模型编译器、压缩重锚定与语风回归矩阵
+│   ├── persona/                     # Git IR 同步、6 桶跨模型编译器、多目标导出（marker 合并）与语风回归矩阵
 │   ├── proxy/                       # OpenAI Chat/Responses 与 Anthropic Messages 透明代理 + SSE TeeStream
-│   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、12 工具、4 资源与 stdio
+│   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、14 工具、4 资源与 stdio
 │   ├── memory/                      # 防御、A-MAC、四路混合召回、L1 图谱治理、词法 Profile 与 Reembed
 │   ├── dream/                       # Light → REM → Deep 离线做梦引擎、门控、Diff/日记与回滚
 │   └── e2e/                         # Phase 1 与 Phase 2/3 隔离 PG18 端到端验收测试
@@ -77,7 +80,8 @@ make build-with-web
 ```
 
 - 另开终端运行 `./bin/pavo worker` 处理异步抽取与 `dream_run` 队列（按 `PAVO_DREAM_CRON` 自动定时入队干跑，仅暂存待审），或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。
-- 常用治理命令：`pavo recall`、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
+- 常用治理命令：`pavo recall`（含 `--format ephemeral --timeout-ms 200`）、`pavo ingest`、`pavo export-persona`（`--replace-markers` 安全合并外部规则块）、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
+- 外部 Agent 接入与历史导入：`integrations/hooks/` 提供 Antigravity、Claude Code、Codex CLI 接入脚本与配置示例；`integrations/cold-sync/` 提供 ChatGPT/Claude 归档离线解析（默认 `--dry-run`）。接入红线见 [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md)。
 - 启动开发期管理台（同源代理转发 `/healthz` 与 `/mcp`）或直接访问 `pavo serve` 托管的 `http://127.0.0.1:8080/admin/`，详见 [web/README.md](web/README.md)：
 
 ```bash

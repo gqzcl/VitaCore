@@ -65,7 +65,7 @@ func TestLegacySessionLifecycle(t *testing.T) {
 			Tools []struct{ Name string }
 		}
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 12 {
+	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 14 {
 		t.Fatalf("legacy tools/list response = %s (%v)", response.Body.String(), err)
 	}
 	response = requestMCP(t, handler, http.MethodPost, endpoint, key, sessionID, recallBody, http.StatusOK)
@@ -98,4 +98,68 @@ func TestStatelessRequestsWithoutSession(t *testing.T) {
 		}
 	}
 	requestMCP(t, handler, http.MethodDelete, "/mcp", "", "ignored-session", "", http.StatusMethodNotAllowed)
+}
+
+func TestCORSPreflight(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey = t.Name()
+	deps.Config.AllowedOrigins = []string{"https://console.example:8443", "*"}
+	handler := NewServer(deps).HTTPHandler()
+	const allowed = "https://Console.example:8443"
+
+	for _, endpoint := range []string{"/mcp", "/mcp/legacy"} {
+		for _, test := range []struct {
+			name    string
+			origins []string
+			status  int
+		}{
+			{"allowed", []string{allowed}, http.StatusNoContent},
+			{"unknown", []string{"https://other.example:8443"}, http.StatusForbidden},
+			{"wrong port", []string{"https://console.example:9443"}, http.StatusForbidden},
+			{"wrong scheme", []string{"http://console.example:8443"}, http.StatusForbidden},
+			{"path", []string{allowed + "/"}, http.StatusForbidden},
+			{"multiple", []string{allowed, allowed}, http.StatusForbidden},
+			{"comma separated", []string{allowed + ", " + allowed}, http.StatusForbidden},
+			{"wildcard", []string{"*"}, http.StatusForbidden},
+			{"null", []string{"null"}, http.StatusForbidden},
+			{"empty", []string{""}, http.StatusForbidden},
+			{"absent", nil, http.StatusForbidden},
+		} {
+			t.Run(endpoint+"/"+test.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodOptions, endpoint, nil)
+				for _, origin := range test.origins {
+					req.Header.Add("Origin", origin)
+				}
+				req.Header.Set("Access-Control-Request-Method", "POST")
+				req.Header.Set("Access-Control-Request-Headers", "content-type,x-memory-api-key,mcp-method")
+				res := httptest.NewRecorder()
+				handler.ServeHTTP(res, req)
+				headers := res.Result().Header
+				if res.Code != test.status || headers.Get("Cache-Control") != privateCacheControl {
+					t.Fatalf("status = %d, want %d, headers = %v", res.Code, test.status, headers)
+				}
+				if test.status == http.StatusForbidden {
+					if headers.Get("Access-Control-Allow-Origin") != "" {
+						t.Errorf("rejected origin received CORS headers: %v", headers)
+					}
+					return
+				}
+				if res.Body.Len() != 0 || headers.Get("Mcp-Session-Id") != "" {
+					t.Errorf("preflight created an MCP response: headers = %v, body = %q", headers, res.Body)
+				}
+				for name, want := range map[string]string{
+					"Vary":                          "Origin",
+					"Access-Control-Allow-Origin":   allowed,
+					"Access-Control-Allow-Methods":  "GET, POST, DELETE, OPTIONS",
+					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
+					"Access-Control-Expose-Headers": "Mcp-Session-Id",
+					"Access-Control-Max-Age":        "600",
+				} {
+					if got := headers.Values(name); len(got) != 1 || got[0] != want {
+						t.Errorf("%s = %q, want %q", name, got, want)
+					}
+				}
+			})
+		}
+	}
 }

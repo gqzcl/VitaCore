@@ -32,16 +32,18 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 6. **数据访问层规范**：任何表结构变更必须新增 Goose SQL 迁移并运行 `sqlc generate`，禁止手改 `internal/store/sqlcgen/`。
 
 ## 目录边界
-- `cmd/pavo/`：CLI 与进程入口（`serve`, `worker`, `mcp-stdio`, `sync`, `recall`, `reembed`, `facts`, `graveyard`, `dream`, `forget`）
+- `cmd/pavo/`：CLI 与进程入口（`serve`, `worker`, `mcp-stdio`, `sync`, `export-persona`, `recall`, `ingest`, `reembed`, `facts`, `graveyard`, `dream`, `forget`）
 - `internal/core/`：零外部依赖的领域模型与接口契约（所有包以此对齐）
 - `internal/config/` 与 `internal/app/`：配置加载与服务装配接线
+- `internal/internalapi/`：受鉴权与严格白名单 CORS 保护的 `/internal/recall` 与 `/internal/ingest` 轻量端点
 - `internal/store/`：Goose 迁移（`0001–0004`）、sqlc 查询与生成代码
-- `internal/persona/`：Git IR 同步、跨模型编译器、滞回切档、五大模型补丁、压缩重锚定与 A-Anchor
+- `internal/persona/`：Git IR 同步、跨模型编译器、多目标只读导出与 marker 合并、滞回切档、五大模型补丁、压缩重锚定与 A-Anchor
 - `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、12 工具、4 只读资源与 `stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、14 工具、4 只读资源与 `stdio`
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/dream/`：Light → REM → Deep 三阶段离线做梦引擎、门控、Diff/日记与单事务回滚
-- `internal/e2e/`：Phase 1 与 Phase 2/3 端到端集成验收测试
+- `internal/e2e/`：Phase 1、Phase 2/3 与跨平台接入端到端集成验收测试
+- `integrations/`：外部 Agent Hooks 脚本/配置示例（`hooks/`）与 ChatGPT/Claude 历史归档冷同步工具（`cold-sync/`）
 - `web/`：本机个人管理员前端控制台（直连 `/healthz` 与 `/mcp`，遵循 L0 只读与内存态运行期凭据边界）
 
 ## 标准验证命令
