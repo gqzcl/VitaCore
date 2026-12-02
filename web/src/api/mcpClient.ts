@@ -158,11 +158,11 @@ export class VitaCoreMcpClient {
   async callTool<T>(
     name: string,
     args: Record<string, unknown> = {},
-    options?: McpRequestOptions
+    options?: McpRequestOptions & { keepEmptyArgs?: readonly string[] }
   ): Promise<{ result: T; summaryText?: string }> {
     const envelope = await this.rpc<CallToolEnvelope<T>>(
       'tools/call',
-      { name, arguments: compactArgs(args) },
+      { name, arguments: compactArgs(args, options?.keepEmptyArgs) },
       options
     );
 
@@ -390,11 +390,11 @@ export class VitaCoreMcpClient {
   }
 }
 
-function compactArgs(args: Record<string, unknown>): Record<string, unknown> {
+function compactArgs(args: Record<string, unknown>, keepEmpty: readonly string[] = []): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {
-    if (v === undefined || v === '') continue;
-    if (Array.isArray(v) && v.length === 0) continue;
+    if (v === undefined) continue;
+    if (!keepEmpty.includes(k) && (v === '' || (Array.isArray(v) && v.length === 0))) continue;
     out[k] = v;
   }
   return out;

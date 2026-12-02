@@ -13,6 +13,7 @@ import (
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/dream"
 	"github.com/vitacore/vitacore/internal/internalapi"
+	"github.com/vitacore/vitacore/internal/kb"
 	"github.com/vitacore/vitacore/internal/mcp"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/persona"
@@ -27,8 +28,9 @@ type App struct {
 	Pool      *pgxpool.Pool
 	Defense   memory.Defense
 	Embedder  memory.Embedder
-	Memory    *memory.Service
-	Dream     *dream.Engine
+	Memory      *memory.Service
+	KB          *kb.Service
+	Dream       *dream.Engine
 	Persona   *persona.Compiler
 	Extractor memory.Extractor
 	Worker    *memory.Worker
@@ -78,6 +80,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 
 	embedder := memory.NewHTTPEmbedder(cfg.EmbeddingProvider, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingAPIKey)
 	memSvc := memory.NewService(pool, embedder, cfg.TenantID)
+	kbSvc := kb.NewService(pool, embedder, cfg.TenantID)
 	if cfg.LexicalBackend != "" {
 		if err := memSvc.SetLexicalBackend(cfg.LexicalBackend); err != nil {
 			if pool != nil {
@@ -128,6 +131,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Persona:          compiler,
 		Governance:       memSvc,
 		Dream:            dreamService,
+		KnowledgeBase:    kbSvc,
 		DefaultTrustTier: core.TrustAssistantDerived,
 	})
 	mcpStdio := mcp.NewServer(mcp.Dependencies{
@@ -136,6 +140,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Persona:          compiler,
 		Governance:       memSvc,
 		Dream:            dreamService,
+		KnowledgeBase:    kbSvc,
 		DefaultTrustTier: core.TrustUserExplicit,
 	})
 	internalHandler := internalapi.NewHandler(internalapi.Dependencies{
@@ -153,6 +158,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Defense:     memory.Defense{},
 		Embedder:    embedder,
 		Memory:      memSvc,
+		KB:          kbSvc,
 		Dream:       dreamEngine,
 		Persona:     compiler,
 		Extractor:   extractor,

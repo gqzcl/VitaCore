@@ -20,7 +20,7 @@ import (
 // pagination through a changing set. Subsequent runs can process remaining rows.
 const reembedTableLimit = 10000
 
-var reembedTables = []string{"episodes", "edges", "rules", "tombstones", "entities", "style_anchors"}
+var reembedTables = []string{"episodes", "edges", "rules", "tombstones", "entities", "style_anchors", "kb_records"}
 
 type reembedRow struct {
 	id          uuid.UUID
@@ -139,6 +139,12 @@ func listReembedRows(ctx context.Context, q sqlcgen.Querier, table, tenant, targ
 			out = append(out, reembedRow{row.AnchorID, row.EmbedText, row.EmbeddingModel})
 		}
 		return out, err
+	case "kb_records":
+		rows, err := q.ListKBRecordsNeedingEmbedding(ctx, sqlcgen.ListKBRecordsNeedingEmbeddingParams{TenantID: tenant, TargetModel: target, SourceModel: source, BatchLimit: limit})
+		for _, row := range rows {
+			out = append(out, reembedRow{row.RecordID, row.EmbedText, row.EmbeddingModel})
+		}
+		return out, err
 	}
 	return nil, fmt.Errorf("unknown reembed table %q", table)
 }
@@ -161,6 +167,8 @@ var reembedRowChecks = map[string]string{
 		FROM kg_entities WHERE tenant_id = $1 AND entity_id = $2`,
 	"style_anchors": `SELECT user_utterance || ' ' || assistant_exemplar, embedding_model, embedding IS NULL OR embedding_dim <> 1024, is_active
 		FROM style_anchors WHERE tenant_id = $1 AND anchor_id = $2`,
+	"kb_records": `SELECT record_code || E'\n' || title || E'\n' || summary || E'\n' || body_markdown, embedding_model, embedding IS NULL OR embedding_dim <> 1024, deleted_at IS NULL AND status <> 'archived'
+		FROM kb_records WHERE tenant_id = $1 AND record_id = $2`,
 }
 
 func reembedEligible(row pgx.Row, snapshot reembedRow, target string) (bool, error) {
@@ -249,6 +257,8 @@ func updateReembedRow(ctx context.Context, q *sqlcgen.Queries, table, tenant str
 		return q.UpdateEntityEmbedding(ctx, sqlcgen.UpdateEntityEmbeddingParams{TenantID: tenant, EntityID: id, EmbeddingModel: model, EmbeddingDim: embeddingDim, Embedding: vector})
 	case "style_anchors":
 		return q.UpdateStyleAnchorEmbedding(ctx, sqlcgen.UpdateStyleAnchorEmbeddingParams{TenantID: tenant, AnchorID: id, EmbeddingModel: model, EmbeddingDim: embeddingDim, Embedding: vector})
+	case "kb_records":
+		return q.UpdateKBRecordEmbedding(ctx, sqlcgen.UpdateKBRecordEmbeddingParams{TenantID: tenant, RecordID: id, EmbeddingModel: model, EmbeddingDim: embeddingDim, Embedding: vector})
 	}
 	return 0, fmt.Errorf("unknown reembed table %q", table)
 }

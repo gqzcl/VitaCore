@@ -12,6 +12,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout, NavTab } from './components/Layout';
 import { DreamPage } from './pages/DreamPage';
 import { HealthPage } from './pages/HealthPage';
+import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
 import { MemoryGraphPage } from './pages/MemoryGraphPage';
 import { PersonaGraveyardPage } from './pages/PersonaGraveyardPage';
 
@@ -27,6 +28,17 @@ const AdminConsole: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('health');
   const [tenantOverride, setTenantOverride] = useState('');
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [paletteRequest, setPaletteRequest] = useState(0);
+
+  const openCommandPalette = useCallback(() => {
+    setActiveTab('kb');
+    setPaletteRequest((request) => request + 1);
+  }, []);
+
+  const changeTab = (tab: NavTab) => {
+    setPaletteRequest(0);
+    setActiveTab(tab);
+  };
 
   const [loading, setLoading] = useState(false);
   const [health, setHealth] = useState<HealthCheckResult | null>(null);
@@ -105,7 +117,7 @@ const AdminConsole: React.FC = () => {
   return (
     <Layout
       activeTab={activeTab}
-      onTabChange={setActiveTab}
+      onTabChange={changeTab}
       healthStatus={healthStatus}
       mcpStatus={mcpStatus}
       tenantOverride={tenantOverride}
@@ -114,6 +126,7 @@ const AdminConsole: React.FC = () => {
       onApplyApiKey={handleApplyApiKey}
       onClearApiKey={handleClearApiKey}
       onRefreshAll={() => void refreshConnection()}
+      onOpenCommandPalette={openCommandPalette}
     >
       {activeTab === 'health' && (
         <HealthPage
@@ -126,6 +139,16 @@ const AdminConsole: React.FC = () => {
           mcpError={mcpError}
           loading={loading}
           onRefresh={() => void refreshConnection()}
+        />
+      )}
+      {activeTab === 'kb' && (
+        <KnowledgeBasePage
+          key={tenantOverride.trim()}
+          client={client}
+          tenantOverride={tenantOverride}
+          paletteRequest={paletteRequest}
+          onPaletteClose={() => setPaletteRequest(0)}
+          tools={tools}
         />
       )}
       {activeTab === 'memory' && (

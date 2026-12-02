@@ -139,6 +139,8 @@ func TestToolsEndToEnd(t *testing.T) {
 			}
 			deps, memory, persona := testDependencies(tier)
 			governance, dream := addPhase23Services(&deps)
+			kbMock := newTestKB()
+			deps.KnowledgeBase = kbMock
 			server := NewServer(deps)
 			var transport mcp.Transport
 			if endpoint == "in-memory" {
@@ -245,7 +247,8 @@ func TestToolsEndToEnd(t *testing.T) {
 				t.Errorf("persona mode = %q, result = %+v", mode, personaContext)
 			}
 			checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
-			checkResources(t, ctx, session, deps.Config.TenantID, persona, governance, dream)
+			checkKBTools(t, ctx, session, deps, kbMock, spoofed)
+			checkResources(t, ctx, session, deps.Config.TenantID, persona, governance, dream, kbMock)
 		})
 	}
 }
@@ -264,6 +267,16 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
 		"bootstrap_session": {true, false}, "commit_memory": {false, false},
+		"kb_list_categories": {true, false}, "kb_upsert_category": {false, false},
+		"kb_search": {true, false}, "kb_get_record": {true, false},
+		"kb_create_record": {false, false}, "kb_update_record": {false, false},
+		"kb_record_history": {true, false}, "kb_rollback_record": {false, true},
+		"kb_manage_links": {false, false},
+		"kb_append_entry": {false, false}, "kb_delete_record": {false, true},
+		"kb_restore_record": {false, false}, "kb_list_proposals": {true, false},
+		"kb_review_proposal": {false, false}, "kb_delete_category": {false, true},
+		"kb_link_graph": {true, false}, "kb_export_bundle": {true, false},
+		"kb_import_bundle": {false, false},
 	}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("listed %d tools, want %d", len(list.Tools), len(want))

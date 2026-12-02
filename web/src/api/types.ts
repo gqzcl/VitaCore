@@ -279,3 +279,265 @@ export interface ReflectSynthesisResult {
 export interface CheckDeadEndsResult {
   entries: GraveyardEntry[] | null;
 }
+
+export type KBEntryKind = 'log' | 'note' | 'milestone' | 'incident';
+export type KBWritePolicy = 'direct' | 'pending_review';
+export type KBSearchMode = 'hybrid' | 'lexical' | 'semantic' | 'exact_code';
+export type KBProposalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface KBFieldSchema {
+  key: string;
+  label: string;
+  type: 'text' | 'enum' | 'url' | 'date' | 'number';
+  options?: string[];
+  required?: boolean;
+  placeholder?: string;
+}
+
+export interface KBCategory {
+  category_id: string;
+  slug: string;
+  code_prefix: string;
+  name: string;
+  description: string;
+  field_schema: KBFieldSchema[] | null;
+  agent_write_policy: KBWritePolicy;
+  next_seq: number;
+  record_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KBTagCount {
+  tag: string;
+  count: number;
+}
+
+export interface KBTaxonomyResult {
+  tenant_id: string;
+  categories: KBCategory[];
+  top_tags: KBTagCount[];
+}
+
+export interface KBRecord {
+  record_id: string;
+  tenant_id: string;
+  record_code: string;
+  category_slug: string;
+  title: string;
+  summary: string;
+  body_markdown?: string;
+  tags: string[];
+  status: 'draft' | 'active' | 'archived' | 'deprecated' | string;
+  scope_domain: string;
+  source_actor: string;
+  source_trust_tier: string;
+  current_version: number;
+  metadata: Record<string, unknown>;
+  embedding_model: string;
+  has_embedding: boolean;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string;
+}
+
+export interface KBRecordEntry {
+  entry_id: string;
+  record_id: string;
+  entry_kind: KBEntryKind;
+  entry_text: string;
+  author_actor: string;
+  source_trust_tier: string;
+  created_at: string;
+}
+
+export interface KBRecordLink {
+  link_id: string;
+  direction: 'outgoing' | 'incoming' | string;
+  relation_type: string;
+  note: string;
+  peer_record_id: string;
+  peer_record_code: string;
+  peer_title: string;
+  peer_category_slug: string;
+  peer_status: string;
+  created_at: string;
+}
+
+export interface KBRecordVersion {
+  version_id: string;
+  record_id: string;
+  version_no: number;
+  category_slug: string;
+  title: string;
+  summary: string;
+  body_markdown: string;
+  tags: string[];
+  status: string;
+  scope_domain: string;
+  metadata: Record<string, unknown>;
+  change_note: string;
+  editor_actor: string;
+  source_trust_tier: string;
+  rolled_back_from_version?: number;
+  created_at: string;
+}
+
+export interface KBRecordDetail {
+  record: KBRecord;
+  outgoing_links: KBRecordLink[];
+  incoming_links: KBRecordLink[];
+  entries: KBRecordEntry[] | null;
+  versions?: KBRecordVersion[];
+  code_aliases?: string[];
+  redirected_from?: string;
+}
+
+export interface KBSearchHit {
+  record: KBRecord;
+  score: number;
+  match_source: string;
+  snippet: string;
+}
+
+export interface KBSearchResult {
+  tenant_id: string;
+  query: string;
+  search_mode_used: string;
+  degraded_semantic: boolean;
+  total_count: number;
+  latency_ms: number;
+  items: KBSearchHit[];
+}
+
+export interface KBRecordWriteResult {
+  record: KBRecord;
+  redacted_secrets: number;
+  embedded: boolean;
+  links_created?: number;
+  pending_review?: boolean;
+  staged_proposal_id?: string;
+}
+
+export interface KBAppendEntryResult {
+  record_code: string;
+  entry?: KBRecordEntry;
+  redacted_secrets: number;
+  pending_review?: boolean;
+  staged_proposal_id?: string;
+}
+
+export interface KBWriteProposal {
+  proposal_id: string;
+  tenant_id: string;
+  action_type: 'create' | 'update' | 'append';
+  target_record_id?: string;
+  target_record_code?: string;
+  category_slug: string;
+  proposed_payload: unknown;
+  change_note: string;
+  proposer_actor: string;
+  source_trust_tier: string;
+  status: KBProposalStatus;
+  review_note?: string;
+  created_at: string;
+  decided_at?: string;
+}
+
+export interface KBListProposalsResult {
+  tenant_id: string;
+  proposals: KBWriteProposal[] | null;
+}
+
+export interface KBReviewProposalResult {
+  proposal: KBWriteProposal;
+  applied?: KBRecordWriteResult;
+  applied_log?: KBAppendEntryResult;
+}
+
+export interface KBDeleteRecordResult {
+  record_id: string;
+  record_code: string;
+  hard_delete: boolean;
+  deleted_at?: string;
+}
+
+export interface KBDeleteCategoryResult {
+  deleted_slug: string;
+  target_slug?: string;
+  migrated_records: number;
+  aliases_created: number;
+}
+
+export interface KBGraphNode {
+  record_id: string;
+  record_code: string;
+  category_slug: string;
+  title: string;
+  status: string;
+  scope_domain: string;
+}
+
+export interface KBGraphEdge {
+  link_id: string;
+  src_code: string;
+  dst_code: string;
+  relation_type: string;
+  note?: string;
+}
+
+export interface KBGraphResult {
+  tenant_id: string;
+  nodes: KBGraphNode[] | null;
+  edges: KBGraphEdge[] | null;
+}
+
+export interface KBExportRecord {
+  record: KBRecord;
+  entries?: KBRecordEntry[];
+  outgoing_links?: KBRecordLink[];
+  markdown_file?: string;
+}
+
+export interface KBExportBundle {
+  schema_version: string;
+  tenant_id: string;
+  format: 'json' | 'markdown';
+  exported_at: string;
+  categories: KBCategory[] | null;
+  records: KBExportRecord[] | null;
+}
+
+export interface KBImportResult {
+  tenant_id: string;
+  dry_run: boolean;
+  categories_upserted: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  items: Array<{
+    index: number;
+    record_code: string;
+    action: 'created' | 'updated' | 'skipped' | 'error';
+    error?: string;
+  }> | null;
+}
+
+export interface KBRecordHistoryResult {
+  record_id: string;
+  record_code: string;
+  current_version: number;
+  versions: KBRecordVersion[];
+  compare_from?: number;
+  compare_to?: number;
+  unified_diff?: string;
+}
+
+export interface KBLinkResult {
+  action: string;
+  src_code: string;
+  dst_code: string;
+  relation_type: string;
+  affected: number;
+}

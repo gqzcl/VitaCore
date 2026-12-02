@@ -1,14 +1,18 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/core"
 )
@@ -18,6 +22,8 @@ const (
 	mentalModelResourcePrefix  = "memory://mental-models/"
 	latestDiaryResourceURI     = "memory://dreams/latest-diary"
 	activeGraveyardResourceURI = "memory://graveyard/active"
+	kbCategoriesResourceURI    = "kb://categories"
+	kbRecordResourcePrefix     = "kb://records/"
 )
 
 func (s *Server) registerResources() {
@@ -27,6 +33,9 @@ func (s *Server) registerResources() {
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
 		Name: "Mental model", URITemplate: mentalModelResourcePrefix + "{slug}", MIMEType: "text/markdown",
 	}, s.mentalModelResource)
+	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
+		Name: "Knowledge archive record", URITemplate: kbRecordResourcePrefix + "{code}", MIMEType: "text/markdown",
+	}, s.kbRecordResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name: "Latest dream diary", URI: latestDiaryResourceURI, MIMEType: "text/markdown",
 		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},
@@ -34,6 +43,9 @@ func (s *Server) registerResources() {
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name: "Active graveyard", URI: activeGraveyardResourceURI, MIMEType: "application/json",
 	}, s.activeGraveyardResource)
+	s.mcpServer.AddResource(&mcp.Resource{
+		Name: "Knowledge archive categories", URI: kbCategoriesResourceURI, MIMEType: "application/json",
+	}, s.kbCategoriesResource)
 }
 
 func (s *Server) readPersonaContext(ctx context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
@@ -106,6 +118,91 @@ func (s *Server) activeGraveyardResource(ctx context.Context, _ *mcp.ReadResourc
 		entries = []core.GraveyardEntry{}
 	}
 	return jsonResource(entries)
+}
+
+func (s *Server) kbCategoriesResource(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	if s.deps.KnowledgeBase == nil {
+		return nil, errKBUnavailable
+	}
+	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(""), 50)
+	if err != nil {
+		return nil, err
+	}
+	return jsonResource(res)
+}
+
+func (s *Server) kbRecordResource(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	if s.deps.KnowledgeBase == nil {
+		return nil, errKBUnavailable
+	}
+	uri := req.Params.URI
+	code, err := url.PathUnescape(strings.TrimPrefix(uri, kbRecordResourcePrefix))
+	if err != nil || strings.TrimSpace(code) == "" {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	detail, err := s.deps.KnowledgeBase.GetRecord(ctx, s.tenant(""), code, true, false)
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if detail.Record.RecordCode == "" {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	return textResource(formatKBRecordMarkdown(detail)), nil
+}
+
+func formatKBRecordMarkdown(detail core.KBRecordDetail) string {
+	r := detail.Record
+	var b strings.Builder
+	b.WriteString("---\n")
+	fmt.Fprintf(&b, "record_code: %s\n", r.RecordCode)
+	fmt.Fprintf(&b, "category: %s\n", r.CategorySlug)
+	fmt.Fprintf(&b, "status: %s\n", r.Status)
+	fmt.Fprintf(&b, "scope_domain: %s\n", r.ScopeDomain)
+	fmt.Fprintf(&b, "version: v%d\n", r.CurrentVersion)
+	if len(r.Tags) > 0 {
+		fmt.Fprintf(&b, "tags: [%s]\n", strings.Join(r.Tags, ", "))
+	}
+	if !r.UpdatedAt.IsZero() {
+		fmt.Fprintf(&b, "updated_at: %s\n", r.UpdatedAt.UTC().Format(time.RFC3339))
+	}
+	b.WriteString("---\n\n")
+	fmt.Fprintf(&b, "# %s (%s)\n\n", r.Title, r.RecordCode)
+	if detail.RedirectedFrom != "" {
+		fmt.Fprintf(&b, "> Redirected from `%s`.\n\n", detail.RedirectedFrom)
+	}
+	if strings.TrimSpace(r.Summary) != "" {
+		fmt.Fprintf(&b, "> %s\n\n", r.Summary)
+	}
+	b.WriteString(r.BodyMarkdown)
+	if !strings.HasSuffix(r.BodyMarkdown, "\n") {
+		b.WriteByte('\n')
+	}
+	var metadata bytes.Buffer
+	if raw := bytes.TrimSpace(r.Metadata); len(raw) > 0 && json.Indent(&metadata, raw, "", "  ") == nil {
+		if value := metadata.String(); value != "{}" && value != "null" {
+			fmt.Fprintf(&b, "\n## Metadata\n\n```json\n%s\n```\n", value)
+		}
+	}
+	if len(detail.Entries) > 0 {
+		b.WriteString("\n## Timeline Log\n\n")
+		for _, entry := range detail.Entries {
+			fmt.Fprintf(&b, "- %s (%s) %s\n", entry.CreatedAt.UTC().Format(time.RFC3339), entry.EntryKind,
+				strings.ReplaceAll(entry.EntryText, "\n", "\n  "))
+		}
+	}
+	if len(detail.OutgoingLinks) > 0 || len(detail.IncomingLinks) > 0 {
+		b.WriteString("\n## Related Archives\n")
+		for _, l := range detail.OutgoingLinks {
+			fmt.Fprintf(&b, "- -> [%s] %s (%s)\n", l.PeerRecordCode, l.PeerTitle, l.RelationType)
+		}
+		for _, l := range detail.IncomingLinks {
+			fmt.Fprintf(&b, "- <- [%s] %s (%s)\n", l.PeerRecordCode, l.PeerTitle, l.RelationType)
+		}
+	}
+	return b.String()
 }
 
 // The SDK fills in each content item's URI and MIME type from its registration.

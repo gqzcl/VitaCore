@@ -22,6 +22,7 @@ type Dependencies struct {
 	DefaultTrustTier core.TrustTier
 	Governance       core.GovernanceService
 	Dream            core.DreamService
+	KnowledgeBase    core.KnowledgeBaseService
 }
 
 // Server exposes VitaCore tools and read-only resources over HTTP or stdio.
@@ -54,6 +55,7 @@ func NewServer(deps Dependencies) *Server {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.getPersonaContext)
 	s.registerExtendedTools()
+	s.registerKBTools()
 	s.registerResources()
 	return s
 }

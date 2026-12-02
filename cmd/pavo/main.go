@@ -57,6 +57,7 @@ func main() {
 		newGraveyardCmd(loadCfg),
 		newDreamCmd(loadCfg),
 		newForgetCmd(loadCfg),
+		newKBCmd(loadCfg),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -397,7 +398,7 @@ func newReembedCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().BoolVar(&apply, "apply", false, "实际执行向量回填与空间切换（等价于 --dry-run=false）")
 	cmd.Flags().StringVar(&targetModel, "target-model", "", "目标向量空间模型标识（默认当前 PAVO_EMBEDDING_MODEL）")
 	cmd.Flags().StringVar(&sourceModel, "source-model", "", "仅回填指定旧模型空间（留空匹配所有缺向量或异空间行）")
-	cmd.Flags().StringSliceVar(&tables, "tables", nil, "限定表：episodes,edges,rules,tombstones,entities,style_anchors")
+	cmd.Flags().StringSliceVar(&tables, "tables", nil, "限定表：episodes,edges,rules,tombstones,entities,style_anchors,kb_records")
 	cmd.Flags().IntVar(&batchSize, "batch-size", 50, "每批更新行数")
 	cmd.Flags().IntVar(&limit, "limit", 0, "本次最多处理总行数（0 表示使用安全表上限）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")

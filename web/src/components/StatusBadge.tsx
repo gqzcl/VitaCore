@@ -50,6 +50,25 @@ const STATUS_MAP: Record<string, StatusMeta> = {
   tool_destructive: { label: '高危破坏性', tone: 'danger' },
   risk_low_auto: { label: '低风险 (low_auto)', tone: 'info' },
   risk_high_review: { label: '高风险人工审阅 (high_review)', tone: 'warn' },
+
+  // 知识档案库状态与检索命中来源
+  active: { label: '生效中', tone: 'ok' },
+  draft: { label: '草稿', tone: 'warn' },
+  deprecated: { label: '已过时', tone: 'purple' },
+  archived: { label: '已归档', tone: 'neutral' },
+  code_exact: { label: '编号直达', tone: 'ok' },
+  hybrid: { label: '混合命中', tone: 'info' },
+  semantic: { label: '语义命中', tone: 'purple' },
+  lexical: { label: '词法命中', tone: 'neutral' },
+  browse: { label: '目录浏览', tone: 'neutral' },
+  pending_review: { label: '人工审核', tone: 'warn' },
+  direct: { label: '直接写入', tone: 'info' },
+  approved: { label: '已批准', tone: 'ok' },
+  deleted: { label: '已移入回收站', tone: 'danger' },
+  log: { label: '日志', tone: 'info' },
+  note: { label: '备注', tone: 'neutral' },
+  milestone: { label: '里程碑', tone: 'ok' },
+  incident: { label: '事件', tone: 'warn' },
 };
 
 export interface StatusBadgeProps {

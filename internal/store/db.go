@@ -216,6 +216,13 @@ func CleanupTenantForTest(ctx context.Context, pool *pgxpool.Pool, tenantID stri
 		return fmt.Errorf("refusing to cleanup non-test tenant %q", tenantID)
 	}
 	stmts := []string{
+		`DELETE FROM kb_code_aliases WHERE tenant_id = $1`,
+		`DELETE FROM kb_write_proposals WHERE tenant_id = $1`,
+		`DELETE FROM kb_record_entries WHERE tenant_id = $1`,
+		`DELETE FROM kb_record_links WHERE tenant_id = $1`,
+		`DELETE FROM kb_record_versions WHERE tenant_id = $1`,
+		`DELETE FROM kb_records WHERE tenant_id = $1`,
+		`DELETE FROM kb_categories WHERE tenant_id = $1`,
 		`DELETE FROM retrieval_audit_logs WHERE tenant_id = $1`,
 		`DELETE FROM memory_edit_proposals WHERE tenant_id = $1`,
 		`DELETE FROM dream_proposals WHERE dream_run_id IN (SELECT dream_run_id FROM dream_runs WHERE tenant_id = $1)`,

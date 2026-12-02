@@ -12,6 +12,8 @@ VitaCore/
 ├── .agents/rules/                   # 模块级细分工程约束（PG18 / 代理编译 / 安全治理）
 ├── docs/
 │   ├── ARCHITECTURE.md              # 统一架构与详细功能设计（融合两份报告与脱敏人格）
+│   ├── KNOWLEDGE_BASE.md            # 个人与 Agent 共享分类知识档案库 (`kb`) 规格与使用指南
+│   ├── KB_ROADMAP.md                # 知识档案库后续 P2/P3 演进路线图与待做参考
 │   ├── SYNTHESIS_DIFF.md            # 两份研究报告取长补短与查漏补缺记录
 │   ├── PHASE1_SPEC.md               # Phase 0 & Phase 1 任务清单、验收门禁与演进状态
 │   ├── PHASE2_SPEC.md               # Phase 2 向量维护、L1 图谱治理、Anthropic/MCP 扩展与编译增强
@@ -26,13 +28,14 @@ VitaCore/
 │   ├── config/                      # 运行时配置加载（环境变量与 .env 回退）
 │   ├── app/                         # 运行时依赖装配与 HTTP 路由接线（含 /admin/ 与 /internal/*）
 │   ├── internalapi/                 # 轻量 /internal/recall 与 /internal/ingest 路由（严格白名单 CORS）
-│   ├── store/                       # Goose SQL 迁移（0001–0004）、sqlc 查询与生成代码
+│   ├── store/                       # Goose SQL 迁移（0001–0006）、sqlc 查询与生成代码
 │   ├── persona/                     # Git IR 同步、6 桶跨模型编译器、多目标导出（marker 合并）与语风回归矩阵
 │   ├── proxy/                       # OpenAI Chat/Responses 与 Anthropic Messages 透明代理 + SSE TeeStream
-│   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、14 工具、4 资源与 stdio
+│   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、32 工具、6 资源/模板与 stdio
 │   ├── memory/                      # 防御、A-MAC、四路混合召回、L1 图谱治理、词法 Profile 与 Reembed
+│   ├── kb/                          # 分类知识档案库（编号档案、渐进式检索、动态 Schema、时间线、提案阀、图谱、导入导出与回滚）
 │   ├── dream/                       # Light → REM → Deep 离线做梦引擎、门控、Diff/日记与回滚
-│   └── e2e/                         # Phase 1 与 Phase 2/3 隔离 PG18 端到端验收测试
+│   └── e2e/                         # Phase 1、Phase 2/3 与知识档案库隔离 PG18 端到端验收测试
 ├── cmd/pavo/main.go                 # 单二进制 CLI 入口
 └── web/                             # 本机个人管理员前端控制台（Vite + React + TypeScript，见 web/README.md）
 ```
@@ -52,7 +55,7 @@ cp -n .env.example .env
 # 启动默认 PG18 (pgvector/pgvector:pg18，兼容 x86_64 与 ARM64)
 make up
 
-# 执行数据库迁移（0001–0004）与 sqlc 代码生成检查
+# 执行数据库迁移（0001–0006）与 sqlc 代码生成检查
 make migrate
 make sqlc
 ```
@@ -80,7 +83,7 @@ make build-with-web
 ```
 
 - 另开终端运行 `./bin/pavo worker` 处理异步抽取与 `dream_run` 队列（按 `PAVO_DREAM_CRON` 自动定时入队干跑，仅暂存待审），或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。
-- 常用治理命令：`pavo recall`（含 `--format ephemeral --timeout-ms 200`）、`pavo ingest`、`pavo export-persona`（`--replace-markers` 安全合并外部规则块）、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
+- 常用治理命令：`pavo kb`（`categories`/`upsert-category`/`delete-category`/`search`/`get`/`create`/`update`/`append`/`delete`/`restore`/`proposals`/`history`/`rollback`/`link`/`graph`/`export`/`import`）、`pavo recall`（含 `--format ephemeral --timeout-ms 200`）、`pavo ingest`、`pavo export-persona`（`--replace-markers` 安全合并外部规则块）、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
 - 外部 Agent 接入与历史导入：`integrations/hooks/` 提供 Antigravity、Claude Code、Codex CLI 接入脚本与配置示例；`integrations/cold-sync/` 提供 ChatGPT/Claude 归档离线解析（默认 `--dry-run`）。接入红线见 [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md)。
 - 启动开发期管理台（同源代理转发 `/healthz` 与 `/mcp`）或直接访问 `pavo serve` 托管的 `http://127.0.0.1:8080/admin/`，详见 [web/README.md](web/README.md)：
 
@@ -94,3 +97,5 @@ VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev
 - [Phase 0 & Phase 1 规格与验收门禁](docs/PHASE1_SPEC.md)
 - [Phase 2 规格与验收记录](docs/PHASE2_SPEC.md)
 - [Phase 3 做梦引擎与管理台前端规格](docs/PHASE3_SPEC.md)
+- [个人与 Agent 共享分类知识档案库 (`kb`) 规格与使用指南](docs/KNOWLEDGE_BASE.md)
+- [知识档案库后续 P2/P3 演进路线图与待做参考](docs/KB_ROADMAP.md)

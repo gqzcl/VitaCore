@@ -11,6 +11,8 @@ import (
 )
 
 type Querier interface {
+	AllocateKBCategorySeq(ctx context.Context, arg AllocateKBCategorySeqParams) (AllocateKBCategorySeqRow, error)
+	BrowseKBRecords(ctx context.Context, arg BrowseKBRecordsParams) ([]BrowseKBRecordsRow, error)
 	CancelJobsBySession(ctx context.Context, arg CancelJobsBySessionParams) (int64, error)
 	CheckTombstoneByHash(ctx context.Context, arg CheckTombstoneByHashParams) (CheckTombstoneByHashRow, error)
 	CheckTombstoneByVectorBgeM3(ctx context.Context, arg CheckTombstoneByVectorBgeM3Params) (CheckTombstoneByVectorBgeM3Row, error)
@@ -19,11 +21,14 @@ type Querier interface {
 	CloseEdgeSystemPeriod(ctx context.Context, arg CloseEdgeSystemPeriodParams) error
 	CompleteJob(ctx context.Context, arg CompleteJobParams) (int64, error)
 	CountJobsByTenant(ctx context.Context, tenantID string) (int64, error)
+	CountKBRecordsInCategory(ctx context.Context, arg CountKBRecordsInCategoryParams) (int32, error)
 	CountSessionTurns(ctx context.Context, arg CountSessionTurnsParams) (int64, error)
 	CreateDreamRun(ctx context.Context, arg CreateDreamRunParams) (DreamRun, error)
 	DeactivateMissingStyleAnchors(ctx context.Context, arg DeactivateMissingStyleAnchorsParams) error
 	DeactivatePersonaRevisions(ctx context.Context, arg DeactivatePersonaRevisionsParams) error
 	DeleteExperienceRuleByID(ctx context.Context, arg DeleteExperienceRuleByIDParams) error
+	DeleteKBCategory(ctx context.Context, arg DeleteKBCategoryParams) (int64, error)
+	DeleteKBRecordLink(ctx context.Context, arg DeleteKBRecordLinkParams) (int64, error)
 	DeleteMentalModelByID(ctx context.Context, arg DeleteMentalModelByIDParams) error
 	EnqueueMemoryJob(ctx context.Context, arg EnqueueMemoryJobParams) (uuid.UUID, error)
 	EraseTurnsBySession(ctx context.Context, arg EraseTurnsBySessionParams) (int64, error)
@@ -39,18 +44,31 @@ type Querier interface {
 	GetDreamRunByID(ctx context.Context, arg GetDreamRunByIDParams) (DreamRun, error)
 	GetEdgeByID(ctx context.Context, arg GetEdgeByIDParams) (KgEdge, error)
 	GetEntityByID(ctx context.Context, arg GetEntityByIDParams) (KgEntity, error)
+	GetKBCategoryBySlug(ctx context.Context, arg GetKBCategoryBySlugParams) (KbCategory, error)
+	GetKBRecordByAlias(ctx context.Context, arg GetKBRecordByAliasParams) (GetKBRecordByAliasRow, error)
+	GetKBRecordByCode(ctx context.Context, arg GetKBRecordByCodeParams) (GetKBRecordByCodeRow, error)
+	GetKBRecordByCodeForUpdate(ctx context.Context, arg GetKBRecordByCodeForUpdateParams) (GetKBRecordByCodeForUpdateRow, error)
+	GetKBRecordByID(ctx context.Context, arg GetKBRecordByIDParams) (GetKBRecordByIDRow, error)
+	GetKBRecordByIDForUpdate(ctx context.Context, arg GetKBRecordByIDForUpdateParams) (GetKBRecordByIDForUpdateRow, error)
+	GetKBRecordVersion(ctx context.Context, arg GetKBRecordVersionParams) (KbRecordVersion, error)
+	GetKBWriteProposalByIDForUpdate(ctx context.Context, arg GetKBWriteProposalByIDForUpdateParams) (KbWriteProposal, error)
 	GetLatestActivePersonaRevision(ctx context.Context, tenantID string) (PersonaRevision, error)
 	GetLatestDreamDiary(ctx context.Context, tenantID string) (GetLatestDreamDiaryRow, error)
 	GetLatestDreamRun(ctx context.Context, tenantID string) (DreamRun, error)
 	GetMentalModelBySlug(ctx context.Context, arg GetMentalModelBySlugParams) (MentalModel, error)
 	GetPredicateInfo(ctx context.Context, predicate string) (KgPredicateRegistry, error)
 	GetTurnsByIDs(ctx context.Context, arg GetTurnsByIDsParams) ([]ConversationTurn, error)
+	HardDeleteKBRecord(ctx context.Context, arg HardDeleteKBRecordParams) (int64, error)
 	HybridRecallBgeM3(ctx context.Context, arg HybridRecallBgeM3Params) ([]HybridRecallBgeM3Row, error)
 	HybridRecallLexical(ctx context.Context, arg HybridRecallLexicalParams) ([]HybridRecallLexicalRow, error)
 	IncrementEdgeProof(ctx context.Context, arg IncrementEdgeProofParams) (IncrementEdgeProofRow, error)
 	InsertDreamProposal(ctx context.Context, arg InsertDreamProposalParams) (DreamProposal, error)
 	InsertExperienceRule(ctx context.Context, arg InsertExperienceRuleParams) (uuid.UUID, error)
 	InsertForgottenSession(ctx context.Context, arg InsertForgottenSessionParams) error
+	InsertKBRecord(ctx context.Context, arg InsertKBRecordParams) (InsertKBRecordRow, error)
+	InsertKBRecordEntry(ctx context.Context, arg InsertKBRecordEntryParams) (KbRecordEntry, error)
+	InsertKBRecordVersion(ctx context.Context, arg InsertKBRecordVersionParams) (KbRecordVersion, error)
+	InsertKBWriteProposal(ctx context.Context, arg InsertKBWriteProposalParams) (KbWriteProposal, error)
 	InsertKGEdge(ctx context.Context, arg InsertKGEdgeParams) (uuid.UUID, error)
 	InsertMemoryEditProposal(ctx context.Context, arg InsertMemoryEditProposalParams) (InsertMemoryEditProposalRow, error)
 	InsertMemoryEpisode(ctx context.Context, arg InsertMemoryEpisodeParams) (uuid.UUID, error)
@@ -62,6 +80,7 @@ type Querier interface {
 	ListActiveGraveyardRules(ctx context.Context, arg ListActiveGraveyardRulesParams) ([]ListActiveGraveyardRulesRow, error)
 	ListActiveStyleAnchors(ctx context.Context, arg ListActiveStyleAnchorsParams) ([]ListActiveStyleAnchorsRow, error)
 	ListActiveTombstoneClaims(ctx context.Context, arg ListActiveTombstoneClaimsParams) ([]ListActiveTombstoneClaimsRow, error)
+	ListAllKBRecordsForExport(ctx context.Context, arg ListAllKBRecordsForExportParams) ([]ListAllKBRecordsForExportRow, error)
 	ListCandidateEdges(ctx context.Context, arg ListCandidateEdgesParams) ([]ListCandidateEdgesRow, error)
 	ListCooccurringEntities(ctx context.Context, arg ListCooccurringEntitiesParams) ([]ListCooccurringEntitiesRow, error)
 	ListDreamProposalsByRun(ctx context.Context, dreamRunID uuid.UUID) ([]DreamProposal, error)
@@ -72,6 +91,18 @@ type Querier interface {
 	ListExistingRulesForDream(ctx context.Context, tenantID string) ([]ListExistingRulesForDreamRow, error)
 	ListInteractiveEpisodesForDream(ctx context.Context, arg ListInteractiveEpisodesForDreamParams) ([]MemoryEpisode, error)
 	ListInteractiveTurnsForDream(ctx context.Context, arg ListInteractiveTurnsForDreamParams) ([]ConversationTurn, error)
+	ListKBCategories(ctx context.Context, tenantID string) ([]ListKBCategoriesRow, error)
+	ListKBCodeAliasesForRecord(ctx context.Context, arg ListKBCodeAliasesForRecordParams) ([]string, error)
+	ListKBIncomingLinks(ctx context.Context, arg ListKBIncomingLinksParams) ([]ListKBIncomingLinksRow, error)
+	ListKBLinksForRecords(ctx context.Context, arg ListKBLinksForRecordsParams) ([]ListKBLinksForRecordsRow, error)
+	ListKBOutgoingLinks(ctx context.Context, arg ListKBOutgoingLinksParams) ([]ListKBOutgoingLinksRow, error)
+	ListKBRecordEntries(ctx context.Context, arg ListKBRecordEntriesParams) ([]KbRecordEntry, error)
+	ListKBRecordVersions(ctx context.Context, arg ListKBRecordVersionsParams) ([]KbRecordVersion, error)
+	ListKBRecordsByCategoryForMigration(ctx context.Context, arg ListKBRecordsByCategoryForMigrationParams) ([]ListKBRecordsByCategoryForMigrationRow, error)
+	ListKBRecordsForGraph(ctx context.Context, arg ListKBRecordsForGraphParams) ([]ListKBRecordsForGraphRow, error)
+	ListKBRecordsNeedingEmbedding(ctx context.Context, arg ListKBRecordsNeedingEmbeddingParams) ([]ListKBRecordsNeedingEmbeddingRow, error)
+	ListKBTopTags(ctx context.Context, arg ListKBTopTagsParams) ([]ListKBTopTagsRow, error)
+	ListKBWriteProposals(ctx context.Context, arg ListKBWriteProposalsParams) ([]KbWriteProposal, error)
 	ListMentalModelsByScopes(ctx context.Context, arg ListMentalModelsByScopesParams) ([]MentalModel, error)
 	ListMentalModelsForDream(ctx context.Context, tenantID string) ([]MentalModel, error)
 	ListModelCalibrationPatches(ctx context.Context) ([]ModelCalibrationPatch, error)
@@ -83,6 +114,7 @@ type Querier interface {
 	ListTombstonesNeedingEmbedding(ctx context.Context, arg ListTombstonesNeedingEmbeddingParams) ([]ListTombstonesNeedingEmbeddingRow, error)
 	ListTopVerifiedFacts(ctx context.Context, arg ListTopVerifiedFactsParams) ([]ListTopVerifiedFactsRow, error)
 	MarkDreamRunRolledBack(ctx context.Context, arg MarkDreamRunRolledBackParams) error
+	MigrateKBRecordCategoryAndCode(ctx context.Context, arg MigrateKBRecordCategoryAndCodeParams) error
 	NotifyMemoryJobsWakeup(ctx context.Context, dollar_1 string) error
 	PromoteCandidateEdge(ctx context.Context, arg PromoteCandidateEdgeParams) (KgEdge, error)
 	QuarantineRulesBySession(ctx context.Context, arg QuarantineRulesBySessionParams) (int64, error)
@@ -97,12 +129,17 @@ type Querier interface {
 	RestoreEdgeState(ctx context.Context, arg RestoreEdgeStateParams) error
 	RestoreEpisodeState(ctx context.Context, arg RestoreEpisodeStateParams) error
 	RestoreExperienceRuleState(ctx context.Context, arg RestoreExperienceRuleStateParams) error
+	RestoreKBRecord(ctx context.Context, arg RestoreKBRecordParams) (RestoreKBRecordRow, error)
 	SearchActiveRulesBgeM3(ctx context.Context, arg SearchActiveRulesBgeM3Params) ([]SearchActiveRulesBgeM3Row, error)
 	SearchActiveRulesLexical(ctx context.Context, arg SearchActiveRulesLexicalParams) ([]SearchActiveRulesLexicalRow, error)
 	SearchGraveyardBgeM3(ctx context.Context, arg SearchGraveyardBgeM3Params) ([]SearchGraveyardBgeM3Row, error)
 	SearchGraveyardLexical(ctx context.Context, arg SearchGraveyardLexicalParams) ([]SearchGraveyardLexicalRow, error)
+	SearchKBRecordsLexical(ctx context.Context, arg SearchKBRecordsLexicalParams) ([]SearchKBRecordsLexicalRow, error)
+	SearchKBRecordsSemantic(ctx context.Context, arg SearchKBRecordsSemanticParams) ([]SearchKBRecordsSemanticRow, error)
 	SearchRelevantMentalModels(ctx context.Context, arg SearchRelevantMentalModelsParams) ([]SearchRelevantMentalModelsRow, error)
 	SetEdgeSupersededBy(ctx context.Context, arg SetEdgeSupersededByParams) error
+	SoftDeleteKBRecord(ctx context.Context, arg SoftDeleteKBRecordParams) (SoftDeleteKBRecordRow, error)
+	TouchKBRecordUpdatedAt(ctx context.Context, arg TouchKBRecordUpdatedAtParams) error
 	TouchRecalledEpisodes(ctx context.Context, arg TouchRecalledEpisodesParams) error
 	TruncateEdgeValidPeriod(ctx context.Context, arg TruncateEdgeValidPeriodParams) error
 	UpdateDreamProposalDecision(ctx context.Context, arg UpdateDreamProposalDecisionParams) error
@@ -112,6 +149,9 @@ type Querier interface {
 	UpdateEntityEmbedding(ctx context.Context, arg UpdateEntityEmbeddingParams) (int64, error)
 	UpdateEpisodeEmbedding(ctx context.Context, arg UpdateEpisodeEmbeddingParams) (int64, error)
 	UpdateEpisodeLifecycleAndRetention(ctx context.Context, arg UpdateEpisodeLifecycleAndRetentionParams) error
+	UpdateKBRecord(ctx context.Context, arg UpdateKBRecordParams) (UpdateKBRecordRow, error)
+	UpdateKBRecordEmbedding(ctx context.Context, arg UpdateKBRecordEmbeddingParams) (int64, error)
+	UpdateKBWriteProposalDecision(ctx context.Context, arg UpdateKBWriteProposalDecisionParams) (KbWriteProposal, error)
 	UpdateRetrievalAuditCacheTokens(ctx context.Context, arg UpdateRetrievalAuditCacheTokensParams) error
 	UpdateRuleEmbedding(ctx context.Context, arg UpdateRuleEmbeddingParams) (int64, error)
 	UpdateStyleAnchorEmbedding(ctx context.Context, arg UpdateStyleAnchorEmbeddingParams) (int64, error)
@@ -120,6 +160,9 @@ type Querier interface {
 	UpsertEntity(ctx context.Context, arg UpsertEntityParams) (uuid.UUID, error)
 	UpsertEntityAlias(ctx context.Context, arg UpsertEntityAliasParams) error
 	UpsertEntityCooccurrence(ctx context.Context, arg UpsertEntityCooccurrenceParams) error
+	UpsertKBCategory(ctx context.Context, arg UpsertKBCategoryParams) (KbCategory, error)
+	UpsertKBCodeAlias(ctx context.Context, arg UpsertKBCodeAliasParams) error
+	UpsertKBRecordLink(ctx context.Context, arg UpsertKBRecordLinkParams) (KbRecordLink, error)
 	UpsertMentalModel(ctx context.Context, arg UpsertMentalModelParams) (MentalModel, error)
 	UpsertModelCalibrationPatch(ctx context.Context, arg UpsertModelCalibrationPatchParams) (ModelCalibrationPatch, error)
 	UpsertPersonaRevision(ctx context.Context, arg UpsertPersonaRevisionParams) (PersonaRevision, error)

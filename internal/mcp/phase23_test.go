@@ -162,10 +162,10 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	}
 }
 
-func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSession, tenant string, persona *testPersona, governance *testGovernance, dream *testDream) {
+func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSession, tenant string, persona *testPersona, governance *testGovernance, dream *testDream, kb *testKB) {
 	t.Helper()
 	list, err := session.ListResources(ctx, nil)
-	if err != nil || len(list.Resources) != 2 {
+	if err != nil || len(list.Resources) != 3 {
 		t.Fatalf("resources/list = %+v (%v)", list, err)
 	}
 	diaryIndex := slices.IndexFunc(list.Resources, func(resource *mcp.Resource) bool {
@@ -179,11 +179,13 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		t.Errorf("latest dream diary annotations = %+v", annotations)
 	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
-	if err != nil || len(templates.ResourceTemplates) != 2 {
+	if err != nil || len(templates.ResourceTemplates) != 3 {
 		t.Fatalf("resources/templates/list = %+v (%v)", templates, err)
 	}
 	for _, template := range templates.ResourceTemplates {
-		if template.URITemplate != "persona://l0/{mode}" && template.URITemplate != "memory://mental-models/{slug}" {
+		if template.URITemplate != "persona://l0/{mode}" &&
+			template.URITemplate != "memory://mental-models/{slug}" &&
+			template.URITemplate != "kb://records/{code}" {
 			t.Errorf("unexpected template %s", template.URITemplate)
 		}
 	}
@@ -220,6 +222,30 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		}
 		checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Slug: slug})
 	}
+	body = readResource(t, ctx, session, "kb://categories", "application/json")
+	checkForwarded(t, kb.taxonomies, tenant)
+	var tax core.KBTaxonomyResult
+	if err := json.Unmarshal([]byte(body), &tax); err != nil || len(tax.Categories) != 1 || tax.Categories[0].CodePrefix != "TECH" {
+		t.Errorf("kb categories resource = %s (%v)", body, err)
+	}
+	body = readResource(t, ctx, session, "kb://records/TECH-0001", "text/markdown")
+	checkForwarded(t, kb.gets, tenant+":TECH-0001")
+	for _, want := range []string{"# Test Archive (TECH-0001)", "## Metadata\n\n```json", `"owner": "me"`, "## Timeline Log", "2026-12-02T12:00:00Z (milestone) Archive opened"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("kb record resource missing %q in %q", want, body)
+		}
+	}
+	body = readResource(t, ctx, session, "kb://records/OLD-0001", "text/markdown")
+	checkForwarded(t, kb.gets, tenant+":OLD-0001")
+	if !strings.Contains(body, "# Test Archive (TECH-0001)") || !strings.Contains(body, "> Redirected from `OLD-0001`.") {
+		t.Errorf("kb record alias resource = %q", body)
+	}
+	_, err = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "kb://records/MISSING-9999"})
+	var kbNotFound *jsonrpc.Error
+	if !errors.As(err, &kbNotFound) || kbNotFound.Code != mcp.CodeResourceNotFound {
+		t.Errorf("expected resource-not-found for missing KB record, got %v", err)
+	}
+	checkForwarded(t, kb.gets, tenant+":MISSING-9999")
 }
 
 func connectStatelessMCP(t *testing.T, deps Dependencies) (context.Context, *mcp.ClientSession) {
@@ -374,6 +400,18 @@ func TestOptionalServicesUnavailable(t *testing.T) {
 		{"dream_inspect", nil, errDreamUnavailable},
 		{"dream_trigger", nil, errDreamUnavailable},
 		{"dream_decide", map[string]any{"dream_run_id": "run-2", "action": "reject"}, errDreamUnavailable},
+		{"kb_list_categories", nil, errKBUnavailable},
+		{"kb_search", map[string]any{"query": "test"}, errKBUnavailable},
+		{"kb_get_record", map[string]any{"record_code": "TECH-0001"}, errKBUnavailable},
+		{"kb_append_entry", map[string]any{"record_code": "TECH-0001", "entry_text": "Test note"}, errKBUnavailable},
+		{"kb_delete_record", map[string]any{"record_code": "TECH-0001"}, errKBUnavailable},
+		{"kb_restore_record", map[string]any{"record_code": "TECH-0001"}, errKBUnavailable},
+		{"kb_list_proposals", nil, errKBUnavailable},
+		{"kb_review_proposal", map[string]any{"proposal_id": "proposal-1", "action": "approve"}, errKBUnavailable},
+		{"kb_delete_category", map[string]any{"slug": "tech"}, errKBUnavailable},
+		{"kb_link_graph", nil, errKBUnavailable},
+		{"kb_export_bundle", nil, errKBUnavailable},
+		{"kb_import_bundle", map[string]any{"items": []core.KBImportItemInput{{Title: "Imported"}}}, errKBUnavailable},
 	} {
 		expectToolError(t, ctx, session, test.name, test.args, test.want.Error())
 	}
@@ -381,6 +419,8 @@ func TestOptionalServicesUnavailable(t *testing.T) {
 		"memory://mental-models/retrieval": errGovernanceUnavailable,
 		"memory://graveyard/active":        errGovernanceUnavailable,
 		"memory://dreams/latest-diary":     errDreamUnavailable,
+		"kb://categories":                  errKBUnavailable,
+		"kb://records/TECH-0001":           errKBUnavailable,
 	} {
 		if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err == nil || !strings.Contains(err.Error(), want.Error()) {
 			t.Errorf("%s: wanted %q, got %v", uri, want, err)

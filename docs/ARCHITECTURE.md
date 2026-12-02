@@ -48,10 +48,11 @@
 ### 4.1 轨道 A：MCP Server（无状态 2026-07-28 + 向下兼容）
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连）。
 - **安全**：`Origin` 头校验防 DNS 重绑定（403）；路由头（`Mcp-Method`/`Mcp-Name`/`Mcp-Param-*`）与 JSON-RPC Body 一致性校验（400 / `-32020`）；个人记忆响应严禁 `cacheScope: "public"`；所有写入作者身份由服务端认证令牌强制签章。
-- **最小权限工具集（零 L0 写权限）**：
-  - 只读类：`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`get_persona_context`、`dream_inspect`
-  - 受控写/任务类：`record_insight`（默认 `agent_inferred`）、`propose_memory_edit`、`memory_forget`（同步写墓碑）、`dream_trigger`（异步 Task）、`dream_decide`（人工审阅）、`reflect_synthesis`（显式低配额慢反思）
-  - 只读资源：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`
+- **工具与资源集（零 L0 写权限，共 32 工具 + 6 资源/模板）**：
+  - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`get_persona_context`、`dream_inspect`
+  - 记忆受控写/任务工具：`commit_memory`、`record_insight`（默认 `agent_inferred`）、`propose_memory_edit`、`memory_forget`（同步写墓碑）、`dream_trigger`（异步 Task）、`dream_decide`（人工审阅）、`reflect_synthesis`（显式低配额慢反思）
+  - 知识档案库工具（18 个）：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
+  - 只读资源：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
 
 ### 4.2 轨道 B：多协议透明反向代理网关
 - **协议入口**：`POST /v1/chat/completions`、`POST /v1/responses`（默认注入 `store: false`，带 `previous_response_id` 时每轮重发 `instructions`）、`POST /anthropic/v1/messages`。
@@ -84,3 +85,13 @@
    - 防跟踪狂与 MemDrift（`<explicit_facts>` / `<subconscious_context>` 双通道 + `work_*` 域硬剥离 `personal_life`）
    - 防漂移（Git 只读 L0 + 周期 A-Anchor + L3 复现门槛）
    - 防跨模型割裂（Persona IR + 五大家族补丁 + 历史净化器 + 风格指纹回归）
+
+---
+
+## 7. 个人与 Agent 共享知识档案库 (`kb`)
+
+在 L0–L3 自动记忆之上，VitaCore 在同库内提供显式维护的**分类知识档案库 (`internal/kb/`)**，使人类管理员（通过 Web 管理台「知识档案库」页或 `pavo kb` CLI）与外部 Agent（通过 MCP 工具与资源）共享同一份可检索、可关联、可回滚的知识档案：
+- **混合档案卡片、动态 Schema 与发号器**：`kb_categories` 预置 6 类默认前缀（`TECH`/`PROJ`/`SOP`/`EVNT`/`PERS`/`NOTE`）并支持自定义扩展、分类级 `field_schema` 表单模板与 `agent_write_policy`（`direct` / `pending_review`）；`kb_records` 同时承载状态/作用域/标签/JSONB 元数据、Markdown 正文与 `kb_record_entries` 时间线追加日志。
+- **渐进式多模式检索与域隔离**：`kb_search` 默认仅返回轻量索引卡与 `snippet`（节省 Agent 上下文），支持目录浏览、编号直达、词法（`STORED` `fts_tsv` + `pg_trgm` + 子串）、`halfvec(1024)` 语义检索、RRF 混合检索与 JSONB `@>` 属性过滤；向量不可用时自动降级词法，并继承 `MemDrift` 与 `Memory Defense` 密钥脱敏。
+- **治理闭环与可移植性**：支持 `kb_write_proposals` 写入提案审阅、软删除回收站（`deleted_at`）恢复与清除、分类合并重编号及 `kb_code_aliases` 旧编号重定向、全量不可变版本 Unified Diff 与无损 `N+1` 回滚、`kb_record_links` 双向关联图谱，以及 JSON/Markdown 批量导入导出。
+- 详细表结构、MCP 契约与 CLI 用法见 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)，后续 P2/P3 演进参考见 [KB_ROADMAP.md](KB_ROADMAP.md)。

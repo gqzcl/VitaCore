@@ -170,6 +170,11 @@ func hashUTF8(s string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// CleanText strips ephemeral blocks, invisible characters, and secrets, and NFC-normalizes text.
+func (d Defense) CleanText(s string) (string, int) {
+	return d.clean(s)
+}
+
 func (d Defense) clean(s string) (string, int) {
 	s = d.StripEphemeralBlocks(s)
 	s = d.StripEphemeralBlocks(d.StripInvisibleAndCDATA(s))

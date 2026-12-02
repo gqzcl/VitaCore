@@ -363,6 +363,109 @@ type ForgottenSession struct {
 	ForgottenAt pgtype.Timestamptz `json:"forgotten_at"`
 }
 
+type KbCategory struct {
+	CategoryID       uuid.UUID          `json:"category_id"`
+	TenantID         string             `json:"tenant_id"`
+	Slug             string             `json:"slug"`
+	CodePrefix       string             `json:"code_prefix"`
+	Name             string             `json:"name"`
+	Description      string             `json:"description"`
+	NextSeq          int32              `json:"next_seq"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	FieldSchema      []byte             `json:"field_schema"`
+	AgentWritePolicy string             `json:"agent_write_policy"`
+}
+
+type KbCodeAlias struct {
+	TenantID  string             `json:"tenant_id"`
+	OldCode   string             `json:"old_code"`
+	RecordID  uuid.UUID          `json:"record_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type KbRecord struct {
+	RecordID        uuid.UUID               `json:"record_id"`
+	TenantID        string                  `json:"tenant_id"`
+	RecordCode      string                  `json:"record_code"`
+	CategorySlug    string                  `json:"category_slug"`
+	Title           string                  `json:"title"`
+	Summary         string                  `json:"summary"`
+	BodyMarkdown    string                  `json:"body_markdown"`
+	Tags            []string                `json:"tags"`
+	Status          string                  `json:"status"`
+	ScopeDomain     string                  `json:"scope_domain"`
+	SourceActor     string                  `json:"source_actor"`
+	SourceTrustTier SourceTrustTierEnum     `json:"source_trust_tier"`
+	CurrentVersion  int32                   `json:"current_version"`
+	Metadata        []byte                  `json:"metadata"`
+	FtsTsv          interface{}             `json:"fts_tsv"`
+	EmbeddingModel  string                  `json:"embedding_model"`
+	EmbeddingDim    int16                   `json:"embedding_dim"`
+	Embedding       *pgvector_go.HalfVector `json:"embedding"`
+	CreatedAt       pgtype.Timestamptz      `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz      `json:"updated_at"`
+	DeletedAt       pgtype.Timestamptz      `json:"deleted_at"`
+}
+
+type KbRecordEntry struct {
+	EntryID         uuid.UUID           `json:"entry_id"`
+	TenantID        string              `json:"tenant_id"`
+	RecordID        uuid.UUID           `json:"record_id"`
+	EntryKind       string              `json:"entry_kind"`
+	EntryText       string              `json:"entry_text"`
+	AuthorActor     string              `json:"author_actor"`
+	SourceTrustTier SourceTrustTierEnum `json:"source_trust_tier"`
+	CreatedAt       pgtype.Timestamptz  `json:"created_at"`
+}
+
+type KbRecordLink struct {
+	LinkID       uuid.UUID          `json:"link_id"`
+	TenantID     string             `json:"tenant_id"`
+	SrcRecordID  uuid.UUID          `json:"src_record_id"`
+	DstRecordID  uuid.UUID          `json:"dst_record_id"`
+	RelationType string             `json:"relation_type"`
+	Note         string             `json:"note"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type KbRecordVersion struct {
+	VersionID             uuid.UUID           `json:"version_id"`
+	TenantID              string              `json:"tenant_id"`
+	RecordID              uuid.UUID           `json:"record_id"`
+	VersionNo             int32               `json:"version_no"`
+	CategorySlug          string              `json:"category_slug"`
+	Title                 string              `json:"title"`
+	Summary               string              `json:"summary"`
+	BodyMarkdown          string              `json:"body_markdown"`
+	Tags                  []string            `json:"tags"`
+	Status                string              `json:"status"`
+	ScopeDomain           string              `json:"scope_domain"`
+	Metadata              []byte              `json:"metadata"`
+	ChangeNote            string              `json:"change_note"`
+	EditorActor           string              `json:"editor_actor"`
+	SourceTrustTier       SourceTrustTierEnum `json:"source_trust_tier"`
+	RolledBackFromVersion pgtype.Int4         `json:"rolled_back_from_version"`
+	CreatedAt             pgtype.Timestamptz  `json:"created_at"`
+}
+
+type KbWriteProposal struct {
+	ProposalID       uuid.UUID           `json:"proposal_id"`
+	TenantID         string              `json:"tenant_id"`
+	ActionType       string              `json:"action_type"`
+	TargetRecordID   pgtype.UUID         `json:"target_record_id"`
+	TargetRecordCode string              `json:"target_record_code"`
+	CategorySlug     string              `json:"category_slug"`
+	ProposedPayload  []byte              `json:"proposed_payload"`
+	ChangeNote       string              `json:"change_note"`
+	ProposerActor    string              `json:"proposer_actor"`
+	SourceTrustTier  SourceTrustTierEnum `json:"source_trust_tier"`
+	Status           string              `json:"status"`
+	ReviewNote       string              `json:"review_note"`
+	CreatedAt        pgtype.Timestamptz  `json:"created_at"`
+	DecidedAt        pgtype.Timestamptz  `json:"decided_at"`
+}
+
 type KgEdge struct {
 	EdgeID             uuid.UUID                        `json:"edge_id"`
 	TenantID           string                           `json:"tenant_id"`

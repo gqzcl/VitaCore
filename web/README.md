@@ -45,7 +45,7 @@ npm run build
 
 - 运行期 `X-Memory-Api-Key` **仅保存在浏览器内存**（`VitaCoreMcpClient` 实例字段），页面刷新后自动清空。
 - 源码、构建产物、`localStorage`、`sessionStorage`、Cookie 与 URL 查询参数均**不保存**任何凭据。
-- 所有写工具与高危操作（`record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_trigger`、`dream_decide`）均通过确认框展示具体影响范围，由操作者手动确认后才会发起调用；不会自动触发遗忘、回滚、批量重嵌入或历史回填。
+- 所有写工具与高危操作（`record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_trigger`、`dream_decide`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_review_proposal`）均通过确认框展示具体影响范围，由操作者手动确认后才会发起调用；不会自动触发遗忘、回滚、彻底删除、批量重嵌入或历史回填。
 
 ## 接口对照与能力边界
 
@@ -56,6 +56,8 @@ npm run build
 | 顶栏与“健康与连接”页 | `GET /healthz` | 进程存活探测，返回 `{"status":"ok"}` 与延迟 |
 | 顶栏与“健康与连接”页 | `POST /mcp` (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`) | 无状态 MCP Streamable HTTP 握手与能力清单拉取 |
 | “健康与连接”页 | `POST /mcp/legacy` (`initialize`) | 可选探测有状态 MCP 会话兼容端点（`Mcp-Session-Id`） |
+| “知识档案库”页 | `kb_list_categories`、`kb_search`、`kb_get_record`、`kb_record_history`、`kb_list_proposals`、`kb_link_graph`、`kb_export_bundle`（只读）；资源 `kb://categories`、`kb://records/{code}` | 渐进式多维/属性检索、`Cmd/Ctrl+K` 指令面板、SVG 关联图谱、暗色终端主题切换、只读快照与批量导出 |
+| “知识档案库”页 | `kb_upsert_category`、`kb_delete_category`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_review_proposal`、`kb_manage_links`、`kb_rollback_record`、`kb_import_bundle` | 分类动态 Schema 与安全阀、时间线追加日志、提案审批、回收站恢复与清除、版本回滚、批量导入 |
 | “记忆与图谱”页 | `recall_memory`（只读） | 四路混合检索、双通道显式/潜意识输出、200ms 熔断降级状态 |
 | “记忆与图谱”页 | `memory_briefing`（只读） | 当前作用域主题简报（心智模型、关键事实、避坑） |
 | “记忆与图谱”页 | `query_graph`（只读） | 1-2 跳双时态图谱检索，区分 `valid_period` 与 `system_from` 及 `source_quotes` |

@@ -82,6 +82,19 @@ describe('VitaCoreMcpClient', () => {
     expect(client.hasApiKey()).toBe(false);
   });
 
+  it('lets a caller clear selected fields while still omitting other empty arguments', async () => {
+    let requestArgs: unknown;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      requestArgs = JSON.parse(String(init?.body)).params.arguments;
+      return jsonResponse({ jsonrpc: '2.0', id: 1, result: { structuredContent: {} } });
+    };
+    const client = new VitaCoreMcpClient({ fetchImpl });
+    await client.callTool('kb_update_record', {
+      record_code: 'TECH-0001', tags: [], summary: '', unused: '', optional: undefined,
+    }, { keepEmptyArgs: ['tags', 'summary', 'optional'] });
+    expect(requestArgs).toEqual({ record_code: 'TECH-0001', tags: [], summary: '' });
+  });
+
   it('maps 401, 403, tool isError, and no rows in result set accurately', async () => {
     const client401 = new VitaCoreMcpClient({
       fetchImpl: vi.fn(async () => new Response('Unauthorized', { status: 401 })),
