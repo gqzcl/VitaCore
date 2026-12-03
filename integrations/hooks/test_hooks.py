@@ -4,7 +4,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
@@ -51,6 +53,74 @@ if argv[0] == "recall":
     def read_receipt(self):
         return json.loads(self.receipt.read_text(encoding="utf-8"))
 
+    def mock_gateway(self, status=200, ephemeral_text=RECALL):
+        receipt = self.scratch / "gateway.json"
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with receipt.open("a", encoding="utf-8") as log:
+                    print(json.dumps([self.path, dict(self.headers), payload]), file=log)
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ephemeral_text": ephemeral_text}).encode())
+
+            def log_message(self, *_):
+                pass
+
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler) if shutil.which("curl") else None
+        except PermissionError:
+            server = None
+        if server is None:
+            self.mock_curl(receipt, status, ephemeral_text)
+        else:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(thread.join)
+            self.addCleanup(server.shutdown)
+            self.env.update(PAVO_URL=f"http://127.0.0.1:{server.server_port}/", NO_PROXY="127.0.0.1")
+        return lambda: [json.loads(line) for line in receipt.read_text(encoding="utf-8").splitlines()]
+
+    def mock_curl(self, receipt, status, ephemeral_text):
+        # Exercise the command line and payload when the sandbox blocks sockets.
+        wrapper = self.scratch / "curl"
+        wrapper.write_text("""#!/usr/bin/env python3
+import json
+import os
+import sys
+from urllib.parse import urlsplit
+
+argv = sys.argv[1:]
+assert argv[:4] == ["-q", "-fsS", "--max-time", "0.25"]
+argv = argv[4:]
+headers = {}
+while argv[0] == "-H":
+    name, value = argv[1].split(":", 1)
+    headers[name] = value.strip()
+    argv = argv[2:]
+assert argv[:-1] == ["--data-binary", "@-", "--write-out", "\\n%{http_code}", "--"]
+url = urlsplit(argv[-1])
+assert url.netloc == "127.0.0.1"
+with open(os.environ["PAVO_TEST_HTTP_RECEIPT"], "a", encoding="utf-8") as receipt:
+    print(json.dumps([url.path, headers, json.load(sys.stdin)]), file=receipt)
+status = int(os.environ["PAVO_TEST_HTTP_STATUS"])
+if status >= 400:
+    sys.exit(22)
+print(os.environ["PAVO_TEST_HTTP_RESPONSE"])
+print(status)
+""", encoding="utf-8")
+        wrapper.chmod(0o755)
+        self.env.update(
+            PATH=f"{self.scratch}{os.pathsep}{self.env.get('PATH', os.defpath)}",
+            PAVO_TEST_HTTP_RECEIPT=str(receipt),
+            PAVO_TEST_HTTP_STATUS=str(status),
+            PAVO_TEST_HTTP_RESPONSE=json.dumps({"ephemeral_text": ephemeral_text}),
+            PAVO_URL="http://127.0.0.1/",
+        )
+
     def test_recall_accepts_query_forms_with_literal_arguments(self):
         prompt = '-问题 "$(echo literal)"\nsecond line'
         for args, data in [
@@ -64,18 +134,72 @@ if argv[0] == "recall":
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, RECALL + "\n", ""))
                 self.assertEqual(self.read_receipt()["argv"], [
                     "recall", "--format", "ephemeral", "--timeout-ms", "200", "--mode",
-                    "work_engineering", "--work-tools=true", "--", prompt,
+                    "work_engineering", "--work-tools=true", "--graveyard=true", "--", prompt,
                 ])
 
     def test_recall_respects_environment(self):
         self.env.update(PAVO_MODE="work_analysis", PAVO_SCOPES="general,project",
-                        PAVO_WORK_TOOLS="false", PAVO_RECALL_TIMEOUT_MS="100")
+                        PAVO_WORK_TOOLS="false", PAVO_RECALL_TIMEOUT_MS="100",
+                        PAVO_INCLUDE_GRAVEYARD="false")
         result = self.run_hook("pavo_recall.sh", "project")
         self.assertEqual(result.stdout, RECALL + "\n")
         self.assertEqual(self.read_receipt()["argv"], [
             "recall", "--format", "ephemeral", "--timeout-ms", "100", "--mode",
-            "work_analysis", "--work-tools=false", "--scope", "general,project", "--", "project",
+            "work_analysis", "--work-tools=false", "--graveyard=false",
+            "--scope", "general,project", "--", "project",
         ])
+
+    def test_recall_fast_path_works_without_cli(self):
+        requests = self.mock_gateway()
+        self.env.update(PAVO_MEMORY_API_KEY="test-key", PAVO_SCOPES="general,project",
+                        PAVO_BIN=str(self.scratch / "missing"))
+        result = self.run_hook("pavo_recall.sh", data=json.dumps({"prompt": "工程"}))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, RECALL + "\n", ""))
+        self.assertFalse(self.receipt.exists())
+        [(path, headers, payload)] = requests()
+        self.assertEqual(path, "/internal/recall")
+        self.assertEqual(headers["X-Memory-Api-Key"], "test-key")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(payload, {
+            "query_text": "工程", "query": "工程",
+            "active_mode": "work_engineering", "mode": "work_engineering",
+            "has_work_tools": True, "include_graveyard": True,
+            "allowed_scopes": ["general", "project"], "scopes": ["general", "project"],
+        })
+
+    def test_recall_fast_path_empty_success_does_not_fall_back(self):
+        requests = self.mock_gateway(ephemeral_text="")
+        self.env.update(PAVO_INCLUDE_GRAVEYARD="false", PAVO_WORK_TOOLS="false", PAVO_MODE="incognito")
+        result = self.run_hook("pavo_recall.sh", "project")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertFalse(self.receipt.exists())
+        [(_, headers, payload)] = requests()
+        self.assertNotIn("X-Memory-Api-Key", headers)
+        self.assertNotIn("allowed_scopes", payload)
+        self.assertEqual(payload["active_mode"], "incognito")
+        self.assertIs(payload["include_graveyard"], False)
+        self.assertIs(payload["has_work_tools"], False)
+
+    def test_recall_http_failure_falls_back_with_graveyard_enabled(self):
+        requests = self.mock_gateway(status=503)
+        result = self.run_hook("pavo_recall.sh", "project")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, RECALL + "\n", ""))
+        self.assertEqual(len(requests()), 1)
+        argv = self.read_receipt()["argv"]
+        self.assertEqual(argv[0], "recall")
+        self.assertIn("--graveyard=true", argv)
+
+    def test_recall_debug_logs_to_file_only(self):
+        self.mock_gateway(status=503)
+        log = self.scratch / "logs" / "hook.log"
+        self.env.update(PAVO_HOOK_DEBUG="1", PAVO_HOOK_LOG=str(log), PAVO_MEMORY_API_KEY="private-key")
+        result = self.run_hook("pavo_recall.sh", "private prompt")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, RECALL + "\n", ""))
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[0], r"^\[\d{4}-\d{2}-\d{2}T.*Z\] HTTP recall failed")
+        self.assertIn("CLI recall succeeded", lines[1])
+        self.assertNotIn("private", "\n".join(lines))
 
     def test_recall_returns_empty_on_failure_timeout_or_missing_query_or_binary(self):
         for args, data in [((), "  \n"), ((), '{}'), (("--query", ""), "")]:

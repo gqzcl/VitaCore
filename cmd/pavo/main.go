@@ -49,6 +49,8 @@ func main() {
 		newServeCmd(loadCfg),
 		newWorkerCmd(loadCfg),
 		newMCPStdioCmd(loadCfg),
+		newDoctorCmd(loadCfg),
+		newHookCmd(),
 		newSyncCmd(loadCfg),
 		newExportPersonaCmd(loadCfg),
 		newRecallCmd(loadCfg),
@@ -105,6 +107,9 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 				return err
 			}
 			defer application.Close()
+
+			fmt.Fprintf(os.Stderr, "pavo serve config=%s\n", configSource(cfg))
+			warnDegradedDB(application)
 
 			ln, err := net.Listen("tcp", cfg.ListenAddr)
 			if err != nil {
@@ -183,27 +188,88 @@ func newWorkerCmd(loadCfg func() config.Config) *cobra.Command {
 }
 
 func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
-	return &cobra.Command{
+	var trust, mode string
+	var forceWorkMode bool
+	cmd := &cobra.Command{
 		Use:   "mcp-stdio",
 		Short: "以 stdio 模式运行本地 MCP Server（适配 Claude Code / Cursor / Codex CLI）",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := loadCfg()
+			if !cmd.Flags().Changed("trust") {
+				trust = cfg.StdioTrust
+			}
+			if !cmd.Flags().Changed("mode") {
+				mode = cfg.DefaultMode
+			}
+			trustTier, err := parseStdioTrust(trust)
+			if err != nil {
+				return err
+			}
+			if err := validateStdioMode(mode); err != nil {
+				return err
+			}
+			cfg.StdioTrust = trust
+			cfg.DefaultMode = mode
+			cfg.ForceWorkMode = cfg.ForceWorkMode || forceWorkMode
+
 			ctx, cancel := signalContext()
 			defer cancel()
 
-			application, err := app.New(ctx, cfg, app.Options{AllowDegradedDB: true})
+			application, err := app.New(ctx, cfg, app.Options{AllowDegradedDB: true, StdioTrustTier: trustTier})
 			if err != nil {
 				return err
 			}
 			defer application.Close()
 
-			fmt.Fprintf(os.Stderr, "pavo mcp-stdio ready (tenant=%s)\n", cfg.TenantID)
+			if trustTier == core.TrustUserExplicit {
+				fmt.Fprintln(os.Stderr, "WARNING: pavo mcp-stdio running with admin privilege (user_explicit); agents can approve KB proposals and dream runs.")
+			}
+			fmt.Fprintf(os.Stderr, "pavo mcp-stdio ready (config=%s, tenant=%s, trust=%s, default_mode=%q, force_work_mode=%t)\n",
+				configSource(cfg), cfg.TenantID, trust, cfg.DefaultMode, cfg.ForceWorkMode)
+			warnDegradedDB(application)
 			err = application.MCPStdio.RunStdio(ctx)
 			if errors.Is(err, context.Canceled) {
 				return nil
 			}
 			return err
 		},
+	}
+	cmd.Flags().StringVar(&trust, "trust", "", "stdio 信任级别（agent|admin，默认读取 PAVO_STDIO_TRUST）")
+	cmd.Flags().StringVar(&mode, "mode", "", "默认人格模态（work_engineering|work_analysis|casual_chat|incognito，默认读取 PAVO_DEFAULT_MODE）")
+	cmd.Flags().BoolVar(&forceWorkMode, "force-work-mode", false, "强制工程域隔离（也可通过 PAVO_FORCE_WORK_MODE 启用）")
+	return cmd
+}
+
+func parseStdioTrust(trust string) (core.TrustTier, error) {
+	switch trust {
+	case "agent":
+		return core.TrustAssistantDerived, nil
+	case "admin":
+		return core.TrustUserExplicit, nil
+	default:
+		return "", fmt.Errorf("invalid stdio trust %q (use --trust or PAVO_STDIO_TRUST: agent or admin)", trust)
+	}
+}
+
+func validateStdioMode(mode string) error {
+	switch core.PersonaMode(mode) {
+	case "", core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeCasualChat, core.ModeIncognito:
+		return nil
+	default:
+		return fmt.Errorf("invalid mode %q (expected work_engineering, work_analysis, casual_chat, incognito, or empty)", mode)
+	}
+}
+
+func configSource(cfg config.Config) string {
+	if cfg.ConfigPath == "" {
+		return "env-only"
+	}
+	return cfg.ConfigPath
+}
+
+func warnDegradedDB(application *app.App) {
+	if application.DegradedDB {
+		fmt.Fprintf(os.Stderr, "WARNING: PostgreSQL degraded (%s); memory/KB/dream tools will return unavailable errors.\n", application.DBInitError)
 	}
 }
 
@@ -268,7 +334,8 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 			}
 
 			effectiveMode := core.PersonaMode(strings.ToLower(strings.TrimSpace(modeStr)))
-			workScope := workTools || strings.HasPrefix(string(effectiveMode), "work_")
+			hasWorkTools := workTools || cfg.ForceWorkMode
+			workScope := hasWorkTools || strings.HasPrefix(string(effectiveMode), "work_")
 			effectiveScopes := core.ResolveEffectiveScopes(scopes, effectiveMode, workScope)
 			if outFormat == "ephemeral" && (strings.TrimSpace(args[0]) == "" || len(effectiveScopes) == 0) {
 				return nil
@@ -311,7 +378,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				QueryText:        args[0],
 				AllowedScopes:    effectiveScopes,
 				ActiveMode:       effectiveMode,
-				HasWorkTools:     workTools,
+				HasWorkTools:     hasWorkTools,
 				BudgetTokens:     budget,
 				IncludeGraveyard: graveyard,
 			})

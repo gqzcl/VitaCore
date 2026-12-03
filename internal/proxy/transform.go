@@ -88,7 +88,7 @@ func (c *conversation) clean(strip func(string) string) (history []historyTurn, 
 		msg := asObject(raw)
 		role := asString(msg["role"])
 		itemType := asString(msg["type"])
-		if itemType == "function_call_output" && role == "" {
+		if itemType == "function_call_output" {
 			role = "tool"
 		}
 
@@ -110,6 +110,9 @@ func (c *conversation) clean(strip func(string) string) (history []historyTurn, 
 			msg[key], changed = content, true
 		}
 
+		if role == "user" && isAnthropicToolResultMessage(msg) {
+			role = "tool"
+		}
 		if role == "user" {
 			latestUser = i
 			userCount++
@@ -127,6 +130,30 @@ func (c *conversation) clean(strip func(string) string) (history []historyTurn, 
 		}
 	}
 	return history, latestUser, userCount
+}
+
+func isAnthropicToolResultMessage(msg object) bool {
+	content := msg["content"]
+	if len(content) == 0 || content[0] != '[' || asString(msg["role"]) != "user" {
+		return false
+	}
+	var blocks []json.RawMessage
+	if json.Unmarshal(content, &blocks) != nil {
+		return false
+	}
+	hasResult := false
+	for _, raw := range blocks {
+		block := asObject(raw)
+		switch asString(block["type"]) {
+		case "tool_result":
+			hasResult = true
+		case "text":
+			if strings.TrimSpace(asString(block["text"])) != "" {
+				return false
+			}
+		}
+	}
+	return hasResult
 }
 
 // Responses can replay opaque reasoning items to the same family with store disabled.

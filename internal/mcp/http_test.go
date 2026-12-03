@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/core"
 )
 
@@ -17,6 +18,14 @@ func initializeLegacy(t *testing.T, handler http.Handler, key string) string {
 	const body = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}`
 	response := requestMCP(t, handler, http.MethodPost, "/mcp/legacy", key, "", body, http.StatusOK)
 	sessionID := response.Result().Header.Get("Mcp-Session-Id")
+	var initialized struct {
+		Result struct {
+			Instructions string
+		}
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &initialized); err != nil || initialized.Result.Instructions != serverInstructions {
+		t.Fatalf("invalid initialize instructions: %s (%v)", response.Body.String(), err)
+	}
 	if sessionID == "" || !strings.Contains(response.Body.String(), `"protocolVersion":"2025-11-25"`) {
 		t.Fatalf("invalid legacy initialize response: session = %q, body = %s", sessionID, response.Body.String())
 	}
@@ -67,7 +76,7 @@ func TestLegacySessionLifecycle(t *testing.T) {
 			Tools []struct{ Name string }
 		}
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 32 {
+	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 27 {
 		t.Fatalf("legacy tools/list response = %s (%v)", response.Body.String(), err)
 	}
 	response = requestMCP(t, handler, http.MethodPost, endpoint, key, sessionID, recallBody, http.StatusOK)
@@ -245,6 +254,38 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 	deps.KnowledgeBase = kb
 	_, dream := addPhase23Services(&deps)
 	handler := NewServer(deps).HTTPHandler()
+
+	const list = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	for _, key := range []string{"agent-key", "admin-key", "agent-key"} {
+		response := requestMCP(t, handler, http.MethodPost, "/mcp", key, "", list, http.StatusOK)
+		var listed struct {
+			Result mcp.ListToolsResult
+		}
+		wantCount := 27
+		if key == "admin-key" {
+			wantCount = 32
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil ||
+			len(listed.Result.Tools) != wantCount || listed.Result.CacheScope != "private" {
+			t.Fatalf("tools/list with %s: count=%d, scope=%q, err=%v", key, len(listed.Result.Tools), listed.Result.CacheScope, err)
+		}
+		visible := map[string]bool{}
+		for _, tool := range listed.Result.Tools {
+			visible[tool.Name] = true
+		}
+		for _, name := range []string{"dream_decide", "kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
+			if visible[name] != (key == "admin-key") {
+				t.Errorf("%s visibility with %s = %t", name, key, visible[name])
+			}
+		}
+		if !visible["kb_delete_record"] {
+			t.Errorf("kb_delete_record missing with %s", key)
+		}
+	}
+	unauthenticated := requestMCP(t, handler, http.MethodPost, "/mcp", "", "", list, http.StatusUnauthorized)
+	if !strings.Contains(unauthenticated.Body.String(), "X-Memory-Api-Key or Authorization Bearer") {
+		t.Errorf("unauthorized response = %s", unauthenticated.Body.String())
+	}
 
 	calls := []struct {
 		name string

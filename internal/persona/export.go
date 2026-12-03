@@ -15,7 +15,10 @@ const (
 	beginMarker = "<!-- VITACORE:BEGIN -->"
 	endMarker   = "<!-- VITACORE:END -->"
 
-	bootstrapInstruction = "每次新对话首次回复前，使用当前 `mode`（本导出为 `%s`）调用 `bootstrap_session`。"
+	bootstrapInstruction = "每次新对话首次回复前，使用当前 `mode`（本导出为 `%s`）调用 `bootstrap_session`。每次调用支持模态的工具时显式传入当前 `mode`，服务端不保存全局模态。"
+	mcpReadInstruction   = "在授权范围内，用户提到上次、之前、记住的内容或习惯等既往决定、偏好或经历时调用 `recall_memory`。重试曾失败或有风险的方案前调用 `check_dead_ends`。查故障排查记录、项目规格或运维手册时用 `kb_search` 搜索、用 `kb_get_record` 读取详情。"
+	mcpWriteInstruction  = "写入须获授权。用户说「记住」「以后都这样」或明确表达偏好、决定时调用 `record_insight`。归档重要多轮结论时调用 `commit_memory`。新增结构化档案用 `kb_create_record`，追加时间线日志用 `kb_append_entry`。"
+	mcpLimits            = "隐身模态不读取、不写入记忆或档案。L0 始终只读，MCP 无权写入 L0。"
 )
 
 // ExportPersona renders an embeddable read-only copy of the active L0 snapshot.
@@ -64,10 +67,8 @@ func (c *Compiler) ExportPersona(ctx context.Context, req core.PersonaExportRequ
 		}
 		content = strings.TrimSuffix(shell, dateSection) + anchors
 		if req.IncludeMCPProtocol {
-			content += "\n## MCP 记忆协议\n- " + fmt.Sprintf(bootstrapInstruction, mode) + ` 每次调用按工具参数传入当前 mode，服务端不保存全局模态。
-- 使用 recall_memory 在当前授权范围内读取相关记忆。重试旧方案前用 check_dead_ends 查询失败记录。
-- 使用 commit_memory 仅写入获授权的持久记忆。隐身模态不召回、不写入。L0 始终只读，MCP 无权写入 L0。
-`
+			content += "\n## MCP 记忆协议\n- " + fmt.Sprintf(bootstrapInstruction, mode) +
+				"\n- " + mcpReadInstruction + "\n- " + mcpWriteInstruction + "\n- " + mcpLimits + "\n"
 		}
 		if target == "gemini-skill" {
 			name := strings.TrimSpace(req.SkillName)
@@ -96,7 +97,7 @@ func (c *Compiler) ExportPersona(ctx context.Context, req core.PersonaExportRequ
 func renderCompactExport(s *snapshot, family string, mode core.PersonaMode, config modeConfig) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, bootstrapInstruction, mode)
-	out.WriteString(" `recall_memory` 仅读取授权范围内的记忆。`commit_memory` 仅保存获授权的持久记忆。隐身模态不读写记忆。L0 始终只读。\n")
+	out.WriteString(" " + mcpReadInstruction + " " + mcpWriteInstruction + " " + mcpLimits + "\n")
 	fmt.Fprintf(&out, "你是%s", compactExcerpt(s.identity.DisplayName, 64))
 	if archetype := compactExcerpt(s.identity.Archetype, 100); archetype != "" {
 		fmt.Fprintf(&out, "（%s）", archetype)

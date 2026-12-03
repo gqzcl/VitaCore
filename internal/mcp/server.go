@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -34,6 +36,13 @@ type Server struct {
 type callerTierContextKey struct{}
 type forceWorkModeContextKey struct{}
 
+const unauthorizedMessage = "unauthorized: supply a valid X-Memory-Api-Key or Authorization Bearer token matching PAVO_MEMORY_API_KEY / PAVO_ADMIN_API_KEY"
+
+var adminOnlyTools = map[string]bool{
+	"dream_decide": true, "kb_upsert_category": true, "kb_review_proposal": true,
+	"kb_delete_category": true, "kb_import_bundle": true,
+}
+
 func (s *Server) callerTier(ctx context.Context) core.TrustTier {
 	if tier, ok := ctx.Value(callerTierContextKey{}).(core.TrustTier); ok && tier != "" {
 		return tier
@@ -47,7 +56,7 @@ func (s *Server) isAdmin(ctx context.Context) bool {
 
 func (s *Server) requireAdmin(ctx context.Context) error {
 	if !s.isAdmin(ctx) {
-		return errors.New("administrator authorization required")
+		return errors.New("administrator authorization required: authenticate with PAVO_ADMIN_API_KEY (or use Web /admin/ / pavo CLI, or start pavo mcp-stdio --trust admin for explicit human sessions)")
 	}
 	return nil
 }
@@ -57,8 +66,20 @@ func forceWorkModeFromCtx(ctx context.Context) bool {
 	return value
 }
 
+func (s *Server) resolveMode(requested core.PersonaMode) core.PersonaMode {
+	if strings.TrimSpace(string(requested)) != "" {
+		return requested
+	}
+	return core.PersonaMode(strings.TrimSpace(s.deps.Config.DefaultMode))
+}
+
 func (s *Server) effectiveHasWorkTools(ctx context.Context, requested bool) bool {
-	return requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx)
+	return requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx) ||
+		strings.HasPrefix(strings.TrimSpace(s.deps.Config.DefaultMode), "work_")
+}
+
+func (s *Server) effectiveWorkForMode(ctx context.Context, requested bool, resolvedMode core.PersonaMode) bool {
+	return s.effectiveHasWorkTools(ctx, requested) || strings.HasPrefix(string(resolvedMode), "work_")
 }
 
 func NewServer(deps Dependencies) *Server {
@@ -66,7 +87,14 @@ func NewServer(deps Dependencies) *Server {
 		deps: deps,
 		mcpServer: mcp.NewServer(&mcp.Implementation{
 			Name: "vitacore-pavo", Version: "0.1.0",
-		}, nil),
+		}, &mcp.ServerOptions{
+			Instructions: serverInstructions,
+			SetCacheable: func(_ context.Context, req mcp.Request, cache *mcp.Cacheable) {
+				if _, ok := req.(*mcp.ListToolsRequest); ok {
+					cache.CacheScope = "private"
+				}
+			},
+		}),
 	}
 	s.mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -74,29 +102,51 @@ func NewServer(deps Dependencies) *Server {
 				if extra := req.GetExtra(); extra != nil && extra.Header != nil {
 					tier, forceWork, _, ok := s.resolveHTTPAuth(extra.Header)
 					if !ok {
-						return nil, errors.New("unauthorized")
+						return nil, errors.New(unauthorizedMessage)
 					}
 					ctx = context.WithValue(ctx, callerTierContextKey{}, tier)
 					ctx = context.WithValue(ctx, forceWorkModeContextKey{}, forceWork)
 				}
 			}
-			return next(ctx, method, req)
+			res, err := next(ctx, method, req)
+			if err == nil && method == "tools/list" && !s.isAdmin(ctx) {
+				if list, ok := res.(*mcp.ListToolsResult); ok && list != nil {
+					filtered := *list
+					filtered.Tools = make([]*mcp.Tool, 0, len(list.Tools))
+					for _, tool := range list.Tools {
+						if !adminOnlyTools[tool.Name] {
+							filtered.Tools = append(filtered.Tools, tool)
+						}
+					}
+					return &filtered, nil
+				}
+			}
+			return res, err
 		}
 	})
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name: "recall_memory", Description: "Recall scoped memories.",
+		Name:        "recall_memory",
+		Description: "Retrieve scoped facts, silent hints, and warnings before answering about preferences, decisions, or history. Use kb_search for project documents.",
+		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.recallMemory)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name: "record_insight", Description: "Record an insight in memory with server-assigned provenance.",
+		Name:        "record_insight",
+		Description: "Record one durable fact or preference with server-assigned provenance. Agent insights start as candidates. Use commit_memory for conversation turns.",
+		InputSchema: enumSchema[insightInput](map[string]enumProperty{
+			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
+		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.recordInsight)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name: "memory_forget", Description: "Forget a memory, claim, or session lineage.",
+		Name:        "memory_forget",
+		Description: "Erase a memory by recalled item ID, claim, or session lineage and block its re-ingestion. Use propose_memory_edit when the user wants a correction.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}, s.forgetMemory)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name: "get_persona_context", Description: "Inspect the read-only L0 persona for a mode.",
+		Name:        "get_persona_context",
+		Description: "Read the compiled L0 persona for a mode when you need only persona context. Use bootstrap_session when you also need a scoped memory briefing.",
+		InputSchema: enumSchema[personaInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.getPersonaContext)
 	s.registerExtendedTools()
@@ -120,12 +170,13 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 		return nil, core.RecallPacket{}, errors.New("query must not be blank")
 	}
 	tenant := s.tenant(ctx, in.TenantID)
+	mode := s.resolveMode(core.PersonaMode(in.Mode))
 	packet, err := s.deps.Memory.Recall(ctx, core.RecallRequest{
 		TenantID:         tenant,
 		QueryText:        in.Query,
 		AllowedScopes:    in.Scopes,
-		ActiveMode:       core.PersonaMode(in.Mode),
-		HasWorkTools:     s.effectiveHasWorkTools(ctx, in.HasWorkTools),
+		ActiveMode:       mode,
+		HasWorkTools:     s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 		BudgetTokens:     in.BudgetTokens,
 		IncludeGraveyard: in.IncludeGraveyard,
 		AccessTrack:      "mcp",
@@ -143,7 +194,7 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 	if packet.Degraded {
 		summary += " Recall returned a degraded result."
 	}
-	return textResult(summary), packet, nil
+	return structuredResult(summary, packet), packet, nil
 }
 
 type insightInput struct {
@@ -151,7 +202,7 @@ type insightInput struct {
 	ScopeDomain       string     `json:"scope_domain,omitempty"`
 	ThematicScope     string     `json:"thematic_scope,omitempty"`
 	SessionID         string     `json:"session_id,omitempty"`
-	DisclosureChannel string     `json:"disclosure_channel,omitempty" jsonschema:"explicit or subconscious"`
+	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
 	MentionPolicy     string     `json:"mention_policy,omitempty"`
 	ImportanceScore   float32    `json:"importance_score,omitempty"`
 	ArousalScore      float32    `json:"arousal_score,omitempty"`
@@ -169,8 +220,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		return nil, core.InsightResult{}, errors.New("summary must not be blank")
 	}
 	// Reject protected targets on the write path. L0 inspection uses a separate tool.
-	if mentionsL0(in.Summary, in.ScopeDomain, in.ThematicScope, in.SessionID, in.MentionPolicy,
-		in.SubjectEntity, in.Predicate, in.ObjectValue) {
+	if mentionsL0(in.ScopeDomain, in.ThematicScope, in.SessionID, in.MentionPolicy, in.SubjectEntity, in.Predicate) {
 		return nil, core.InsightResult{}, errors.New("L0 persona and immutable rules are read-only")
 	}
 	channel := core.DisclosureChannel(in.DisclosureChannel)
@@ -201,9 +251,9 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		return nil, result, err
 	}
 	if result.BlockedByTombstone {
-		return textResult("A memory tombstone blocked this insight."), result, nil
+		return structuredResult("A memory tombstone blocked this insight.", result), result, nil
 	}
-	return textResult("Recorded insight."), result, nil
+	return structuredResult("Recorded insight.", result), result, nil
 }
 
 type forgetInput struct {
@@ -234,7 +284,7 @@ func (s *Server) forgetMemory(ctx context.Context, _ *mcp.CallToolRequest, in fo
 	}
 	summary := fmt.Sprintf("Forgot %d episodes, rejected %d edges, and quarantined %d rules.",
 		result.EpisodesForgotten, result.EdgesRejected, result.RulesQuarantined)
-	return textResult(summary), result, nil
+	return structuredResult(summary, result), result, nil
 }
 
 type personaInput struct {
@@ -242,7 +292,7 @@ type personaInput struct {
 }
 
 func (s *Server) getPersonaContext(ctx context.Context, _ *mcp.CallToolRequest, in personaInput) (*mcp.CallToolResult, core.PersonaContext, error) {
-	mode := core.PersonaMode(in.Mode)
+	mode := s.resolveMode(core.PersonaMode(in.Mode))
 	if mode == "" {
 		mode = core.ModeCasualChat
 	}
@@ -250,11 +300,47 @@ func (s *Server) getPersonaContext(ctx context.Context, _ *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, result, err
 	}
-	return textResult(fmt.Sprintf("Read-only L0 persona context for %s.", mode)), result, nil
+	return structuredResult(fmt.Sprintf("Read-only L0 persona context for %s.", mode), result), result, nil
 }
 
-func textResult(text string) *mcp.CallToolResult {
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+func structuredResult(summary string, payload any) *mcp.CallToolResult {
+	const budget = 32768
+	data, err := json.Marshal(payload)
+	if err != nil {
+		// The SDK reports the output encoding error when it marshals StructuredContent.
+		data = []byte("null")
+	}
+	if len(data) > budget {
+		envelope := map[string]any{
+			"truncated":      true,
+			"original_bytes": len(data),
+			"hint":           "Text content exceeded 32KB; narrow query/filters/limit or inspect structuredContent.",
+		}
+		for limit := 28000; ; limit /= 2 {
+			envelope["preview"] = utf8ValidPrefix(data, limit)
+			encoded, _ := json.Marshal(envelope)
+			// Escaping the preview as a string can expand it past the budget.
+			if len(encoded) <= budget {
+				data = encoded
+				break
+			}
+		}
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.TextContent{Text: summary},
+		&mcp.TextContent{Text: string(data)},
+	}}
+}
+
+// data is valid UTF-8 from json.Marshal.
+func utf8ValidPrefix(data []byte, limit int) string {
+	if len(data) <= limit {
+		return string(data)
+	}
+	for !utf8.RuneStart(data[limit]) {
+		limit--
+	}
+	return string(data[:limit])
 }
 
 var l0Reference = regexp.MustCompile(`(?i)\bl0\b|persona-repo|immutable_rules`)

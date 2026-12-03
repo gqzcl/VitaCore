@@ -53,6 +53,7 @@ type Handler struct {
 	tenant        string
 	modes         ModeTracker
 	static        staticPrompts
+	tails         tailCache
 	bypasses      bypassTracker
 	bypassStore   bypassFingerprintStore
 	bypassSlots   chan struct{}
@@ -186,14 +187,15 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		}
 		var query string
 		for _, turn := range history {
-			if turn.role == "user" {
+			if turn.role == "user" && strings.TrimSpace(turn.text) != "" {
 				query = strings.TrimSpace(turn.text)
 			}
 		}
 		workTools := sortTools(body) || h.deps.Config.ForceWorkMode || headerTrue(r.Header.Get("X-Pavo-Force-Work-Mode"))
+		toolContinuation := len(history) > 0 && history[len(history)-1].role == "tool"
 		var switched, compacted bool
 		mode, switched, compacted = h.modes.observe(batch.session, r.Header.Get("X-Persona-Mode"), query,
-			workTools, model, r.Header.Get("X-Prev-Model"), len(c.messages))
+			workTools, model, r.Header.Get("X-Prev-Model"), len(c.messages), toolContinuation)
 		if anthropic && (mode != core.ModeIncognito || family == "claude") {
 			batch.history = c.dropAssistantPrefill(batch.history)
 		}
@@ -211,20 +213,11 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		if len(scopes) > 0 {
 			batch.scope = scopes[0]
 		}
-		if batch.redactor != nil {
-			query = batch.redactor.Replace(query)
-		}
-		if h.deps.Retriever != nil && query != "" && len(scopes) > 0 && mode != core.ModeIncognito {
-			track := "openai_proxy"
-			if anthropic {
-				track = "anthropic_proxy"
-			}
-			recall.RequestID, recall.AccessTrack = uuid.NewString(), track
-		}
 		recall.TenantID, recall.QueryText, recall.AllowedScopes = h.tenant, query, scopes
 		recall.ActiveMode, recall.HasWorkTools, recall.BudgetTokens = mode, workTools, 1500
 		recall.TargetModel = model
 		if batch.redactor != nil {
+			recall.QueryText = batch.redactor.Replace(query)
 			recall.TargetModel = batch.redactor.Replace(model)
 		}
 		outputField := "max_tokens"
@@ -235,13 +228,41 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			outputField = "max_completion_tokens"
 		}
 		outputTokens := ensureOutputReserve(body, outputField, h.deps.Config.MinOutputTokens)
-		prompt, degraded = h.compile(r.Context(), core.CompileOptions{
+		opts := core.CompileOptions{
 			ModelID: model, Mode: mode, TurnCount: turnCount, SwitchedModel: switched,
 			Compacted: compacted || headerTrue(r.Header.Get("X-Context-Compacted")),
-			QueryText: query, ToolsTokens: core.EstimateTokens(string(body["tools"])),
-			HistoryTokens: c.historyTokens(), MinOutputTokens: outputTokens,
-		}, &recall)
-		h.recordFinalPrompt(recall, prompt)
+			QueryText: recall.QueryText, ToolsTokens: core.EstimateTokens(string(body["tools"])),
+			MinOutputTokens: outputTokens,
+		}
+		cacheable := query != "" && mode != core.ModeIncognito
+		var key [sha256.Size]byte
+		var hit bool
+		if cacheable {
+			now := time.Now()
+			// HistoryTokens grows with tool results. The proxy leaves MaxContextTokens
+			// unset, so that estimate does not change the rendered prompt.
+			key = hashTailKey(h.tenant, batch.session, query, string(mode), strings.Join(scopes, ","),
+				strconv.FormatBool(workTools), family, model, strconv.FormatBool(switched),
+				strconv.FormatBool(opts.Compacted), strconv.Itoa(turnCount), r.URL.Path,
+				strconv.Itoa(opts.ToolsTokens), strconv.Itoa(outputTokens), now.UTC().Format(time.DateOnly),
+				string(encode(r.Header.Values("Authorization"))), string(encode(r.Header.Values("X-Api-Key"))),
+				string(encode(r.Header.Values("X-Memory-Api-Key"))), string(encode(r.Header.Values("X-Admin-Api-Key"))))
+			prompt, hit = h.tails.get(key, now)
+		}
+		if !hit {
+			if h.deps.Retriever != nil && recall.QueryText != "" && len(scopes) > 0 && mode != core.ModeIncognito {
+				recall.RequestID, recall.AccessTrack = uuid.NewString(), "openai_proxy"
+				if anthropic {
+					recall.AccessTrack = "anthropic_proxy"
+				}
+			}
+			opts.HistoryTokens = c.historyTokens()
+			prompt, degraded = h.compile(r.Context(), opts, &recall)
+			h.recordFinalPrompt(recall, prompt)
+			if cacheable && !degraded && !promptContainsCredential(prompt, batch.redactor) {
+				h.tails.put(key, prompt, time.Now())
+			}
+		}
 		batch.commit = prompt.PersonaCommitSHA
 		if anthropic {
 			c.injectAnthropic(prompt, latest)

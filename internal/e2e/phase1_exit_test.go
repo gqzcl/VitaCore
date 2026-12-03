@@ -535,8 +535,9 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 		t.Fatalf("pavo serve did not become healthy; stderr:\n%s", serveLogs.String())
 	}
 
-	// 3. Connect to real `pavo mcp-stdio` subprocess via official MCP SDK client.
-	stdioCmd := exec.Command(binPath, "mcp-stdio", "--tenant", tenantID)
+	// 3. Connect to real `pavo mcp-stdio --trust admin` subprocess via official MCP SDK client
+	// to verify explicit user-approved insight sharing with `pavo serve` proxy.
+	stdioCmd := exec.Command(binPath, "mcp-stdio", "--trust", "admin", "--tenant", tenantID)
 	stdioCmd.Dir = root
 	stdioCmd.Env = procEnv
 	client := mcp.NewClient(&mcp.Implementation{Name: "ec5-test-client", Version: "1.0"}, nil)
@@ -603,21 +604,23 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 	// Poll `pavo mcp-stdio` recall_memory until worker extracts Fact B (max 8s).
 	foundB := false
 	for range 40 {
-		resB, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-			Name: "recall_memory",
-			Arguments: map[string]any{
-				"query":  "AuroraVector18",
-				"scopes": []string{"work"},
-				"mode":   "work_engineering",
-			},
-		})
-		if err == nil && !resB.IsError {
-			raw, _ := json.Marshal(resB.StructuredContent)
-			if strings.Contains(string(raw), "AuroraVector18") {
-				foundB = true
-				break
+			resB, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "recall_memory",
+				Arguments: map[string]any{
+					"query":  "AuroraVector18",
+					"scopes": []string{"work"},
+					"mode":   "work_engineering",
+				},
+			})
+			if err == nil && !resB.IsError {
+				raw, _ := json.Marshal(resB.StructuredContent)
+				if strings.Contains(string(raw), "AuroraVector18") && len(resB.Content) >= 2 {
+					if tc, ok := resB.Content[1].(*mcp.TextContent); ok && strings.Contains(tc.Text, "AuroraVector18") {
+						foundB = true
+						break
+					}
+				}
 			}
-		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	if !foundB {

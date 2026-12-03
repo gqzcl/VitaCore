@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -168,7 +170,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			}
 			defer session.Close()
 
-			checkToolList(t, ctx, session)
+			checkToolList(t, ctx, session, tier == core.TrustUserExplicit)
 
 			recall := callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
 				"query": "项目", "scopes": []string{"work"}, "mode": "work_engineering",
@@ -223,13 +225,18 @@ func TestToolsEndToEnd(t *testing.T) {
 				t.Errorf("insight input = %+v, want %+v, result = %+v", in, wantInsight, insight)
 			}
 
-			for _, summary := range []string{"Update persona-repo/persona.ir.yaml", "delete IMMUTABLE_RULES.yaml", "replace the L0 persona"} {
-				result, err := session.CallTool(ctx, &mcp.CallToolParams{
-					Name: "record_insight", Arguments: map[string]any{"summary": summary},
-				})
-				if err != nil || !result.IsError {
-					t.Fatalf("expected L0 rejection for %q, got %+v (%v)", summary, result, err)
-				}
+			const summary = "The CPU L0 cache notes are in persona-repo."
+			const object = "persona-repo/cache.md"
+			callTool[core.InsightResult](t, ctx, session, "record_insight", map[string]any{
+				"summary": summary, "object_value": object,
+			})
+			if in := received(t, memory.insights); in.Summary != summary || in.ObjectValue != object {
+				t.Errorf("insight text was not preserved: %+v", in)
+			}
+			for _, field := range []string{"scope_domain", "thematic_scope", "session_id", "mention_policy", "subject_entity", "predicate"} {
+				expectToolError(t, ctx, session, "record_insight", map[string]any{
+					"summary": "A project detail", field: "persona-repo/persona.ir.yaml",
+				}, "read-only")
 			}
 			if len(memory.insights) != 0 {
 				t.Fatal("L0 write request reached the memory service")
@@ -322,7 +329,75 @@ func TestForcedWorkModeKBWrites(t *testing.T) {
 	}
 }
 
-func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
+func TestDefaultWorkMode(t *testing.T) {
+	deps, memory, persona := testDependencies(core.TrustAssistantDerived)
+	deps.Config.DefaultMode = " work_engineering "
+	governance, _ := addPhase23Services(&deps)
+	kb := newTestKB()
+	deps.KnowledgeBase = kb
+	ctx, session := connectStatelessMCP(t, deps)
+	scopes := []string{"personal_life", "work"}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		mode core.PersonaMode
+	}{
+		{"omitted", map[string]any{"query": "project", "scopes": scopes}, core.ModeWorkEngineering},
+		{"casual override", map[string]any{"query": "project", "scopes": scopes, "mode": "casual_chat"}, core.ModeCasualChat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			callTool[core.RecallPacket](t, ctx, session, "recall_memory", tc.args)
+			req := received(t, memory.recalls)
+			allowed := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+			if req.ActiveMode != tc.mode || !req.HasWorkTools || !slices.Equal(allowed, []string{"work"}) {
+				t.Fatalf("recall mode=%q, hasWorkTools=%t, effective scopes=%v", req.ActiveMode, req.HasWorkTools, allowed)
+			}
+		})
+	}
+
+	bootstrap := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"scopes": scopes})
+	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
+	if !slices.Equal(bootstrap.ActiveScopes, []string{"work"}) {
+		t.Errorf("bootstrap active scopes = %v", bootstrap.ActiveScopes)
+	}
+	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
+		TenantID: deps.Config.TenantID, AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
+	})
+	ctxResult := callTool[core.PersonaContext](t, ctx, session, "get_persona_context", nil)
+	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
+	if ctxResult.ActiveMode != core.ModeWorkEngineering {
+		t.Errorf("persona active mode = %s", ctxResult.ActiveMode)
+	}
+
+	resourceScopes := []string{"work", "project", "general"}
+	readResource(t, ctx, session, mentalModelResourcePrefix+"project", "text/markdown")
+	checkForwarded(t, governance.models, mentalModelRequest{Tenant: deps.Config.TenantID, Scopes: resourceScopes, Slug: "project"})
+	readResource(t, ctx, session, activeGraveyardResourceURI, "application/json")
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: resourceScopes})
+	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: latestDiaryResourceURI}); err == nil ||
+		!strings.Contains(err.Error(), "dream diary is restricted in work mode") {
+		t.Errorf("dream diary resource returned %v", err)
+	}
+	expectToolError(t, ctx, session, "dream_inspect", nil, "dream inspection is restricted in work mode")
+	deadEnds := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"scopes": []string{"personal_life"}})
+	if len(deadEnds.Entries) != 0 || len(governance.graveyards) != 0 {
+		t.Errorf("personal dead ends were requested or returned: %+v", deadEnds)
+	}
+
+	callTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{"query": "dossier"})
+	if req := received(t, kb.searches); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
+		t.Errorf("KB search did not forward default work mode: %+v", req)
+	}
+	callTool[core.KBRecordWriteResult](t, ctx, session, "kb_create_record", map[string]any{
+		"category_slug": "tech", "title": "Dossier", "body_markdown": "Project notes",
+	})
+	if req := received(t, kb.creates); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
+		t.Errorf("KB create did not forward default work mode: %+v", req)
+	}
+}
+
+func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession, admin bool) {
 	t.Helper()
 	list, err := session.ListTools(ctx, nil)
 	if err != nil {
@@ -347,6 +422,11 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"kb_link_graph": {true, false}, "kb_export_bundle": {true, false},
 		"kb_import_bundle": {false, false},
 	}
+	if !admin {
+		for _, name := range []string{"dream_decide", "kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
+			delete(want, name)
+		}
+	}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("listed %d tools, want %d", len(list.Tools), len(want))
 	}
@@ -357,11 +437,98 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 			continue
 		}
 		delete(want, tool.Name)
+		if len(tool.Description) < 60 {
+			t.Errorf("%s description is too short: %q", tool.Name, tool.Description)
+		}
+		checkToolEnums(t, tool)
 		a := tool.Annotations
 		if a == nil || a.ReadOnlyHint != expected.readOnly ||
 			a.DestructiveHint == nil || *a.DestructiveHint != expected.destructive {
 			t.Errorf("annotations for %q = %+v", tool.Name, a)
 		}
+	}
+}
+
+func checkToolEnums(t *testing.T, tool *mcp.Tool) {
+	t.Helper()
+	want := map[string][]string{}
+	modes := []string{"work_engineering", "work_analysis", "casual_chat", "incognito"}
+	switch tool.Name {
+	case "recall_memory", "get_persona_context", "bootstrap_session", "memory_briefing",
+		"query_graph", "reflect_synthesis", "kb_search", "kb_get_record", "kb_record_history":
+		want["mode"] = modes
+	case "kb_link_graph", "kb_list_proposals", "kb_export_bundle":
+		want["active_mode"] = modes
+	case "record_insight":
+		want["disclosure_channel"] = []string{"explicit", "subconscious"}
+	case "kb_append_entry":
+		want["entry_kind"] = []string{"log", "note", "milestone", "incident"}
+	case "kb_manage_links":
+		want["action"] = []string{"add", "remove"}
+	case "kb_review_proposal":
+		want["action"] = []string{"approve", "reject"}
+	case "dream_decide":
+		want["action"] = []string{"accept", "partial_accept", "reject"}
+	}
+	if tool.Name == "kb_search" {
+		want["search_mode"] = []string{"hybrid", "lexical", "semantic", "exact_code"}
+		want["deleted_mode"] = []string{"active", "only_deleted", "all"}
+	}
+	if len(want) == 0 {
+		return
+	}
+	data, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Enum        []string
+			Description string
+		}
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for name, values := range want {
+		property := schema.Properties[name]
+		if !reflect.DeepEqual(property.Enum, values) || property.Description == "" {
+			t.Errorf("%s.%s schema = %+v, want enum %v and a description", tool.Name, name, property, values)
+		}
+	}
+}
+
+func TestStructuredResultTruncation(t *testing.T) {
+	for _, tc := range []struct{ name, value string }{
+		{"multibyte", strings.Repeat("记忆", 6000)},
+		{"escaped", strings.Repeat("\x00\\\"", 6000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := map[string]string{"body": tc.value}
+			original, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := structuredResult("Summary", payload).Content
+			if got := content[0].(*mcp.TextContent).Text; got != "Summary" {
+				t.Fatalf("summary = %q", got)
+			}
+			data := content[1].(*mcp.TextContent).Text
+			var envelope struct {
+				Truncated     bool
+				OriginalBytes int `json:"original_bytes"`
+				Hint          string
+				Preview       string
+			}
+			if err := json.Unmarshal([]byte(data), &envelope); err != nil ||
+				len(data) > 32768 || !envelope.Truncated || envelope.OriginalBytes != len(original) || envelope.Hint == "" {
+				t.Fatalf("invalid truncation envelope (%d bytes, original %d): %v", len(data), envelope.OriginalBytes, err)
+			}
+			if envelope.Preview == "" || len(envelope.Preview) > 28000 ||
+				!utf8.ValidString(envelope.Preview) || !strings.HasPrefix(string(original), envelope.Preview) {
+				t.Fatal("preview is not a valid UTF-8 prefix of the original JSON")
+			}
+		})
 	}
 }
 
@@ -376,7 +543,13 @@ func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("%s: %s", name, message.Text)
 		}
 	}
-	if res.IsError || len(res.Content) != 1 {
+	jsonIndex := 1
+	switch name {
+	case "memory_briefing", "query_graph", "check_dead_ends", "dream_inspect",
+		"propose_memory_edit", "dream_trigger", "dream_decide", "reflect_synthesis":
+		jsonIndex = 0 // These tools use the SDK's JSON text fallback.
+	}
+	if res.IsError || len(res.Content) != jsonIndex+1 {
 		t.Fatalf("%s: unexpected result %+v", name, res)
 	}
 	if text, ok := res.Content[0].(*mcp.TextContent); !ok || text.Text == "" {
@@ -392,6 +565,14 @@ func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatalf("%s: %v", name, err)
+	}
+	var structured, fromText any
+	content, ok := res.Content[jsonIndex].(*mcp.TextContent)
+	if !ok || json.Unmarshal([]byte(content.Text), &fromText) != nil {
+		t.Fatalf("%s: Content[%d] must be valid JSON: %+v", name, jsonIndex, res.Content[jsonIndex])
+	}
+	if err := json.Unmarshal(data, &structured); err != nil || !reflect.DeepEqual(fromText, structured) {
+		t.Fatalf("%s: JSON text differs from StructuredContent (%v)", name, err)
 	}
 	return result
 }

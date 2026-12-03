@@ -120,7 +120,7 @@ func (s *Server) HTTPHandler() http.Handler {
 		}
 		_, _, principal, ok := s.resolveHTTPAuth(req.Header)
 		if !ok {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			http.Error(w, unauthorizedMessage, http.StatusUnauthorized)
 			return
 		}
 		sessionID := req.Header.Get("Mcp-Session-Id")

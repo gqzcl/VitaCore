@@ -108,7 +108,8 @@ flowchart TB
 git clone https://github.com/gqzcl/VitaCore.git
 cd VitaCore
 cp -n .env.example .env
-# 按需修改 .env 中的 PAVO_MEMORY_API_KEY、PAVO_ADMIN_API_KEY 与 EXTRACTION / DREAM 模型密钥
+# 如需在任意工作目录运行 pavo（如 Claude Code / Codex hooks），也可把配置放到 ~/.config/pavo/env 或设置 $PAVO_CONFIG
+# 按需修改其中的 PAVO_MEMORY_API_KEY、PAVO_ADMIN_API_KEY 与 EXTRACTION / DREAM 模型密钥
 
 make up        # 启动 PostgreSQL 18 容器
 make migrate   # 执行 0001–0008 数据库迁移
@@ -170,11 +171,15 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 
 ### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
 
-VitaCore 内置 **32 个 MCP 工具**与 **6 个只读资源/模板**，支持以下三种接入方式：
+VitaCore 内置 **32 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动隐藏 5 个纯管理员工具，仅暴露 27 个安全工具）与 **6 个只读资源/模板**，并在工具响应 `content[1]` 同步内联 JSON、`ServerOptions.Instructions` 与参数枚举 Schema，开箱兼容各类大模型 MCP 客户端：
 
 - **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`
 - **有状态兼容端点（MCP 2025-11-25）**：`http://127.0.0.1:8080/mcp/legacy`
-- **本地 Stdio 直连**：直接配置客户端执行 `./bin/pavo mcp-stdio`
+- **本地 Stdio 直连**：推荐以最小权限与工作域锁死参数启动：
+  ```bash
+  ./bin/pavo mcp-stdio --mode work_engineering --force-work-mode
+  ```
+  > `pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行；仅本人人工管理会话且确有需要时，才可显式传 `--trust admin` 或设置 `PAVO_STDIO_TRUST=admin`。
 
 核心工具组速览：
 - **记忆与人格**：`bootstrap_session`、`recall_memory`、`memory_briefing`、`query_graph`、`check_dead_ends`、`get_persona_context`、`commit_memory`、`record_insight`、`memory_forget`、`propose_memory_edit`、`reflect_synthesis`
@@ -192,7 +197,9 @@ VitaCore 内置 **32 个 MCP 工具**与 **6 个只读资源/模板**，支持�
 | :--- | :--- | :--- |
 | `pavo serve` | 启动统一代理、MCP 与 `/admin/` 网关 | `./bin/pavo serve --listen 127.0.0.1:8080` |
 | `pavo worker` | 运行异步记忆抽取、队列回收与夜间做梦调度 | `./bin/pavo worker` |
-| `pavo mcp-stdio` | 以标准输入输出运行 MCP Server | `./bin/pavo mcp-stdio` |
+| `pavo mcp-stdio` | 以 stdio 运行 MCP Server（默认 `agent` 身份，支持 `--mode`/`--force-work-mode`/`--trust`） | `./bin/pavo mcp-stdio --mode work_engineering --force-work-mode` |
+| `pavo doctor` | 一键自检配置路径、L0 仓库、PG18 迁移、Embedding、网关与冷启动耗时 | `./bin/pavo doctor`（或 `--json` / `--strict`） |
+| `pavo hook` | 将内嵌 Hook 脚本安装到全局或项目目录并打印合并配置片段 | `./bin/pavo hook install --agent claude --global` |
 | `pavo sync` | 从只读 Git `persona-repo/` 同步编译 L0 | `./bin/pavo sync` |
 | `pavo export-persona` | 导出多客户端规则文件（支持 marker 安全合并） | `./bin/pavo export-persona --replace-markers` |
 | `pavo recall` | CLI 混合召回（支持 `<vitacore_ephemeral>` 输出与 200ms 限制） | `./bin/pavo recall --format ephemeral --timeout-ms 200 "PG18"` |
@@ -206,7 +213,9 @@ VitaCore 内置 **32 个 MCP 工具**与 **6 个只读资源/模板**，支持�
 
 ### 方式四：外部客户端 Hooks 与历史归档冷同步
 
-- **编码 Agent Hooks（`integrations/hooks/`）**：提供 Antigravity、Claude Code、Codex CLI 接入脚本与配置模板，通过 `/internal/recall` 与 `/internal/ingest` 在不侵入本地环境的前提下自动同步上下文。
+- **跨项目配置发现**：`pavo` 按 `$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env`（`$XDG_CONFIG_HOME/pavo/env`）顺序加载配置，并相对配置文件目录解析相对 `PAVO_PERSONA_REPO_DIR`，在任意工作目录均可直接启动。
+- **编码 Agent Hooks（`integrations/hooks/` + `pavo hook install`）**：支持 `pavo hook install --agent claude|codex|antigravity --global` 一键将脚本安装到 `~/.local/share/pavo/hooks/`；当设置 `PAVO_URL=http://127.0.0.1:8080` 时，Hook 优先走常驻网关 `/internal/recall` 避免冷启动超时，默认注入死胡同墓地警告并支持 `PAVO_HOOK_DEBUG=1` 写诊断日志。
+  > 说明：Antigravity 当前 `Stop` hook 不提供最终助手回复字段，因此不会自动回写记忆，建议通过 MCP `ServerOptions.Instructions` 引导模型在出现关键决策或“记住”指令时主动调用 `record_insight` / `commit_memory`。
 - **历史归档导入（`integrations/cold-sync/`）**：支持解析 ChatGPT 与 Claude 导出的离线归档 JSON，默认 `--dry-run` 预览确认后再导入。接入细节与注意事项详见 [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md)。
 
 ---

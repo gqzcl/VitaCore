@@ -111,12 +111,27 @@ func TestExportPersonaMCPProtocol(t *testing.T) {
 	if !found || withProtocol.Mode != req.Mode {
 		t.Fatal("protocol did not append to the selected mode's full export")
 	}
-	for _, tool := range []string{"bootstrap_session", "recall_memory", "commit_memory", "check_dead_ends"} {
-		if !strings.Contains(protocol, tool) || strings.Contains(plain.Content, tool) {
-			t.Errorf("tool %q should appear only in the optional MCP protocol", tool)
+	for _, want := range []string{"## MCP 记忆协议", "首次回复前", "`mode`", "work_engineering", "服务端不保存全局模态", "L0 始终只读", "获授权"} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("MCP protocol missing %q", want)
 		}
 	}
-	for _, want := range []string{"首次回复前", "`mode`", "work_engineering", "服务端不保存全局模态", "L0 始终只读", "获授权"} {
+	assertMCPTriggers(t, protocol)
+}
+
+func assertMCPTriggers(t *testing.T, protocol string) {
+	t.Helper()
+	for _, want := range []string{
+		"显式传入当前 `mode`",
+		"上次、之前、记住的内容或习惯等既往决定、偏好或经历时调用 `recall_memory`",
+		"重试曾失败或有风险的方案前调用 `check_dead_ends`",
+		"查故障排查记录、项目规格或运维手册时用 `kb_search` 搜索、用 `kb_get_record` 读取详情",
+		"「记住」「以后都这样」或明确表达偏好、决定时调用 `record_insight`",
+		"归档重要多轮结论时调用 `commit_memory`",
+		"新增结构化档案用 `kb_create_record`，追加时间线日志用 `kb_append_entry`",
+		"隐身模态不读取、不写入记忆或档案",
+		"L0 始终只读",
+	} {
 		if !strings.Contains(protocol, want) {
 			t.Errorf("MCP protocol missing %q", want)
 		}
@@ -180,12 +195,13 @@ func TestExportPersonaCompact(t *testing.T) {
 					t.Errorf("opening instruction missing %q", want)
 				}
 			}
+			assertMCPTriggers(t, lines[0])
 			for _, want := range []string{"测试人格", "独立的协作者", "简体中文", tt.directive, tt.anchor} {
 				if !strings.Contains(got.Content, want) {
 					t.Errorf("compact export missing %q", want)
 				}
 			}
-			for _, forbidden := range []string{"附加说明", "<style_anchors>", "R-TEST", "check_dead_ends", "## MCP", "---\n"} {
+			for _, forbidden := range []string{"附加说明", "<style_anchors>", "R-TEST", "## MCP", "---\n"} {
 				if strings.Contains(got.Content, forbidden) {
 					t.Errorf("compact export contains %q", forbidden)
 				}

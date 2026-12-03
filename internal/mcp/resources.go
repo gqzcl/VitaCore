@@ -82,7 +82,7 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 	if err != nil || slug == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	scopes := core.ResolveEffectiveScopes(nil, "", s.effectiveHasWorkTools(ctx, false))
+	scopes := core.ResolveEffectiveScopes(nil, s.resolveMode(""), s.effectiveHasWorkTools(ctx, false))
 	if len(scopes) == 0 {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
@@ -117,7 +117,7 @@ func (s *Server) activeGraveyardResource(ctx context.Context, _ *mcp.ReadResourc
 	if s.deps.Governance == nil {
 		return nil, errGovernanceUnavailable
 	}
-	scopes := core.ResolveEffectiveScopes(nil, "", s.effectiveHasWorkTools(ctx, false))
+	scopes := core.ResolveEffectiveScopes(nil, s.resolveMode(""), s.effectiveHasWorkTools(ctx, false))
 	if len(scopes) == 0 {
 		return jsonResource([]core.GraveyardEntry{})
 	}
@@ -151,9 +151,13 @@ func (s *Server) kbRecordResource(ctx context.Context, req *mcp.ReadResourceRequ
 	if err != nil || strings.TrimSpace(code) == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
+	mode := s.resolveMode("")
+	if mode == "" {
+		mode = core.ModeCasualChat
+	}
 	detail, err := s.deps.KnowledgeBase.GetRecord(ctx, core.KBGetRecordRequest{
 		TenantID: s.tenant(ctx, ""), Ref: code, IncludeLinks: true,
-		ActiveMode: core.ModeCasualChat, HasWorkTools: s.effectiveHasWorkTools(ctx, false),
+		ActiveMode: mode, HasWorkTools: s.effectiveWorkForMode(ctx, false, mode),
 	})
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
 		return nil, mcp.ResourceNotFoundError(uri)

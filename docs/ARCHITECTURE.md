@@ -46,8 +46,11 @@
 ## 4. 双轨统一接入层
 
 ### 4.1 轨道 A：MCP Server（无状态 2026-07-28 + 向下兼容）
-- **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连）。
-- **安全**：`Origin` 头白名单校验防 DNS 重绑定（403）；路由头（`Mcp-Method`/`Mcp-Name`/`Mcp-Param-*`）与 JSON-RPC Body 一致性校验（400 / `-32020`）；个人记忆响应设 `Cache-Control: private, no-store`；`/mcp/legacy` 会话强制绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算调用等级与 `X-Pavo-Force-Work-Mode`；所有写入作者身份与信任等级由服务端认证令牌强制签章。
+- **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
+- **Agent 易用性与安全**：
+  - `ServerOptions.Instructions` 内置触发指南，核心工具附带“做什么 / 何时用 / 勿误用”多段描述及 JSON Schema `enum` 约束；所有返回结构化数据的工具同时在 `Content[1]` 输出紧凑 JSON（超 32 KiB 时安全封装预览信封），确保仅读取 `content` 的客户端也能拿到完整结果。
+  - `bootstrap_session` 默认去重省略冗余 `static_shell`（支持按需 `include_shell: true`）；`tools/list` 按调用身份向非管理员隐藏 `adminOnlyTools`（27 vs 32），同时保留后端 `requireAdmin` 二道防线。
+  - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
 - **工具与资源集（零 L0 写权限，共 32 工具 + 6 资源/模板）**：
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`get_persona_context`、`dream_inspect`（强工作模式下屏蔽）
   - 记忆受控写/任务工具：`commit_memory`、`record_insight`（无源 turn 证据的 `assistant_derived` 写操作统一落为 `candidate`，不可直接覆盖已验证排他事实）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
@@ -57,7 +60,7 @@
 ### 4.2 轨道 B：多协议透明反向代理网关
 - **协议入口**：`POST /v1/chat/completions`、`POST /v1/responses`（默认注入 `store: false`，带 `previous_response_id` 时每轮重发 `instructions`）、`POST /anthropic/v1/messages`（均强制 `Origin` 白名单与 16 MiB 请求体上限）。
 - **关键控制头**：`Authorization`（上游 Key，由 `credentialRedactor` 脱敏且严禁落盘，保留 `Anthropic-Version`/`Anthropic-Beta` 等公开版本头）、`X-Memory-Api-Key`、`X-Memory-Scope`、`X-Persona-Mode`、`X-Pavo-Force-Work-Mode`、`X-Memory-Bypass: true`（一键无痕零读零写，持久化脱敏指纹并在响应超 2 MiB 截断或中断时置入保底哨兵防后续重放泄露）、`X-Memory-Diagnostics: true`。
-- **增量尾段去重与分支感知**：剥离自身注入的 `<vitacore_ephemeral>` 块后，基于 NFC 规范化完整 UTF-8 计算链式 SHA-256 哈希；`sessionChain` 沿历史树 `turn_chain_hash` 前缀走查分支起点（兼容滑窗后缀），确保对话分叉不会将私密历史轮次重复克隆进 `work` 域。
+- **增量尾段去重、分支感知与工具循环稳定**：剥离自身注入的 `<vitacore_ephemeral>` 块后，基于 NFC 规范化完整 UTF-8 计算链式 SHA-256 哈希；`sessionChain` 沿历史树 `turn_chain_hash` 前缀走查分支起点（兼容滑窗后缀）。`conversation.clean()` 将 Anthropic 纯 `tool_result`、OpenAI `role: "tool"` 与 Responses `function_call_output` 识别为工具回传而非新人类提问，配合按 `(tenant, session, prompt, mode, scopes, workTools, model, turnCount)` 分片的 1,024 条 / 10 分钟 LRU `tailCache`，确保多步工具调用循环中记忆注入逐字节一致且不重复触发召回。
 - **零缓冲 SSE TeeStream**：设 `X-Accel-Buffering: no`，逐包即时 Flush 至客户端，响应正文（SSE 与非 SSE 均限 2 MiB 有界采集）在完整闭合后单事务落盘并入队。
 
 ---
@@ -104,9 +107,9 @@
 
 | 模块路径 | 核心职责 |
 | :--- | :--- |
-| `cmd/pavo/` | 单 Go 二进制 CLI（13 个顶层子命令：`serve`、`worker`、`mcp-stdio`、`sync`、`export-persona`、`recall`、`ingest`、`reembed`、`facts`、`graveyard`、`dream`、`forget`、`kb`） |
+| `cmd/pavo/` | 单 Go 二进制 CLI（15 个顶层子命令：`serve`、`worker`、`mcp-stdio`、`doctor`、`hook`、`sync`、`export-persona`、`recall`、`ingest`、`reembed`、`facts`、`graveyard`、`dream`、`forget`、`kb`） |
 | `internal/core/` | 零外部依赖领域模型、契约接口、`ResolveEffectiveScopes` 域策略、模型家族识别与 Token 估算 |
-| `internal/config/` & `internal/app/` | 环境变量/`.env` 配置校验（含 `PAVO_EMBEDDING_DIM = 1024` 守卫）、依赖装配、`/healthz` 与 `/admin/` 静态/内嵌托管 |
+| `internal/config/` & `internal/app/` | 多路径配置发现（`$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env` 与相对 `persona-repo` 解析）、`PAVO_EMBEDDING_DIM = 1024` 守卫、依赖装配、`DegradedDB` 显式状态、`/healthz` 与 `/admin/` 托管 |
 | `internal/store/` | Goose 迁移（`0001–0008`，26 张 PG18 核心表）、`sqlc` 类型安全查询、事务与 `uuidv7()` 双时态约束 |
 | `internal/persona/` | Git IR 只读同步（`os.OpenRoot`）、6 桶编译器、多目标 `--replace-markers` 导出、滞回切档、五大家族补丁与风格指纹回归 |
 | `internal/proxy/` | OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、历史净化、`bypassTracker` 与有界采集 |

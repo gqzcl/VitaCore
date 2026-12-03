@@ -13,38 +13,44 @@ import (
 	"github.com/vitacore/vitacore/internal/core"
 )
 
-var errKBUnavailable = errors.New("knowledge base service is unavailable")
+var errKBUnavailable = errors.New("knowledge base service is unavailable: check database availability and run pavo doctor to diagnose")
 
 func (s *Server) registerKBTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_list_categories",
-		Description: "List knowledge archive categories, sequence counters, record counts, and top tags.",
+		Description: "List categories, code counters, record counts, and common tags before choosing archive filters. Use kb_search to find individual records.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.kbListCategories)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_upsert_category",
-		Description: "Create or update a knowledge archive category, code prefix, metadata field schema, and agent write policy.",
+		Description: "Set a category code prefix, metadata schema, or agent write policy as an administrator. Use kb_create_record to add an entry to an existing category.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.kbUpsertCategory)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:         "kb_search",
-		Description:  "Search or browse the personal & agent knowledge archive via hybrid, lexical, semantic, or exact archive-code lookup with multi-dimensional filters.",
+		Name:        "kb_search",
+		Description: "Find project dossiers, runbooks, and technical notes by text, meaning, or archive code. Use kb_get_record when you already have a code and need full detail.",
+		InputSchema: enumSchema[kbSearchInput](map[string]enumProperty{
+			"mode":         modeProperty,
+			"search_mode":  {description: "Choose combined, text-only, meaning-based, or exact archive-code lookup.", values: []any{"hybrid", "lexical", "semantic", "exact_code"}},
+			"deleted_mode": {description: "Show live records (default), trash only, or both.", values: []any{"active", "only_deleted", "all"}},
+		}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBSearchResult](&jsonschema.Schema{}),
 	}, s.kbSearch)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_get_record",
-		Description:  "Fetch a full knowledge archive record by archive code (e.g. TECH-0001) or record UUID, including bidirectional links and optional version summaries.",
+		Description:  "Read a full archive record by code or UUID, with links and optional version summaries. Use kb_search when you need to discover the record first.",
+		InputSchema:  enumSchema[kbGetRecordInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordDetail](&jsonschema.Schema{}),
 	}, s.kbGetRecord)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_create_record",
-		Description:  "Create a new classified knowledge archive record with Markdown body, tags, structured metadata, and automatic v1 snapshot.",
+		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record and record_insight for a single preference.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbCreateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
@@ -52,7 +58,7 @@ func (s *Server) registerKBTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_update_record",
-		Description:  "Update an existing knowledge archive record by code or ID and record a new immutable version snapshot.",
+		Description:  "Revise an existing archive record and save a version snapshot. Supply the expected version when editing a known revision. Use kb_append_entry for timeline events.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbUpdateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
@@ -60,79 +66,92 @@ func (s *Server) registerKBTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_record_history",
-		Description:  "Inspect full revision history of a knowledge archive record and compute unified diff between two versions.",
+		Description:  "Inspect saved record revisions and optionally compare two versions with a unified diff. Use kb_get_record to read only the current record.",
+		InputSchema:  enumSchema[kbHistoryInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordHistoryResult](&jsonschema.Schema{}),
 	}, s.kbRecordHistory)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_rollback_record",
-		Description:  "Non-destructively roll back a knowledge archive record to a prior version by appending version N+1.",
+		Description:  "Restore the contents of a prior revision by creating a new version. Inspect kb_record_history first and use kb_restore_record for a trashed record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(true)},
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
 	}, s.kbRollbackRecord)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_manage_links",
-		Description: "Add or remove directed links between two knowledge archive records.",
+		Description: "Add or remove a directed relationship between two archive records. Use kb_link_graph to inspect relationships without changing them.",
+		InputSchema: enumSchema[kbManageLinksInput](map[string]enumProperty{
+			"action": {description: "Add or remove the directed relation from src_code to dst_code.", values: []any{"add", "remove"}},
+		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.kbManageLinks)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_append_entry",
-		Description: "Append a timeline entry to a knowledge archive record.",
+		Description: "Append a log, note, milestone, or incident to an existing record timeline. Use kb_update_record when the record body itself needs revision.",
+		InputSchema: enumSchema[kbAppendInput](map[string]enumProperty{
+			"entry_kind": {description: "Classify the timeline entry as a log (default), note, milestone, or incident.", values: []any{"log", "note", "milestone", "incident"}},
+		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.kbAppendEntry)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_delete_record",
-		Description: "Move a knowledge archive record to trash or permanently delete it with hard_delete.",
+		Description: "Move an archive record to trash when removal is requested. Reserve hard_delete for authorized permanent erasure. Use kb_update_record for revisions.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}, s.kbDeleteRecord)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_restore_record",
-		Description:  "Restore a soft-deleted knowledge archive record.",
+		Description:  "Move a soft-deleted archive record out of trash. Use kb_rollback_record to restore an earlier version of an active record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecord](&jsonschema.Schema{}),
 	}, s.kbRestoreRecord)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_list_proposals",
-		Description:  "List staged knowledge archive writes filtered by review status.",
+		Description:  "List staged archive writes by review status when checking pending changes. Use kb_review_proposal to apply an administrator decision.",
+		InputSchema:  enumSchema[core.KBListProposalsRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBListProposalsResult](&jsonschema.Schema{}),
 	}, s.kbListProposals)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:         "kb_review_proposal",
-		Description:  "Approve or reject a staged knowledge archive write with an optional review note.",
+		Name:        "kb_review_proposal",
+		Description: "Approve or reject a staged archive write as an administrator after inspecting the proposal. Use kb_list_proposals for a read-only status check.",
+		InputSchema: enumSchema[core.KBReviewProposalInput](map[string]enumProperty{
+			"action": {description: "Approve the staged change or reject it without applying it.", values: []any{"approve", "reject"}},
+		}),
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBReviewProposalResult](&jsonschema.Schema{}),
 	}, s.kbReviewProposal)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_delete_category",
-		Description: "Delete a category, optionally moving its records to another category and renumbering them.",
+		Description: "Remove a category as an administrator and optionally move its records to a replacement category. Use kb_delete_record for individual records.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}, s.kbDeleteCategory)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_link_graph",
-		Description: "Read the archive link graph with an optional center code, category, or node limit.",
+		Description: "Explore linked archive records around a code or within a category. Use kb_get_record for a single record and its immediate links.",
+		InputSchema: enumSchema[core.KBGraphRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.kbLinkGraph)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:         "kb_export_bundle",
-		Description:  "Export archive categories, records, timeline entries, and outgoing links as a bundle.",
+		Description:  "Export a scoped archive bundle with categories, records, timeline entries, and links for transfer. Use kb_get_record to read one record.",
+		InputSchema:  enumSchema[core.KBExportRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBExportBundle](&jsonschema.Schema{}),
 	}, s.kbExportBundle)
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "kb_import_bundle",
-		Description: "Import archive categories and record items with a conflict policy and optional dry run.",
+		Description: "Import an archive bundle as an administrator. Use a dry run to preview conflicts and kb_create_record for a single new dossier.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[kbImportInput](&jsonschema.Schema{}),
 	}, s.kbImportBundle)
@@ -151,7 +170,7 @@ func (s *Server) kbListCategories(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Listed %d categories and %d top tags.", len(res.Categories), len(res.TopTags))), res, nil
+	return structuredResult(fmt.Sprintf("Listed %d categories and %d top tags.", len(res.Categories), len(res.TopTags)), res), res, nil
 }
 
 func (s *Server) kbUpsertCategory(ctx context.Context, _ *mcp.CallToolRequest, in core.KBCategoryUpsertInput) (*mcp.CallToolResult, core.KBCategory, error) {
@@ -167,19 +186,19 @@ func (s *Server) kbUpsertCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Saved category %s (%s).", res.Slug, res.CodePrefix)), res, nil
+	return structuredResult(fmt.Sprintf("Saved category %s (%s).", res.Slug, res.CodePrefix), res), res, nil
 }
 
 type kbSearchInput struct {
 	TenantID        string            `json:"tenant_id,omitempty"`
 	Query           string            `json:"query,omitempty"`
-	SearchMode      string            `json:"search_mode,omitempty" jsonschema:"hybrid, lexical, semantic, or exact_code"`
+	SearchMode      string            `json:"search_mode,omitempty"`
 	CategorySlug    string            `json:"category_slug,omitempty"`
 	Tags            []string          `json:"tags,omitempty"`
 	Status          string            `json:"status,omitempty" jsonschema:"draft, active, archived, or deprecated"`
 	ScopeDomain     string            `json:"scope_domain,omitempty"`
 	MetadataFilters map[string]string `json:"metadata_filters,omitempty"`
-	DeletedMode     string            `json:"deleted_mode,omitempty" jsonschema:"active, only_deleted, or all"`
+	DeletedMode     string            `json:"deleted_mode,omitempty"`
 	IncludeBody     bool              `json:"include_body,omitempty"`
 	Mode            core.PersonaMode  `json:"mode,omitempty"`
 	HasWorkTools    bool              `json:"has_work_tools,omitempty"`
@@ -194,6 +213,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBSearchResult{}, errKBUnavailable
 	}
+	mode := s.resolveMode(in.Mode)
 	res, err := s.deps.KnowledgeBase.Search(ctx, core.KBSearchRequest{
 		TenantID:        s.tenant(ctx, in.TenantID),
 		Query:           in.Query,
@@ -205,8 +225,8 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 		MetadataFilters: in.MetadataFilters,
 		DeletedMode:     in.DeletedMode,
 		IncludeBody:     in.IncludeBody,
-		ActiveMode:      in.Mode,
-		HasWorkTools:    s.effectiveHasWorkTools(ctx, in.HasWorkTools),
+		ActiveMode:      mode,
+		HasWorkTools:    s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 		UpdatedAfter:    in.UpdatedAfter,
 		UpdatedBefore:   in.UpdatedBefore,
 		SortBy:          in.SortBy,
@@ -216,7 +236,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Found %d archive records (mode=%s, returned=%d).", res.TotalCount, res.SearchModeUsed, len(res.Items))), res, nil
+	return structuredResult(fmt.Sprintf("Found %d archive records (mode=%s, returned=%d).", res.TotalCount, res.SearchModeUsed, len(res.Items)), res), res, nil
 }
 
 type kbGetRecordInput struct {
@@ -244,15 +264,16 @@ func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbG
 	if in.IncludeLinks != nil {
 		includeLinks = *in.IncludeLinks
 	}
+	mode := s.resolveMode(in.Mode)
 	res, err := s.deps.KnowledgeBase.GetRecord(ctx, core.KBGetRecordRequest{
 		TenantID: s.tenant(ctx, in.TenantID), Ref: ref, IncludeLinks: includeLinks,
-		IncludeVersions: in.IncludeVersions, ActiveMode: in.Mode,
-		HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools),
+		IncludeVersions: in.IncludeVersions, ActiveMode: mode,
+		HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Loaded archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion)), res, nil
+	return structuredResult(fmt.Sprintf("Loaded archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion), res), res, nil
 }
 
 type kbCreateInput struct {
@@ -291,15 +312,16 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		ChangeNote:   in.ChangeNote,
 		EditorActor:  in.EditorActor,
 		TrustTier:    s.callerTier(ctx),
+		ActiveMode:   s.resolveMode(""),
 		HasWorkTools: s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return textResult(fmt.Sprintf("Staged archive creation proposal %s for review.", res.StagedProposalID)), res, nil
+		return structuredResult(fmt.Sprintf("Staged archive creation proposal %s for review.", res.StagedProposalID), res), res, nil
 	}
-	return textResult(fmt.Sprintf("Created archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion)), res, nil
+	return structuredResult(fmt.Sprintf("Created archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion), res), res, nil
 }
 
 type kbUpdateInput struct {
@@ -345,15 +367,16 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		EditorActor:     in.EditorActor,
 		ExpectedVersion: in.ExpectedVersion,
 		TrustTier:       s.callerTier(ctx),
+		ActiveMode:      s.resolveMode(""),
 		HasWorkTools:    s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return textResult(fmt.Sprintf("Staged archive update proposal %s for review.", res.StagedProposalID)), res, nil
+		return structuredResult(fmt.Sprintf("Staged archive update proposal %s for review.", res.StagedProposalID), res), res, nil
 	}
-	return textResult(fmt.Sprintf("Updated archive record %s to v%d.", res.Record.RecordCode, res.Record.CurrentVersion)), res, nil
+	return structuredResult(fmt.Sprintf("Updated archive record %s to v%d.", res.Record.RecordCode, res.Record.CurrentVersion), res), res, nil
 }
 
 type kbHistoryInput struct {
@@ -370,18 +393,19 @@ func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBRecordHistoryResult{}, errKBUnavailable
 	}
+	mode := s.resolveMode(in.Mode)
 	res, err := s.deps.KnowledgeBase.RecordHistory(ctx, core.KBRecordHistoryRequest{
 		TenantID:           s.tenant(ctx, in.TenantID),
 		RecordID:           in.RecordID,
 		RecordCode:         in.RecordCode,
 		CompareFromVersion: in.CompareFromVersion,
 		CompareToVersion:   in.CompareToVersion,
-		ActiveMode:         in.Mode, HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools),
+		ActiveMode:         mode, HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Loaded %d versions for %s (current v%d).", len(res.Versions), res.RecordCode, res.CurrentVersion)), res, nil
+	return structuredResult(fmt.Sprintf("Loaded %d versions for %s (current v%d).", len(res.Versions), res.RecordCode, res.CurrentVersion), res), res, nil
 }
 
 type kbRollbackInput struct {
@@ -406,20 +430,21 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 		Reason:        in.Reason,
 		EditorActor:   in.EditorActor,
 		TrustTier:     s.callerTier(ctx),
+		ActiveMode:    s.resolveMode(""),
 		HasWorkTools:  s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return textResult(fmt.Sprintf("Staged archive rollback proposal %s for review.", res.StagedProposalID)), res, nil
+		return structuredResult(fmt.Sprintf("Staged archive rollback proposal %s for review.", res.StagedProposalID), res), res, nil
 	}
-	return textResult(fmt.Sprintf("Rolled back %s to v%d (new current v%d).", res.Record.RecordCode, in.TargetVersion, res.Record.CurrentVersion)), res, nil
+	return structuredResult(fmt.Sprintf("Rolled back %s to v%d (new current v%d).", res.Record.RecordCode, in.TargetVersion, res.Record.CurrentVersion), res), res, nil
 }
 
 type kbManageLinksInput struct {
 	TenantID     string `json:"tenant_id,omitempty"`
-	Action       string `json:"action" jsonschema:"add or remove"`
+	Action       string `json:"action"`
 	SrcCode      string `json:"src_code"`
 	DstCode      string `json:"dst_code"`
 	RelationType string `json:"relation_type,omitempty"`
@@ -438,15 +463,16 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 		RelationType: in.RelationType,
 		Note:         in.Note,
 		TrustTier:    s.callerTier(ctx),
+		ActiveMode:   s.resolveMode(""),
 		HasWorkTools: s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return textResult(fmt.Sprintf("Staged archive link proposal %s for review.", res.StagedProposalID)), res, nil
+		return structuredResult(fmt.Sprintf("Staged archive link proposal %s for review.", res.StagedProposalID), res), res, nil
 	}
-	return textResult(fmt.Sprintf("Link %s between %s and %s (%s, affected=%d).", res.Action, res.SrcCode, res.DstCode, res.RelationType, res.Affected)), res, nil
+	return structuredResult(fmt.Sprintf("Link %s between %s and %s (%s, affected=%d).", res.Action, res.SrcCode, res.DstCode, res.RelationType, res.Affected), res), res, nil
 }
 
 type kbAppendInput struct {
@@ -460,15 +486,16 @@ func (s *Server) kbAppendEntry(ctx context.Context, _ *mcp.CallToolRequest, in k
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
+	in.ActiveMode = s.resolveMode("")
 	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
 	res, err := s.deps.KnowledgeBase.AppendEntry(ctx, in.KBAppendEntryInput)
 	if err != nil {
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return textResult(fmt.Sprintf("Staged timeline entry proposal %s for review.", res.StagedProposalID)), res, nil
+		return structuredResult(fmt.Sprintf("Staged timeline entry proposal %s for review.", res.StagedProposalID), res), res, nil
 	}
-	return textResult(fmt.Sprintf("Appended a timeline entry to %s.", res.RecordCode)), res, nil
+	return structuredResult(fmt.Sprintf("Appended a timeline entry to %s.", res.RecordCode), res), res, nil
 }
 
 func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in core.KBDeleteRecordInput) (*mcp.CallToolResult, core.KBDeleteRecordResult, error) {
@@ -482,18 +509,19 @@ func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
+	in.ActiveMode = s.resolveMode("")
 	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
 	res, err := s.deps.KnowledgeBase.DeleteRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return textResult(fmt.Sprintf("Staged archive delete proposal %s for review.", res.StagedProposalID)), res, nil
+		return structuredResult(fmt.Sprintf("Staged archive delete proposal %s for review.", res.StagedProposalID), res), res, nil
 	}
 	if res.HardDelete {
-		return textResult(fmt.Sprintf("Permanently deleted %s.", res.RecordCode)), res, nil
+		return structuredResult(fmt.Sprintf("Permanently deleted %s.", res.RecordCode), res), res, nil
 	}
-	return textResult(fmt.Sprintf("Moved %s to trash.", res.RecordCode)), res, nil
+	return structuredResult(fmt.Sprintf("Moved %s to trash.", res.RecordCode), res), res, nil
 }
 
 func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in core.KBRestoreRecordInput) (*mcp.CallToolResult, core.KBRecord, error) {
@@ -502,12 +530,13 @@ func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
+	in.ActiveMode = s.resolveMode("")
 	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
 	res, err := s.deps.KnowledgeBase.RestoreRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Restored %s from trash.", res.RecordCode)), res, nil
+	return structuredResult(fmt.Sprintf("Restored %s from trash.", res.RecordCode), res), res, nil
 }
 
 func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in core.KBListProposalsRequest) (*mcp.CallToolResult, core.KBListProposalsResult, error) {
@@ -515,12 +544,13 @@ func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in
 		return nil, core.KBListProposalsResult{}, errKBUnavailable
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
-	in.HasWorkTools = s.effectiveHasWorkTools(ctx, in.HasWorkTools)
+	in.ActiveMode = s.resolveMode(in.ActiveMode)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, in.ActiveMode)
 	res, err := s.deps.KnowledgeBase.ListProposals(ctx, in)
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Listed %d archive write proposals.", len(res.Proposals))), res, nil
+	return structuredResult(fmt.Sprintf("Listed %d archive write proposals.", len(res.Proposals)), res), res, nil
 }
 
 func (s *Server) kbReviewProposal(ctx context.Context, _ *mcp.CallToolRequest, in core.KBReviewProposalInput) (*mcp.CallToolResult, core.KBReviewProposalResult, error) {
@@ -536,7 +566,7 @@ func (s *Server) kbReviewProposal(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Reviewed archive proposal %s (%s).", res.Proposal.ProposalID, res.Proposal.Status)), res, nil
+	return structuredResult(fmt.Sprintf("Reviewed archive proposal %s (%s).", res.Proposal.ProposalID, res.Proposal.Status), res), res, nil
 }
 
 func (s *Server) kbDeleteCategory(ctx context.Context, _ *mcp.CallToolRequest, in core.KBDeleteCategoryInput) (*mcp.CallToolResult, core.KBDeleteCategoryResult, error) {
@@ -552,7 +582,7 @@ func (s *Server) kbDeleteCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Deleted category %s (%d records moved, %d aliases created).", res.DeletedSlug, res.MigratedRecords, res.AliasesCreated)), res, nil
+	return structuredResult(fmt.Sprintf("Deleted category %s (%d records moved, %d aliases created).", res.DeletedSlug, res.MigratedRecords, res.AliasesCreated), res), res, nil
 }
 
 func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in core.KBGraphRequest) (*mcp.CallToolResult, core.KBGraphResult, error) {
@@ -560,12 +590,13 @@ func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in cor
 		return nil, core.KBGraphResult{}, errKBUnavailable
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
-	in.HasWorkTools = s.effectiveHasWorkTools(ctx, in.HasWorkTools)
+	in.ActiveMode = s.resolveMode(in.ActiveMode)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, in.ActiveMode)
 	res, err := s.deps.KnowledgeBase.GetLinkGraph(ctx, in)
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Loaded archive graph with %d nodes and %d links.", len(res.Nodes), len(res.Edges))), res, nil
+	return structuredResult(fmt.Sprintf("Loaded archive graph with %d nodes and %d links.", len(res.Nodes), len(res.Edges)), res), res, nil
 }
 
 func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in core.KBExportRequest) (*mcp.CallToolResult, core.KBExportBundle, error) {
@@ -573,12 +604,13 @@ func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, core.KBExportBundle{}, errKBUnavailable
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
-	in.HasWorkTools = s.effectiveHasWorkTools(ctx, in.HasWorkTools)
+	in.ActiveMode = s.resolveMode(in.ActiveMode)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, in.ActiveMode)
 	res, err := s.deps.KnowledgeBase.ExportBundle(ctx, in)
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Exported %d categories and %d archive records.", len(res.Categories), len(res.Records))), res, nil
+	return structuredResult(fmt.Sprintf("Exported %d categories and %d archive records.", len(res.Categories), len(res.Records)), res), res, nil
 }
 
 type kbImportInput struct {
@@ -599,6 +631,6 @@ func (s *Server) kbImportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(fmt.Sprintf("Archive import (dry run=%t): %d created, %d updated, %d skipped, %d failed.",
-		res.DryRun, res.Created, res.Updated, res.Skipped, res.Failed)), res, nil
+	return structuredResult(fmt.Sprintf("Archive import (dry run=%t): %d created, %d updated, %d skipped, %d failed.",
+		res.DryRun, res.Created, res.Updated, res.Skipped, res.Failed), res), res, nil
 }

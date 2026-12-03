@@ -25,7 +25,7 @@ type sessionMode struct {
 	messages  int
 }
 
-func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bool, model, previousModel string, messages int) (core.PersonaMode, bool, bool) {
+func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bool, model, previousModel string, messages int, toolContinuation bool) (core.PersonaMode, bool, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -47,6 +47,7 @@ func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bo
 	// A one-message fluctuation (e.g. omitted prefill) does not imply compaction.
 	drop := state.messages - messages
 	compacted := messages > 0 && drop >= 2 && drop*3 >= state.messages
+	replayedQuery := state.messages > 0 && toolContinuation
 	state.messages = messages
 
 	forced := explicitMode(explicit)
@@ -58,7 +59,7 @@ func (t *ModeTracker) observe(session, explicit, latestUser string, workTools bo
 	}
 	if forced != "" {
 		state.mode, state.candidate = forced, ""
-	} else if state.mode != core.ModeIncognito {
+	} else if state.mode != core.ModeIncognito && !replayedQuery {
 		candidate, confidence := detectMode(latestUser)
 		switch {
 		case confidence <= 0.78 || candidate == state.mode:

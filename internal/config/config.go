@@ -3,29 +3,33 @@ package config
 import (
 	"bufio"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 // Config holds runtime configuration loaded from environment variables (and optional .env fallback).
 type Config struct {
-	PostgresDB              string
-	PostgresUser            string
-	PostgresPassword        string
-	PostgresPort            string
-	DatabaseURL             string
-	TenantID                string
-	ListenAddr              string
-	MemoryAPIKey            string
-	AdminAPIKey             string
-	ForceWorkMode           bool
-	PersonaRepoDir          string
-	LexicalBackend          string
-	EmbeddingProvider       string
-	EmbeddingBaseURL        string
-	EmbeddingModel          string
-	EmbeddingDim            int
-	EmbeddingAPIKey         string
+	ConfigPath               string
+	PostgresDB               string
+	PostgresUser             string
+	PostgresPassword         string
+	PostgresPort             string
+	DatabaseURL              string
+	TenantID                 string
+	DefaultMode              string
+	StdioTrust               string
+	ListenAddr               string
+	MemoryAPIKey             string
+	AdminAPIKey              string
+	ForceWorkMode            bool
+	PersonaRepoDir           string
+	LexicalBackend           string
+	EmbeddingProvider        string
+	EmbeddingBaseURL         string
+	EmbeddingModel           string
+	EmbeddingDim             int
+	EmbeddingAPIKey          string
 	ExtractionBaseURL        string
 	ExtractionModel          string
 	ExtractionAPIKey         string
@@ -41,9 +45,13 @@ type Config struct {
 	AllowedOrigins           []string
 }
 
-// Load reads Config from environment variables, falling back to .env only for keys not already set.
+// Load reads Config from environment variables, falling back to $PAVO_CONFIG, ./.env, or ~/.config/pavo/env.
 func Load() Config {
-	envFile := readDotEnv(".env")
+	configPath := resolveConfigPath()
+	envFile := map[string]string{}
+	if configPath != "" {
+		envFile = readDotEnv(configPath)
+	}
 	get := func(key, def string) string {
 		if v, ok := os.LookupEnv(key); ok && v != "" {
 			return v
@@ -92,6 +100,19 @@ func Load() Config {
 	storeFalse := strings.EqualFold(get("PAVO_DEFAULT_OPENAI_STORE_FALSE", "true"), "true")
 	forceWorkMode := strings.EqualFold(get("PAVO_FORCE_WORK_MODE", "false"), "true")
 
+	personaDir := get("PAVO_PERSONA_REPO_DIR", "./persona-repo")
+	if envPersona, ok := os.LookupEnv("PAVO_PERSONA_REPO_DIR"); (!ok || strings.TrimSpace(envPersona) == "") &&
+		personaDir != "" && !filepath.IsAbs(personaDir) && configPath != "" {
+		if dir := filepath.Dir(configPath); dir != "" && dir != "." {
+			personaDir = filepath.Clean(filepath.Join(dir, personaDir))
+		}
+	}
+
+	stdioTrust := strings.ToLower(strings.TrimSpace(get("PAVO_STDIO_TRUST", "agent")))
+	if stdioTrust == "" {
+		stdioTrust = "agent"
+	}
+
 	originsRaw := get("PAVO_ALLOWED_ORIGINS", "http://localhost,https://localhost,http://127.0.0.1,https://127.0.0.1")
 	var origins []string
 	for _, part := range strings.Split(originsRaw, ",") {
@@ -102,23 +123,26 @@ func Load() Config {
 	}
 
 	return Config{
-		PostgresDB:              pgDB,
-		PostgresUser:            pgUser,
-		PostgresPassword:        pgPass,
-		PostgresPort:            pgPort,
-		DatabaseURL:             dbURL,
-		TenantID:                get("PAVO_TENANT_ID", "default"),
-		ListenAddr:              get("PAVO_LISTEN_ADDR", "127.0.0.1:8080"),
-		MemoryAPIKey:            getOptional("PAVO_MEMORY_API_KEY", ""),
-		AdminAPIKey:             getOptional("PAVO_ADMIN_API_KEY", ""),
-		ForceWorkMode:           forceWorkMode,
-		PersonaRepoDir:          get("PAVO_PERSONA_REPO_DIR", "./persona-repo"),
-		LexicalBackend:          get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
-		EmbeddingProvider:       embeddingProvider,
-		EmbeddingBaseURL:        getOptional("PAVO_EMBEDDING_BASE_URL", embeddingBaseURL),
-		EmbeddingModel:          get("PAVO_EMBEDDING_MODEL", embeddingModel),
-		EmbeddingDim:            embedDim,
-		EmbeddingAPIKey:         getOptional("PAVO_EMBEDDING_API_KEY", ""),
+		ConfigPath:               configPath,
+		PostgresDB:               pgDB,
+		PostgresUser:             pgUser,
+		PostgresPassword:         pgPass,
+		PostgresPort:             pgPort,
+		DatabaseURL:              dbURL,
+		TenantID:                 get("PAVO_TENANT_ID", "default"),
+		DefaultMode:              strings.ToLower(strings.TrimSpace(get("PAVO_DEFAULT_MODE", ""))),
+		StdioTrust:               stdioTrust,
+		ListenAddr:               get("PAVO_LISTEN_ADDR", "127.0.0.1:8080"),
+		MemoryAPIKey:             getOptional("PAVO_MEMORY_API_KEY", ""),
+		AdminAPIKey:              getOptional("PAVO_ADMIN_API_KEY", ""),
+		ForceWorkMode:            forceWorkMode,
+		PersonaRepoDir:           personaDir,
+		LexicalBackend:           get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
+		EmbeddingProvider:        embeddingProvider,
+		EmbeddingBaseURL:         getOptional("PAVO_EMBEDDING_BASE_URL", embeddingBaseURL),
+		EmbeddingModel:           get("PAVO_EMBEDDING_MODEL", embeddingModel),
+		EmbeddingDim:             embedDim,
+		EmbeddingAPIKey:          getOptional("PAVO_EMBEDDING_API_KEY", ""),
 		ExtractionBaseURL:        get("PAVO_EXTRACTION_BASE_URL", ""),
 		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-chat"),
 		ExtractionAPIKey:         getOptional("PAVO_EXTRACTION_API_KEY", ""),
@@ -133,6 +157,27 @@ func Load() Config {
 		MinOutputTokens:          minOutTokens,
 		AllowedOrigins:           origins,
 	}
+}
+
+func resolveConfigPath() string {
+	if explicit := strings.TrimSpace(os.Getenv("PAVO_CONFIG")); explicit != "" {
+		return explicit
+	}
+	if info, err := os.Stat(".env"); err == nil && !info.IsDir() {
+		return ".env"
+	}
+	var globalPath string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		globalPath = filepath.Join(xdg, "pavo", "env")
+	} else if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		globalPath = filepath.Join(home, ".config", "pavo", "env")
+	}
+	if globalPath != "" {
+		if info, err := os.Stat(globalPath); err == nil && !info.IsDir() {
+			return globalPath
+		}
+	}
+	return ""
 }
 
 func readDotEnv(path string) map[string]string {

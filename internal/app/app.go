@@ -38,12 +38,15 @@ type App struct {
 	MCPHTTP     *mcp.Server
 	MCPStdio    *mcp.Server
 	InternalAPI *internalapi.Handler
+	DegradedDB  bool
+	DBInitError string
 }
 
 // Options configures App construction.
 type Options struct {
 	AllowDegradedDB bool
 	SkipDB          bool
+	StdioTrustTier  core.TrustTier
 }
 
 // New initializes PostgreSQL pool (unless SkipDB or unreachable with AllowDegradedDB) and wires all modules.
@@ -55,13 +58,19 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		return nil, fmt.Errorf("unsupported PAVO_EMBEDDING_DIM=%d: database halfvec HNSW indexes currently require 1024 dimensions", cfg.EmbeddingDim)
 	}
 
-	var pool *pgxpool.Pool
+	var (
+		pool       *pgxpool.Pool
+		degradedDB bool
+		dbInitErr  string
+	)
 	if !opts.SkipDB {
 		p, err := store.NewPool(ctx, cfg.DatabaseURL)
 		if err != nil {
 			if !opts.AllowDegradedDB {
 				return nil, fmt.Errorf("init db pool: %w", err)
 			}
+			degradedDB = true
+			dbInitErr = err.Error()
 		} else {
 			pingTimeout := 2 * time.Second
 			if opts.AllowDegradedDB {
@@ -75,6 +84,8 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 				if !opts.AllowDegradedDB {
 					return nil, fmt.Errorf("ping db: %w", pingErr)
 				}
+				degradedDB = true
+				dbInitErr = pingErr.Error()
 			} else {
 				pool = p
 			}
@@ -133,6 +144,15 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		KnowledgeBase:    kbSvc,
 		DefaultTrustTier: core.TrustAssistantDerived,
 	})
+	stdioTier := opts.StdioTrustTier
+	if stdioTier == "" {
+		switch strings.ToLower(strings.TrimSpace(cfg.StdioTrust)) {
+		case "admin":
+			stdioTier = core.TrustUserExplicit
+		default:
+			stdioTier = core.TrustAssistantDerived
+		}
+	}
 	mcpStdio := mcp.NewServer(mcp.Dependencies{
 		Config:           cfg,
 		Memory:           memSvc,
@@ -140,7 +160,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Governance:       memSvc,
 		Dream:            dreamService,
 		KnowledgeBase:    kbSvc,
-		DefaultTrustTier: core.TrustUserExplicit,
+		DefaultTrustTier: stdioTier,
 	})
 	internalHandler := internalapi.NewHandler(internalapi.Dependencies{
 		Config:           cfg,
@@ -166,6 +186,8 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		MCPHTTP:     mcpHTTP,
 		MCPStdio:    mcpStdio,
 		InternalAPI: internalHandler,
+		DegradedDB:  degradedDB,
+		DBInitError: dbInitErr,
 	}, nil
 }
 

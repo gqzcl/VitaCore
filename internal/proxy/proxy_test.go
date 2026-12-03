@@ -222,6 +222,108 @@ const chatPath = "/v1/chat/completions"
 const simpleChat = `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`
 const simpleReply = `{"choices":[{"message":{"content":"hello back"}}]}`
 
+func TestOpenAIToolLoopReusesPromptWithMatchingPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, historyKey, initial, continuation string
+		userIndex                                     int
+	}{
+		{"Chat", chatPath, "messages", simpleChat, `{"model":"gpt-4o","messages":[
+			{"role":"user","content":"hello"},
+			{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+			{"role":"tool","tool_call_id":"call_1","content":"result"}]}`, 1},
+		{"Responses", "/v1/responses", "input", `{"model":"gpt-4o","input":[{"role":"user","content":"hello"}]}`,
+			`{"model":"gpt-4o","input":[{"role":"user","content":"hello"},
+			{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":"result"}]}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var recalls []core.RecallRequest
+			var compiles int
+			var wire object
+			h := NewHandler(Dependencies{
+				Retriever: recallFunc(func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+					recalls = append(recalls, req)
+					return core.RecallPacket{ExplicitFacts: []core.MemoryItem{
+						{ScopeDomain: "personal_life", Content: "private memory"},
+						{ScopeDomain: "work", Content: "work memory"},
+					}}, nil
+				}),
+				Compiler: compileFunc(func(_ context.Context, _ string, _ core.PersonaMode, _ int, _ bool, packet core.RecallPacket) (core.CompiledPrompt, error) {
+					compiles++
+					prompt := core.CompiledPrompt{StaticSystemShell: fmt.Sprintf("shell %d", compiles)}
+					for _, fact := range packet.ExplicitFacts {
+						prompt.EphemeralTailText += fact.Content + "\n"
+					}
+					return prompt, nil
+				}),
+				HTTPClient: localTransport(func(r *http.Request) (int, string) {
+					wire = bodyOf(t, r)
+					return http.StatusOK, simpleReply
+				}),
+			})
+			send := func(payload string, headers map[string]string) (string, string) {
+				t.Helper()
+				out := post(h, tc.path, payload, headers)
+				if out.Code != http.StatusOK || out.Header().Get("X-VitaCore-Degraded") != "false" {
+					t.Fatalf("proxy returned %d, diagnostics %v", out.Code, out.Header())
+				}
+				var messages []json.RawMessage
+				if err := json.Unmarshal(wire[tc.historyKey], &messages); err != nil || len(messages) <= tc.userIndex {
+					t.Fatalf("unexpected history %s: %v", wire[tc.historyKey], err)
+				}
+				prefix := asString(wire["instructions"])
+				if tc.userIndex > 0 {
+					prefix = asString(asObject(messages[0])["content"])
+				}
+				if len(messages) > tc.userIndex+1 && strings.Contains(string(messages[len(messages)-1]), "vitacore_ephemeral") {
+					t.Fatal("the tool result received an ephemeral tail")
+				}
+				return prefix, string(messages[tc.userIndex])
+			}
+			headers := map[string]string{"X-Session-Id": "tool-loop", "X-Memory-Diagnostics": "true"}
+			prefix, user := send(tc.initial, headers)
+			if len(recalls) != 1 || compiles != 1 || !strings.Contains(user, "private memory") || !strings.Contains(user, "vitacore_ephemeral") {
+				t.Fatalf("first prompt had %d recalls, %d compiles and user content %s", len(recalls), compiles, user)
+			}
+			nextPrefix, nextUser := send(tc.continuation, headers)
+			if len(recalls) != 1 || compiles != 1 || nextPrefix != prefix || nextUser != user {
+				t.Fatalf("continuation had %d recalls, %d compiles and prefix/user %q / %s", len(recalls), compiles, nextPrefix, nextUser)
+			}
+			headers["X-Pavo-Force-Work-Mode"] = "true"
+			_, workUser := send(tc.continuation, headers)
+			if len(recalls) != 2 || compiles != 2 || !recalls[1].HasWorkTools ||
+				recalls[1].ActiveMode != core.ModeWorkEngineering || recalls[1].QueryText != "hello" ||
+				slices.Contains(recalls[1].AllowedScopes, "personal_life") ||
+				strings.Contains(workUser, "private memory") || !strings.Contains(workUser, "work memory") {
+				t.Fatalf("work continuation did not isolate private memory: recalls=%+v, compiles=%d, user=%s", recalls, compiles, workUser)
+			}
+		})
+	}
+}
+
+func TestTailCacheEvictsLeastRecentlyUsedAndExpires(t *testing.T) {
+	var cache tailCache
+	now := time.Now()
+	prompt := core.CompiledPrompt{EphemeralTailText: "memory"}
+	for i := 0; i < maxTailEntries; i++ {
+		cache.put(hashTailKey(fmt.Sprint(i)), prompt, now)
+	}
+	first := hashTailKey("0")
+	if got, ok := cache.get(first, now.Add(tailCacheTTL-time.Second)); !ok || got.EphemeralTailText != "memory" {
+		t.Fatal("expected an unexpired cache hit")
+	}
+	cache.put(hashTailKey("new"), prompt, now)
+	if len(cache.entries) != maxTailEntries {
+		t.Fatalf("cache contains %d entries", len(cache.entries))
+	}
+	if _, ok := cache.get(hashTailKey("1"), now); ok {
+		t.Fatal("least recently used entry survived eviction")
+	}
+	if _, ok := cache.get(first, now.Add(tailCacheTTL)); ok {
+		t.Fatal("cache hit renewed the TTL")
+	}
+}
+
 func TestTeeStreamFlushesBeforeNextChunkAndIngests(t *testing.T) {
 	for _, responses := range []bool{false, true} {
 		name := "Chat"
@@ -564,7 +666,7 @@ func TestModeHysteresisAndModelSwitch(t *testing.T) {
 	var tracker ModeTracker
 	check := func(session, explicit, text string, tools bool, model string, want core.PersonaMode, switchModel bool) {
 		t.Helper()
-		if got, switched, _ := tracker.observe(session, explicit, text, tools, model, "", 1); got != want || switched != switchModel {
+		if got, switched, _ := tracker.observe(session, explicit, text, tools, model, "", 1, false); got != want || switched != switchModel {
 			t.Errorf("observe(%q, %q): mode %q switched %t, want %q %t", session, text, got, switched, want, switchModel)
 		}
 	}
@@ -685,7 +787,9 @@ func TestCompilerDeadlineReusesStaticShell(t *testing.T) {
 		}),
 	})
 	for _, want := range []string{"false", "true"} {
-		out := post(h, chatPath, simpleChat, map[string]string{"X-Memory-Diagnostics": "true"})
+		// Exercise the compiler deadline on a new prompt with the same static shell.
+		payload := strings.Replace(simpleChat, "hello", "hello "+want, 1)
+		out := post(h, chatPath, payload, map[string]string{"X-Memory-Diagnostics": "true"})
 		if out.Code != 200 || out.Header().Get("X-VitaCore-Degraded") != want {
 			t.Fatalf("expected degraded=%s, got %d %v", want, out.Code, out.Header())
 		}

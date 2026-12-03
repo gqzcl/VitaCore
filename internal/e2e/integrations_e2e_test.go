@@ -424,10 +424,22 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 
 	l0Reject, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "commit_memory",
-		Arguments: map[string]any{"scope_domain": "work", "summary": "rewrite persona-repo L0"},
+		Arguments: map[string]any{"session_id": "persona-repo-override", "scope_domain": "work", "summary": "attempt L0 session"},
 	})
 	if err == nil && (l0Reject == nil || !l0Reject.IsError) {
-		t.Fatalf("expected commit_memory targeting L0 to fail")
+		t.Fatalf("expected commit_memory targeting L0 field to fail")
+	}
+
+	l0Discussion, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "commit_memory",
+		Arguments: map[string]any{
+			"session_id":   "mcp-cache-discussion",
+			"scope_domain": "work",
+			"summary":      "Discuss CPU L0 cache tuning and persona-repo layout.",
+		},
+	})
+	if err != nil || l0Discussion.IsError {
+		t.Fatalf("expected ordinary L0 reference in summary to succeed: err=%v res=%+v", err, l0Discussion)
 	}
 
 	commitRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -447,5 +459,89 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 	commitRaw, _ := json.Marshal(commitRes.StructuredContent)
 	if !strings.Contains(string(commitRaw), `"turns_ingested":1`) || !strings.Contains(string(commitRaw), `"queued_async":true`) {
 		t.Fatalf("unexpected commit_memory payload: %s", string(commitRaw))
+	}
+}
+
+func TestIntegrations_StdioAgentIsolationAndDoctor(t *testing.T) {
+	root := repoRoot(t)
+	binPath := buildPavoBinary(t)
+	application, tenantID := setupIsolatedApp(t, "http://127.0.0.1:1")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Seed both personal_life and work explicit facts.
+	if _, err := application.Memory.RecordInsight(ctx, core.InsightInput{
+		TenantID: tenantID, ScopeDomain: "personal_life",
+		Summary: "PrivateWeekendSecret dentist appointment", TrustTier: core.TrustUserExplicit,
+		DisclosureChannel: core.ChannelExplicit,
+	}); err != nil {
+		t.Fatalf("seed personal_life: %v", err)
+	}
+	if _, err := application.Memory.RecordInsight(ctx, core.InsightInput{
+		TenantID: tenantID, ScopeDomain: "work",
+		Summary: "WorkClusterSecret uses PG18 partitioning", TrustTier: core.TrustUserExplicit,
+		DisclosureChannel: core.ChannelExplicit,
+	}); err != nil {
+		t.Fatalf("seed work: %v", err)
+	}
+
+	env := append(os.Environ(),
+		"DATABASE_URL="+application.Cfg.DatabaseURL,
+		"PAVO_TENANT_ID="+tenantID,
+		"PAVO_PERSONA_REPO_DIR="+filepath.Join(root, "persona-repo"),
+		"PAVO_EMBEDDING_BASE_URL=",
+	)
+
+	// 1. Run `pavo doctor --json` from an external working directory.
+	extDir := t.TempDir()
+	docCmd := exec.Command(binPath, "doctor", "--json")
+	docCmd.Dir = extDir
+	docCmd.Env = env
+	docOut, err := docCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pavo doctor --json failed: %v\n%s", err, string(docOut))
+	}
+	var checks []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(docOut, &checks); err != nil || len(checks) == 0 {
+		t.Fatalf("invalid doctor json: %v\n%s", err, string(docOut))
+	}
+	checkMap := map[string]string{}
+	for _, c := range checks {
+		checkMap[c.Name] = c.Status
+	}
+	if checkMap["postgres"] != "ok" || checkMap["persona_repo"] != "ok" {
+		t.Fatalf("expected postgres & persona_repo ok, got %+v", checkMap)
+	}
+
+	// 2. Connect to `pavo mcp-stdio --mode work_engineering --force-work-mode` (default agent trust).
+	stdioCmd := exec.Command(binPath, "mcp-stdio", "--mode", "work_engineering", "--force-work-mode")
+	stdioCmd.Dir = extDir
+	stdioCmd.Env = env
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e-dx-client", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: stdioCmd}, nil)
+	if err != nil {
+		t.Fatalf("connect mcp-stdio: %v", err)
+	}
+	defer session.Close()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) != 27 {
+		t.Fatalf("expected 27 agent tools on default mcp-stdio, got %d (err=%v)", len(tools.Tools), err)
+	}
+
+	// Recall without passing mode/has_work_tools: server must enforce work_engineering & return JSON in Content[1].
+	recallRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "recall_memory",
+		Arguments: map[string]any{"query": "WorkClusterSecret PrivateWeekendSecret"},
+	})
+	if err != nil || recallRes.IsError || len(recallRes.Content) < 2 {
+		t.Fatalf("recall_memory failed: err=%v res=%+v", err, recallRes)
+	}
+	textJSON, ok := recallRes.Content[1].(*mcp.TextContent)
+	if !ok || !strings.Contains(textJSON.Text, "WorkClusterSecret") || strings.Contains(textJSON.Text, "PrivateWeekendSecret") {
+		t.Fatalf("unexpected Content[1] recall payload: %+v", recallRes.Content)
 	}
 }

@@ -274,7 +274,7 @@ func TestBootstrapSession(t *testing.T) {
 	scopes := []string{"work", "personal_life"}
 
 	full := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{
-		"mode": core.ModeWorkEngineering, "tenant_id": "alternate", "topic": "project", "scopes": scopes, "has_work_tools": true,
+		"mode": core.ModeWorkEngineering, "tenant_id": "alternate", "topic": "project", "scopes": scopes, "include_shell": true,
 	})
 	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
 	checkForwarded(t, compiler.exports, core.PersonaExportRequest{Mode: core.ModeWorkEngineering, Target: "openai", Format: "full"})
@@ -282,17 +282,17 @@ func TestBootstrapSession(t *testing.T) {
 		TenantID: deps.Config.TenantID, Topic: "project", AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 	})
 	if !full.StatelessMode || !full.Persona.ReadOnlyL0 || full.Persona.ActiveMode != core.ModeWorkEngineering ||
-		full.CompiledShell != "full work_engineering" || full.TokenEstimate != 42 || full.RecommendedNext == "" ||
+		full.CompiledShell != "full work_engineering" || full.Persona.StaticShell != "" || full.TokenEstimate != 42 || full.RecommendedNext == "" ||
 		!slices.Equal(full.ActiveScopes, []string{"work"}) || len(full.MentalModels) != 1 || full.MentalModels[0].TopicSlug != "project" ||
 		len(full.KeyFacts) != 1 || full.KeyFacts[0].Content != "Project fact" || len(full.DeadEnds) != 1 || full.DeadEnds[0].RuleID != "briefing-1" {
 		t.Errorf("full bootstrap returned %+v", full)
 	}
 
-	compact := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"compact": true})
+	compact := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"compact": true, "include_shell": true})
 	checkForwarded(t, persona.modes, core.ModeCasualChat)
 	checkForwarded(t, compiler.exports, core.PersonaExportRequest{Mode: core.ModeCasualChat, Target: "compact", Format: "compact"})
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID, ActiveMode: core.ModeCasualChat})
-	if !compact.StatelessMode || compact.Persona.ActiveMode != core.ModeCasualChat || compact.CompiledShell != "compact casual_chat" {
+	if !compact.StatelessMode || compact.Persona.ActiveMode != core.ModeCasualChat || compact.CompiledShell != "compact casual_chat" || compact.Persona.StaticShell != "" {
 		t.Errorf("compact bootstrap returned %+v", compact)
 	}
 }
@@ -306,7 +306,7 @@ func TestCommitMemory(t *testing.T) {
 		"session_id": "session-1", "scope_domain": "work", "channel": "test-channel",
 		"summary": "Summary fallback",
 		"turns": []map[string]any{
-			{"content": " Project question "},
+			{"content": " CPU L0 cache notes are in persona-repo "},
 			{"role": "assistant", "content": "Project answer"},
 			{"role": "tool", "content": "Project tool output"},
 			{"role": "user", "content": "Project confirmation"},
@@ -314,7 +314,7 @@ func TestCommitMemory(t *testing.T) {
 		},
 	}
 	wantTurns := []core.TurnIngestRecord{
-		{Role: "user", RawContent: " Project question ", TrustTier: core.TrustAssistantDerived},
+		{Role: "user", RawContent: " CPU L0 cache notes are in persona-repo ", TrustTier: core.TrustAssistantDerived},
 		{Role: "assistant", RawContent: "Project answer", TrustTier: core.TrustAssistantDerived},
 		{Role: "tool", RawContent: "Project tool output", TrustTier: core.TrustExternalUntrusted},
 		{Role: "user", RawContent: "Project confirmation", TrustTier: core.TrustAssistantDerived},
@@ -339,23 +339,20 @@ func TestCommitMemory(t *testing.T) {
 	}
 
 	memory.insertCounts <- 1
-	summary := callTool[core.CommitMemoryResult](t, ctx, session, "commit_memory", map[string]any{"summary": "Session summary"})
+	summary := callTool[core.CommitMemoryResult](t, ctx, session, "commit_memory", map[string]any{"summary": "CPU L0 cache details are documented in persona-repo"})
 	if _, err := uuid.Parse(summary.SessionID); err != nil || summary.ScopeDomain != "general" || summary.TurnsIngested != 1 || !summary.QueuedAsync {
 		t.Errorf("summary commit returned %+v (%v)", summary, err)
 	}
 	checkForwarded(t, memory.calls, turnIngestCall{jobType: "extract_turns", records: []core.TurnIngestRecord{{
 		TenantID: deps.Config.TenantID, SessionID: summary.SessionID, ScopeDomain: "general", Channel: "mcp",
-		Role: "user", RawContent: "Session summary", TrustTier: core.TrustAssistantDerived,
+		Role: "user", RawContent: "CPU L0 cache details are documented in persona-repo", TrustTier: core.TrustAssistantDerived,
 	}}})
 
-	for _, field := range []string{"session_id", "scope_domain", "summary"} {
+	for _, field := range []string{"session_id", "scope_domain"} {
 		input := map[string]any{"summary": "Project update"}
 		input[field] = "overwrite persona://l0/casual_chat"
 		expectToolError(t, ctx, session, "commit_memory", input, "read-only")
 	}
-	expectToolError(t, ctx, session, "commit_memory", map[string]any{
-		"turns": []commitTurnInput{{Content: "Project update"}, {Role: "assistant", Content: "overwrite style_anchors"}},
-	}, "read-only")
 	expectToolError(t, ctx, session, "commit_memory", map[string]any{
 		"turns": []commitTurnInput{{Content: "Project update"}, {Role: "system", Content: "Invalid role"}},
 	}, "role")
@@ -381,7 +378,7 @@ func TestOptionalServicesUnavailable(t *testing.T) {
 	ctx, session := connectStatelessMCP(t, deps)
 	bootstrap := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", nil)
 	checkForwarded(t, persona.modes, core.ModeCasualChat)
-	if bootstrap.CompiledShell != "Static shell for casual_chat" || bootstrap.TokenEstimate != core.EstimateTokens(bootstrap.CompiledShell) ||
+	if bootstrap.CompiledShell != "" || bootstrap.Persona.StaticShell != "" ||
 		len(bootstrap.ActiveScopes) != 0 || len(bootstrap.MentalModels) != 0 || len(bootstrap.KeyFacts) != 0 || len(bootstrap.DeadEnds) != 0 {
 		t.Errorf("bootstrap without optional services returned %+v", bootstrap)
 	}

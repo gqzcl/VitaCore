@@ -9,6 +9,7 @@
 - **问题风险**：VitaCore 的 `/mcp` 端点按无状态 Streamable HTTP 设计。若实现一个服务端全局生效的 `switch_persona_mode` 工具，当用户同时在桌面端使用 Codex（工程模态 `work_engineering`）并在其他客户端闲聊（`casual_chat`）时，后一次切换会覆盖全局模态，引发 **MemDrift 域串扰**（把私人生活记忆误漏进研发上下文）或人格语风突然漂移。
 - **工程铁律**：
   - 始终保持模态**无状态、按请求传入**：所有 MCP 工具（`bootstrap_session`、`get_persona_context`、`recall_memory`、`query_graph`、`memory_briefing`）与 HTTP 接口均通过每次请求的 `mode` 参数指定当前模态，绝不持久化服务端全局活跃模态。
+  - 面向编码 Agent 挂载 `pavo mcp-stdio` 时，默认以 `--trust agent`（隐藏管理员提案审批与硬删工具，写入落 `candidate`）运行，并推荐强制传入 `--mode work_engineering --force-work-mode` 由服务端锁死工作域隔离，避免完全依赖模型自觉传参。
   - 若客户端自身需要持久化切档，应在客户端本地会话状态或项目规则文件中维护，每次请求显式携带 `mode`。
 
 ---
@@ -40,5 +41,6 @@
   1. 聊天历史里如果连续保留每轮注入的 `<vitacore_ephemeral>`，下一轮回流写入时会导致记忆自我污染与数据库重复放大；
   2. 直接拼接到网页聊天框可见 DOM 中发送，会导致用户聊天记录界面充斥系统标签，影响阅读观感。
 - **工程铁律**：
-  - 所有注入链路统一使用 `<vitacore_ephemeral>...</vitacore_ephemeral>` 包裹；`/internal/ingest`、`pavo ingest` 与后台 `MemoryDefense` 在清洗阶段强制调用 `StripEphemeralBlocks` 剥离全部瞬态标签后再做链式去重哈希与抽取，确保**零回环再摄入**。
-  - 浏览器前端代理优先拦截请求载荷而非污染可见输入框 DOM；本地 Agent Hooks（`pavo_recall.sh`）强制 200ms 硬超时熔断并在异常或超时时静默返回空字符串且退出码为 `0`，确保绝不阻塞或中断用户对话主流程。
+  - 所有注入链路统一使用 `<vitacore_ephemeral>...</vitacore_ephemeral>` 包裹（其中 `explicit_facts` 与 `graveyard_warnings` 附带 `<item id kind scope>` 可操作属性以便修正/遗忘，而 `subconscious_context` 不透出 ID）；`/internal/ingest`、`pavo ingest` 与后台 `MemoryDefense` 在清洗阶段强制调用 `StripEphemeralBlocks` 剥离全部瞬态标签后再做链式去重哈希与抽取，确保**零回环再摄入**。
+  - 浏览器前端代理优先拦截请求载荷而非污染可见输入框 DOM；本地 Agent Hooks（`pavo_recall.sh`）强制 200ms 硬超时熔断并在异常或超时时静默返回空字符串且退出码为 `0`，推荐设置 `PAVO_URL` 走常驻 `/internal/recall` 避免冷启动超时，并可设 `PAVO_HOOK_DEBUG=1` 排查问题。
+  - 注意客户端回写边界：Claude Code（`Stop` hook）与 Codex（`notify`）支持自动回写；Antigravity 的 `Stop` 事件暂不提供助手回复正文，需依赖 MCP `ServerOptions.Instructions` 引导模型主动调用 `record_insight` / `commit_memory` 或显式 `pavo ingest`。

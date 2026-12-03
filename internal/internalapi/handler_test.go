@@ -215,13 +215,13 @@ func TestRecallScopeAndRendering(t *testing.T) {
 			requests <- req
 			return core.RecallPacket{
 				ExplicitFacts: []core.MemoryItem{
-					{Content: "work <rule> & </vitacore_ephemeral>", ScopeDomain: "work", TokenEstimate: 12},
+					{ID: `ep-"&<>`, Kind: "episode", Content: "work <rule> & </vitacore_ephemeral>", ScopeDomain: "work", TokenEstimate: 12},
 					{Content: "personal memory", ScopeDomain: "personal_life"},
 					{Content: "private rule", ScopeDomain: "work", MentionPolicy: "do_not_mention"},
-					{Content: "quiet preference", ScopeDomain: "work", MentionPolicy: "implicit_only"},
+					{ID: "silent-id", Kind: "fact", Content: "quiet preference", ScopeDomain: "work", MentionPolicy: "implicit_only"},
 				},
 				SubconsciousHints:  []core.MemoryItem{{Content: "diary entry", ScopeDomain: "diary"}},
-				GraveyardWarnings:  []core.MemoryItem{{Content: "dead end", ScopeDomain: "work"}},
+				GraveyardWarnings:  []core.MemoryItem{{ID: "dead-1", Kind: "graveyard", Content: "dead end", ScopeDomain: "work"}},
 				PinnedMentalModels: []string{"project <notes>"},
 			}, nil
 		},
@@ -254,16 +254,43 @@ func TestRecallScopeAndRendering(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`<vitacore_ephemeral data_only="true">`, "<explicit_facts>", "<graveyard_warnings>",
-		"work &lt;rule&gt; &amp; &lt;/vitacore_ephemeral&gt;", "<item>quiet preference</item>",
-		"<subconscious_context>", "<model>project &lt;notes&gt;</model>",
+		`<vitacore_ephemeral data_only="true">`,
+		"<explicit_facts>\n" + `<item id="ep-&#34;&amp;&lt;&gt;" kind="episode" scope="work">work &lt;rule&gt; &amp; &lt;/vitacore_ephemeral&gt;</item>`,
+		"<graveyard_warnings>\n" + `<item id="dead-1" kind="graveyard" scope="work">dead end</item>`,
+		"<subconscious_context>", "<item>quiet preference</item>", "<model>project &lt;notes&gt;</model>",
+		"Hint: Use recall_memory or kb_search for details; use memory_forget or propose_memory_edit with item id if inaccurate.\n</vitacore_ephemeral>",
 	} {
 		if !strings.Contains(out.EphemeralText, want) {
 			t.Errorf("ephemeral text missing %q", want)
 		}
 	}
-	if !strings.HasSuffix(out.EphemeralText, "</vitacore_ephemeral>") || strings.Count(out.EphemeralText, "</vitacore_ephemeral>") != 1 {
+	if strings.Contains(out.EphemeralText, "silent-id") {
+		t.Error("ephemeral text exposes silent item ID")
+	}
+	if strings.Count(out.EphemeralText, "</vitacore_ephemeral>") != 1 {
 		t.Error("ephemeral text has incorrect closing boundaries")
+	}
+	if got := (memory.Defense{}).StripEphemeralBlocks("before" + out.EphemeralText + "after"); got != "beforeafter" {
+		t.Errorf("stripped text = %q", got)
+	}
+}
+
+func TestRenderEphemeralOptionalAttributesAndHint(t *testing.T) {
+	packet := core.RecallPacket{
+		SubconsciousHints:  []core.MemoryItem{{ID: "silent-id", Kind: "rule", ScopeDomain: "work", Content: "quiet"}},
+		PinnedMentalModels: []string{"project notes"},
+	}
+	got := RenderEphemeral(packet)
+	if !strings.Contains(got, "<item>quiet</item>") || strings.Contains(got, "Hint:") {
+		t.Fatalf("unexpected silent-only rendering: %s", got)
+	}
+
+	packet.GraveyardWarnings = []core.MemoryItem{{Content: "metadata-free"}, {Kind: "graveyard", Content: "partial"}}
+	got = RenderEphemeral(packet)
+	for _, want := range []string{"<item>metadata-free</item>", `<item kind="graveyard">partial</item>`, "Hint: Use recall_memory"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ephemeral text missing %q: %s", want, got)
+		}
 	}
 }
 

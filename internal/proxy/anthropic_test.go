@@ -18,6 +18,82 @@ import (
 
 const anthropicPath = "/anthropic/v1/messages"
 
+func TestAnthropicToolLoopKeepsTailOnHumanTurn(t *testing.T) {
+	for _, user := range []string{
+		`{"role":"user","content":"Analyze this result"}`,
+		`{"role":"user","content":[{"type":"text","text":"Analyze this result"}]}`,
+	} {
+		t.Run(user, func(t *testing.T) {
+			const call = `{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]}`
+			const result = `{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"tool text"}]}`
+			var recalls []string
+			var compiledTurns []int
+			var forwarded conversation
+			h := NewHandler(Dependencies{
+				Retriever: recallFunc(func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+					recalls = append(recalls, req.QueryText)
+					return core.RecallPacket{}, nil
+				}),
+				Compiler: compileFunc(func(_ context.Context, _ string, _ core.PersonaMode, n int, _ bool, _ core.RecallPacket) (core.CompiledPrompt, error) {
+					compiledTurns = append(compiledTurns, n)
+					return core.CompiledPrompt{
+						StaticSystemShell: fmt.Sprintf("shell %d", len(compiledTurns)),
+						EphemeralTailText: fmt.Sprintf("memory %d", len(compiledTurns)),
+					}, nil
+				}),
+				HTTPClient: localTransport(func(r *http.Request) (int, string) {
+					forwarded = readConversation(bodyOf(t, r), false)
+					return http.StatusOK, `{"content":[{"type":"text","text":"ok"}]}`
+				}),
+			})
+			send := func(messages ...string) {
+				t.Helper()
+				payload := `{"model":"claude-sonnet","messages":[` + strings.Join(messages, ",") + `]}`
+				if out := post(h, anthropicPath, payload, map[string]string{"X-Session-Id": "anthropic-tool-loop"}); out.Code != http.StatusOK {
+					t.Fatalf("proxy returned %d: %s", out.Code, out.Body.String())
+				}
+				if len(forwarded.messages) != len(messages) {
+					t.Fatalf("forwarded %d of %d messages", len(forwarded.messages), len(messages))
+				}
+			}
+			send(user)
+			firstUser, firstSystem := string(forwarded.messages[0]), string(forwarded.body["system"])
+			_, firstText, _ := transformText(asObject(forwarded.messages[0])["content"], nil)
+			if len(recalls) != 1 || recalls[0] != "Analyze this result" || len(compiledTurns) != 1 || compiledTurns[0] != 1 ||
+				!strings.Contains(firstText, "<vitacore_ephemeral>\nmemory 1") {
+				t.Fatalf("first request had queries %q, turns %v, and user text %q", recalls, compiledTurns, firstText)
+			}
+			send(user, call, result)
+			if len(recalls) != 1 || len(compiledTurns) != 1 || string(forwarded.messages[0]) != firstUser ||
+				string(forwarded.body["system"]) != firstSystem || string(forwarded.messages[1]) != call ||
+				string(forwarded.messages[2]) != result {
+				t.Fatalf("tool continuation changed the prompt or tool exchange: queries=%q turns=%v body=%s",
+					recalls, compiledTurns, encode(forwarded.body))
+			}
+			mixed := `{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"tool text"},{"type":"text","text":"A new question"}]}`
+			send(user, call, mixed)
+			_, mixedText, _ := transformText(asObject(forwarded.messages[2])["content"], nil)
+			if len(recalls) != 2 || recalls[1] != "A new question" || len(compiledTurns) != 2 || compiledTurns[1] != 2 ||
+				!strings.Contains(mixedText, "<vitacore_ephemeral>\nmemory 2") {
+				t.Fatalf("mixed result and human text were misclassified: queries=%q turns=%v text=%q", recalls, compiledTurns, mixedText)
+			}
+		})
+	}
+}
+
+func TestAnthropicToolResultOnlyHistoryRole(t *testing.T) {
+	body := asObject([]byte(`{"messages":[{"role":"user","content":"human prompt"},
+		{"role":"user","content":[{"type":"tool_result","content":"tool output"},{"type":"text","text":" "}]},
+		{"role":"assistant","content":"prefill"}]}`))
+	c := readConversation(body, false)
+	history, latest, count := c.clean(nil)
+	history = c.dropAssistantPrefill(history)
+	if latest != 0 || count != 1 || len(history) != 2 || history[1].role != "tool" ||
+		strings.TrimSpace(history[1].text) != "" || asString(asObject(c.messages[1])["role"]) != "user" {
+		t.Fatalf("unexpected tool history or wire role: history=%+v latest=%d count=%d wire=%s", history, latest, count, c.messages)
+	}
+}
+
 func TestAnthropicMessagesAndIngestion(t *testing.T) {
 	key, upstreamKey, token, beta := rand.Text(), rand.Text(), rand.Text(), rand.Text()
 	const version = "2023-06-01"
