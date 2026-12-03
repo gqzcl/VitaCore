@@ -29,7 +29,7 @@ make build-with-web
 ./bin/pavo serve
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。管理台通过同源根路径访问 `/healthz` 和 `/mcp`。后端启用 `PAVO_MEMORY_API_KEY` 时，在顶栏输入对应的运行期 Key 并点击“应用 Key”。
+访问 `http://127.0.0.1:8080/admin/`。管理台通过同源根路径访问 `/healthz` 和 `/mcp`。后端启用 `PAVO_ADMIN_API_KEY`（解锁人工审批、分类管理、硬删除、正式批量导入与做梦决策）或 `PAVO_MEMORY_API_KEY` 时，在顶栏输入对应的运行期 Key 并点击“应用 Key”。
 
 ## 验证前端
 
@@ -45,7 +45,7 @@ npm run build
 
 - 运行期 `X-Memory-Api-Key` **仅保存在浏览器内存**（`VitaCoreMcpClient` 实例字段），页面刷新后自动清空。
 - 源码、构建产物、`localStorage`、`sessionStorage`、Cookie 与 URL 查询参数均**不保存**任何凭据。
-- 所有写工具与高危操作（`record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_trigger`、`dream_decide`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_review_proposal`）均通过确认框展示具体影响范围，由操作者手动确认后才会发起调用；不会自动触发遗忘、回滚、彻底删除、批量重嵌入或历史回填。
+- 所有破坏性、管理员审批及高风险写入操作（`record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_trigger`、`dream_decide`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_review_proposal`、`kb_import_bundle(dry_run: false)`）均通过 `ConfirmDialog` 确认框展示具体影响范围，由操作者手动确认后才会发起调用；常规档案编辑/追加表单（`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_manage_links`、`kb_upsert_category`、`kb_restore_record`、`kb_delete_record(soft)`）由用户在表单提交按钮显式触发，不会后台自动执行遗忘、回滚、彻底删除、批量重嵌入或历史回填。
 
 ## 接口对照与能力边界
 

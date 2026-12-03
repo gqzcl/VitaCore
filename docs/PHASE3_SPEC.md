@@ -56,11 +56,12 @@
   - 面向本机个人管理员，基于 Vite + React 19 + TypeScript（[web/README.md](../web/README.md)）：支持开发态 `127.0.0.1:5173` 同源代理，以及通过 `make build-with-web`（`embedweb`）或 `./web/dist` / `PAVO_WEB_DIST_DIR` 由 Go `pavo serve` 直接同源托管在 `/admin/`（附带 CSP、`X-Frame-Options: DENY` 与 `nosniff` 安全头）。
   - **密钥安全**：运行期 `X-Memory-Api-Key` 仅保存在浏览器内存态（不写入源码、构建产物、`localStorage`、`sessionStorage`、Cookie 或日志），页面刷新即清空。
   - **操作与只读铁律**：L0 人格视图严格物理只读；请求具备 15 秒 `AbortController` 超时、数值空防御与 `ErrorBoundary`；所有受控写入与破坏性操作均通过支持 `Escape` 取消的确认模态框展示具体影响范围后再执行；绝不自动执行遗忘、回滚、批量重嵌入或历史回填。
-- **已实现四大视图**：
-  1. **健康与连接 ([HealthPage.tsx](../web/src/pages/HealthPage.tsx))**：`/healthz` 状态探活、`/mcp` 握手、12 个工具权限分级展示、4 个只读资源列表、`/mcp/legacy` 会话探测、401/403/断连错误处理与能力边界表。
+- **已实现视图（随 KB 演进持续扩展）**：
+  1. **健康与连接 ([HealthPage.tsx](../web/src/pages/HealthPage.tsx))**：`/healthz` 状态探活、`/mcp` 握手、全站 32 个 MCP 工具（含 18 个 KB 工具）与 6 个只读资源/模板清单、`/mcp/legacy` 会话探测、401/403/断连错误处理与能力边界表。
   2. **记忆与图谱 ([MemoryGraphPage.tsx](../web/src/pages/MemoryGraphPage.tsx))**：`recall_memory`（双通道与 `200ms` 熔断降级提示）、`memory_briefing`、`query_graph`（`as_of` 时间切片、独立展示有效时间 `valid_period` 与系统记录时间 `system_from` 及逐字 `source_quotes`）、候选事实 CLI 边界提示及受控写表单。
   3. **离线做梦 ([DreamPage.tsx](../web/src/pages/DreamPage.tsx))**：`dream_inspect` 运行概览与状态徽章、各阶段提案清单与 Before/After JSON 对比、行高亮 `Unified Diff`、`DREAMS.md` 安全隔离警示视图、勾选排除项执行 `partial_accept` 与 `dream_trigger` 入队。
   4. **人格与墓地 ([PersonaGraveyardPage.tsx](../web/src/pages/PersonaGraveyardPage.tsx))**：`get_persona_context` 与 `persona://l0/{mode}` 只读切换、`check_dead_ends` 与 `memory://graveyard/active` 四元组展示、`memory_briefing` 与 `memory://mental-models/{slug}` Markdown 查阅。
+  5. **知识档案库 ([KnowledgeBasePage.tsx](../web/src/pages/KnowledgeBasePage.tsx))**：详见 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)。
 - **前端明确标注的未暴露契约（仅 CLI 可用）**：候选事实审核与别名（`pavo facts pending|approve|reject|alias`）、记忆修订提案列表审批、做梦历史分页列表与做梦回滚（`pavo dream rollback`）、向量重嵌入（`pavo reembed`）及 L0 Git 同步（`pavo sync`）。
 
 ---
@@ -71,6 +72,7 @@
 | --- | --- | --- |
 | 三阶段算法、门控与 PG18 回滚集成 | `internal/dream/dream_test.go`（`TestEbbinghaus`、`TestPromotionGate`、`TestMentalModelRetention`、`TestREMQuoteGrounding`、`TestREMMixedLineage`、`TestDreamPG18StageApplyRollback`、`TestDreamPG18QueueAndReject`） | **已通过（`-race`）** |
 | CLI 做梦全生命周期 E2E | `internal/e2e/phase23_e2e_test.go`（`TestP23_DreamLifecycleCLIEndToEnd`） | **已通过（`-race`）** |
-| 前端 MCP 客户端单测与构建 | `cd web && npm run test`（`src/api/mcpClient.test.ts` 4/4）+ `npm run build`（`tsc --noEmit && vite build`） | **已通过** |
-| 真实浏览器隔离联调验收 | 隔离合成租户 `test_ui_admin` + `pavo serve` + Vite 代理：验证 401/运行期内存鉴权、`12` 工具/`4` 资源、`/mcp/legacy`、`recall_memory` 防 MemDrift、`query_graph` 双时态与引证、`dream_inspect` + `Unified Diff` + `DREAMS.md` + `Escape` 取消确认框 + `partial_accept` 实际更新、L0 只读/墓地/心智模型、`1280x800` 与 `390x844` 无溢出、`0` 条 JS 错误（验收后已清空测试租户） | **已通过** |
+| 知识档案库全链路与安全收口 E2E | `internal/e2e/kb_e2e_test.go`（`TestKBArchiveE2E`、`TestKBArchiveV2E2E`、`TestKBSecurityHardeningE2E`）+ `internal/e2e/hygiene_test.go` | **已通过（`-race`）** |
+| 前端单测、类型检查与构建 | `cd web && npm run typecheck && npm run test`（6 个测试文件、37 项用例全部通过）+ `npm run build` | **已通过** |
+| 真实浏览器隔离联调验收（Phase 3 基线） | 隔离合成租户 `test_ui_admin` + `pavo serve` + Vite 代理：验证 401/运行期内存鉴权、当时 12 工具 / 4 资源基线、`/mcp/legacy`、`recall_memory` 防 MemDrift、`query_graph` 双时态与引证、`dream_inspect` + `Unified Diff` + `DREAMS.md` + `Escape` 取消确认框 + `partial_accept` 实际更新、L0 只读/墓地/心智模型、`1280x800` 与 `390x844` 无溢出、`0` 条 JS 错误（验收后已清空测试租户） | **已通过（历史基线）** |
 | 真实外部 LLM 与第三方客户端联调 | — | **按计划暂缓** |

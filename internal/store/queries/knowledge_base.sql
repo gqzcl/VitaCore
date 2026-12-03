@@ -194,7 +194,7 @@ SELECT
     created_at, updated_at, deleted_at
 FROM kb_records
 WHERE tenant_id = $1
-  AND upper(record_code) = upper(sqlc.arg(record_code)::TEXT)
+  AND record_code = sqlc.arg(record_code)::TEXT
 LIMIT 1;
 
 -- name: GetKBRecordByIDForUpdate :one
@@ -217,7 +217,7 @@ SELECT
     created_at, updated_at, deleted_at
 FROM kb_records
 WHERE tenant_id = $1
-  AND upper(record_code) = upper(sqlc.arg(record_code)::TEXT)
+  AND record_code = sqlc.arg(record_code)::TEXT
 LIMIT 1
 FOR UPDATE;
 
@@ -237,7 +237,7 @@ SELECT
 FROM kb_code_aliases a
 JOIN kb_records r ON r.record_id = a.record_id AND r.tenant_id = a.tenant_id
 WHERE a.tenant_id = $1
-  AND upper(a.old_code) = upper(sqlc.arg(old_code)::TEXT)
+  AND a.old_code = sqlc.arg(old_code)::TEXT
 LIMIT 1;
 
 -- name: ListKBCodeAliasesForRecord :many
@@ -266,7 +266,16 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
   AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = sqlc.arg(scope_domain)::TEXT)
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
   AND (cardinality(sqlc.arg(filter_tags)::TEXT[]) = 0 OR r.tags @> sqlc.arg(filter_tags)::TEXT[])
-  AND (sqlc.arg(metadata_filter)::JSONB = '{}'::jsonb OR r.metadata @> sqlc.arg(metadata_filter)::JSONB)
+  AND (
+      sqlc.arg(metadata_filter)::JSONB = '{}'::jsonb
+      OR NOT EXISTS (
+          SELECT 1
+          FROM jsonb_each_text(sqlc.arg(metadata_filter)::JSONB) AS mf(k, v)
+          WHERE NOT (r.metadata ? mf.k)
+             OR jsonb_typeof(r.metadata -> mf.k) NOT IN ('string', 'number', 'boolean')
+             OR (r.metadata ->> mf.k) IS DISTINCT FROM mf.v
+      )
+  )
   AND (sqlc.narg(updated_after)::TIMESTAMPTZ IS NULL OR r.updated_at >= sqlc.narg(updated_after)::TIMESTAMPTZ)
   AND (sqlc.narg(updated_before)::TIMESTAMPTZ IS NULL OR r.updated_at <= sqlc.narg(updated_before)::TIMESTAMPTZ)
 ORDER BY
@@ -284,40 +293,52 @@ SELECT
     r.current_version, r.metadata, r.embedding_model, (r.embedding IS NOT NULL)::BOOLEAN AS has_embedding,
     r.created_at, r.updated_at, r.deleted_at,
     GREATEST(
-        CASE WHEN upper(r.record_code) = upper(sqlc.arg(q_text)::TEXT) THEN 10.0 ELSE 0.0 END,
+        CASE WHEN r.record_code = sqlc.arg(q_code)::TEXT THEN 10.0 ELSE 0.0 END,
         ts_rank_cd(r.fts_tsv, plainto_tsquery('simple', sqlc.arg(q_text)::TEXT)),
         similarity(r.title, sqlc.arg(q_text)::TEXT) * 1.4,
         word_similarity(sqlc.arg(q_text)::TEXT, r.title) * 1.2,
+        word_similarity(sqlc.arg(q_text)::TEXT, r.summary) * 1.1,
         word_similarity(sqlc.arg(q_text)::TEXT, r.body_markdown),
         CASE WHEN r.summary ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%') THEN 0.55 ELSE 0.0 END,
         CASE WHEN r.body_markdown ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%') THEN 0.40 ELSE 0.0 END
     )::DOUBLE PRECISION AS lex_score
 FROM kb_records r
 WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
-  AND r.deleted_at IS NULL
+  AND (
+      (sqlc.arg(deleted_mode)::TEXT = 'only_deleted' AND r.deleted_at IS NOT NULL)
+      OR (sqlc.arg(deleted_mode)::TEXT = 'all')
+      OR (sqlc.arg(deleted_mode)::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
+  )
   AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
   AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
   AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = sqlc.arg(scope_domain)::TEXT)
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
   AND (cardinality(sqlc.arg(filter_tags)::TEXT[]) = 0 OR r.tags @> sqlc.arg(filter_tags)::TEXT[])
-  AND (sqlc.arg(metadata_filter)::JSONB = '{}'::jsonb OR r.metadata @> sqlc.arg(metadata_filter)::JSONB)
+  AND (
+      sqlc.arg(metadata_filter)::JSONB = '{}'::jsonb
+      OR NOT EXISTS (
+          SELECT 1
+          FROM jsonb_each_text(sqlc.arg(metadata_filter)::JSONB) AS mf(k, v)
+          WHERE NOT (r.metadata ? mf.k)
+             OR jsonb_typeof(r.metadata -> mf.k) NOT IN ('string', 'number', 'boolean')
+             OR (r.metadata ->> mf.k) IS DISTINCT FROM mf.v
+      )
+  )
   AND (sqlc.narg(updated_after)::TIMESTAMPTZ IS NULL OR r.updated_at >= sqlc.narg(updated_after)::TIMESTAMPTZ)
   AND (sqlc.narg(updated_before)::TIMESTAMPTZ IS NULL OR r.updated_at <= sqlc.narg(updated_before)::TIMESTAMPTZ)
   AND (
-      upper(r.record_code) = upper(sqlc.arg(q_text)::TEXT)
+      r.record_code = sqlc.arg(q_code)::TEXT
       OR r.fts_tsv @@ plainto_tsquery('simple', sqlc.arg(q_text)::TEXT)
       OR r.title % sqlc.arg(q_text)::TEXT
-      OR word_similarity(sqlc.arg(q_text)::TEXT, r.title) >= 0.25
-      OR word_similarity(sqlc.arg(q_text)::TEXT, r.body_markdown) >= 0.25
+      OR sqlc.arg(q_text)::TEXT <% r.title
+      OR sqlc.arg(q_text)::TEXT <% r.summary
+      OR sqlc.arg(q_text)::TEXT <% r.body_markdown
+      OR r.tags @> ARRAY[sqlc.arg(q_lower)::TEXT]
       OR (length(sqlc.arg(q_text)::TEXT) >= 2 AND (
           r.record_code ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%')
           OR r.title ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%')
           OR r.summary ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%')
           OR r.body_markdown ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%')
-          OR EXISTS (
-              SELECT 1 FROM unnest(r.tags) AS tg
-              WHERE tg ILIKE ('%' || sqlc.arg(q_text)::TEXT || '%')
-          )
       ))
   )
 ORDER BY lex_score DESC, r.updated_at DESC
@@ -332,13 +353,26 @@ SELECT
     (1.0 - ((r.embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)))::DOUBLE PRECISION AS vec_score
 FROM kb_records r
 WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
-  AND r.deleted_at IS NULL
+  AND (
+      (sqlc.arg(deleted_mode)::TEXT = 'only_deleted' AND r.deleted_at IS NOT NULL)
+      OR (sqlc.arg(deleted_mode)::TEXT = 'all')
+      OR (sqlc.arg(deleted_mode)::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
+  )
   AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
   AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
   AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = sqlc.arg(scope_domain)::TEXT)
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
   AND (cardinality(sqlc.arg(filter_tags)::TEXT[]) = 0 OR r.tags @> sqlc.arg(filter_tags)::TEXT[])
-  AND (sqlc.arg(metadata_filter)::JSONB = '{}'::jsonb OR r.metadata @> sqlc.arg(metadata_filter)::JSONB)
+  AND (
+      sqlc.arg(metadata_filter)::JSONB = '{}'::jsonb
+      OR NOT EXISTS (
+          SELECT 1
+          FROM jsonb_each_text(sqlc.arg(metadata_filter)::JSONB) AS mf(k, v)
+          WHERE NOT (r.metadata ? mf.k)
+             OR jsonb_typeof(r.metadata -> mf.k) NOT IN ('string', 'number', 'boolean')
+             OR (r.metadata ->> mf.k) IS DISTINCT FROM mf.v
+      )
+  )
   AND (sqlc.narg(updated_after)::TIMESTAMPTZ IS NULL OR r.updated_at >= sqlc.narg(updated_after)::TIMESTAMPTZ)
   AND (sqlc.narg(updated_before)::TIMESTAMPTZ IS NULL OR r.updated_at <= sqlc.narg(updated_before)::TIMESTAMPTZ)
   AND r.status <> 'archived'
@@ -459,6 +493,7 @@ JOIN kb_records r ON r.record_id = l.dst_record_id
 WHERE l.tenant_id = $1
   AND l.src_record_id = $2
   AND r.deleted_at IS NULL
+  AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
 ORDER BY l.created_at DESC;
 
 -- name: ListKBIncomingLinks :many
@@ -477,6 +512,7 @@ JOIN kb_records r ON r.record_id = l.src_record_id
 WHERE l.tenant_id = $1
   AND l.dst_record_id = $2
   AND r.deleted_at IS NULL
+  AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
 ORDER BY l.created_at DESC;
 
 -- name: ListKBRecordsForGraph :many
@@ -488,6 +524,45 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
   AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
 ORDER BY r.updated_at DESC
+LIMIT sqlc.arg(max_nodes)::INT;
+
+-- name: ListKBGraphNeighborhood :many
+WITH RECURSIVE walk(record_id, depth) AS (
+    SELECT r0.record_id, 0 AS depth
+    FROM kb_records r0
+    WHERE r0.tenant_id = sqlc.arg(tenant_id)::TEXT
+      AND r0.record_id = sqlc.arg(center_id)::UUID
+      AND r0.deleted_at IS NULL
+      AND (sqlc.arg(category_slug)::TEXT = '' OR r0.category_slug = sqlc.arg(category_slug)::TEXT)
+      AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r0.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
+    UNION
+    SELECT
+        CASE WHEN l.src_record_id = w.record_id THEN l.dst_record_id ELSE l.src_record_id END AS record_id,
+        w.depth + 1 AS depth
+    FROM walk w
+    JOIN kb_record_links l
+      ON l.tenant_id = sqlc.arg(tenant_id)::TEXT
+     AND (l.src_record_id = w.record_id OR l.dst_record_id = w.record_id)
+    JOIN kb_records rn
+      ON rn.tenant_id = sqlc.arg(tenant_id)::TEXT
+     AND rn.record_id = CASE WHEN l.src_record_id = w.record_id THEN l.dst_record_id ELSE l.src_record_id END
+     AND rn.deleted_at IS NULL
+     AND (sqlc.arg(category_slug)::TEXT = '' OR rn.category_slug = sqlc.arg(category_slug)::TEXT)
+     AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (rn.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
+    WHERE w.depth < sqlc.arg(max_depth)::INT
+),
+ranked AS (
+    SELECT record_id, MIN(depth) AS min_depth
+    FROM walk
+    GROUP BY record_id
+)
+SELECT
+    r.record_id, r.record_code, r.category_slug, r.title, r.status, r.scope_domain
+FROM ranked rk
+JOIN kb_records r
+  ON r.tenant_id = sqlc.arg(tenant_id)::TEXT
+ AND r.record_id = rk.record_id
+ORDER BY rk.min_depth ASC, r.updated_at DESC, r.record_id DESC
 LIMIT sqlc.arg(max_nodes)::INT;
 
 -- name: ListKBLinksForRecords :many
@@ -517,6 +592,7 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
   AND (sqlc.arg(include_deleted)::BOOLEAN OR r.deleted_at IS NULL)
   AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
   AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
+  AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
 ORDER BY r.record_code ASC;
 
 -- name: ListKBRecordsNeedingEmbedding :many

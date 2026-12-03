@@ -1,4 +1,4 @@
-.PHONY: up down logs migrate migrate-down sqlc tidy test build build-web build-with-web run-serve run-worker
+.PHONY: up down logs migrate migrate-down sqlc tidy test check-hygiene build build-web build-with-web run-serve run-worker
 
 include .env.example
 -include .env
@@ -30,6 +30,9 @@ tidy:
 
 test:
 	go test -v -race ./...
+
+check-hygiene:
+	@! grep -rnE 'file:///home/|file:///Users/|例如 gqzcl' docs/ README.md AGENTS.md web/README.md internal/store/migrations/
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/pavo ./cmd/pavo

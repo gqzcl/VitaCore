@@ -278,7 +278,7 @@ func TestBootstrapSession(t *testing.T) {
 	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
 	checkForwarded(t, compiler.exports, core.PersonaExportRequest{Mode: core.ModeWorkEngineering, Target: "openai", Format: "full"})
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
-		TenantID: "alternate", Topic: "project", AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
+		TenantID: deps.Config.TenantID, Topic: "project", AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 	})
 	if !full.StatelessMode || !full.Persona.ReadOnlyL0 || full.Persona.ActiveMode != core.ModeWorkEngineering ||
 		full.CompiledShell != "full work_engineering" || full.TokenEstimate != 42 || full.RecommendedNext == "" ||
@@ -297,7 +297,7 @@ func TestBootstrapSession(t *testing.T) {
 }
 
 func TestCommitMemory(t *testing.T) {
-	deps, _, _ := testDependencies(core.TrustUserExplicit)
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
 	memory := &testTurnIngestor{calls: make(chan turnIngestCall, 8), insertCounts: make(chan int, 3)}
 	deps.Memory = memory
 	ctx, session := connectStatelessMCP(t, deps)
@@ -313,10 +313,10 @@ func TestCommitMemory(t *testing.T) {
 		},
 	}
 	wantTurns := []core.TurnIngestRecord{
-		{Role: "user", RawContent: " Project question ", TrustTier: core.TrustUserExplicit},
+		{Role: "user", RawContent: " Project question ", TrustTier: core.TrustAssistantDerived},
 		{Role: "assistant", RawContent: "Project answer", TrustTier: core.TrustAssistantDerived},
 		{Role: "tool", RawContent: "Project tool output", TrustTier: core.TrustExternalUntrusted},
-		{Role: "user", RawContent: "Project confirmation", TrustTier: core.TrustUserExplicit},
+		{Role: "user", RawContent: "Project confirmation", TrustTier: core.TrustAssistantDerived},
 	}
 	for i := range wantTurns {
 		wantTurns[i].TenantID = deps.Config.TenantID
@@ -344,7 +344,7 @@ func TestCommitMemory(t *testing.T) {
 	}
 	checkForwarded(t, memory.calls, turnIngestCall{jobType: "extract_turns", records: []core.TurnIngestRecord{{
 		TenantID: deps.Config.TenantID, SessionID: summary.SessionID, ScopeDomain: "general", Channel: "mcp",
-		Role: "user", RawContent: "Session summary", TrustTier: core.TrustUserExplicit,
+		Role: "user", RawContent: "Session summary", TrustTier: core.TrustAssistantDerived,
 	}}})
 
 	for _, field := range []string{"session_id", "scope_domain", "summary"} {

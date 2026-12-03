@@ -147,7 +147,7 @@ func (s *Server) kbListCategories(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBTaxonomyResult{}, errKBUnavailable
 	}
-	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(in.TenantID), in.TagLimit)
+	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, in.TenantID), in.TagLimit)
 	if err != nil {
 		return nil, res, err
 	}
@@ -158,7 +158,11 @@ func (s *Server) kbUpsertCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBCategory{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	if err := s.requireAdmin(ctx); err != nil {
+		return nil, core.KBCategory{}, err
+	}
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.UpsertCategory(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -191,7 +195,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 		return nil, core.KBSearchResult{}, errKBUnavailable
 	}
 	res, err := s.deps.KnowledgeBase.Search(ctx, core.KBSearchRequest{
-		TenantID:        s.tenant(in.TenantID),
+		TenantID:        s.tenant(ctx, in.TenantID),
 		Query:           in.Query,
 		SearchMode:      in.SearchMode,
 		CategorySlug:    in.CategorySlug,
@@ -202,7 +206,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 		DeletedMode:     in.DeletedMode,
 		IncludeBody:     in.IncludeBody,
 		ActiveMode:      in.Mode,
-		HasWorkTools:    in.HasWorkTools,
+		HasWorkTools:    s.effectiveHasWorkTools(ctx, in.HasWorkTools),
 		UpdatedAfter:    in.UpdatedAfter,
 		UpdatedBefore:   in.UpdatedBefore,
 		SortBy:          in.SortBy,
@@ -216,11 +220,13 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 }
 
 type kbGetRecordInput struct {
-	TenantID        string `json:"tenant_id,omitempty"`
-	RecordCode      string `json:"record_code,omitempty"`
-	RecordID        string `json:"record_id,omitempty"`
-	IncludeLinks    *bool  `json:"include_links,omitempty"`
-	IncludeVersions bool   `json:"include_versions,omitempty"`
+	TenantID        string           `json:"tenant_id,omitempty"`
+	RecordCode      string           `json:"record_code,omitempty"`
+	RecordID        string           `json:"record_id,omitempty"`
+	IncludeLinks    *bool            `json:"include_links,omitempty"`
+	IncludeVersions bool             `json:"include_versions,omitempty"`
+	Mode            core.PersonaMode `json:"mode,omitempty"`
+	HasWorkTools    bool             `json:"has_work_tools,omitempty"`
 }
 
 func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbGetRecordInput) (*mcp.CallToolResult, core.KBRecordDetail, error) {
@@ -238,7 +244,11 @@ func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbG
 	if in.IncludeLinks != nil {
 		includeLinks = *in.IncludeLinks
 	}
-	res, err := s.deps.KnowledgeBase.GetRecord(ctx, s.tenant(in.TenantID), ref, includeLinks, in.IncludeVersions)
+	res, err := s.deps.KnowledgeBase.GetRecord(ctx, core.KBGetRecordRequest{
+		TenantID: s.tenant(ctx, in.TenantID), Ref: ref, IncludeLinks: includeLinks,
+		IncludeVersions: in.IncludeVersions, ActiveMode: in.Mode,
+		HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools),
+	})
 	if err != nil {
 		return nil, res, err
 	}
@@ -267,7 +277,7 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, core.KBRecordWriteResult{}, errKBUnavailable
 	}
 	res, err := s.deps.KnowledgeBase.CreateRecord(ctx, core.KBCreateRecordInput{
-		TenantID:     s.tenant(in.TenantID),
+		TenantID:     s.tenant(ctx, in.TenantID),
 		RecordCode:   in.RecordCode,
 		CategorySlug: in.CategorySlug,
 		Title:        in.Title,
@@ -280,7 +290,7 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		RelatedCodes: in.RelatedCodes,
 		ChangeNote:   in.ChangeNote,
 		EditorActor:  in.EditorActor,
-		TrustTier:    s.deps.DefaultTrustTier,
+		TrustTier:    s.callerTier(ctx),
 	})
 	if err != nil {
 		return nil, res, err
@@ -319,7 +329,7 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		metaPtr = &m
 	}
 	res, err := s.deps.KnowledgeBase.UpdateRecord(ctx, core.KBUpdateRecordInput{
-		TenantID:        s.tenant(in.TenantID),
+		TenantID:        s.tenant(ctx, in.TenantID),
 		RecordID:        in.RecordID,
 		RecordCode:      in.RecordCode,
 		CategorySlug:    in.CategorySlug,
@@ -333,7 +343,7 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		ChangeNote:      in.ChangeNote,
 		EditorActor:     in.EditorActor,
 		ExpectedVersion: in.ExpectedVersion,
-		TrustTier:       s.deps.DefaultTrustTier,
+		TrustTier:       s.callerTier(ctx),
 	})
 	if err != nil {
 		return nil, res, err
@@ -345,11 +355,13 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 type kbHistoryInput struct {
-	TenantID           string `json:"tenant_id,omitempty"`
-	RecordID           string `json:"record_id,omitempty"`
-	RecordCode         string `json:"record_code,omitempty"`
-	CompareFromVersion int32  `json:"compare_from_version,omitempty"`
-	CompareToVersion   int32  `json:"compare_to_version,omitempty"`
+	TenantID           string           `json:"tenant_id,omitempty"`
+	RecordID           string           `json:"record_id,omitempty"`
+	RecordCode         string           `json:"record_code,omitempty"`
+	CompareFromVersion int32            `json:"compare_from_version,omitempty"`
+	CompareToVersion   int32            `json:"compare_to_version,omitempty"`
+	Mode               core.PersonaMode `json:"mode,omitempty"`
+	HasWorkTools       bool             `json:"has_work_tools,omitempty"`
 }
 
 func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in kbHistoryInput) (*mcp.CallToolResult, core.KBRecordHistoryResult, error) {
@@ -357,11 +369,12 @@ func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in
 		return nil, core.KBRecordHistoryResult{}, errKBUnavailable
 	}
 	res, err := s.deps.KnowledgeBase.RecordHistory(ctx, core.KBRecordHistoryRequest{
-		TenantID:           s.tenant(in.TenantID),
+		TenantID:           s.tenant(ctx, in.TenantID),
 		RecordID:           in.RecordID,
 		RecordCode:         in.RecordCode,
 		CompareFromVersion: in.CompareFromVersion,
 		CompareToVersion:   in.CompareToVersion,
+		ActiveMode:         in.Mode, HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools),
 	})
 	if err != nil {
 		return nil, res, err
@@ -384,13 +397,13 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, core.KBRecordWriteResult{}, errKBUnavailable
 	}
 	res, err := s.deps.KnowledgeBase.RollbackRecord(ctx, core.KBRollbackInput{
-		TenantID:      s.tenant(in.TenantID),
+		TenantID:      s.tenant(ctx, in.TenantID),
 		RecordID:      in.RecordID,
 		RecordCode:    in.RecordCode,
 		TargetVersion: in.TargetVersion,
 		Reason:        in.Reason,
 		EditorActor:   in.EditorActor,
-		TrustTier:     s.deps.DefaultTrustTier,
+		TrustTier:     s.callerTier(ctx),
 	})
 	if err != nil {
 		return nil, res, err
@@ -412,12 +425,13 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 		return nil, core.KBLinkResult{}, errKBUnavailable
 	}
 	res, err := s.deps.KnowledgeBase.ManageLink(ctx, core.KBLinkInput{
-		TenantID:     s.tenant(in.TenantID),
+		TenantID:     s.tenant(ctx, in.TenantID),
 		Action:       in.Action,
 		SrcCode:      in.SrcCode,
 		DstCode:      in.DstCode,
 		RelationType: in.RelationType,
 		Note:         in.Note,
+		TrustTier:    s.callerTier(ctx),
 	})
 	if err != nil {
 		return nil, res, err
@@ -434,8 +448,8 @@ func (s *Server) kbAppendEntry(ctx context.Context, _ *mcp.CallToolRequest, in k
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBAppendEntryResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
-	in.TrustTier = s.deps.DefaultTrustTier
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.AppendEntry(ctx, in.KBAppendEntryInput)
 	if err != nil {
 		return nil, res, err
@@ -450,7 +464,13 @@ func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBDeleteRecordResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	if in.HardDelete {
+		if err := s.requireAdmin(ctx); err != nil {
+			return nil, core.KBDeleteRecordResult{}, err
+		}
+	}
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.DeleteRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -465,7 +485,8 @@ func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBRecord{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.RestoreRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -477,7 +498,8 @@ func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBListProposalsResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.HasWorkTools = s.effectiveHasWorkTools(ctx, in.HasWorkTools)
 	res, err := s.deps.KnowledgeBase.ListProposals(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -489,7 +511,11 @@ func (s *Server) kbReviewProposal(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBReviewProposalResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	if err := s.requireAdmin(ctx); err != nil {
+		return nil, core.KBReviewProposalResult{}, err
+	}
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.ReviewProposal(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -501,7 +527,11 @@ func (s *Server) kbDeleteCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBDeleteCategoryResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	if err := s.requireAdmin(ctx); err != nil {
+		return nil, core.KBDeleteCategoryResult{}, err
+	}
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.DeleteCategory(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -513,7 +543,8 @@ func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in cor
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBGraphResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.HasWorkTools = s.effectiveHasWorkTools(ctx, in.HasWorkTools)
 	res, err := s.deps.KnowledgeBase.GetLinkGraph(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -525,7 +556,8 @@ func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBExportBundle{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.HasWorkTools = s.effectiveHasWorkTools(ctx, in.HasWorkTools)
 	res, err := s.deps.KnowledgeBase.ExportBundle(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -542,8 +574,11 @@ func (s *Server) kbImportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBImportResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(in.TenantID)
-	in.TrustTier = s.deps.DefaultTrustTier
+	if err := s.requireAdmin(ctx); err != nil {
+		return nil, core.KBImportResult{}, err
+	}
+	in.TenantID = s.tenant(ctx, in.TenantID)
+	in.TrustTier = s.callerTier(ctx)
 	res, err := s.deps.KnowledgeBase.ImportBundle(ctx, in.KBImportRequest)
 	if err != nil {
 		return nil, res, err

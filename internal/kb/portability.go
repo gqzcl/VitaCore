@@ -18,6 +18,9 @@ import (
 )
 
 func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (core.KBExportBundle, error) {
+	if req.ActiveMode == core.ModeIncognito {
+		return core.KBExportBundle{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBExportBundle{}, errDBUnavailable
 	}
@@ -35,6 +38,7 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 		return core.KBExportBundle{}, err
 	}
 	category := strings.ToLower(strings.TrimSpace(req.CategorySlug))
+	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
 	result := core.KBExportBundle{
 		SchemaVersion: "2", TenantID: tenant, Format: format, ExportedAt: time.Now().UTC(),
 	}
@@ -50,7 +54,7 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 			}
 		}
 		rows, err := q.ListAllKBRecordsForExport(ctx, sqlcgen.ListAllKBRecordsForExportParams{
-			TenantID: tenant, CategorySlug: category, Status: status, IncludeDeleted: req.IncludeDeleted,
+			TenantID: tenant, CategorySlug: category, Status: status, IncludeDeleted: req.IncludeDeleted, ExcludeScopes: excludeScopes,
 		})
 		if err != nil {
 			return err
@@ -63,9 +67,9 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 			}
 			var links []core.KBRecordLink
 			if req.IncludeDeleted {
-				links, err = listExportLinks(ctx, tx, tenant, row.RecordID)
+				links, err = listExportLinks(ctx, tx, tenant, row.RecordID, excludeScopes)
 			} else {
-				links, err = listOutgoingLinks(ctx, q, tenant, row.RecordID)
+				links, err = listOutgoingLinks(ctx, q, tenant, row.RecordID, excludeScopes)
 			}
 			if err != nil {
 				return err
@@ -89,15 +93,15 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 	return result, nil
 }
 
-func listOutgoingLinks(ctx context.Context, q *sqlcgen.Queries, tenant string, recordID uuid.UUID) ([]core.KBRecordLink, error) {
-	rows, err := q.ListKBOutgoingLinks(ctx, sqlcgen.ListKBOutgoingLinksParams{TenantID: tenant, SrcRecordID: recordID})
+func listOutgoingLinks(ctx context.Context, q *sqlcgen.Queries, tenant string, recordID uuid.UUID, excludeScopes []string) ([]core.KBRecordLink, error) {
+	rows, err := q.ListKBOutgoingLinks(ctx, sqlcgen.ListKBOutgoingLinksParams{TenantID: tenant, SrcRecordID: recordID, ExcludeScopes: excludeScopes})
 	if err != nil {
 		return nil, err
 	}
 	return toCoreOutgoingLinks(rows), nil
 }
 
-func listExportLinks(ctx context.Context, tx pgx.Tx, tenant string, recordID uuid.UUID) ([]core.KBRecordLink, error) {
+func listExportLinks(ctx context.Context, tx pgx.Tx, tenant string, recordID uuid.UUID, excludeScopes []string) ([]core.KBRecordLink, error) {
 	// Include links to trashed peers when exporting the trash as well.
 	rows, err := tx.Query(ctx, `
 		SELECT l.link_id, l.relation_type, l.note, l.created_at,
@@ -106,7 +110,8 @@ func listExportLinks(ctx context.Context, tx pgx.Tx, tenant string, recordID uui
 		FROM kb_record_links l
 		JOIN kb_records r ON r.record_id = l.dst_record_id AND r.tenant_id = l.tenant_id
 		WHERE l.tenant_id = $1 AND l.src_record_id = $2
-		ORDER BY l.created_at DESC, l.link_id DESC`, tenant, recordID)
+		  AND (cardinality($3::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($3::TEXT[])))
+		ORDER BY l.created_at DESC, l.link_id DESC`, tenant, recordID, excludeScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +277,9 @@ func frontmatterMetadata(header string, node yaml.Node) (json.RawMessage, error)
 }
 
 func (s *Service) ImportBundle(ctx context.Context, req core.KBImportRequest) (core.KBImportResult, error) {
+	if err := requireHumanAdmin(req.TrustTier); err != nil {
+		return core.KBImportResult{}, err
+	}
 	if s.pool == nil {
 		return core.KBImportResult{}, errDBUnavailable
 	}

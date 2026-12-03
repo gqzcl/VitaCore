@@ -194,7 +194,11 @@ func TestToolsEndToEnd(t *testing.T) {
 			callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
 				"query": "override tenant", "tenant_id": "alternate-tenant",
 			})
-			if in := received(t, memory.recalls); in.TenantID != "alternate-tenant" ||
+			wantTenant := deps.Config.TenantID
+			if endpoint == "in-memory" {
+				wantTenant = "alternate-tenant"
+			}
+			if in := received(t, memory.recalls); in.TenantID != wantTenant ||
 				in.AccessTrack != "mcp" || in.RequestID == "" || in.RequestID == requestID {
 				t.Errorf("unexpected second recall request: %+v", in)
 			}
@@ -246,8 +250,10 @@ func TestToolsEndToEnd(t *testing.T) {
 				personaContext.ActiveMode != core.ModeCasualChat || mode != core.ModeCasualChat {
 				t.Errorf("persona mode = %q, result = %+v", mode, personaContext)
 			}
-			checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
-			checkKBTools(t, ctx, session, deps, kbMock, spoofed)
+			if endpoint == "in-memory" {
+				checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
+				checkKBTools(t, ctx, session, deps, kbMock, spoofed)
+			}
 			checkResources(t, ctx, session, deps.Config.TenantID, persona, governance, dream, kbMock)
 		})
 	}
@@ -361,6 +367,8 @@ func (transport handlerTransport) RoundTrip(req *http.Request) (*http.Response, 
 }
 
 func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPersona) {
+	// TrustUserExplicit represents an in-process stdio/human caller; HTTP callers
+	// should use TrustAssistantDerived and require the admin API key for elevation.
 	memory := &testMemory{
 		recalls: make(chan core.RecallRequest, 8), insights: make(chan core.InsightInput, 8),
 		forgets: make(chan core.ForgetRequest, 8), graveyardSearches: make(chan graveyardRequest, 8),

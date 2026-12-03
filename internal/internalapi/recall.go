@@ -40,10 +40,11 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := core.PersonaMode(strings.ToLower(strings.TrimSpace(string(in.Mode))))
-	workScope := in.HasWorkTools || strings.HasPrefix(string(mode), "work_")
+	hasWorkTools := in.HasWorkTools || forceWorkModeFromCtx(r.Context()) || h.deps.Config.ForceWorkMode
+	workScope := hasWorkTools || strings.HasPrefix(string(mode), "work_")
 	scopes := core.ResolveEffectiveScopes(in.Scopes, mode, workScope)
 	tenant := strings.TrimSpace(in.TenantID)
-	if tenant == "" {
+	if !isAdminFromCtx(r.Context()) || tenant == "" {
 		tenant = h.deps.Config.TenantID
 	}
 
@@ -68,7 +69,7 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 		} else {
 			req := core.RecallRequest{
 				TenantID: tenant, QueryText: query, AllowedScopes: slices.Clone(scopes), ActiveMode: mode,
-				HasWorkTools: in.HasWorkTools, BudgetTokens: in.BudgetTokens, IncludeGraveyard: in.IncludeGraveyard,
+				HasWorkTools: hasWorkTools, BudgetTokens: in.BudgetTokens, IncludeGraveyard: in.IncludeGraveyard,
 			}
 			result := startTask(ctx, h.recallSlots, func() (core.RecallPacket, error) {
 				return h.deps.Retriever.Recall(ctx, req)

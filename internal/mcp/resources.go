@@ -82,7 +82,7 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 	if err != nil || slug == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	model, err := s.deps.Governance.GetMentalModel(ctx, s.tenant(""), nil, slug)
+	model, err := s.deps.Governance.GetMentalModel(ctx, s.tenant(ctx, ""), nil, slug)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
@@ -99,7 +99,7 @@ func (s *Server) latestDiaryResource(ctx context.Context, _ *mcp.ReadResourceReq
 	if s.deps.Dream == nil {
 		return nil, errDreamUnavailable
 	}
-	diary, err := s.deps.Dream.LatestDiary(ctx, s.tenant(""))
+	diary, err := s.deps.Dream.LatestDiary(ctx, s.tenant(ctx, ""))
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (s *Server) activeGraveyardResource(ctx context.Context, _ *mcp.ReadResourc
 	if s.deps.Governance == nil {
 		return nil, errGovernanceUnavailable
 	}
-	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, s.tenant(""), nil, 0)
+	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, s.tenant(ctx, ""), nil, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (s *Server) kbCategoriesResource(ctx context.Context, _ *mcp.ReadResourceRe
 	if s.deps.KnowledgeBase == nil {
 		return nil, errKBUnavailable
 	}
-	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(""), 50)
+	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, ""), 50)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,10 @@ func (s *Server) kbRecordResource(ctx context.Context, req *mcp.ReadResourceRequ
 	if err != nil || strings.TrimSpace(code) == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	detail, err := s.deps.KnowledgeBase.GetRecord(ctx, s.tenant(""), code, true, false)
+	detail, err := s.deps.KnowledgeBase.GetRecord(ctx, core.KBGetRecordRequest{
+		TenantID: s.tenant(ctx, ""), Ref: code, IncludeLinks: true,
+		ActiveMode: core.ModeCasualChat, HasWorkTools: s.effectiveHasWorkTools(ctx, false),
+	})
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}

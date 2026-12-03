@@ -29,7 +29,8 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 5. **Split-Prefix KV Cache 与 MemDrift 隔离**：
    - 静态前缀（Tools → 编译 L0 壳 → 静态基底锚点）锁死在缓存断点前，严禁混入动态时间戳或召回记忆。
    - 瞬态记忆与动态 Few-shot 统一附着在最新 user 消息尾部，下轮入库与历史归一化时必须剥离（防回环再摄入与缓存击穿）。
-   - `work_*` 模态或携带代码/运维工具时，代码层硬性屏蔽 `personal_life` 域记忆（防 MemDrift）。
+   - `work_*` 模态、携带代码/运维工具或开启 `PAVO_FORCE_WORK_MODE=true` / `X-Pavo-Force-Work-Mode: true` 时，代码层硬性屏蔽 `personal_life` 域记忆与档案（防 MemDrift，调用方不可降级）。
+   - HTTP MCP 与 `/internal/*` 按 `PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权，非回环监听无 `PAVO_MEMORY_API_KEY` 拒绝启动。
 6. **数据访问层规范**：任何表结构变更必须新增 Goose SQL 迁移并运行 `sqlc generate`，禁止手改 `internal/store/sqlcgen/`。
 
 ## 目录边界
@@ -37,7 +38,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/core/`：零外部依赖的领域模型与接口契约（所有包以此对齐）
 - `internal/config/` 与 `internal/app/`：配置加载与服务装配接线
 - `internal/internalapi/`：受鉴权与严格白名单 CORS 保护的 `/internal/recall` 与 `/internal/ingest` 轻量端点
-- `internal/store/`：Goose 迁移（`0001–0006`）、sqlc 查询与生成代码
+- `internal/store/`：Goose 迁移（`0001–0007`）、sqlc 查询与生成代码
 - `internal/persona/`：Git IR 同步、跨模型编译器、多目标只读导出与 marker 合并、滞回切档、五大模型补丁、压缩重锚定与 A-Anchor
 - `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
 - `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 18 个 `kb_*` 工具）、6 只读资源/模板（含 `kb://categories` 与 `kb://records/{code}`）与 `stdio`

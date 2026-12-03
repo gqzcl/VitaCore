@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -92,6 +93,9 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 			if anthropicUpstreamURL != "" {
 				cfg.UpstreamAnthropicBaseURL = anthropicUpstreamURL
 			}
+			if err := validateListenSecurity(cfg.ListenAddr, cfg.MemoryAPIKey, cfg.AdminAPIKey); err != nil {
+				return err
+			}
 
 			ctx, cancel := signalContext()
 			defer cancel()
@@ -136,6 +140,21 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().StringVar(&upstreamURL, "upstream", "", "上游 OpenAI 兼容地址（默认读取 PAVO_UPSTREAM_OPENAI_BASE_URL）")
 	cmd.Flags().StringVar(&anthropicUpstreamURL, "anthropic-upstream", "", "上游 Anthropic 地址（默认读取 PAVO_UPSTREAM_ANTHROPIC_BASE_URL）")
 	return cmd
+}
+
+func validateListenSecurity(listenAddr, memoryAPIKey, _ string) error {
+	host, _, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return fmt.Errorf("invalid listen address %q: %w", listenAddr, err)
+	}
+	loopback := strings.EqualFold(host, "localhost")
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		loopback = addr.IsLoopback()
+	}
+	if !loopback && strings.TrimSpace(memoryAPIKey) == "" {
+		return errors.New("PAVO_MEMORY_API_KEY is required when listening on a non-loopback address")
+	}
+	return nil
 }
 
 func newWorkerCmd(loadCfg func() config.Config) *cobra.Command {

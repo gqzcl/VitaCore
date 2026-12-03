@@ -1,9 +1,11 @@
 package internalapi
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/core"
@@ -33,6 +35,13 @@ func referencesL0(text string) bool {
 }
 
 func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
+	select {
+	case h.ingestSlots <- struct{}{}:
+		defer func() { <-h.ingestSlots }()
+	default:
+		http.Error(w, "Too many ingest requests", http.StatusServiceUnavailable)
+		return
+	}
 	var in ingestInput
 	if !readJSON(w, r, &in) {
 		return
@@ -57,7 +66,8 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	turns := append(in.Turns, ingestTurn{Role: "user", Content: in.UserText}, ingestTurn{Role: "assistant", Content: in.AssistantText})
 	records := make([]core.TurnIngestRecord, 0, len(turns))
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
 	previousHash := "genesis"
 	for _, turn := range turns {
 		if referencesL0(turn.Role) || referencesL0(turn.Content) {

@@ -83,14 +83,16 @@ type KBCategoryUpsertInput struct {
 	Description      string          `json:"description,omitempty"`
 	FieldSchema      []KBFieldSchema `json:"field_schema,omitempty"`
 	AgentWritePolicy string          `json:"agent_write_policy,omitempty"`
+	TrustTier        TrustTier       `json:"-"`
 }
 
 // KBDeleteCategoryInput deletes an empty category or merges/migrates its records into another category.
 type KBDeleteCategoryInput struct {
-	TenantID   string `json:"tenant_id,omitempty"`
-	Slug       string `json:"slug"`
-	TargetSlug string `json:"target_slug,omitempty"`
-	Renumber   bool   `json:"renumber,omitempty"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	Slug       string    `json:"slug"`
+	TargetSlug string    `json:"target_slug,omitempty"`
+	Renumber   bool      `json:"renumber,omitempty"`
+	TrustTier  TrustTier `json:"-"`
 }
 
 // KBDeleteCategoryResult summarizes a category deletion/migration operation.
@@ -169,6 +171,16 @@ type KBRecordVersion struct {
 	CreatedAt             time.Time       `json:"created_at"`
 }
 
+// KBGetRecordRequest fetches a full record detail card with mode/scope enforcement.
+type KBGetRecordRequest struct {
+	TenantID        string      `json:"tenant_id,omitempty"`
+	Ref             string      `json:"ref"`
+	IncludeLinks    bool        `json:"include_links,omitempty"`
+	IncludeVersions bool        `json:"include_versions,omitempty"`
+	ActiveMode      PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools    bool        `json:"has_work_tools,omitempty"`
+}
+
 // KBRecordDetail bundles a KBRecord with its bidirectional links, timeline entries, aliases, and versions.
 type KBRecordDetail struct {
 	Record         KBRecord          `json:"record"`
@@ -216,6 +228,8 @@ type KBSearchResult struct {
 	SearchModeUsed   string        `json:"search_mode_used"`
 	DegradedSemantic bool          `json:"degraded_semantic"`
 	TotalCount       int           `json:"total_count"`
+	TotalIsExact     bool          `json:"total_is_exact"`
+	HasMore          bool          `json:"has_more"`
 	LatencyMS        int64         `json:"latency_ms"`
 	Items            []KBSearchHit `json:"items"`
 }
@@ -289,25 +303,29 @@ type KBAppendEntryResult struct {
 
 // KBDeleteRecordInput soft-deletes or permanently purges a record.
 type KBDeleteRecordInput struct {
-	TenantID   string `json:"tenant_id,omitempty"`
-	RecordID   string `json:"record_id,omitempty"`
-	RecordCode string `json:"record_code,omitempty"`
-	HardDelete bool   `json:"hard_delete,omitempty"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	RecordID   string    `json:"record_id,omitempty"`
+	RecordCode string    `json:"record_code,omitempty"`
+	HardDelete bool      `json:"hard_delete,omitempty"`
+	TrustTier  TrustTier `json:"-"`
 }
 
-// KBDeleteRecordResult reports soft-delete or permanent purge status.
+// KBDeleteRecordResult reports soft-delete, staged proposal, or permanent purge status.
 type KBDeleteRecordResult struct {
-	RecordID   string     `json:"record_id"`
-	RecordCode string     `json:"record_code"`
-	HardDelete bool       `json:"hard_delete"`
-	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
+	RecordID         string     `json:"record_id"`
+	RecordCode       string     `json:"record_code"`
+	HardDelete       bool       `json:"hard_delete"`
+	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
+	PendingReview    bool       `json:"pending_review,omitempty"`
+	StagedProposalID string     `json:"staged_proposal_id,omitempty"`
 }
 
 // KBRestoreRecordInput restores a soft-deleted record from trash.
 type KBRestoreRecordInput struct {
-	TenantID   string `json:"tenant_id,omitempty"`
-	RecordID   string `json:"record_id,omitempty"`
-	RecordCode string `json:"record_code,omitempty"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	RecordID   string    `json:"record_id,omitempty"`
+	RecordCode string    `json:"record_code,omitempty"`
+	TrustTier  TrustTier `json:"-"`
 }
 
 // KBWriteProposal captures a staged create/update/append proposal awaiting human approval.
@@ -330,9 +348,11 @@ type KBWriteProposal struct {
 
 // KBListProposalsRequest filters staged write proposals.
 type KBListProposalsRequest struct {
-	TenantID string `json:"tenant_id,omitempty"`
-	Status   string `json:"status,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	TenantID     string      `json:"tenant_id,omitempty"`
+	Status       string      `json:"status,omitempty"`
+	Limit        int         `json:"limit,omitempty"`
+	ActiveMode   PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools bool        `json:"has_work_tools,omitempty"`
 }
 
 // KBListProposalsResult returns staged write proposals.
@@ -343,10 +363,11 @@ type KBListProposalsResult struct {
 
 // KBReviewProposalInput approves or rejects a staged write proposal.
 type KBReviewProposalInput struct {
-	TenantID   string `json:"tenant_id,omitempty"`
-	ProposalID string `json:"proposal_id"`
-	Action     string `json:"action"` // "approve" | "reject"
-	ReviewNote string `json:"review_note,omitempty"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	ProposalID string    `json:"proposal_id"`
+	Action     string    `json:"action"` // "approve" | "reject"
+	ReviewNote string    `json:"review_note,omitempty"`
+	TrustTier  TrustTier `json:"-"`
 }
 
 // KBReviewProposalResult summarizes the review decision and any applied record write.
@@ -358,11 +379,13 @@ type KBReviewProposalResult struct {
 
 // KBRecordHistoryRequest queries revision history and an optional unified diff between two versions.
 type KBRecordHistoryRequest struct {
-	TenantID           string `json:"tenant_id,omitempty"`
-	RecordID           string `json:"record_id,omitempty"`
-	RecordCode         string `json:"record_code,omitempty"`
-	CompareFromVersion int32  `json:"compare_from_version,omitempty"`
-	CompareToVersion   int32  `json:"compare_to_version,omitempty"`
+	TenantID           string      `json:"tenant_id,omitempty"`
+	RecordID           string      `json:"record_id,omitempty"`
+	RecordCode         string      `json:"record_code,omitempty"`
+	CompareFromVersion int32       `json:"compare_from_version,omitempty"`
+	CompareToVersion   int32       `json:"compare_to_version,omitempty"`
+	ActiveMode         PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools       bool        `json:"has_work_tools,omitempty"`
 }
 
 // KBRecordHistoryResult returns version snapshots and a server-computed unified diff.
@@ -389,21 +412,24 @@ type KBRollbackInput struct {
 
 // KBLinkInput adds or removes a directed link between two archive records.
 type KBLinkInput struct {
-	TenantID     string `json:"tenant_id,omitempty"`
-	Action       string `json:"action"` // "add" | "remove"
-	SrcCode      string `json:"src_code"`
-	DstCode      string `json:"dst_code"`
-	RelationType string `json:"relation_type,omitempty"`
-	Note         string `json:"note,omitempty"`
+	TenantID     string    `json:"tenant_id,omitempty"`
+	Action       string    `json:"action"` // "add" | "remove"
+	SrcCode      string    `json:"src_code"`
+	DstCode      string    `json:"dst_code"`
+	RelationType string    `json:"relation_type,omitempty"`
+	Note         string    `json:"note,omitempty"`
+	TrustTier    TrustTier `json:"-"`
 }
 
-// KBLinkResult reports the outcome of a link management operation.
+// KBLinkResult reports the outcome of a link management operation or staged proposal.
 type KBLinkResult struct {
-	Action       string `json:"action"`
-	SrcCode      string `json:"src_code"`
-	DstCode      string `json:"dst_code"`
-	RelationType string `json:"relation_type"`
-	Affected     int64  `json:"affected"`
+	Action           string `json:"action"`
+	SrcCode          string `json:"src_code"`
+	DstCode          string `json:"dst_code"`
+	RelationType     string `json:"relation_type"`
+	Affected         int64  `json:"affected"`
+	PendingReview    bool   `json:"pending_review,omitempty"`
+	StagedProposalID string `json:"staged_proposal_id,omitempty"`
 }
 
 // KBGraphRequest queries an archive link network graph.
@@ -444,11 +470,13 @@ type KBGraphResult struct {
 
 // KBExportRequest configures batch export of archive categories, records, entries, and links.
 type KBExportRequest struct {
-	TenantID       string `json:"tenant_id,omitempty"`
-	CategorySlug   string `json:"category_slug,omitempty"`
-	Status         string `json:"status,omitempty"`
-	Format         string `json:"format,omitempty"` // "json" | "markdown"
-	IncludeDeleted bool   `json:"include_deleted,omitempty"`
+	TenantID       string      `json:"tenant_id,omitempty"`
+	CategorySlug   string      `json:"category_slug,omitempty"`
+	Status         string      `json:"status,omitempty"`
+	Format         string      `json:"format,omitempty"` // "json" | "markdown"
+	IncludeDeleted bool        `json:"include_deleted,omitempty"`
+	ActiveMode     PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools   bool        `json:"has_work_tools,omitempty"`
 }
 
 // KBExportRecord pairs a KBRecord with its entries, outgoing links, and optional Markdown document.
@@ -521,7 +549,7 @@ type KnowledgeBaseService interface {
 	UpsertCategory(ctx context.Context, in KBCategoryUpsertInput) (KBCategory, error)
 	DeleteCategory(ctx context.Context, in KBDeleteCategoryInput) (KBDeleteCategoryResult, error)
 	Search(ctx context.Context, req KBSearchRequest) (KBSearchResult, error)
-	GetRecord(ctx context.Context, tenantID, ref string, includeLinks, includeVersions bool) (KBRecordDetail, error)
+	GetRecord(ctx context.Context, req KBGetRecordRequest) (KBRecordDetail, error)
 	CreateRecord(ctx context.Context, in KBCreateRecordInput) (KBRecordWriteResult, error)
 	UpdateRecord(ctx context.Context, in KBUpdateRecordInput) (KBRecordWriteResult, error)
 	AppendEntry(ctx context.Context, in KBAppendEntryInput) (KBAppendEntryResult, error)

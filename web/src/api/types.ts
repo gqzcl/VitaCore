@@ -406,6 +406,8 @@ export interface KBSearchResult {
   search_mode_used: string;
   degraded_semantic: boolean;
   total_count: number;
+  total_is_exact?: boolean;
+  has_more?: boolean;
   latency_ms: number;
   items: KBSearchHit[];
 }
@@ -460,6 +462,8 @@ export interface KBDeleteRecordResult {
   record_code: string;
   hard_delete: boolean;
   deleted_at?: string;
+  pending_review?: boolean;
+  staged_proposal_id?: string;
 }
 
 export interface KBDeleteCategoryResult {
@@ -540,4 +544,6 @@ export interface KBLinkResult {
   dst_code: string;
   relation_type: string;
   affected: number;
+  pending_review?: boolean;
+  staged_proposal_id?: string;
 }

@@ -8,12 +8,18 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
 func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput) (core.KBDeleteRecordResult, error) {
+	if in.HardDelete {
+		if err := requireHumanAdmin(in.TrustTier); err != nil {
+			return core.KBDeleteRecordResult{}, err
+		}
+	}
 	if s.pool == nil {
 		return core.KBDeleteRecordResult{}, errDBUnavailable
 	}
@@ -23,7 +29,7 @@ func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput)
 		return core.KBDeleteRecordResult{}, errors.New("record_id or record_code is required")
 	}
 	var result core.KBDeleteRecordResult
-	err := store.WithTx(ctx, s.pool, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		row, err := lockRecord(ctx, q, tenant, ref)
 		if err != nil {
 			return err
@@ -38,6 +44,20 @@ func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput)
 			if err == nil && n == 0 {
 				return pgx.ErrNoRows
 			}
+			return err
+		}
+		policy, err := categoryWritePolicy(ctx, tx, tenant, row.CategorySlug, false)
+		if err != nil {
+			return err
+		}
+		if needsReview(policy, in.TrustTier) {
+			payload := core.KBDeleteRecordInput{TenantID: tenant, RecordID: row.RecordID.String(), RecordCode: row.RecordCode, TrustTier: in.TrustTier}
+			id, err := stageProposal(ctx, q, sqlcgen.InsertKBWriteProposalParams{
+				TenantID: tenant, ActionType: "delete", TargetRecordID: pgtype.UUID{Bytes: row.RecordID, Valid: true},
+				TargetRecordCode: row.RecordCode, CategorySlug: row.CategorySlug, ProposerActor: defaultActorForTier(in.TrustTier),
+				SourceTrustTier: normalizeTrustTier(in.TrustTier),
+			}, payload)
+			result.PendingReview, result.StagedProposalID = true, id
 			return err
 		}
 		deleted, err := q.SoftDeleteKBRecord(ctx, sqlcgen.SoftDeleteKBRecordParams{
@@ -62,10 +82,17 @@ func (s *Service) RestoreRecord(ctx context.Context, in core.KBRestoreRecordInpu
 		return core.KBRecord{}, errors.New("record_id or record_code is required")
 	}
 	var restored sqlcgen.RestoreKBRecordRow
-	err := store.WithTx(ctx, s.pool, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		row, err := lockRecord(ctx, q, tenant, ref)
 		if err != nil {
 			return err
+		}
+		policy, err := categoryWritePolicy(ctx, tx, tenant, row.CategorySlug, false)
+		if err != nil {
+			return err
+		}
+		if needsReview(policy, in.TrustTier) {
+			return ErrAdminRequired
 		}
 		restored, err = q.RestoreKBRecord(ctx, sqlcgen.RestoreKBRecordParams{TenantID: tenant, RecordID: row.RecordID})
 		return err
@@ -77,6 +104,9 @@ func (s *Service) RestoreRecord(ctx context.Context, in core.KBRestoreRecordInpu
 }
 
 func (s *Service) DeleteCategory(ctx context.Context, in core.KBDeleteCategoryInput) (core.KBDeleteCategoryResult, error) {
+	if err := requireHumanAdmin(in.TrustTier); err != nil {
+		return core.KBDeleteCategoryResult{}, err
+	}
 	if s.pool == nil {
 		return core.KBDeleteCategoryResult{}, errDBUnavailable
 	}

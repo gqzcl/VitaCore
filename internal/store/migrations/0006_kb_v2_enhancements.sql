@@ -23,7 +23,7 @@ SET field_schema = CASE slug
     ]'::jsonb
     WHEN 'projects' THEN '[
         {"key":"stage","label":"项目阶段","type":"enum","options":["planning","active","paused","completed"]},
-        {"key":"owner","label":"负责人","type":"text","placeholder":"例如 gqzcl"},
+        {"key":"owner","label":"负责人","type":"text","placeholder":"例如 负责人"},
         {"key":"repo_url","label":"仓库地址","type":"url","placeholder":"https://github.com/..."}
     ]'::jsonb
     WHEN 'sop' THEN '[

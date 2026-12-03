@@ -151,7 +151,7 @@ func TestCORSPreflight(t *testing.T) {
 					"Vary":                          "Origin",
 					"Access-Control-Allow-Origin":   allowed,
 					"Access-Control-Allow-Methods":  "GET, POST, DELETE, OPTIONS",
-					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
+					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
 					"Access-Control-Expose-Headers": "Mcp-Session-Id",
 					"Access-Control-Max-Age":        "600",
 				} {
@@ -161,5 +161,121 @@ func TestCORSPreflight(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHTTPAdminVsAgentAuth(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey = "agent-key"
+	deps.Config.AdminAPIKey = "admin-key"
+	kb := newTestKB()
+	deps.KnowledgeBase = kb
+	_, dream := addPhase23Services(&deps)
+	handler := NewServer(deps).HTTPHandler()
+
+	calls := []struct {
+		name string
+		args map[string]any
+	}{
+		{"kb_review_proposal", map[string]any{"proposal_id": "p1", "action": "approve"}},
+		{"kb_upsert_category", map[string]any{"slug": "ops", "name": "Ops"}},
+		{"kb_delete_category", map[string]any{"slug": "ops"}},
+		{"kb_delete_record", map[string]any{"record_code": "OPS-1", "hard_delete": true}},
+		{"kb_import_bundle", map[string]any{"items": []any{}}},
+		{"dream_decide", map[string]any{"dream_run_id": "run-1", "action": "reject"}},
+	}
+	for _, call := range calls {
+		body, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": call.name, "method": "tools/call",
+			"params": map[string]any{"name": call.name, "arguments": call.args},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"agent-key", "admin-key"} {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			if key == "admin-key" {
+				req.Header.Set("X-Admin-Api-Key", key)
+			} else {
+				req.Header.Set("X-Memory-Api-Key", key)
+			}
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			if resp.Code != http.StatusOK {
+				t.Fatalf("%s with %s returned HTTP %d: %s", call.name, key, resp.Code, resp.Body.String())
+			}
+			if key == "agent-key" {
+				if !strings.Contains(resp.Body.String(), "administrator authorization required") {
+					t.Errorf("agent %s response = %s", call.name, resp.Body.String())
+				}
+			} else if strings.Contains(resp.Body.String(), `"isError":true`) {
+				t.Errorf("admin %s was rejected: %s", call.name, resp.Body.String())
+			}
+		}
+	}
+
+	if got := received(t, kb.reviews).TrustTier; got != core.TrustUserExplicit {
+		t.Errorf("admin review trust tier = %q", got)
+	}
+	if got := received(t, kb.upserts).TrustTier; got != core.TrustUserExplicit {
+		t.Errorf("admin category trust tier = %q", got)
+	}
+	if got := received(t, kb.categoryDeletes).TrustTier; got != core.TrustUserExplicit {
+		t.Errorf("admin category delete trust tier = %q", got)
+	}
+	if got := received(t, kb.deletes).TrustTier; got != core.TrustUserExplicit {
+		t.Errorf("admin record delete trust tier = %q", got)
+	}
+	if got := received(t, kb.imports).TrustTier; got != core.TrustUserExplicit {
+		t.Errorf("admin import trust tier = %q", got)
+	}
+	if got := received(t, dream.decisions); got.Action != "reject" {
+		t.Errorf("admin dream decision = %+v", got)
+	}
+}
+
+func TestHTTPForceWorkModeAndTenantLock(t *testing.T) {
+	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey, deps.Config.AdminAPIKey = "agent-key", "admin-key"
+	deps.Config.ForceWorkMode = true
+	handler := NewServer(deps).HTTPHandler()
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"recall_memory","arguments":{"query":"work","tenant_id":"other-tenant","has_work_tools":false}}}`
+	call := func(keyHeader, key string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set(keyHeader, key)
+		req.Header.Set("X-Pavo-Force-Work-Mode", "false")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("HTTP request returned %d: %s", resp.Code, resp.Body.String())
+		}
+	}
+	call("X-Memory-Api-Key", "agent-key")
+	agent := received(t, memory.recalls)
+	if agent.TenantID != deps.Config.TenantID || !agent.HasWorkTools {
+		t.Errorf("agent request = %+v; tenant must be locked and work mode forced", agent)
+	}
+	call("X-Admin-Api-Key", "admin-key")
+	admin := received(t, memory.recalls)
+	if admin.TenantID != "other-tenant" || !admin.HasWorkTools {
+		t.Errorf("admin request = %+v; admin override and forced work mode expected", admin)
+	}
+
+	deps.Config.ForceWorkMode = false
+	forcedHandler := NewServer(deps).HTTPHandler()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("X-Memory-Api-Key", "agent-key")
+	req.Header.Set("X-Pavo-Force-Work-Mode", "TrUe")
+	resp := httptest.NewRecorder()
+	forcedHandler.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK || !received(t, memory.recalls).HasWorkTools {
+		t.Fatalf("force work mode header was not honored: status=%d body=%s", resp.Code, resp.Body.String())
 	}
 }

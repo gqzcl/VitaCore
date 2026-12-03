@@ -155,7 +155,9 @@ func newKBCmd(loadCfg func() config.Config) *cobra.Command {
 				return err
 			}
 			defer application.Close()
-			res, err := application.KB.GetRecord(ctx, cfg.TenantID, args[0], true, getVersions)
+			res, err := application.KB.GetRecord(ctx, core.KBGetRecordRequest{
+				TenantID: cfg.TenantID, Ref: args[0], IncludeLinks: true, IncludeVersions: getVersions,
+			})
 			if err != nil {
 				return err
 			}
@@ -285,6 +287,7 @@ func newKBCmd(loadCfg func() config.Config) *cobra.Command {
 			if cmd.Flags().Changed("expected-version") {
 				in.ExpectedVersion = &updExpectedVer
 			}
+			in.TrustTier = core.TrustUserExplicit
 
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
@@ -430,6 +433,7 @@ func newKBCmd(loadCfg func() config.Config) *cobra.Command {
 				DstCode:      args[1],
 				RelationType: linkRel,
 				Note:         linkNote,
+				TrustTier:    core.TrustUserExplicit,
 			})
 			if err != nil {
 				return err
@@ -486,6 +490,7 @@ func addKBV2Commands(kbCmd *cobra.Command, loadCfg func() config.Config) {
 		RunE: run(func(cmd *cobra.Command, args []string, tenant string, kb core.KnowledgeBaseService) (any, error) {
 			in := category
 			in.TenantID, in.Slug = tenant, args[0]
+			in.TrustTier = core.TrustUserExplicit
 			return kb.UpsertCategory(cmd.Context(), in)
 		}),
 	}
@@ -522,7 +527,7 @@ func addKBV2Commands(kbCmd *cobra.Command, loadCfg func() config.Config) {
 		RunE: run(func(cmd *cobra.Command, args []string, tenant string, kb core.KnowledgeBaseService) (any, error) {
 			id, code := kbRecordIDOrCode(args[0])
 			return kb.DeleteRecord(cmd.Context(), core.KBDeleteRecordInput{
-				TenantID: tenant, RecordID: id, RecordCode: code, HardDelete: hardDelete,
+				TenantID: tenant, RecordID: id, RecordCode: code, HardDelete: hardDelete, TrustTier: core.TrustUserExplicit,
 			})
 		}),
 	}
@@ -534,7 +539,7 @@ func addKBV2Commands(kbCmd *cobra.Command, loadCfg func() config.Config) {
 		Args:  cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string, tenant string, kb core.KnowledgeBaseService) (any, error) {
 			id, code := kbRecordIDOrCode(args[0])
-			return kb.RestoreRecord(cmd.Context(), core.KBRestoreRecordInput{TenantID: tenant, RecordID: id, RecordCode: code})
+			return kb.RestoreRecord(cmd.Context(), core.KBRestoreRecordInput{TenantID: tenant, RecordID: id, RecordCode: code, TrustTier: core.TrustUserExplicit})
 		}),
 	}
 
@@ -555,7 +560,7 @@ func addKBV2Commands(kbCmd *cobra.Command, loadCfg func() config.Config) {
 			Use: action + " <id>", Short: "审阅档案写入提案", Args: cobra.ExactArgs(1),
 			RunE: run(func(cmd *cobra.Command, args []string, tenant string, kb core.KnowledgeBaseService) (any, error) {
 				return kb.ReviewProposal(cmd.Context(), core.KBReviewProposalInput{
-					TenantID: tenant, ProposalID: args[0], Action: action, ReviewNote: note,
+					TenantID: tenant, ProposalID: args[0], Action: action, ReviewNote: note, TrustTier: core.TrustUserExplicit,
 				})
 			}),
 		}
@@ -571,7 +576,7 @@ func addKBV2Commands(kbCmd *cobra.Command, loadCfg func() config.Config) {
 		Args:  cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string, tenant string, kb core.KnowledgeBaseService) (any, error) {
 			return kb.DeleteCategory(cmd.Context(), core.KBDeleteCategoryInput{
-				TenantID: tenant, Slug: args[0], TargetSlug: target, Renumber: renumber,
+				TenantID: tenant, Slug: args[0], TargetSlug: target, Renumber: renumber, TrustTier: core.TrustUserExplicit,
 			})
 		}),
 	}

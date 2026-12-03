@@ -3,6 +3,7 @@ import type { VitaCoreMcpClient } from '../api/mcpClient';
 import type { KBCategory, KBExportBundle, KBImportResult } from '../api/types';
 import { KBImportBundleInput, makeKBMarkdownBundle, readKBJsonBundle, readKBMarkdownBundle } from '../utils/kbBundle';
 import { ErrorNotice } from './ErrorNotice';
+import { ConfirmDialog } from './ConfirmDialog';
 import { KBModal } from './KBModal';
 
 interface KBBundleModalProps {
@@ -43,6 +44,7 @@ export function KBBundleModal({ client, tenant, categories, initialCategory, onC
   const [receipt, setReceipt] = useState<KBImportResult | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
 
   const invalidatePreview = () => {
     setPreview(null);
@@ -173,7 +175,7 @@ export function KBBundleModal({ client, tenant, categories, initialCategory, onC
             <p className="vc-small vc-muted">导入支持档案字段和通用关联。历史版本、时间线、删除状态和关联类型需在原档案库中查阅。</p>
             <div className="vc-actions">
               <button type="submit" className="vc-btn vc-btn--secondary" disabled={busy || (!paste.trim() && !files.length)}>预览导入</button>
-              <button type="button" className="vc-btn vc-btn--primary" disabled={busy || !preview || !preview.result.dry_run} onClick={() => void importArchive(false)}>应用导入</button>
+              <button type="button" className="vc-btn vc-btn--primary" disabled={busy || !preview || !preview.result.dry_run} onClick={() => setConfirmImport(true)}>应用导入</button>
               {busy && <span role="status" className="vc-muted">正在处理档案包…</span>}
             </div>
             {result && (
@@ -198,6 +200,20 @@ export function KBBundleModal({ client, tenant, categories, initialCategory, onC
           </form>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmImport}
+        title="确认正式导入档案包"
+        actionLabel="写入数据库"
+        busy={busy}
+        warningText="正式导入（dry_run = false）会直接写入数据库。若已配置 PAVO_ADMIN_API_KEY，必须使用人类管理员凭据。"
+        impactItems={[
+          `冲突策略：${conflict === 'skip' ? 'skip（跳过）' : conflict === 'update' ? 'update（更新）' : 'new_code（分配新编号）'}`,
+          `导入分类：${preview?.input.categories?.length ?? 0} 个；档案条目：${preview?.input.items.length ?? 0} 条`,
+          `目标租户：${tenant || '未指定（使用服务端默认租户）'}`,
+        ]}
+        onConfirm={() => { void importArchive(false).then(() => setConfirmImport(false)); }}
+        onCancel={() => setConfirmImport(false)}
+      />
     </KBModal>
   );
 }

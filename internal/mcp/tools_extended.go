@@ -77,8 +77,8 @@ func rawJSONSchema[T any](raw *jsonschema.Schema) *jsonschema.Schema {
 	return schema
 }
 
-func (s *Server) tenant(override string) string {
-	if override != "" {
+func (s *Server) tenant(ctx context.Context, override string) string {
+	if s.isAdmin(ctx) && override != "" {
 		return override
 	}
 	if s.deps.Config.TenantID != "" {
@@ -165,9 +165,9 @@ func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in co
 		return nil, result, errors.New("L0 persona and immutable rules are read-only")
 	}
 	template := core.TurnIngestRecord{
-		TenantID: s.tenant(""), SessionID: strings.TrimSpace(in.SessionID),
+		TenantID: s.tenant(ctx, ""), SessionID: strings.TrimSpace(in.SessionID),
 		ScopeDomain: strings.ToLower(strings.TrimSpace(in.ScopeDomain)), Channel: strings.TrimSpace(in.Channel),
-		Role: "user", TrustTier: s.deps.DefaultTrustTier,
+		Role: "user", TrustTier: s.callerTier(ctx),
 	}
 	if template.SessionID == "" {
 		template.SessionID = uuid.NewString()
@@ -229,8 +229,8 @@ func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in 
 
 func (s *Server) loadBriefing(ctx context.Context, in briefingInput) (core.MemoryBriefing, error) {
 	return s.deps.Governance.Briefing(ctx, core.MemoryBriefingRequest{
-		TenantID: s.tenant(in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
-		ActiveMode: in.Mode, HasWorkTools: in.HasWorkTools,
+		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
+		ActiveMode: in.Mode, HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools),
 	})
 }
 
@@ -250,8 +250,8 @@ func (s *Server) queryGraph(ctx context.Context, _ *mcp.CallToolRequest, in grap
 		return nil, core.GraphQueryResult{}, errors.New("query_text must not be blank")
 	}
 	result, err := s.deps.Governance.QueryGraph(ctx, core.GraphQueryRequest{
-		TenantID: s.tenant(in.TenantID), QueryText: in.QueryText, AllowedScopes: in.Scopes,
-		ActiveMode: in.Mode, HasWorkTools: in.HasWorkTools, AsOfTime: in.AsOf,
+		TenantID: s.tenant(ctx, in.TenantID), QueryText: in.QueryText, AllowedScopes: in.Scopes,
+		ActiveMode: in.Mode, HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools), AsOfTime: in.AsOf,
 		MaxDepth: in.MaxDepth, MaxResults: in.MaxResults,
 	})
 	return nil, result, err
@@ -269,7 +269,7 @@ type deadEndsResult struct {
 }
 
 func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in deadEndsInput) (*mcp.CallToolResult, deadEndsResult, error) {
-	tenant := s.tenant(in.TenantID)
+	tenant := s.tenant(ctx, in.TenantID)
 	if strings.TrimSpace(in.Query) != "" {
 		if s.deps.Memory == nil {
 			return nil, deadEndsResult{}, errors.New("memory service is unavailable")
@@ -294,7 +294,7 @@ func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	if s.deps.Dream == nil {
 		return nil, core.DreamInspectResult{}, errDreamUnavailable
 	}
-	result, err := s.deps.Dream.InspectWithOptions(ctx, s.tenant(in.TenantID), in.DreamRunID, in.IncludeHumanDiary)
+	result, err := s.deps.Dream.InspectWithOptions(ctx, s.tenant(ctx, in.TenantID), in.DreamRunID, in.IncludeHumanDiary)
 	if !in.IncludeHumanDiary {
 		result.NarrativeDiary = ""
 	}
@@ -326,9 +326,9 @@ func (s *Server) proposeMemoryEdit(ctx context.Context, _ *mcp.CallToolRequest, 
 		return nil, core.MemoryEditProposalResult{}, errors.New("L0 persona and immutable rules are read-only")
 	}
 	result, err := s.deps.Governance.ProposeMemoryEdit(ctx, core.MemoryEditProposalInput{
-		TenantID: s.tenant(in.TenantID), TargetTable: in.TargetTable, TargetID: in.TargetID,
+		TenantID: s.tenant(ctx, in.TenantID), TargetTable: in.TargetTable, TargetID: in.TargetID,
 		ScopeDomain: in.ScopeDomain, ProposedChange: in.ProposedChange, Reason: in.Reason,
-		TrustTier: s.deps.DefaultTrustTier,
+		TrustTier: s.callerTier(ctx),
 	})
 	return nil, result, err
 }
@@ -344,7 +344,7 @@ func (s *Server) dreamTrigger(ctx context.Context, _ *mcp.CallToolRequest, in dr
 		return nil, core.DreamTriggerResult{}, errDreamUnavailable
 	}
 	result, err := s.deps.Dream.TriggerAsync(ctx, core.DreamTriggerRequest{
-		TenantID: s.tenant(in.TenantID), From: in.From, To: in.To,
+		TenantID: s.tenant(ctx, in.TenantID), From: in.From, To: in.To,
 	})
 	return nil, result, err
 }
@@ -365,6 +365,9 @@ func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dre
 	if s.deps.Dream == nil {
 		return nil, dreamDecisionResult{}, errDreamUnavailable
 	}
+	if err := s.requireAdmin(ctx); err != nil {
+		return nil, dreamDecisionResult{}, err
+	}
 	if strings.TrimSpace(in.DreamRunID) == "" {
 		return nil, dreamDecisionResult{}, errors.New("dream_run_id must not be blank")
 	}
@@ -373,7 +376,7 @@ func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dre
 	default:
 		return nil, dreamDecisionResult{}, errors.New("action must be accept, partial_accept, or reject")
 	}
-	err := s.deps.Dream.ApplyDecisionForTenant(ctx, s.tenant(in.TenantID), in.DreamRunID, in.Action, in.ExcludeProposalIDs)
+	err := s.deps.Dream.ApplyDecisionForTenant(ctx, s.tenant(ctx, in.TenantID), in.DreamRunID, in.Action, in.ExcludeProposalIDs)
 	return nil, dreamDecisionResult{DreamRunID: in.DreamRunID, Action: in.Action}, err
 }
 
@@ -390,8 +393,8 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, core.ReflectSynthesisResult{}, errors.New("topic must not be blank")
 	}
 	result, err := s.deps.Governance.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{
-		TenantID: s.tenant(in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
-		ActiveMode: in.Mode, HasWorkTools: in.HasWorkTools,
+		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
+		ActiveMode: in.Mode, HasWorkTools: s.effectiveHasWorkTools(ctx, in.HasWorkTools),
 	})
 	return nil, result, err
 }

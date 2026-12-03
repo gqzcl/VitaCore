@@ -17,6 +17,8 @@ type Config struct {
 	TenantID                string
 	ListenAddr              string
 	MemoryAPIKey            string
+	AdminAPIKey             string
+	ForceWorkMode           bool
 	PersonaRepoDir          string
 	LexicalBackend          string
 	EmbeddingProvider       string
@@ -88,6 +90,7 @@ func Load() Config {
 		minOutTokens = 4096
 	}
 	storeFalse := strings.EqualFold(get("PAVO_DEFAULT_OPENAI_STORE_FALSE", "true"), "true")
+	forceWorkMode := strings.EqualFold(get("PAVO_FORCE_WORK_MODE", "false"), "true")
 
 	originsRaw := get("PAVO_ALLOWED_ORIGINS", "http://localhost,https://localhost,http://127.0.0.1,https://127.0.0.1")
 	var origins []string
@@ -107,6 +110,8 @@ func Load() Config {
 		TenantID:                get("PAVO_TENANT_ID", "default"),
 		ListenAddr:              get("PAVO_LISTEN_ADDR", "127.0.0.1:8080"),
 		MemoryAPIKey:            getOptional("PAVO_MEMORY_API_KEY", ""),
+		AdminAPIKey:             getOptional("PAVO_ADMIN_API_KEY", ""),
+		ForceWorkMode:           forceWorkMode,
 		PersonaRepoDir:          get("PAVO_PERSONA_REPO_DIR", "./persona-repo"),
 		LexicalBackend:          get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
 		EmbeddingProvider:       embeddingProvider,

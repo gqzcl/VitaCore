@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/core"
 )
 
 const privateCacheControl = "private, no-store"
@@ -48,7 +50,7 @@ func (s *Server) HTTPHandler() http.Handler {
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origins[0])
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
 			w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
@@ -60,10 +62,25 @@ func (s *Server) HTTPHandler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if key := s.deps.Config.MemoryAPIKey; key != "" && !authenticated(req.Header, key) {
+		credentials := requestCredentials(req.Header)
+		tier := s.deps.DefaultTrustTier
+		if tier == core.TrustUserExplicit {
+			// HTTP development mode never grants human approval authority implicitly.
+			tier = core.TrustAssistantDerived
+		}
+		if s.deps.Config.AdminAPIKey != "" && credentialsMatch(credentials, s.deps.Config.AdminAPIKey) {
+			tier = core.TrustUserExplicit
+		} else if s.deps.Config.MemoryAPIKey != "" && credentialsMatch(credentials, s.deps.Config.MemoryAPIKey) {
+			tier = core.TrustAssistantDerived
+		} else if s.deps.Config.MemoryAPIKey != "" || s.deps.Config.AdminAPIKey != "" {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
+		ctx := context.WithValue(req.Context(), callerTierContextKey{}, tier)
+		force := s.deps.Config.ForceWorkMode || strings.EqualFold(strings.TrimSpace(req.Header.Get("X-Pavo-Force-Work-Mode")), "true") ||
+			strings.EqualFold(strings.TrimSpace(req.Header.Get("X-Pavo-Force-Work-Mode")), "1")
+		ctx = context.WithValue(ctx, forceWorkModeContextKey{}, force)
+		req = req.WithContext(ctx)
 		if req.Method == http.MethodPost {
 			needsSession := handler == legacy && req.Header.Get("Mcp-Session-Id") == ""
 			if !checkRoutingHeaders(w, req, needsSession) {
@@ -111,13 +128,25 @@ func parseOrigin(value string) *url.URL {
 	return u
 }
 
-func authenticated(header http.Header, key string) bool {
-	if subtle.ConstantTimeCompare([]byte(header.Get("X-Memory-Api-Key")), []byte(key)) == 1 {
-		return true
+func requestCredentials(header http.Header) []string {
+	credentials := append([]string{}, header.Values("X-Admin-Api-Key")...)
+	credentials = append(credentials, header.Values("X-Memory-Api-Key")...)
+	for _, value := range header.Values("Authorization") {
+		scheme, token, ok := strings.Cut(value, " ")
+		if ok && strings.EqualFold(scheme, "Bearer") {
+			credentials = append(credentials, strings.TrimSpace(token))
+		}
 	}
-	scheme, token, ok := strings.Cut(header.Get("Authorization"), " ")
-	return ok && strings.EqualFold(scheme, "Bearer") &&
-		subtle.ConstantTimeCompare([]byte(token), []byte(key)) == 1
+	return credentials
+}
+
+func credentialsMatch(credentials []string, key string) bool {
+	for _, credential := range credentials {
+		if subtle.ConstantTimeCompare([]byte(credential), []byte(key)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 type routingEnvelope struct {

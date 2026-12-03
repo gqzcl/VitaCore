@@ -133,7 +133,7 @@ export const Layout: React.FC<LayoutProps> = ({
         <div className="vc-topbar__controls">
           <form className="vc-auth-form" onSubmit={handleSubmitKey}>
             <label htmlFor="runtime-api-key" className="vc-field-label">
-              运行期 API Key（仅存内存，不落盘）
+              运行期 API Key（仅存 JS 内存）
             </label>
             <div className="vc-auth-row">
               <input
@@ -142,7 +142,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 className="vc-input vc-input--sm"
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
-                placeholder={hasApiKey ? '已设置运行期 Key（内存中）' : '输入 X-Memory-Api-Key'}
+                placeholder={hasApiKey ? '已设置运行期 Key（内存中）' : '粘贴 PAVO_ADMIN_API_KEY'}
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -166,6 +166,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 清除
               </button>
             </div>
+            <p className="vc-small vc-muted">管理员 Key 可审批提案、管理分类、硬删除及批量导入；PAVO_MEMORY_API_KEY 仅有查询/Agent 权限。请求通过 X-Memory-Api-Key 发送（后端也接受 Authorization）。</p>
           </form>
 
           <div className="vc-tenant-field">

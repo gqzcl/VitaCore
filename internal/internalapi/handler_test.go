@@ -119,7 +119,7 @@ func TestCORS(t *testing.T) {
 				for header, want := range map[string]string{
 					"Vary": "Origin", "Access-Control-Allow-Origin": tc.origins[0],
 					"Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Max-Age": "600",
-					"Access-Control-Allow-Headers": "Content-Type, Authorization, X-Memory-Api-Key",
+					"Access-Control-Allow-Headers": "Content-Type, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode",
 				} {
 					if got := w.Header().Get(header); got != want {
 						t.Errorf("%s %s = %q, want %q", endpoint, header, got, want)
@@ -177,6 +177,14 @@ func TestPostAuthentication(t *testing.T) {
 	}
 }
 
+func TestAdminAPIKeyAuthentication(t *testing.T) {
+	h := NewHandler(Dependencies{Config: config.Config{AdminAPIKey: "admin-key"}})
+	w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"test"}`, http.Header{"X-Admin-Api-Key": {"admin-key"}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin API key returned %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestRoutingAndBodyLimits(t *testing.T) {
 	h := NewHandler(Dependencies{})
 	for _, tc := range []struct {
@@ -226,7 +234,7 @@ func TestRecallScopeAndRendering(t *testing.T) {
 	select {
 	case req := <-requests:
 		if !slices.Equal(req.AllowedScopes, []string{"work"}) || req.ActiveMode != core.ModeWorkEngineering ||
-			req.TenantID != "request-tenant" || req.QueryText != "database" || req.BudgetTokens != 987 || !req.IncludeGraveyard {
+			req.TenantID != "local-tenant" || req.QueryText != "database" || req.BudgetTokens != 987 || !req.IncludeGraveyard || req.HasWorkTools {
 			t.Errorf("unexpected retrieval input: %+v", req)
 		}
 	default:
@@ -256,6 +264,58 @@ func TestRecallScopeAndRendering(t *testing.T) {
 	}
 	if !strings.HasSuffix(out.EphemeralText, "</vitacore_ephemeral>") || strings.Count(out.EphemeralText, "</vitacore_ephemeral>") != 1 {
 		t.Error("ephemeral text has incorrect closing boundaries")
+	}
+}
+
+func TestRecallAdminTenantOverrideAndForceWorkMode(t *testing.T) {
+	requests := make(chan core.RecallRequest, 2)
+	h := NewHandler(Dependencies{
+		Config: config.Config{TenantID: "local-tenant", MemoryAPIKey: "agent-key", AdminAPIKey: "admin-key", ForceWorkMode: true},
+		Retriever: retrieveFunc(func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+			requests <- req
+			return core.RecallPacket{}, nil
+		}),
+	})
+	for _, headers := range []http.Header{
+		{"X-Memory-Api-Key": {"agent-key"}}, {"X-Admin-Api-Key": {"admin-key"}},
+	} {
+		w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"work","mode":"work_engineering","tenant_id":"override","has_work_tools":false}`, headers)
+		decodeOK[recallResponse](t, w)
+		req := <-requests
+		wantTenant := "local-tenant"
+		if headers.Get("X-Admin-Api-Key") != "" {
+			wantTenant = "override"
+		}
+		if req.TenantID != wantTenant || !req.HasWorkTools {
+			t.Errorf("recall request = %+v, want tenant %q and forced work mode", req, wantTenant)
+		}
+	}
+
+	forced := make(chan core.RecallRequest, 1)
+	h2 := NewHandler(Dependencies{Config: config.Config{TenantID: "local-tenant"}, Retriever: retrieveFunc(
+		func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+			forced <- req
+			return core.RecallPacket{}, nil
+		},
+	)})
+	w := request(t, h2, http.MethodPost, "/internal/recall", `{"query":"work","mode":"work_engineering","has_work_tools":false}`, http.Header{"X-Pavo-Force-Work-Mode": {"1"}})
+	decodeOK[recallResponse](t, w)
+	if req := <-forced; !req.HasWorkTools {
+		t.Errorf("force-work header was ignored: %+v", req)
+	}
+}
+
+func TestIngestSlotsFullReturnsUnavailable(t *testing.T) {
+	h := NewHandler(Dependencies{Ingestor: ingestFunc(func(context.Context, []core.TurnIngestRecord, string) (int, error) {
+		t.Fatal("ingestor called while all slots are occupied")
+		return 0, nil
+	})})
+	for range cap(h.ingestSlots) {
+		h.ingestSlots <- struct{}{}
+	}
+	w := request(t, h, http.MethodPost, "/internal/ingest", `{"user_text":"hello"}`, nil)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Too many ingest requests") {
+		t.Fatalf("ingest slot exhaustion returned %d %q", w.Code, w.Body.String())
 	}
 }
 

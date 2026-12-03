@@ -73,6 +73,8 @@ func testConfig(t *testing.T, tenantID, upstreamURL string) config.Config {
 	cfg.PersonaRepoDir = filepath.Join(root, "persona-repo")
 	cfg.UpstreamOpenAIBaseURL = upstreamURL
 	cfg.MemoryAPIKey = ""
+	cfg.AdminAPIKey = ""
+	cfg.ForceWorkMode = false
 	cfg.EmbeddingBaseURL = "" // ensure deterministic fast local recall without a live embedding service
 	cfg.ExtractionBaseURL = ""
 	cfg.ExtractionAPIKey = ""

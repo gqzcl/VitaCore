@@ -95,8 +95,9 @@ func (k *testKB) Search(_ context.Context, req core.KBSearchRequest) (core.KBSea
 	}, nil
 }
 
-func (k *testKB) GetRecord(_ context.Context, tenantID, ref string, _, _ bool) (core.KBRecordDetail, error) {
-	k.gets <- tenantID + ":" + ref
+func (k *testKB) GetRecord(_ context.Context, req core.KBGetRecordRequest) (core.KBRecordDetail, error) {
+	k.gets <- req.TenantID + ":" + req.Ref
+	tenantID, ref := req.TenantID, req.Ref
 	if ref == "MISSING-9999" {
 		return core.KBRecordDetail{}, fmt.Errorf("lookup: %w", sql.ErrNoRows)
 	}
@@ -266,7 +267,7 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 	})
 	checkForwarded(t, kb.upserts, core.KBCategoryUpsertInput{
 		TenantID: tenant, Slug: "ops", CodePrefix: "OPS", Name: "运维档案", Description: "Runbooks",
-		FieldSchema: fields, AgentWritePolicy: core.KBPolicyPendingReview,
+		FieldSchema: fields, AgentWritePolicy: core.KBPolicyPendingReview, TrustTier: deps.DefaultTrustTier,
 	})
 	if cat.Slug != "ops" || cat.AgentWritePolicy != core.KBPolicyPendingReview || len(cat.FieldSchema) != 1 || cat.FieldSchema[0].Key != "owner" {
 		t.Errorf("kb_upsert_category returned %+v", cat)
@@ -339,7 +340,7 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 		"action": "add", "src_code": "TECH-0001", "dst_code": "PROJ-0001", "relation_type": "references", "note": "spec",
 	})
 	checkForwarded(t, kb.links, core.KBLinkInput{
-		TenantID: tenant, Action: "add", SrcCode: "TECH-0001", DstCode: "PROJ-0001", RelationType: "references", Note: "spec",
+		TenantID: tenant, Action: "add", SrcCode: "TECH-0001", DstCode: "PROJ-0001", RelationType: "references", Note: "spec", TrustTier: deps.DefaultTrustTier,
 	})
 	if linked.Affected != 1 {
 		t.Errorf("kb_manage_links returned %+v", linked)
@@ -360,13 +361,13 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 	deleted := callTool[core.KBDeleteRecordResult](t, ctx, session, "kb_delete_record", map[string]any{
 		"record_id": "rec-1", "hard_delete": true,
 	})
-	checkForwarded(t, kb.deletes, core.KBDeleteRecordInput{TenantID: tenant, RecordID: "rec-1", HardDelete: true})
+	checkForwarded(t, kb.deletes, core.KBDeleteRecordInput{TenantID: tenant, RecordID: "rec-1", HardDelete: true, TrustTier: deps.DefaultTrustTier})
 	if deleted.RecordID != "rec-1" || !deleted.HardDelete {
 		t.Errorf("kb_delete_record returned %+v", deleted)
 	}
 
 	restored := callTool[core.KBRecord](t, ctx, session, "kb_restore_record", map[string]any{"record_code": "TECH-0001"})
-	checkForwarded(t, kb.restores, core.KBRestoreRecordInput{TenantID: tenant, RecordCode: "TECH-0001"})
+	checkForwarded(t, kb.restores, core.KBRestoreRecordInput{TenantID: tenant, RecordCode: "TECH-0001", TrustTier: deps.DefaultTrustTier})
 	if restored.RecordCode != "TECH-0001" || string(restored.Metadata) != `{"owner":"me"}` {
 		t.Errorf("kb_restore_record returned %+v", restored)
 	}
@@ -380,7 +381,7 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 	reviewed := callTool[core.KBReviewProposalResult](t, ctx, session, "kb_review_proposal", map[string]any{
 		"proposal_id": "proposal-1", "action": "approve", "review_note": "Verified",
 	})
-	checkForwarded(t, kb.reviews, core.KBReviewProposalInput{TenantID: tenant, ProposalID: "proposal-1", Action: "approve", ReviewNote: "Verified"})
+	checkForwarded(t, kb.reviews, core.KBReviewProposalInput{TenantID: tenant, ProposalID: "proposal-1", Action: "approve", ReviewNote: "Verified", TrustTier: deps.DefaultTrustTier})
 	if reviewed.Proposal.Status != "approved" || string(reviewed.Proposal.ProposedPayload) != `{"title":"New Dossier"}` ||
 		reviewed.Applied == nil || string(reviewed.Applied.Record.Metadata) != `{"priority":2}` {
 		t.Errorf("kb_review_proposal returned %+v", reviewed)
@@ -389,7 +390,7 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 	migrated := callTool[core.KBDeleteCategoryResult](t, ctx, session, "kb_delete_category", map[string]any{
 		"slug": "ops", "target_slug": "tech", "renumber": true,
 	})
-	checkForwarded(t, kb.categoryDeletes, core.KBDeleteCategoryInput{TenantID: tenant, Slug: "ops", TargetSlug: "tech", Renumber: true})
+	checkForwarded(t, kb.categoryDeletes, core.KBDeleteCategoryInput{TenantID: tenant, Slug: "ops", TargetSlug: "tech", Renumber: true, TrustTier: deps.DefaultTrustTier})
 	if migrated.DeletedSlug != "ops" || migrated.TargetSlug != "tech" || migrated.AliasesCreated != 1 {
 		t.Errorf("kb_delete_category returned %+v", migrated)
 	}

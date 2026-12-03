@@ -30,11 +30,21 @@ const (
 )
 
 var (
-	errDBUnavailable = errors.New("knowledge base database is unavailable")
-	slugPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	prefixPattern    = regexp.MustCompile(`^[A-Z0-9]{2,8}$`)
-	codePattern      = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{1,31}$`)
+	errDBUnavailable    = errors.New("knowledge base database is unavailable")
+	ErrAdminRequired    = errors.New("human admin privileges (TrustUserExplicit) are required for this operation")
+	ErrIncognitoBlocked = errors.New("knowledge archive access is blocked in incognito mode")
+	ErrScopeRestricted  = errors.New("knowledge archive record is restricted in the current work mode")
+	slugPattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	prefixPattern       = regexp.MustCompile(`^[A-Z0-9]{2,8}$`)
+	codePattern         = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{1,31}$`)
 )
+
+func requireHumanAdmin(tier core.TrustTier) error {
+	if tier != core.TrustUserExplicit {
+		return ErrAdminRequired
+	}
+	return nil
+}
 
 type defaultCategorySeed struct {
 	slug        string
@@ -154,6 +164,9 @@ func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit in
 }
 
 func (s *Service) UpsertCategory(ctx context.Context, in core.KBCategoryUpsertInput) (core.KBCategory, error) {
+	if err := requireHumanAdmin(in.TrustTier); err != nil {
+		return core.KBCategory{}, err
+	}
 	if s.pool == nil {
 		return core.KBCategory{}, errDBUnavailable
 	}
@@ -494,12 +507,12 @@ func (s *Service) updateRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 		return core.KBRecordWriteResult{}, err
 	}
 	pending := needsReview(policy, in.TrustTier)
-	if !pending && in.TrustTier != core.TrustUserExplicit && cur.CategorySlug != merged.category {
+	if cur.CategorySlug != merged.category && in.TrustTier != core.TrustUserExplicit {
 		sourcePolicy, err := categoryWritePolicy(ctx, tx, in.TenantID, cur.CategorySlug, false)
 		if err != nil {
 			return core.KBRecordWriteResult{}, err
 		}
-		pending = needsReview(sourcePolicy, in.TrustTier)
+		pending = pending || needsReview(sourcePolicy, in.TrustTier)
 	}
 	actor, _ := s.defense.CleanText(strings.TrimSpace(in.EditorActor))
 	if actor == "" {
@@ -649,19 +662,29 @@ func addRecordLinks(ctx context.Context, q *sqlcgen.Queries, tenant string, srcI
 	return count, nil
 }
 
-func (s *Service) GetRecord(ctx context.Context, tenantID, ref string, includeLinks, includeVersions bool) (core.KBRecordDetail, error) {
+func (s *Service) GetRecord(ctx context.Context, req core.KBGetRecordRequest) (core.KBRecordDetail, error) {
+	if req.ActiveMode == core.ModeIncognito {
+		return core.KBRecordDetail{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBRecordDetail{}, errDBUnavailable
 	}
-	tenant := s.tenant(tenantID)
-	ref = strings.TrimSpace(ref)
+	tenant := s.tenant(req.TenantID)
+	ref := strings.TrimSpace(req.Ref)
 	if ref == "" {
 		return core.KBRecordDetail{}, errors.New("record_id or record_code is required")
 	}
 	var detail core.KBRecordDetail
+	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
 	err := s.withReadSnapshot(ctx, func(_ pgx.Tx, q *sqlcgen.Queries) error {
-		var err error
-		detail, err = getRecordDetail(ctx, q, tenant, ref, includeLinks, includeVersions)
+		row, err := lookupRecord(ctx, q, tenant, ref)
+		if err != nil {
+			return err
+		}
+		if err := scopeAccessError(req.ActiveMode, req.HasWorkTools, row.ScopeDomain); err != nil {
+			return err
+		}
+		detail, err = getRecordDetail(ctx, q, tenant, ref, req.IncludeLinks, req.IncludeVersions, excludeScopes)
 		return err
 	})
 	if err != nil {
@@ -670,7 +693,7 @@ func (s *Service) GetRecord(ctx context.Context, tenantID, ref string, includeLi
 	return detail, nil
 }
 
-func getRecordDetail(ctx context.Context, q *sqlcgen.Queries, tenant, ref string, includeLinks, includeVersions bool) (core.KBRecordDetail, error) {
+func getRecordDetail(ctx context.Context, q *sqlcgen.Queries, tenant, ref string, includeLinks, includeVersions bool, excludeScopes []string) (core.KBRecordDetail, error) {
 	row, err := lookupRecord(ctx, q, tenant, ref)
 	if err != nil {
 		return core.KBRecordDetail{}, err
@@ -695,13 +718,12 @@ func getRecordDetail(ctx context.Context, q *sqlcgen.Queries, tenant, ref string
 		return core.KBRecordDetail{}, err
 	}
 	if includeLinks {
-		detail.OutgoingLinks, err = listOutgoingLinks(ctx, q, tenant, row.RecordID)
+		detail.OutgoingLinks, err = listOutgoingLinks(ctx, q, tenant, row.RecordID, excludeScopes)
 		if err != nil {
 			return core.KBRecordDetail{}, err
 		}
 		inRows, err := q.ListKBIncomingLinks(ctx, sqlcgen.ListKBIncomingLinksParams{
-			TenantID:    tenant,
-			DstRecordID: row.RecordID,
+			TenantID: tenant, DstRecordID: row.RecordID, ExcludeScopes: excludeScopes,
 		})
 		if err != nil {
 			return core.KBRecordDetail{}, err
@@ -738,6 +760,9 @@ func getRecordDetail(ctx context.Context, q *sqlcgen.Queries, tenant, ref string
 }
 
 func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryRequest) (core.KBRecordHistoryResult, error) {
+	if req.ActiveMode == core.ModeIncognito {
+		return core.KBRecordHistoryResult{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBRecordHistoryResult{}, errDBUnavailable
 	}
@@ -753,6 +778,9 @@ func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryReq
 	q := sqlcgen.New(s.pool)
 	rec, err := resolveRecordReadOnly(ctx, q, tenant, ref)
 	if err != nil {
+		return core.KBRecordHistoryResult{}, err
+	}
+	if err := scopeAccessError(req.ActiveMode, req.HasWorkTools, rec.ScopeDomain); err != nil {
 		return core.KBRecordHistoryResult{}, err
 	}
 	verRows, err := q.ListKBRecordVersions(ctx, sqlcgen.ListKBRecordVersionsParams{
@@ -828,20 +856,7 @@ func (s *Service) RollbackRecord(ctx context.Context, in core.KBRollbackInput) (
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
-	target, err := qRead.GetKBRecordVersion(ctx, sqlcgen.GetKBRecordVersionParams{
-		TenantID:  tenant,
-		RecordID:  rec.RecordID,
-		VersionNo: in.TargetVersion,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return core.KBRecordWriteResult{}, fmt.Errorf("version v%d not found for %s", in.TargetVersion, rec.RecordCode)
-		}
-		return core.KBRecordWriteResult{}, err
-	}
-
-	vec := s.computeVector(ctx, buildEmbedText(rec.RecordCode, target.Title, target.Summary, target.BodyMarkdown))
-	embModel := s.embeddingSpace()
+	in.TenantID, in.RecordID, in.RecordCode = tenant, rec.RecordID.String(), rec.RecordCode
 	reason, red := s.defense.CleanText(strings.TrimSpace(in.Reason))
 	if reason == "" {
 		reason = fmt.Sprintf("回滚至 v%d", in.TargetVersion)
@@ -853,76 +868,82 @@ func (s *Service) RollbackRecord(ctx context.Context, in core.KBRollbackInput) (
 		actor = defaultActorForTier(in.TrustTier)
 	}
 	trustTier := normalizeTrustTier(in.TrustTier)
-
 	var result core.KBRecordWriteResult
-	result.RedactedSecrets = red
-	result.Embedded = vec != nil
-
-	err = store.WithTx(ctx, s.pool, func(_ pgx.Tx, q *sqlcgen.Queries) error {
-		cur, err := q.GetKBRecordByIDForUpdate(ctx, sqlcgen.GetKBRecordByIDForUpdateParams{
-			TenantID: tenant,
-			RecordID: rec.RecordID,
-		})
-		if err != nil {
-			return err
-		}
-		if err := ensureActive(cur.DeletedAt); err != nil {
-			return err
-		}
-		category := target.CategorySlug
-		if category != cur.CategorySlug {
-			_, err := q.GetKBCategoryBySlug(ctx, sqlcgen.GetKBCategoryBySlugParams{TenantID: tenant, Slug: category})
-			if errors.Is(err, pgx.ErrNoRows) {
-				category = cur.CategorySlug
-			} else if err != nil {
-				return err
-			}
-		}
-		nextVer := cur.CurrentVersion + 1
-		updated, err := q.UpdateKBRecord(ctx, sqlcgen.UpdateKBRecordParams{
-			TenantID:        tenant,
-			RecordID:        cur.RecordID,
-			CategorySlug:    category,
-			Title:           target.Title,
-			Summary:         target.Summary,
-			BodyMarkdown:    target.BodyMarkdown,
-			Tags:            target.Tags,
-			Status:          target.Status,
-			ScopeDomain:     target.ScopeDomain,
-			SourceActor:     actor,
-			SourceTrustTier: trustTier,
-			CurrentVersion:  nextVer,
-			Metadata:        target.Metadata,
-			EmbeddingModel:  embModel,
-			EmbeddingDim:    kbEmbeddingDim,
-			Embedding:       vec,
-		})
-		if err != nil {
-			return err
-		}
-		if _, err := q.InsertKBRecordVersion(ctx, sqlcgen.InsertKBRecordVersionParams{
-			TenantID:              tenant,
-			RecordID:              cur.RecordID,
-			VersionNo:             nextVer,
-			CategorySlug:          category,
-			Title:                 target.Title,
-			Summary:               target.Summary,
-			BodyMarkdown:          target.BodyMarkdown,
-			Tags:                  target.Tags,
-			Status:                target.Status,
-			ScopeDomain:           target.ScopeDomain,
-			Metadata:              target.Metadata,
-			ChangeNote:            reason,
-			EditorActor:           actor,
-			SourceTrustTier:       trustTier,
-			RolledBackFromVersion: pgtype.Int4{Int32: in.TargetVersion, Valid: true},
-		}); err != nil {
-			return err
-		}
-		result.Record = toCoreRecordFromUpdate(updated)
-		return nil
+	err = s.withWriteEmbedding(ctx, func(tx pgx.Tx, q *sqlcgen.Queries, embedding writeEmbedding) error {
+		var err error
+		result, err = s.rollbackRecordTx(ctx, tx, q, in, reason, red, actor, trustTier, embedding)
+		return err
 	})
 	return result, err
+}
+
+func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, in core.KBRollbackInput, reason string, red int, actor string, tier sqlcgen.SourceTrustTierEnum, embedding writeEmbedding) (core.KBRecordWriteResult, error) {
+	cur, err := lockRecord(ctx, q, in.TenantID, in.RecordID)
+	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	if err := ensureActive(cur.DeletedAt); err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	target, err := q.GetKBRecordVersion(ctx, sqlcgen.GetKBRecordVersionParams{TenantID: in.TenantID, RecordID: cur.RecordID, VersionNo: in.TargetVersion})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.KBRecordWriteResult{}, fmt.Errorf("version v%d not found for %s", in.TargetVersion, cur.RecordCode)
+	}
+	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	category := target.CategorySlug
+	if category != cur.CategorySlug {
+		_, err := q.GetKBCategoryBySlug(ctx, sqlcgen.GetKBCategoryBySlugParams{TenantID: in.TenantID, Slug: category})
+		if errors.Is(err, pgx.ErrNoRows) {
+			category = cur.CategorySlug
+		} else if err != nil {
+			return core.KBRecordWriteResult{}, err
+		}
+	}
+	policyCur, err := categoryWritePolicy(ctx, tx, in.TenantID, cur.CategorySlug, false)
+	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	policyTarget := policyCur
+	if category != cur.CategorySlug {
+		policyTarget, err = categoryWritePolicy(ctx, tx, in.TenantID, category, false)
+		if err != nil {
+			return core.KBRecordWriteResult{}, err
+		}
+	}
+	if needsReview(policyCur, in.TrustTier) || needsReview(policyTarget, in.TrustTier) {
+		in.RecordID, in.RecordCode = cur.RecordID.String(), cur.RecordCode
+		id, err := stageProposal(ctx, q, sqlcgen.InsertKBWriteProposalParams{
+			TenantID: in.TenantID, ActionType: "rollback", TargetRecordID: pgtype.UUID{Bytes: cur.RecordID, Valid: true},
+			TargetRecordCode: cur.RecordCode, CategorySlug: category, ChangeNote: reason, ProposerActor: actor, SourceTrustTier: tier,
+		}, in)
+		return core.KBRecordWriteResult{Record: toCoreRecordFromRow(cur), RedactedSecrets: red, PendingReview: true, StagedProposalID: id}, err
+	}
+	text := buildEmbedText(cur.RecordCode, target.Title, target.Summary, target.BodyMarkdown)
+	vec, err := embedding.forText(text)
+	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	nextVer := cur.CurrentVersion + 1
+	updated, err := q.UpdateKBRecord(ctx, sqlcgen.UpdateKBRecordParams{
+		TenantID: in.TenantID, RecordID: cur.RecordID, CategorySlug: category, Title: target.Title, Summary: target.Summary,
+		BodyMarkdown: target.BodyMarkdown, Tags: target.Tags, Status: target.Status, ScopeDomain: target.ScopeDomain,
+		SourceActor: actor, SourceTrustTier: tier, CurrentVersion: nextVer, Metadata: target.Metadata,
+		EmbeddingModel: embedding.model, EmbeddingDim: kbEmbeddingDim, Embedding: vec,
+	})
+	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	if _, err := q.InsertKBRecordVersion(ctx, sqlcgen.InsertKBRecordVersionParams{
+		TenantID: in.TenantID, RecordID: cur.RecordID, VersionNo: nextVer, CategorySlug: category, Title: target.Title,
+		Summary: target.Summary, BodyMarkdown: target.BodyMarkdown, Tags: target.Tags, Status: target.Status,
+		ScopeDomain: target.ScopeDomain, Metadata: target.Metadata, ChangeNote: reason, EditorActor: actor, SourceTrustTier: tier,
+		RolledBackFromVersion: pgtype.Int4{Int32: in.TargetVersion, Valid: true},
+	}); err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	return core.KBRecordWriteResult{Record: toCoreRecordFromUpdate(updated), RedactedSecrets: red, Embedded: vec != nil}, nil
 }
 
 func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBLinkResult, error) {
@@ -951,7 +972,7 @@ func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBL
 	note, _ := s.defense.CleanText(strings.TrimSpace(in.Note))
 
 	var out core.KBLinkResult
-	err := store.WithTx(ctx, s.pool, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		src, err := resolveRecordReadOnly(ctx, q, tenant, srcRef)
 		if err != nil {
 			return fmt.Errorf("source record %q: %w", srcRef, err)
@@ -968,6 +989,27 @@ func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBL
 			SrcCode:      src.RecordCode,
 			DstCode:      dst.RecordCode,
 			RelationType: relType,
+		}
+		if in.TrustTier != core.TrustUserExplicit {
+			sourcePolicy, err := categoryWritePolicy(ctx, tx, tenant, src.CategorySlug, false)
+			if err != nil {
+				return err
+			}
+			destPolicy, err := categoryWritePolicy(ctx, tx, tenant, dst.CategorySlug, false)
+			if err != nil {
+				return err
+			}
+			if needsReview(sourcePolicy, in.TrustTier) || needsReview(destPolicy, in.TrustTier) {
+				in.TenantID, in.Action, in.SrcCode, in.DstCode = tenant, action, src.RecordCode, dst.RecordCode
+				in.RelationType, in.Note = relType, note
+				id, err := stageProposal(ctx, q, sqlcgen.InsertKBWriteProposalParams{
+					TenantID: tenant, ActionType: "link", TargetRecordID: pgtype.UUID{Bytes: src.RecordID, Valid: true},
+					TargetRecordCode: src.RecordCode, CategorySlug: src.CategorySlug, ProposerActor: defaultActorForTier(in.TrustTier),
+					SourceTrustTier: normalizeTrustTier(in.TrustTier),
+				}, in)
+				out.PendingReview, out.StagedProposalID = true, id
+				return err
+			}
 		}
 		if action == "add" {
 			if _, err := q.UpsertKBRecordLink(ctx, sqlcgen.UpsertKBRecordLinkParams{
@@ -1109,6 +1151,7 @@ func lookupRecord(ctx context.Context, q *sqlcgen.Queries, tenant, ref string) (
 }
 
 func lookupRecordCode(ctx context.Context, q *sqlcgen.Queries, tenant, code string) (resolvedRecord, error) {
+	code = strings.ToUpper(strings.TrimSpace(code))
 	row, err := q.GetKBRecordByCode(ctx, sqlcgen.GetKBRecordByCodeParams{TenantID: tenant, RecordCode: code})
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return resolvedRecord{GetKBRecordByIDRow: sqlcgen.GetKBRecordByIDRow(row)}, err

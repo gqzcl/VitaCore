@@ -93,6 +93,7 @@ type Querier interface {
 	ListInteractiveTurnsForDream(ctx context.Context, arg ListInteractiveTurnsForDreamParams) ([]ConversationTurn, error)
 	ListKBCategories(ctx context.Context, tenantID string) ([]ListKBCategoriesRow, error)
 	ListKBCodeAliasesForRecord(ctx context.Context, arg ListKBCodeAliasesForRecordParams) ([]string, error)
+	ListKBGraphNeighborhood(ctx context.Context, arg ListKBGraphNeighborhoodParams) ([]ListKBGraphNeighborhoodRow, error)
 	ListKBIncomingLinks(ctx context.Context, arg ListKBIncomingLinksParams) ([]ListKBIncomingLinksRow, error)
 	ListKBLinksForRecords(ctx context.Context, arg ListKBLinksForRecordsParams) ([]ListKBLinksForRecordsRow, error)
 	ListKBOutgoingLinks(ctx context.Context, arg ListKBOutgoingLinksParams) ([]ListKBOutgoingLinksRow, error)

@@ -23,7 +23,8 @@ func callKBTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSes
 		t.Fatalf("%s failed: %v", name, err)
 	}
 	if res.IsError {
-		t.Fatalf("%s returned tool error: %+v", name, res.Content)
+		errRaw, _ := json.Marshal(res.Content)
+		t.Fatalf("%s returned tool error: %s", name, string(errRaw))
 	}
 	raw, err := json.Marshal(res.StructuredContent)
 	if err != nil {
@@ -36,6 +37,33 @@ func callKBTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSes
 	return out
 }
 
+func connectKBMCP(t *testing.T, ctx context.Context, endpoint, apiKey string) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "kb-e2e", Version: "1.0.0"}, nil)
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	if apiKey != "" {
+		httpClient.Transport = bearerHeaderTransport{key: apiKey}
+	}
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             endpoint,
+		DisableStandaloneSSE: true,
+		HTTPClient:           httpClient,
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect MCP (%s): %v", endpoint, err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func callKBToolError(t *testing.T, ctx context.Context, session *mcp.ClientSession, name string, args map[string]any) {
+	t.Helper()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("expected %s to fail, got res=%+v", name, res)
+	}
+}
+
 func TestKBArchiveE2E(t *testing.T) {
 	embedURL := startMockInt8EmbedServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -43,6 +71,8 @@ func TestKBArchiveE2E(t *testing.T) {
 
 	tenantID := "test_kb_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg.MemoryAPIKey = "kb-e2e-agent-key"
+	cfg.AdminAPIKey = "kb-e2e-admin-key"
 	cfg.EmbeddingProvider = "openai_compatible"
 	cfg.EmbeddingBaseURL = embedURL
 	cfg.EmbeddingModel = "bge-m3-int8"
@@ -62,23 +92,15 @@ func TestKBArchiveE2E(t *testing.T) {
 	srv := httptest.NewServer(application.HTTPHandler())
 	t.Cleanup(srv.Close)
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "kb-e2e", Version: "1.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint:             srv.URL + "/mcp",
-		DisableStandaloneSSE: true,
-		HTTPClient:           &http.Client{Timeout: 10 * time.Second},
-	}, nil)
-	if err != nil {
-		t.Fatalf("connect MCP: %v", err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+	adminSession := connectKBMCP(t, ctx, srv.URL+"/mcp", cfg.AdminAPIKey)
+	session := connectKBMCP(t, ctx, srv.URL+"/mcp", cfg.MemoryAPIKey)
 
-	// 1. Default taxonomy auto-seeded + custom category upsert
+	// 1. Default taxonomy auto-seeded + custom category upsert (admin)
 	tax := callKBTool[core.KBTaxonomyResult](t, ctx, session, "kb_list_categories", nil)
 	if len(tax.Categories) < 6 {
 		t.Fatalf("expected >= 6 default categories, got %d", len(tax.Categories))
 	}
-	customCat := callKBTool[core.KBCategory](t, ctx, session, "kb_upsert_category", map[string]any{
+	customCat := callKBTool[core.KBCategory](t, ctx, adminSession, "kb_upsert_category", map[string]any{
 		"slug":        "intel",
 		"code_prefix": "INTL",
 		"name":        "情报档案",
@@ -262,6 +284,8 @@ func TestKBArchiveV2E2E(t *testing.T) {
 
 	tenantID := "test_kbv2_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg.MemoryAPIKey = "kbv2-e2e-agent-key"
+	cfg.AdminAPIKey = "kbv2-e2e-admin-key"
 	cfg.EmbeddingProvider = "openai_compatible"
 	cfg.EmbeddingBaseURL = embedURL
 	cfg.EmbeddingModel = "bge-m3-int8"
@@ -281,19 +305,11 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	srv := httptest.NewServer(application.HTTPHandler())
 	t.Cleanup(srv.Close)
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "kb-v2-e2e", Version: "1.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint:             srv.URL + "/mcp",
-		DisableStandaloneSSE: true,
-		HTTPClient:           &http.Client{Timeout: 10 * time.Second},
-	}, nil)
-	if err != nil {
-		t.Fatalf("connect MCP: %v", err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+	adminSession := connectKBMCP(t, ctx, srv.URL+"/mcp", cfg.AdminAPIKey)
+	session := connectKBMCP(t, ctx, srv.URL+"/mcp", cfg.MemoryAPIKey)
 
-	// 1. Dynamic field_schema + pending_review category & direct category.
-	catDirect := callKBTool[core.KBCategory](t, ctx, session, "kb_upsert_category", map[string]any{
+	// 1. Dynamic field_schema + pending_review category & direct category (admin only).
+	catDirect := callKBTool[core.KBCategory](t, ctx, adminSession, "kb_upsert_category", map[string]any{
 		"slug":               "runbooks",
 		"code_prefix":        "RUN",
 		"name":               "排障手册",
@@ -308,7 +324,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 		t.Fatalf("unexpected direct category: %+v", catDirect)
 	}
 
-	catGuarded := callKBTool[core.KBCategory](t, ctx, session, "kb_upsert_category", map[string]any{
+	catGuarded := callKBTool[core.KBCategory](t, ctx, adminSession, "kb_upsert_category", map[string]any{
 		"slug":               "core-sop",
 		"code_prefix":        "CSOP",
 		"name":               "核心规程",
@@ -389,7 +405,12 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	if len(proposals.Proposals) != 1 || proposals.Proposals[0].ProposalID != stagedCreate.StagedProposalID {
 		t.Fatalf("unexpected pending proposals: %+v", proposals)
 	}
-	reviewed := callKBTool[core.KBReviewProposalResult](t, ctx, session, "kb_review_proposal", map[string]any{
+	// Agent must not self-approve its staged proposal.
+	callKBToolError(t, ctx, session, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedCreate.StagedProposalID,
+		"action":      "approve",
+	})
+	reviewed := callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
 		"proposal_id": stagedCreate.StagedProposalID,
 		"action":      "approve",
 		"review_note": "批准建档",
@@ -398,7 +419,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 		t.Fatalf("unexpected proposal approval: %+v", reviewed)
 	}
 
-	// Stage a second proposal and reject it.
+	// Stage a second proposal and reject it (admin).
 	stagedAppend := callKBTool[core.KBAppendEntryResult](t, ctx, session, "kb_append_entry", map[string]any{
 		"record_code": "CSOP-0001",
 		"entry_kind":  "note",
@@ -407,7 +428,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	if !stagedAppend.PendingReview || stagedAppend.StagedProposalID == "" {
 		t.Fatalf("expected pending_review append staging, got %+v", stagedAppend)
 	}
-	rejected := callKBTool[core.KBReviewProposalResult](t, ctx, session, "kb_review_proposal", map[string]any{
+	rejected := callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
 		"proposal_id": stagedAppend.StagedProposalID,
 		"action":      "reject",
 		"review_note": "不需要记录",
@@ -425,7 +446,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 		t.Fatalf("unexpected link graph: %+v", graph)
 	}
 
-	// 6. Soft delete -> Trash browse -> Restore -> Permanent purge.
+	// 6. Soft delete -> Trash browse -> Restore -> Permanent purge (hard delete requires admin).
 	softDel := callKBTool[core.KBDeleteRecordResult](t, ctx, session, "kb_delete_record", map[string]any{
 		"record_code": rec2.Record.RecordCode,
 	})
@@ -459,7 +480,11 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	if restored.DeletedAt != nil {
 		t.Fatalf("expected nil deleted_at after restore, got %+v", restored)
 	}
-	purged := callKBTool[core.KBDeleteRecordResult](t, ctx, session, "kb_delete_record", map[string]any{
+	callKBToolError(t, ctx, session, "kb_delete_record", map[string]any{
+		"record_code": rec2.Record.RecordCode,
+		"hard_delete": true,
+	})
+	purged := callKBTool[core.KBDeleteRecordResult](t, ctx, adminSession, "kb_delete_record", map[string]any{
 		"record_code": rec2.Record.RecordCode,
 		"hard_delete": true,
 	})
@@ -467,9 +492,9 @@ func TestKBArchiveV2E2E(t *testing.T) {
 		t.Fatalf("expected hard_delete=true, got %+v", purged)
 	}
 
-	// 7. Category merge with renumber + transparent alias redirect.
+	// 7. Category merge with renumber + transparent alias redirect (admin).
 	oldCode := rec1.Record.RecordCode // RUN-0001
-	mergedCat := callKBTool[core.KBDeleteCategoryResult](t, ctx, session, "kb_delete_category", map[string]any{
+	mergedCat := callKBTool[core.KBDeleteCategoryResult](t, ctx, adminSession, "kb_delete_category", map[string]any{
 		"slug":        "runbooks",
 		"target_slug": "tech",
 		"renumber":    true,
@@ -488,7 +513,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 		t.Fatalf("expected resource alias redirect, got err=%v res=%+v", err, aliasRes)
 	}
 
-	// 8. Export & Import bundle (JSON + Markdown dry-run & apply).
+	// 8. Export & Import bundle (admin required for import).
 	exportedMD := callKBTool[core.KBExportBundle](t, ctx, session, "kb_export_bundle", map[string]any{
 		"category_slug": "tech",
 		"format":        "markdown",
@@ -496,7 +521,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	if len(exportedMD.Records) != 1 || exportedMD.Records[0].MarkdownFile == "" {
 		t.Fatalf("unexpected markdown export bundle: %+v", exportedMD)
 	}
-	dryImport := callKBTool[core.KBImportResult](t, ctx, session, "kb_import_bundle", map[string]any{
+	dryImport := callKBTool[core.KBImportResult](t, ctx, adminSession, "kb_import_bundle", map[string]any{
 		"on_conflict": "new_code",
 		"dry_run":     true,
 		"items": []map[string]any{
@@ -506,7 +531,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	if !dryImport.DryRun || dryImport.Created != 1 {
 		t.Fatalf("unexpected dry-run import: %+v", dryImport)
 	}
-	applyImport := callKBTool[core.KBImportResult](t, ctx, session, "kb_import_bundle", map[string]any{
+	applyImport := callKBTool[core.KBImportResult](t, ctx, adminSession, "kb_import_bundle", map[string]any{
 		"on_conflict": "new_code",
 		"dry_run":     false,
 		"items": []map[string]any{
@@ -515,6 +540,266 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	})
 	if applyImport.DryRun || applyImport.Created != 1 || applyImport.Items[0].RecordCode != "TECH-0002" {
 		t.Fatalf("unexpected apply import: %+v", applyImport)
+	}
+}
+
+func TestKBSecurityHardeningE2E(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tenantID := "test_kbsec_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg.MemoryAPIKey = "sec-agent-key"
+	cfg.AdminAPIKey = "sec-admin-key"
+
+	application, err := app.New(ctx, cfg, app.Options{})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	t.Cleanup(application.Close)
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanCancel()
+		_ = store.CleanupTenantForTest(cleanCtx, application.Pool, tenantID)
+	})
+
+	srv := httptest.NewServer(application.HTTPHandler())
+	t.Cleanup(srv.Close)
+
+	adminSession := connectKBMCP(t, ctx, srv.URL+"/mcp", cfg.AdminAPIKey)
+	agentSession := connectKBMCP(t, ctx, srv.URL+"/mcp", cfg.MemoryAPIKey)
+
+	// 1. Setup categories and baseline records as admin.
+	_ = callKBTool[core.KBCategory](t, ctx, adminSession, "kb_upsert_category", map[string]any{
+		"slug": "sec-guarded", "code_prefix": "SECG", "name": "受控档案", "agent_write_policy": "pending_review",
+	})
+	_ = callKBTool[core.KBCategory](t, ctx, adminSession, "kb_upsert_category", map[string]any{
+		"slug": "sec-direct", "code_prefix": "SECD", "name": "常规档案", "agent_write_policy": "direct",
+	})
+
+	peerWork := callKBTool[core.KBRecordWriteResult](t, ctx, adminSession, "kb_create_record", map[string]any{
+		"category_slug": "sec-direct",
+		"title":         "工作域架构清单",
+		"summary":       "用于验证数字与布尔元数据过滤",
+		"body_markdown": "# 工作记录\n包含关键词 TrashMarkerAlpha 供后续检索验证。\n",
+		"scope_domain":  "work",
+		"metadata":      map[string]any{"priority": 1, "critical": true, "env": "prod"},
+	})
+	lifeRec := callKBTool[core.KBRecordWriteResult](t, ctx, adminSession, "kb_create_record", map[string]any{
+		"category_slug": "sec-direct",
+		"title":         "私人健康档案",
+		"summary":       "私人医疗与家庭隐私记录",
+		"body_markdown": "# 私人信息\n工作模式严禁可见。\n",
+		"scope_domain":  "personal_life",
+		"related_codes": []string{peerWork.Record.RecordCode},
+	})
+
+	// 2. Agent is blocked from admin-only management & destructive tools.
+	callKBToolError(t, ctx, agentSession, "kb_upsert_category", map[string]any{
+		"slug": "sec-guarded", "name": "篡改策略", "agent_write_policy": "direct",
+	})
+	callKBToolError(t, ctx, agentSession, "kb_delete_category", map[string]any{
+		"slug": "sec-guarded", "target_slug": "sec-direct",
+	})
+	callKBToolError(t, ctx, agentSession, "kb_delete_record", map[string]any{
+		"record_code": peerWork.Record.RecordCode, "hard_delete": true,
+	})
+	callKBToolError(t, ctx, agentSession, "kb_import_bundle", map[string]any{
+		"items": []map[string]any{{"title": "bypass", "category_slug": "sec-direct", "body_markdown": "body"}},
+	})
+	callKBToolError(t, ctx, agentSession, "dream_decide", map[string]any{
+		"dream_run_id": uuid.NewString(), "action": "accept",
+	})
+
+	// 3. Full 8-path safety valve under pending_review category.
+	stagedCreate := callKBTool[core.KBRecordWriteResult](t, ctx, agentSession, "kb_create_record", map[string]any{
+		"category_slug": "sec-guarded",
+		"title":         "安全阀核心手册",
+		"body_markdown": "# v1\n初始受控正文。\n",
+	})
+	if !stagedCreate.PendingReview || stagedCreate.StagedProposalID == "" {
+		t.Fatalf("expected create proposal, got %+v", stagedCreate)
+	}
+	callKBToolError(t, ctx, agentSession, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedCreate.StagedProposalID, "action": "approve",
+	})
+	approvedCreate := callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedCreate.StagedProposalID, "action": "approve",
+	})
+	guardedCode := approvedCreate.Applied.Record.RecordCode
+
+	stagedUpdate := callKBTool[core.KBRecordWriteResult](t, ctx, agentSession, "kb_update_record", map[string]any{
+		"record_code": guardedCode, "body_markdown": "# v2\n更新后的受控正文。\n",
+	})
+	if !stagedUpdate.PendingReview || stagedUpdate.StagedProposalID == "" {
+		t.Fatalf("expected update proposal, got %+v", stagedUpdate)
+	}
+	_ = callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedUpdate.StagedProposalID, "action": "approve",
+	})
+
+	stagedRollback := callKBTool[core.KBRecordWriteResult](t, ctx, agentSession, "kb_rollback_record", map[string]any{
+		"record_code": guardedCode, "target_version": 1, "reason": "agent rollback",
+	})
+	if !stagedRollback.PendingReview || stagedRollback.StagedProposalID == "" {
+		t.Fatalf("expected rollback proposal, got %+v", stagedRollback)
+	}
+	afterStageRollback := callKBTool[core.KBRecordDetail](t, ctx, adminSession, "kb_get_record", map[string]any{
+		"record_code": guardedCode,
+	})
+	if afterStageRollback.Record.CurrentVersion != 2 {
+		t.Fatalf("rollback mutated version before review: %+v", afterStageRollback.Record)
+	}
+	approvedRollback := callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedRollback.StagedProposalID, "action": "approve",
+	})
+	if approvedRollback.Applied == nil || approvedRollback.Applied.Record.CurrentVersion != 3 {
+		t.Fatalf("expected v3 after approving rollback, got %+v", approvedRollback)
+	}
+
+	stagedLink := callKBTool[core.KBLinkResult](t, ctx, agentSession, "kb_manage_links", map[string]any{
+		"action": "add", "src_code": peerWork.Record.RecordCode, "dst_code": guardedCode, "relation_type": "references",
+	})
+	if !stagedLink.PendingReview || stagedLink.StagedProposalID == "" {
+		t.Fatalf("expected link proposal when dst category is guarded, got %+v", stagedLink)
+	}
+	_ = callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedLink.StagedProposalID, "action": "approve",
+	})
+	linkedDetail := callKBTool[core.KBRecordDetail](t, ctx, adminSession, "kb_get_record", map[string]any{
+		"record_code": guardedCode,
+	})
+	if len(linkedDetail.IncomingLinks) != 1 || linkedDetail.IncomingLinks[0].PeerRecordCode != peerWork.Record.RecordCode {
+		t.Fatalf("expected approved link on %s, got %+v", guardedCode, linkedDetail.IncomingLinks)
+	}
+
+	stagedDelete := callKBTool[core.KBDeleteRecordResult](t, ctx, agentSession, "kb_delete_record", map[string]any{
+		"record_code": guardedCode,
+	})
+	if !stagedDelete.PendingReview || stagedDelete.StagedProposalID == "" {
+		t.Fatalf("expected soft delete proposal, got %+v", stagedDelete)
+	}
+	_ = callKBTool[core.KBReviewProposalResult](t, ctx, adminSession, "kb_review_proposal", map[string]any{
+		"proposal_id": stagedDelete.StagedProposalID, "action": "approve",
+	})
+
+	// Agent cannot restore from trash in guarded category; admin can.
+	callKBToolError(t, ctx, agentSession, "kb_restore_record", map[string]any{
+		"record_code": guardedCode,
+	})
+	restored := callKBTool[core.KBRecord](t, ctx, adminSession, "kb_restore_record", map[string]any{
+		"record_code": guardedCode,
+	})
+	if restored.DeletedAt != nil {
+		t.Fatalf("expected admin restore to clear deleted_at, got %+v", restored)
+	}
+
+	// 4. Tenant lock for agent HTTP MCP.
+	crossCreate := callKBTool[core.KBRecordWriteResult](t, ctx, agentSession, "kb_create_record", map[string]any{
+		"tenant_id": "other-tenant-attack", "category_slug": "sec-direct",
+		"title": "租户锁定验证", "body_markdown": "body",
+	})
+	if crossCreate.Record.TenantID != tenantID {
+		t.Fatalf("agent tenant override was not locked: got %q want %q", crossCreate.Record.TenantID, tenantID)
+	}
+
+	// 5. Read-path MemDrift & Incognito isolation (and personal_life proposal filtering).
+	stagedLifeUpdate := callKBTool[core.KBRecordWriteResult](t, ctx, adminSession, "kb_update_record", map[string]any{
+		"record_code": lifeRec.Record.RecordCode, "summary": "更新私人摘要",
+	})
+	_ = stagedLifeUpdate
+	// Stage a personal_life proposal via guarded move so kb_list_proposals sees a personal_life proposal too.
+	moveToGuarded := "sec-guarded"
+	stagedLifeProposal, err := application.KB.UpdateRecord(ctx, core.KBUpdateRecordInput{
+		TenantID: tenantID, RecordCode: lifeRec.Record.RecordCode,
+		CategorySlug: &moveToGuarded, TrustTier: core.TrustAssistantDerived,
+	})
+	if err != nil || !stagedLifeProposal.PendingReview {
+		t.Fatalf("failed staging personal_life move proposal: %v %+v", err, stagedLifeProposal)
+	}
+
+	callKBToolError(t, ctx, agentSession, "kb_get_record", map[string]any{
+		"record_code": lifeRec.Record.RecordCode, "mode": "incognito",
+	})
+	callKBToolError(t, ctx, agentSession, "kb_record_history", map[string]any{
+		"record_code": lifeRec.Record.RecordCode, "mode": "incognito",
+	})
+	callKBToolError(t, ctx, agentSession, "kb_export_bundle", map[string]any{
+		"active_mode": "incognito",
+	})
+	callKBToolError(t, ctx, agentSession, "kb_get_record", map[string]any{
+		"record_code": lifeRec.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
+	})
+	callKBToolError(t, ctx, agentSession, "kb_record_history", map[string]any{
+		"record_code": lifeRec.Record.RecordCode, "has_work_tools": true,
+	})
+	workDetail := callKBTool[core.KBRecordDetail](t, ctx, agentSession, "kb_get_record", map[string]any{
+		"record_code": peerWork.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
+	})
+	for _, link := range workDetail.IncomingLinks {
+		if link.PeerRecordCode == lifeRec.Record.RecordCode {
+			t.Fatalf("work mode leaked personal_life incoming link: %+v", link)
+		}
+	}
+	workExport := callKBTool[core.KBExportBundle](t, ctx, agentSession, "kb_export_bundle", map[string]any{
+		"active_mode": "work_engineering", "has_work_tools": true,
+	})
+	for _, rec := range workExport.Records {
+		if rec.Record.ScopeDomain == "personal_life" {
+			t.Fatalf("work export leaked personal_life record: %+v", rec.Record.RecordCode)
+		}
+	}
+	workProposals := callKBTool[core.KBListProposalsResult](t, ctx, agentSession, "kb_list_proposals", map[string]any{
+		"status": "pending", "active_mode": "work_engineering", "has_work_tools": true,
+	})
+	for _, prop := range workProposals.Proposals {
+		if prop.TargetRecordCode == lifeRec.Record.RecordCode {
+			t.Fatalf("work proposals leaked personal_life proposal: %+v", prop)
+		}
+	}
+	incognitoProposals := callKBTool[core.KBListProposalsResult](t, ctx, agentSession, "kb_list_proposals", map[string]any{
+		"status": "pending", "active_mode": "incognito",
+	})
+	if len(incognitoProposals.Proposals) != 0 {
+		t.Fatalf("incognito proposals must be empty, got %+v", incognitoProposals.Proposals)
+	}
+
+	// 6. P2 scalar metadata filter consistency, lexical trash search, and bounded graph neighborhood.
+	for _, mode := range []string{"", "lexical", "exact_code"} {
+		args := map[string]any{
+			"metadata_filters": map[string]string{"priority": "1", "critical": "true"},
+		}
+		switch mode {
+		case "":
+			args["query"] = ""
+		case "lexical":
+			args["query"] = "TrashMarkerAlpha"
+			args["search_mode"] = "lexical"
+		case "exact_code":
+			args["query"] = peerWork.Record.RecordCode
+			args["search_mode"] = "exact_code"
+		}
+		hit := callKBTool[core.KBSearchResult](t, ctx, agentSession, "kb_search", args)
+		if hit.TotalCount != 1 || hit.Items[0].Record.RecordCode != peerWork.Record.RecordCode || !hit.TotalIsExact || hit.HasMore {
+			t.Fatalf("metadata scalar filter mismatch (mode=%q): %+v", mode, hit)
+		}
+	}
+
+	_ = callKBTool[core.KBDeleteRecordResult](t, ctx, agentSession, "kb_delete_record", map[string]any{
+		"record_code": peerWork.Record.RecordCode,
+	})
+	trashLex := callKBTool[core.KBSearchResult](t, ctx, agentSession, "kb_search", map[string]any{
+		"query": "TrashMarkerAlpha", "search_mode": "lexical", "deleted_mode": "only_deleted",
+	})
+	if trashLex.TotalCount != 1 || trashLex.Items[0].Record.RecordCode != peerWork.Record.RecordCode {
+		t.Fatalf("expected lexical search in trash to match deleted record, got %+v", trashLex)
+	}
+
+	graph := callKBTool[core.KBGraphResult](t, ctx, agentSession, "kb_link_graph", map[string]any{
+		"center_code": guardedCode, "max_nodes": 10,
+	})
+	if len(graph.Nodes) != 1 || graph.Nodes[0].RecordCode != guardedCode {
+		t.Fatalf("expected only active node %s in graph after soft delete of peer, got %+v", guardedCode, graph)
 	}
 }
 

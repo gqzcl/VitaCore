@@ -38,7 +38,7 @@
 
 ---
 
-## 三、其余暂缓基础能力（原 `KNOWLEDGE_BASE.md` §7-3 / §7-5）
+## 三、其余暂缓基础能力（原 `KNOWLEDGE_BASE.md` §7-3 / §7-5 与 P2-4）
 
 ### 1. 对话代理热路径自动联动召回 KB（原 §7-3）
 - **现状**：目前 `/v1/chat/completions`、`/v1/responses`、`/anthropic/v1/messages` 代理与 `recall_memory` 仅召回 L0–L3 记忆（严格受 200ms 硬超时与 Bucket 5 预算约束），Agent 需在需要查阅资料时显式调用 `kb_search`。
@@ -49,3 +49,9 @@
 ### 2. 图片与二进制文件附件托管（原 §7-5）
 - **现状**：当前知识档案库仅支持纯文本与 Markdown 内容（含代码块与链接）。
 - **后续方案**：如需在档案中嵌入架构图、截图或 PDF 附件，需补充受鉴权与严格白名单 MIME/CSP 保护的本地文件存储目录（或对象存储）、`kb_attachments` 元数据表以及预览清理策略，防止在严格 CSP 下引入未受控的外部资源风险。
+
+### 3. 批量导入单事务原子化与 `dry_run` 发号漂移（P2-4，暂缓说明）
+- **现状**：`ImportBundle`（[internal/kb/portability.go](../internal/kb/portability.go)）当前按条目逐条独立事务落库，单条失败仅记录到对应 `KBImportItemResult.Error` 而不回滚已成功条目；同时 `dry_run = true` 仅基于快照读取当下 `next_seq` 推算预演编号，并发写入时可能与正式落盘编号产生漂移。
+- **后续方案**：
+  - 如需支持“整包全有或全无”的严格事务语义，可在导入入口增加 `atomic: bool` 选项：先在事务外批量计算所有条目向量，再在单个 PostgreSQL 事务内依次完成分类校验、发号入库与双向关联建边；
+  - 文档与前端结果页需持续明确 `dry_run` 的编号分配仅作参考预估，不预占真实 `kb_categories.next_seq`。

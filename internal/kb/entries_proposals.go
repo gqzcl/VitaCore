@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -166,6 +167,9 @@ func sanitizeProposedUpdate(payload *core.KBUpdateRecordInput, fields mergedFiel
 }
 
 func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsRequest) (core.KBListProposalsResult, error) {
+	if req.ActiveMode == core.ModeIncognito {
+		return core.KBListProposalsResult{TenantID: s.tenant(req.TenantID), Proposals: []core.KBWriteProposal{}}, nil
+	}
 	if s.pool == nil {
 		return core.KBListProposalsResult{}, errDBUnavailable
 	}
@@ -187,14 +191,25 @@ func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsReq
 		return core.KBListProposalsResult{}, err
 	}
 	result := core.KBListProposalsResult{TenantID: tenant, Proposals: make([]core.KBWriteProposal, 0, len(rows))}
+	excluded := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
 	for _, row := range rows {
+		restricted, err := proposalScopeExcluded(ctx, sqlcgen.New(s.pool), row, excluded)
+		if err != nil {
+			return core.KBListProposalsResult{}, err
+		}
+		if restricted {
+			continue
+		}
 		result.Proposals = append(result.Proposals, toCoreProposal(row))
 	}
 	return result, nil
 }
 
-// ReviewProposal relies on the caller to authorize the reviewer before invoking it.
+// ReviewProposal requires human admin privileges (TrustUserExplicit) before applying or rejecting a proposal.
 func (s *Service) ReviewProposal(ctx context.Context, in core.KBReviewProposalInput) (core.KBReviewProposalResult, error) {
+	if err := requireHumanAdmin(in.TrustTier); err != nil {
+		return core.KBReviewProposalResult{}, err
+	}
 	if s.pool == nil {
 		return core.KBReviewProposalResult{}, errDBUnavailable
 	}
@@ -295,9 +310,110 @@ func (s *Service) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queri
 		in.RecordID, in.AuthorActor = targetID, row.ProposerActor
 		applied, err := s.appendEntryTx(ctx, tx, q, in)
 		return core.KBReviewProposalResult{AppliedLog: &applied}, err
+	case "rollback":
+		var in core.KBRollbackInput
+		if err := json.Unmarshal(row.ProposedPayload, &in); err != nil {
+			return core.KBReviewProposalResult{}, err
+		}
+		in.TenantID, in.TrustTier, in.EditorActor = row.TenantID, core.TrustUserExplicit, row.ProposerActor
+		in.RecordID = targetID
+		if in.RecordCode == "" {
+			in.RecordCode = row.TargetRecordCode
+		}
+		applied, err := s.rollbackRecordTx(ctx, tx, q, in, row.ChangeNote, 0, row.ProposerActor, sqlcgen.SourceTrustTierEnumUserExplicit, embedding)
+		return core.KBReviewProposalResult{Applied: &applied}, err
+	case "delete":
+		if targetID == "" {
+			return core.KBReviewProposalResult{}, errors.New("delete proposal has no target record")
+		}
+		deleted, err := q.SoftDeleteKBRecord(ctx, sqlcgen.SoftDeleteKBRecordParams{TenantID: row.TenantID, RecordID: uuid.UUID(row.TargetRecordID.Bytes)})
+		if err != nil {
+			return core.KBReviewProposalResult{}, err
+		}
+		record, err := q.GetKBRecordByID(ctx, sqlcgen.GetKBRecordByIDParams{TenantID: row.TenantID, RecordID: uuid.UUID(row.TargetRecordID.Bytes)})
+		if err != nil {
+			return core.KBReviewProposalResult{}, err
+		}
+		applied := core.KBRecordWriteResult{Record: toCoreRecordFromRow(record)}
+		_ = deleted
+		return core.KBReviewProposalResult{Applied: &applied}, nil
+	case "link":
+		var in core.KBLinkInput
+		if err := json.Unmarshal(row.ProposedPayload, &in); err != nil {
+			return core.KBReviewProposalResult{}, err
+		}
+		in.TenantID, in.TrustTier = row.TenantID, core.TrustUserExplicit
+		applied, err := s.manageLinkTx(ctx, tx, q, in)
+		if err != nil {
+			return core.KBReviewProposalResult{}, err
+		}
+		var record core.KBRecord
+		if targetID != "" {
+			r, err := q.GetKBRecordByID(ctx, sqlcgen.GetKBRecordByIDParams{TenantID: row.TenantID, RecordID: uuid.UUID(row.TargetRecordID.Bytes)})
+			if err != nil {
+				return core.KBReviewProposalResult{}, err
+			}
+			record = toCoreRecordFromRow(r)
+		}
+		_ = applied
+		return core.KBReviewProposalResult{Applied: &core.KBRecordWriteResult{Record: record}}, nil
 	default:
 		return core.KBReviewProposalResult{}, fmt.Errorf("unsupported proposal action %q", row.ActionType)
 	}
+}
+
+func proposalScopeExcluded(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.KbWriteProposal, excluded []string) (bool, error) {
+	if len(excluded) == 0 {
+		return false, nil
+	}
+	var payload map[string]json.RawMessage
+	dec := json.NewDecoder(strings.NewReader(string(row.ProposedPayload)))
+	if dec.Decode(&payload) == nil {
+		var scope string
+		if json.Unmarshal(payload["scope_domain"], &scope) == nil && slices.Contains(excluded, scope) {
+			return true, nil
+		}
+	}
+	if row.TargetRecordID.Valid {
+		target, err := q.GetKBRecordByID(ctx, sqlcgen.GetKBRecordByIDParams{TenantID: row.TenantID, RecordID: uuid.UUID(row.TargetRecordID.Bytes)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return slices.Contains(excluded, target.ScopeDomain), nil
+	}
+	return false, nil
+}
+
+func (s *Service) manageLinkTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, in core.KBLinkInput) (core.KBLinkResult, error) {
+	_ = tx // The caller owns the transaction; all SQL uses its transaction-bound Queries.
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	src, err := resolveRecordReadOnly(ctx, q, in.TenantID, in.SrcCode)
+	if err != nil {
+		return core.KBLinkResult{}, err
+	}
+	dst, err := resolveRecordReadOnly(ctx, q, in.TenantID, in.DstCode)
+	if err != nil {
+		return core.KBLinkResult{}, err
+	}
+	if src.RecordID == dst.RecordID {
+		return core.KBLinkResult{}, errors.New("cannot link a record to itself")
+	}
+	rel := strings.ToLower(strings.TrimSpace(in.RelationType))
+	if rel == "" {
+		rel = core.KBRelRelated
+	}
+	out := core.KBLinkResult{Action: action, SrcCode: src.RecordCode, DstCode: dst.RecordCode, RelationType: rel}
+	if action == "add" {
+		note, _ := s.defense.CleanText(strings.TrimSpace(in.Note))
+		_, err = q.UpsertKBRecordLink(ctx, sqlcgen.UpsertKBRecordLinkParams{TenantID: in.TenantID, SrcRecordID: src.RecordID, DstRecordID: dst.RecordID, RelationType: rel, Note: note})
+		out.Affected = 1
+	} else {
+		out.Affected, err = q.DeleteKBRecordLink(ctx, sqlcgen.DeleteKBRecordLinkParams{TenantID: in.TenantID, SrcRecordID: src.RecordID, DstRecordID: dst.RecordID, RelationType: rel})
+	}
+	return out, err
 }
 
 func toCoreProposal(row sqlcgen.KbWriteProposal) core.KBWriteProposal {

@@ -31,6 +31,36 @@ type Server struct {
 	mcpServer *mcp.Server
 }
 
+type callerTierContextKey struct{}
+type forceWorkModeContextKey struct{}
+
+func (s *Server) callerTier(ctx context.Context) core.TrustTier {
+	if tier, ok := ctx.Value(callerTierContextKey{}).(core.TrustTier); ok && tier != "" {
+		return tier
+	}
+	return s.deps.DefaultTrustTier
+}
+
+func (s *Server) isAdmin(ctx context.Context) bool {
+	return s.callerTier(ctx) == core.TrustUserExplicit
+}
+
+func (s *Server) requireAdmin(ctx context.Context) error {
+	if !s.isAdmin(ctx) {
+		return errors.New("administrator authorization required")
+	}
+	return nil
+}
+
+func forceWorkModeFromCtx(ctx context.Context) bool {
+	value, _ := ctx.Value(forceWorkModeContextKey{}).(bool)
+	return value
+}
+
+func (s *Server) effectiveHasWorkTools(ctx context.Context, requested bool) bool {
+	return requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx)
+}
+
 func NewServer(deps Dependencies) *Server {
 	s := &Server{
 		deps: deps,
@@ -74,16 +104,13 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 	if strings.TrimSpace(in.Query) == "" {
 		return nil, core.RecallPacket{}, errors.New("query must not be blank")
 	}
-	tenant := in.TenantID
-	if tenant == "" {
-		tenant = s.deps.Config.TenantID
-	}
+	tenant := s.tenant(ctx, in.TenantID)
 	packet, err := s.deps.Memory.Recall(ctx, core.RecallRequest{
 		TenantID:         tenant,
 		QueryText:        in.Query,
 		AllowedScopes:    in.Scopes,
 		ActiveMode:       core.PersonaMode(in.Mode),
-		HasWorkTools:     in.HasWorkTools,
+		HasWorkTools:     s.effectiveHasWorkTools(ctx, in.HasWorkTools),
 		BudgetTokens:     in.BudgetTokens,
 		IncludeGraveyard: in.IncludeGraveyard,
 		AccessTrack:      "mcp",
@@ -147,7 +174,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		MentionPolicy:     in.MentionPolicy,
 		ImportanceScore:   in.ImportanceScore,
 		ArousalScore:      in.ArousalScore,
-		TrustTier:         s.deps.DefaultTrustTier,
+		TrustTier:         s.callerTier(ctx),
 		SubjectEntity:     in.SubjectEntity,
 		Predicate:         in.Predicate,
 		ObjectValue:       in.ObjectValue,

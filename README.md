@@ -28,7 +28,7 @@ VitaCore/
 │   ├── config/                      # 运行时配置加载（环境变量与 .env 回退）
 │   ├── app/                         # 运行时依赖装配与 HTTP 路由接线（含 /admin/ 与 /internal/*）
 │   ├── internalapi/                 # 轻量 /internal/recall 与 /internal/ingest 路由（严格白名单 CORS）
-│   ├── store/                       # Goose SQL 迁移（0001–0006）、sqlc 查询与生成代码
+│   ├── store/                       # Goose SQL 迁移（0001–0007）、sqlc 查询与生成代码
 │   ├── persona/                     # Git IR 同步、6 桶跨模型编译器、多目标导出（marker 合并）与语风回归矩阵
 │   ├── proxy/                       # OpenAI Chat/Responses 与 Anthropic Messages 透明代理 + SSE TeeStream
 │   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、32 工具、6 资源/模板与 stdio
@@ -55,7 +55,7 @@ cp -n .env.example .env
 # 启动默认 PG18 (pgvector/pgvector:pg18，兼容 x86_64 与 ARM64)
 make up
 
-# 执行数据库迁移（0001–0006）与 sqlc 代码生成检查
+# 执行数据库迁移（0001–0007）与 sqlc 代码生成检查
 make migrate
 make sqlc
 ```
@@ -82,6 +82,10 @@ make build-with-web
 ./bin/pavo serve
 ```
 
+- 安全与隔离默认策略：
+  - 若 `pavo serve` 监听非回环地址（如 `0.0.0.0:8080`、`:8080`），必须设置 `PAVO_MEMORY_API_KEY`，否则 fail-closed 拒绝启动；
+  - 建议配置独立的 `PAVO_ADMIN_API_KEY` 区分人类管理员（用于 Web 管理台审批 KB/Dream 提案、分类管理、硬删除、批量导入与租户覆写）与仅具备常规 Agent 权限的 `PAVO_MEMORY_API_KEY`；
+  - 工作专用节点可开启 `PAVO_FORCE_WORK_MODE=true`（或请求头 `X-Pavo-Force-Work-Mode: true`），强制屏蔽 `personal_life` 域，调用方传参不可降级。
 - 另开终端运行 `./bin/pavo worker` 处理异步抽取与 `dream_run` 队列（按 `PAVO_DREAM_CRON` 自动定时入队干跑，仅暂存待审），或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。
 - 常用治理命令：`pavo kb`（`categories`/`upsert-category`/`delete-category`/`search`/`get`/`create`/`update`/`append`/`delete`/`restore`/`proposals`/`history`/`rollback`/`link`/`graph`/`export`/`import`）、`pavo recall`（含 `--format ephemeral --timeout-ms 200`）、`pavo ingest`、`pavo export-persona`（`--replace-markers` 安全合并外部规则块）、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
 - 外部 Agent 接入与历史导入：`integrations/hooks/` 提供 Antigravity、Claude Code、Codex CLI 接入脚本与配置示例；`integrations/cold-sync/` 提供 ChatGPT/Claude 归档离线解析（默认 `--dry-run`）。接入红线见 [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md)。

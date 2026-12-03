@@ -1,7 +1,9 @@
 package kb
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -272,11 +274,16 @@ func TestRenderMarkdownExport(t *testing.T) {
 }
 
 func TestSearchMetadataAndDeletedModes(t *testing.T) {
-	record := core.KBRecord{Metadata: json.RawMessage(`{"env":"prod","count":2,"empty":null}`)}
-	if !matchesMetadataFilters(record.Metadata, map[string]string{"env": "prod"}) ||
-		matchesMetadataFilters(record.Metadata, map[string]string{"count": "2"}) ||
-		matchesMetadataFilters(record.Metadata, map[string]string{"empty": ""}) {
-		t.Fatal("metadata filter must match JSON string values")
+	record := core.KBRecord{Metadata: json.RawMessage(`{"env":"prod","count":2,"ratio":2.5,"exponent":1e3,"enabled":true,"empty":null,"nested":{"x":1},"items":[1]}`)}
+	for _, filter := range []map[string]string{{"env": "prod"}, {"count": "2"}, {"ratio": "2.5"}, {"exponent": "1000"}, {"enabled": "true"}} {
+		if !matchesMetadataFilters(record.Metadata, filter) {
+			t.Fatalf("expected scalar metadata filter to match: %#v", filter)
+		}
+	}
+	for _, filter := range []map[string]string{{"env": "stage"}, {"empty": ""}, {"nested": "[object Object]"}, {"items": "1"}, {"count": "2.0"}} {
+		if matchesMetadataFilters(record.Metadata, filter) {
+			t.Fatalf("unexpected metadata match: %#v", filter)
+		}
 	}
 	if !matchesDeletedMode(record, core.KBDeletedModeActive) || matchesDeletedMode(record, core.KBDeletedModeOnlyDeleted) {
 		t.Fatal("active record in wrong deleted mode")
@@ -286,5 +293,64 @@ func TestSearchMetadataAndDeletedModes(t *testing.T) {
 	if matchesDeletedMode(record, core.KBDeletedModeActive) ||
 		!matchesDeletedMode(record, core.KBDeletedModeOnlyDeleted) || !matchesDeletedMode(record, core.KBDeletedModeAll) {
 		t.Fatal("soft-deleted record in wrong deleted mode")
+	}
+}
+
+func TestRequireHumanAdmin(t *testing.T) {
+	if err := requireHumanAdmin(core.TrustUserExplicit); err != nil {
+		t.Fatalf("explicit human tier rejected: %v", err)
+	}
+	for _, tier := range []core.TrustTier{"", core.TrustUserImplicit, core.TrustAssistantDerived, core.TrustExternalUntrusted, core.TrustSystemRuntime} {
+		if err := requireHumanAdmin(tier); !errors.Is(err, ErrAdminRequired) {
+			t.Errorf("tier %q error = %v", tier, err)
+		}
+	}
+}
+
+func TestKBModeGuards(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(nil, nil, "tenant")
+	if _, err := svc.GetRecord(ctx, core.KBGetRecordRequest{Ref: "TECH-0001", ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
+		t.Errorf("GetRecord incognito error = %v", err)
+	}
+	if _, err := svc.ExportBundle(ctx, core.KBExportRequest{ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
+		t.Errorf("ExportBundle incognito error = %v", err)
+	}
+	if _, err := svc.RecordHistory(ctx, core.KBRecordHistoryRequest{RecordCode: "TECH-0001", ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
+		t.Errorf("RecordHistory incognito error = %v", err)
+	}
+	if got := excludedKBScopes(core.ModeWorkEngineering, false); !slices.Equal(got, []string{"personal_life"}) {
+		t.Errorf("work-mode excluded scopes = %v", got)
+	}
+	if got := excludedKBScopes(core.ModeCasualChat, true); !slices.Equal(got, []string{"personal_life"}) {
+		t.Errorf("work-tools excluded scopes = %v", got)
+	}
+	if err := scopeAccessError(core.ModeWorkAnalysis, false, "personal_life"); !errors.Is(err, ErrScopeRestricted) {
+		t.Errorf("work-mode scope error = %v", err)
+	}
+	if err := scopeAccessError(core.ModeCasualChat, false, "personal_life"); err != nil {
+		t.Errorf("normal-mode scope error = %v", err)
+	}
+}
+
+func TestSearchPaginationMetadata(t *testing.T) {
+	hits := make([]core.KBSearchHit, 3)
+	res := core.KBSearchResult{Items: []core.KBSearchHit{hits[0], hits[1]}}
+	res.TotalCount = 3
+	setBrowsePagination(&res, 0)
+	if !res.TotalIsExact || !res.HasMore {
+		t.Fatalf("browse pagination = exact:%v hasMore:%v", res.TotalIsExact, res.HasMore)
+	}
+	setCandidateSearchPage(&res, hits, 0, 2, true)
+	if !res.TotalIsExact || !res.HasMore || len(res.Items) != 2 || res.TotalCount != 3 {
+		t.Fatalf("exact candidate pagination = %+v", res)
+	}
+	setCandidateSearchPage(&res, hits, 3, 2, false)
+	if res.TotalIsExact || !res.HasMore || len(res.Items) != 0 {
+		t.Fatalf("truncated candidate pagination = %+v", res)
+	}
+	setCandidateSearchPage(&res, hits, 3, 2, true)
+	if !res.TotalIsExact || res.HasMore || len(res.Items) != 0 {
+		t.Fatalf("exhausted candidate pagination = %+v", res)
 	}
 }

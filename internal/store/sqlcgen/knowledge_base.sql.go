@@ -59,7 +59,16 @@ WHERE r.tenant_id = $1::TEXT
   AND ($5::TEXT = '' OR r.scope_domain = $5::TEXT)
   AND (cardinality($6::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($6::TEXT[])))
   AND (cardinality($7::TEXT[]) = 0 OR r.tags @> $7::TEXT[])
-  AND ($8::JSONB = '{}'::jsonb OR r.metadata @> $8::JSONB)
+  AND (
+      $8::JSONB = '{}'::jsonb
+      OR NOT EXISTS (
+          SELECT 1
+          FROM jsonb_each_text($8::JSONB) AS mf(k, v)
+          WHERE NOT (r.metadata ? mf.k)
+             OR jsonb_typeof(r.metadata -> mf.k) NOT IN ('string', 'number', 'boolean')
+             OR (r.metadata ->> mf.k) IS DISTINCT FROM mf.v
+      )
+  )
   AND ($9::TIMESTAMPTZ IS NULL OR r.updated_at >= $9::TIMESTAMPTZ)
   AND ($10::TIMESTAMPTZ IS NULL OR r.updated_at <= $10::TIMESTAMPTZ)
 ORDER BY
@@ -273,7 +282,7 @@ SELECT
 FROM kb_code_aliases a
 JOIN kb_records r ON r.record_id = a.record_id AND r.tenant_id = a.tenant_id
 WHERE a.tenant_id = $1
-  AND upper(a.old_code) = upper($2::TEXT)
+  AND a.old_code = $2::TEXT
 LIMIT 1
 `
 
@@ -341,7 +350,7 @@ SELECT
     created_at, updated_at, deleted_at
 FROM kb_records
 WHERE tenant_id = $1
-  AND upper(record_code) = upper($2::TEXT)
+  AND record_code = $2::TEXT
 LIMIT 1
 `
 
@@ -407,7 +416,7 @@ SELECT
     created_at, updated_at, deleted_at
 FROM kb_records
 WHERE tenant_id = $1
-  AND upper(record_code) = upper($2::TEXT)
+  AND record_code = $2::TEXT
 LIMIT 1
 FOR UPDATE
 `
@@ -975,14 +984,16 @@ WHERE r.tenant_id = $1::TEXT
   AND ($2::BOOLEAN OR r.deleted_at IS NULL)
   AND ($3::TEXT = '' OR r.category_slug = $3::TEXT)
   AND ($4::TEXT = '' OR r.status = $4::TEXT)
+  AND (cardinality($5::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($5::TEXT[])))
 ORDER BY r.record_code ASC
 `
 
 type ListAllKBRecordsForExportParams struct {
-	TenantID       string `json:"tenant_id"`
-	IncludeDeleted bool   `json:"include_deleted"`
-	CategorySlug   string `json:"category_slug"`
-	Status         string `json:"status"`
+	TenantID       string   `json:"tenant_id"`
+	IncludeDeleted bool     `json:"include_deleted"`
+	CategorySlug   string   `json:"category_slug"`
+	Status         string   `json:"status"`
+	ExcludeScopes  []string `json:"exclude_scopes"`
 }
 
 type ListAllKBRecordsForExportRow struct {
@@ -1013,6 +1024,7 @@ func (q *Queries) ListAllKBRecordsForExport(ctx context.Context, arg ListAllKBRe
 		arg.IncludeDeleted,
 		arg.CategorySlug,
 		arg.Status,
+		arg.ExcludeScopes,
 	)
 	if err != nil {
 		return nil, err
@@ -1156,6 +1168,98 @@ func (q *Queries) ListKBCodeAliasesForRecord(ctx context.Context, arg ListKBCode
 	return items, nil
 }
 
+const listKBGraphNeighborhood = `-- name: ListKBGraphNeighborhood :many
+WITH RECURSIVE walk(record_id, depth) AS (
+    SELECT r0.record_id, 0 AS depth
+    FROM kb_records r0
+    WHERE r0.tenant_id = $1::TEXT
+      AND r0.record_id = $3::UUID
+      AND r0.deleted_at IS NULL
+      AND ($4::TEXT = '' OR r0.category_slug = $4::TEXT)
+      AND (cardinality($5::TEXT[]) = 0 OR NOT (r0.scope_domain = ANY($5::TEXT[])))
+    UNION
+    SELECT
+        CASE WHEN l.src_record_id = w.record_id THEN l.dst_record_id ELSE l.src_record_id END AS record_id,
+        w.depth + 1 AS depth
+    FROM walk w
+    JOIN kb_record_links l
+      ON l.tenant_id = $1::TEXT
+     AND (l.src_record_id = w.record_id OR l.dst_record_id = w.record_id)
+    JOIN kb_records rn
+      ON rn.tenant_id = $1::TEXT
+     AND rn.record_id = CASE WHEN l.src_record_id = w.record_id THEN l.dst_record_id ELSE l.src_record_id END
+     AND rn.deleted_at IS NULL
+     AND ($4::TEXT = '' OR rn.category_slug = $4::TEXT)
+     AND (cardinality($5::TEXT[]) = 0 OR NOT (rn.scope_domain = ANY($5::TEXT[])))
+    WHERE w.depth < $6::INT
+),
+ranked AS (
+    SELECT record_id, MIN(depth) AS min_depth
+    FROM walk
+    GROUP BY record_id
+)
+SELECT
+    r.record_id, r.record_code, r.category_slug, r.title, r.status, r.scope_domain
+FROM ranked rk
+JOIN kb_records r
+  ON r.tenant_id = $1::TEXT
+ AND r.record_id = rk.record_id
+ORDER BY rk.min_depth ASC, r.updated_at DESC, r.record_id DESC
+LIMIT $2::INT
+`
+
+type ListKBGraphNeighborhoodParams struct {
+	TenantID      string    `json:"tenant_id"`
+	MaxNodes      int32     `json:"max_nodes"`
+	CenterID      uuid.UUID `json:"center_id"`
+	CategorySlug  string    `json:"category_slug"`
+	ExcludeScopes []string  `json:"exclude_scopes"`
+	MaxDepth      int32     `json:"max_depth"`
+}
+
+type ListKBGraphNeighborhoodRow struct {
+	RecordID     uuid.UUID `json:"record_id"`
+	RecordCode   string    `json:"record_code"`
+	CategorySlug string    `json:"category_slug"`
+	Title        string    `json:"title"`
+	Status       string    `json:"status"`
+	ScopeDomain  string    `json:"scope_domain"`
+}
+
+func (q *Queries) ListKBGraphNeighborhood(ctx context.Context, arg ListKBGraphNeighborhoodParams) ([]ListKBGraphNeighborhoodRow, error) {
+	rows, err := q.db.Query(ctx, listKBGraphNeighborhood,
+		arg.TenantID,
+		arg.MaxNodes,
+		arg.CenterID,
+		arg.CategorySlug,
+		arg.ExcludeScopes,
+		arg.MaxDepth,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKBGraphNeighborhoodRow{}
+	for rows.Next() {
+		var i ListKBGraphNeighborhoodRow
+		if err := rows.Scan(
+			&i.RecordID,
+			&i.RecordCode,
+			&i.CategorySlug,
+			&i.Title,
+			&i.Status,
+			&i.ScopeDomain,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listKBIncomingLinks = `-- name: ListKBIncomingLinks :many
 SELECT
     l.link_id,
@@ -1172,12 +1276,14 @@ JOIN kb_records r ON r.record_id = l.src_record_id
 WHERE l.tenant_id = $1
   AND l.dst_record_id = $2
   AND r.deleted_at IS NULL
+  AND (cardinality($3::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($3::TEXT[])))
 ORDER BY l.created_at DESC
 `
 
 type ListKBIncomingLinksParams struct {
-	TenantID    string    `json:"tenant_id"`
-	DstRecordID uuid.UUID `json:"dst_record_id"`
+	TenantID      string    `json:"tenant_id"`
+	DstRecordID   uuid.UUID `json:"dst_record_id"`
+	ExcludeScopes []string  `json:"exclude_scopes"`
 }
 
 type ListKBIncomingLinksRow struct {
@@ -1193,7 +1299,7 @@ type ListKBIncomingLinksRow struct {
 }
 
 func (q *Queries) ListKBIncomingLinks(ctx context.Context, arg ListKBIncomingLinksParams) ([]ListKBIncomingLinksRow, error) {
-	rows, err := q.db.Query(ctx, listKBIncomingLinks, arg.TenantID, arg.DstRecordID)
+	rows, err := q.db.Query(ctx, listKBIncomingLinks, arg.TenantID, arg.DstRecordID, arg.ExcludeScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -1298,12 +1404,14 @@ JOIN kb_records r ON r.record_id = l.dst_record_id
 WHERE l.tenant_id = $1
   AND l.src_record_id = $2
   AND r.deleted_at IS NULL
+  AND (cardinality($3::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($3::TEXT[])))
 ORDER BY l.created_at DESC
 `
 
 type ListKBOutgoingLinksParams struct {
-	TenantID    string    `json:"tenant_id"`
-	SrcRecordID uuid.UUID `json:"src_record_id"`
+	TenantID      string    `json:"tenant_id"`
+	SrcRecordID   uuid.UUID `json:"src_record_id"`
+	ExcludeScopes []string  `json:"exclude_scopes"`
 }
 
 type ListKBOutgoingLinksRow struct {
@@ -1319,7 +1427,7 @@ type ListKBOutgoingLinksRow struct {
 }
 
 func (q *Queries) ListKBOutgoingLinks(ctx context.Context, arg ListKBOutgoingLinksParams) ([]ListKBOutgoingLinksRow, error) {
-	rows, err := q.db.Query(ctx, listKBOutgoingLinks, arg.TenantID, arg.SrcRecordID)
+	rows, err := q.db.Query(ctx, listKBOutgoingLinks, arg.TenantID, arg.SrcRecordID, arg.ExcludeScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -1791,49 +1899,63 @@ SELECT
     r.current_version, r.metadata, r.embedding_model, (r.embedding IS NOT NULL)::BOOLEAN AS has_embedding,
     r.created_at, r.updated_at, r.deleted_at,
     GREATEST(
-        CASE WHEN upper(r.record_code) = upper($1::TEXT) THEN 10.0 ELSE 0.0 END,
-        ts_rank_cd(r.fts_tsv, plainto_tsquery('simple', $1::TEXT)),
-        similarity(r.title, $1::TEXT) * 1.4,
-        word_similarity($1::TEXT, r.title) * 1.2,
-        word_similarity($1::TEXT, r.body_markdown),
-        CASE WHEN r.summary ILIKE ('%' || $1::TEXT || '%') THEN 0.55 ELSE 0.0 END,
-        CASE WHEN r.body_markdown ILIKE ('%' || $1::TEXT || '%') THEN 0.40 ELSE 0.0 END
+        CASE WHEN r.record_code = $1::TEXT THEN 10.0 ELSE 0.0 END,
+        ts_rank_cd(r.fts_tsv, plainto_tsquery('simple', $2::TEXT)),
+        similarity(r.title, $2::TEXT) * 1.4,
+        word_similarity($2::TEXT, r.title) * 1.2,
+        word_similarity($2::TEXT, r.summary) * 1.1,
+        word_similarity($2::TEXT, r.body_markdown),
+        CASE WHEN r.summary ILIKE ('%' || $2::TEXT || '%') THEN 0.55 ELSE 0.0 END,
+        CASE WHEN r.body_markdown ILIKE ('%' || $2::TEXT || '%') THEN 0.40 ELSE 0.0 END
     )::DOUBLE PRECISION AS lex_score
 FROM kb_records r
-WHERE r.tenant_id = $2::TEXT
-  AND r.deleted_at IS NULL
-  AND ($3::TEXT = '' OR r.category_slug = $3::TEXT)
-  AND ($4::TEXT = '' OR r.status = $4::TEXT)
-  AND ($5::TEXT = '' OR r.scope_domain = $5::TEXT)
-  AND (cardinality($6::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($6::TEXT[])))
-  AND (cardinality($7::TEXT[]) = 0 OR r.tags @> $7::TEXT[])
-  AND ($8::JSONB = '{}'::jsonb OR r.metadata @> $8::JSONB)
-  AND ($9::TIMESTAMPTZ IS NULL OR r.updated_at >= $9::TIMESTAMPTZ)
-  AND ($10::TIMESTAMPTZ IS NULL OR r.updated_at <= $10::TIMESTAMPTZ)
+WHERE r.tenant_id = $3::TEXT
   AND (
-      upper(r.record_code) = upper($1::TEXT)
-      OR r.fts_tsv @@ plainto_tsquery('simple', $1::TEXT)
-      OR r.title % $1::TEXT
-      OR word_similarity($1::TEXT, r.title) >= 0.25
-      OR word_similarity($1::TEXT, r.body_markdown) >= 0.25
-      OR (length($1::TEXT) >= 2 AND (
-          r.record_code ILIKE ('%' || $1::TEXT || '%')
-          OR r.title ILIKE ('%' || $1::TEXT || '%')
-          OR r.summary ILIKE ('%' || $1::TEXT || '%')
-          OR r.body_markdown ILIKE ('%' || $1::TEXT || '%')
-          OR EXISTS (
-              SELECT 1 FROM unnest(r.tags) AS tg
-              WHERE tg ILIKE ('%' || $1::TEXT || '%')
-          )
+      ($4::TEXT = 'only_deleted' AND r.deleted_at IS NOT NULL)
+      OR ($4::TEXT = 'all')
+      OR ($4::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
+  )
+  AND ($5::TEXT = '' OR r.category_slug = $5::TEXT)
+  AND ($6::TEXT = '' OR r.status = $6::TEXT)
+  AND ($7::TEXT = '' OR r.scope_domain = $7::TEXT)
+  AND (cardinality($8::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($8::TEXT[])))
+  AND (cardinality($9::TEXT[]) = 0 OR r.tags @> $9::TEXT[])
+  AND (
+      $10::JSONB = '{}'::jsonb
+      OR NOT EXISTS (
+          SELECT 1
+          FROM jsonb_each_text($10::JSONB) AS mf(k, v)
+          WHERE NOT (r.metadata ? mf.k)
+             OR jsonb_typeof(r.metadata -> mf.k) NOT IN ('string', 'number', 'boolean')
+             OR (r.metadata ->> mf.k) IS DISTINCT FROM mf.v
+      )
+  )
+  AND ($11::TIMESTAMPTZ IS NULL OR r.updated_at >= $11::TIMESTAMPTZ)
+  AND ($12::TIMESTAMPTZ IS NULL OR r.updated_at <= $12::TIMESTAMPTZ)
+  AND (
+      r.record_code = $1::TEXT
+      OR r.fts_tsv @@ plainto_tsquery('simple', $2::TEXT)
+      OR r.title % $2::TEXT
+      OR $2::TEXT <% r.title
+      OR $2::TEXT <% r.summary
+      OR $2::TEXT <% r.body_markdown
+      OR r.tags @> ARRAY[$13::TEXT]
+      OR (length($2::TEXT) >= 2 AND (
+          r.record_code ILIKE ('%' || $2::TEXT || '%')
+          OR r.title ILIKE ('%' || $2::TEXT || '%')
+          OR r.summary ILIKE ('%' || $2::TEXT || '%')
+          OR r.body_markdown ILIKE ('%' || $2::TEXT || '%')
       ))
   )
 ORDER BY lex_score DESC, r.updated_at DESC
-LIMIT $11::INT
+LIMIT $14::INT
 `
 
 type SearchKBRecordsLexicalParams struct {
+	QCode          string             `json:"q_code"`
 	QText          string             `json:"q_text"`
 	TenantID       string             `json:"tenant_id"`
+	DeletedMode    string             `json:"deleted_mode"`
 	CategorySlug   string             `json:"category_slug"`
 	Status         string             `json:"status"`
 	ScopeDomain    string             `json:"scope_domain"`
@@ -1842,6 +1964,7 @@ type SearchKBRecordsLexicalParams struct {
 	MetadataFilter []byte             `json:"metadata_filter"`
 	UpdatedAfter   pgtype.Timestamptz `json:"updated_after"`
 	UpdatedBefore  pgtype.Timestamptz `json:"updated_before"`
+	QLower         string             `json:"q_lower"`
 	MaxResults     int32              `json:"max_results"`
 }
 
@@ -1870,8 +1993,10 @@ type SearchKBRecordsLexicalRow struct {
 
 func (q *Queries) SearchKBRecordsLexical(ctx context.Context, arg SearchKBRecordsLexicalParams) ([]SearchKBRecordsLexicalRow, error) {
 	rows, err := q.db.Query(ctx, searchKBRecordsLexical,
+		arg.QCode,
 		arg.QText,
 		arg.TenantID,
+		arg.DeletedMode,
 		arg.CategorySlug,
 		arg.Status,
 		arg.ScopeDomain,
@@ -1880,6 +2005,7 @@ func (q *Queries) SearchKBRecordsLexical(ctx context.Context, arg SearchKBRecord
 		arg.MetadataFilter,
 		arg.UpdatedAfter,
 		arg.UpdatedBefore,
+		arg.QLower,
 		arg.MaxResults,
 	)
 	if err != nil {
@@ -1930,26 +2056,40 @@ SELECT
     (1.0 - ((r.embedding::halfvec(1024)) <=> $1::halfvec(1024)))::DOUBLE PRECISION AS vec_score
 FROM kb_records r
 WHERE r.tenant_id = $2::TEXT
-  AND r.deleted_at IS NULL
-  AND ($3::TEXT = '' OR r.category_slug = $3::TEXT)
-  AND ($4::TEXT = '' OR r.status = $4::TEXT)
-  AND ($5::TEXT = '' OR r.scope_domain = $5::TEXT)
-  AND (cardinality($6::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($6::TEXT[])))
-  AND (cardinality($7::TEXT[]) = 0 OR r.tags @> $7::TEXT[])
-  AND ($8::JSONB = '{}'::jsonb OR r.metadata @> $8::JSONB)
-  AND ($9::TIMESTAMPTZ IS NULL OR r.updated_at >= $9::TIMESTAMPTZ)
-  AND ($10::TIMESTAMPTZ IS NULL OR r.updated_at <= $10::TIMESTAMPTZ)
+  AND (
+      ($3::TEXT = 'only_deleted' AND r.deleted_at IS NOT NULL)
+      OR ($3::TEXT = 'all')
+      OR ($3::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
+  )
+  AND ($4::TEXT = '' OR r.category_slug = $4::TEXT)
+  AND ($5::TEXT = '' OR r.status = $5::TEXT)
+  AND ($6::TEXT = '' OR r.scope_domain = $6::TEXT)
+  AND (cardinality($7::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($7::TEXT[])))
+  AND (cardinality($8::TEXT[]) = 0 OR r.tags @> $8::TEXT[])
+  AND (
+      $9::JSONB = '{}'::jsonb
+      OR NOT EXISTS (
+          SELECT 1
+          FROM jsonb_each_text($9::JSONB) AS mf(k, v)
+          WHERE NOT (r.metadata ? mf.k)
+             OR jsonb_typeof(r.metadata -> mf.k) NOT IN ('string', 'number', 'boolean')
+             OR (r.metadata ->> mf.k) IS DISTINCT FROM mf.v
+      )
+  )
+  AND ($10::TIMESTAMPTZ IS NULL OR r.updated_at >= $10::TIMESTAMPTZ)
+  AND ($11::TIMESTAMPTZ IS NULL OR r.updated_at <= $11::TIMESTAMPTZ)
   AND r.status <> 'archived'
   AND r.embedding IS NOT NULL
-  AND r.embedding_model = $11::TEXT
+  AND r.embedding_model = $12::TEXT
   AND r.embedding_dim = 1024
 ORDER BY (r.embedding::halfvec(1024)) <=> $1::halfvec(1024)
-LIMIT $12::INT
+LIMIT $13::INT
 `
 
 type SearchKBRecordsSemanticParams struct {
 	QVec           pgvector_go.HalfVector `json:"q_vec"`
 	TenantID       string                 `json:"tenant_id"`
+	DeletedMode    string                 `json:"deleted_mode"`
 	CategorySlug   string                 `json:"category_slug"`
 	Status         string                 `json:"status"`
 	ScopeDomain    string                 `json:"scope_domain"`
@@ -1989,6 +2129,7 @@ func (q *Queries) SearchKBRecordsSemantic(ctx context.Context, arg SearchKBRecor
 	rows, err := q.db.Query(ctx, searchKBRecordsSemantic,
 		arg.QVec,
 		arg.TenantID,
+		arg.DeletedMode,
 		arg.CategorySlug,
 		arg.Status,
 		arg.ScopeDomain,

@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgvector/pgvector-go"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/store"
@@ -112,8 +114,22 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 				res.TotalCount = int(r.TotalCount)
 				res.Items = append(res.Items, makeSearchHit(toCoreRecordFromBrowse(r), 0, "browse", "", req.IncludeBody))
 			}
+			if len(rows) == 0 && offset > 0 {
+				probe, err := q.BrowseKBRecords(ctx, sqlcgen.BrowseKBRecordsParams{
+					TenantID: tenant, DeletedMode: deletedMode, CategorySlug: category, Status: status, ScopeDomain: scopeDomain,
+					ExcludeScopes: excludeScopes, FilterTags: filterTags, MetadataFilter: metadataFilter,
+					UpdatedAfter: updatedAfter, UpdatedBefore: updatedBefore, SortBy: sortBy, PageLimit: 1,
+				})
+				if err != nil {
+					return err
+				}
+				if len(probe) > 0 {
+					res.TotalCount = int(probe[0].TotalCount)
+				}
+			}
 			return nil
 		})
+		setBrowsePagination(&res, offset)
 		res.LatencyMS = time.Since(start).Milliseconds()
 		return res, err
 	}
@@ -140,6 +156,7 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 			}
 			return nil
 		})
+		res.TotalIsExact, res.HasMore = true, false
 		res.LatencyMS = time.Since(start).Milliseconds()
 		return res, err
 	}
@@ -172,10 +189,16 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 	}
 	byID := make(map[uuid.UUID]*candidate, 64)
 
-	err := store.WithReadOnlyIterativeScanTx(ctx, s.pool, func(q *sqlcgen.Queries) error {
+	var lexRows []sqlcgen.SearchKBRecordsLexicalRow
+	var semRows []sqlcgen.SearchKBRecordsSemanticRow
+	var err error
+	lexRan := effectiveMode == core.KBSearchHybrid || effectiveMode == core.KBSearchLexical
+	semRan := qVec != nil && (effectiveMode == core.KBSearchHybrid || effectiveMode == core.KBSearchSemantic)
+	candidateWindow := min(max(60, offset+limit+20), 500)
+	searchTx := func(q *sqlcgen.Queries) error {
 		if row, err := lookupRecordCode(ctx, q, tenant, query); err == nil {
 			rec := toCoreRecordFromRow(row.GetKBRecordByIDRow)
-			if rec.DeletedAt == nil && matchesMetadataFilters(rec.Metadata, req.MetadataFilters) &&
+			if matchesDeletedMode(rec, deletedMode) && matchesMetadataFilters(rec.Metadata, req.MetadataFilters) &&
 				matchesRecordFilters(rec, category, status, scopeDomain, excludeScopes, filterTags, req.UpdatedAfter, req.UpdatedBefore) {
 				byID[row.RecordID] = &candidate{
 					record:   rec,
@@ -188,9 +211,10 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 		}
 
 		if effectiveMode == core.KBSearchHybrid || effectiveMode == core.KBSearchLexical {
-			lexRows, err := q.SearchKBRecordsLexical(ctx, sqlcgen.SearchKBRecordsLexicalParams{
-				QText:          query,
+			lexRows, err = q.SearchKBRecordsLexical(ctx, sqlcgen.SearchKBRecordsLexicalParams{
+				QCode: strings.ToUpper(query), QText: query,
 				TenantID:       tenant,
+				DeletedMode:    deletedMode,
 				CategorySlug:   category,
 				Status:         status,
 				ScopeDomain:    scopeDomain,
@@ -199,7 +223,7 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 				MetadataFilter: metadataFilter,
 				UpdatedAfter:   updatedAfter,
 				UpdatedBefore:  updatedBefore,
-				MaxResults:     60,
+				QLower:         strings.ToLower(query), MaxResults: int32(candidateWindow),
 			})
 			if err != nil {
 				return err
@@ -218,10 +242,11 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 		}
 
 		if qVec != nil && (effectiveMode == core.KBSearchHybrid || effectiveMode == core.KBSearchSemantic) {
-			semRows, err := q.SearchKBRecordsSemantic(ctx, sqlcgen.SearchKBRecordsSemanticParams{
+			semRows, err = q.SearchKBRecordsSemantic(ctx, sqlcgen.SearchKBRecordsSemanticParams{
 				QVec:           *qVec,
 				EmbeddingModel: embeddingModel,
 				TenantID:       tenant,
+				DeletedMode:    deletedMode,
 				CategorySlug:   category,
 				Status:         status,
 				ScopeDomain:    scopeDomain,
@@ -230,7 +255,7 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 				MetadataFilter: metadataFilter,
 				UpdatedAfter:   updatedAfter,
 				UpdatedBefore:  updatedBefore,
-				MaxResults:     60,
+				MaxResults:     int32(candidateWindow),
 			})
 			if err != nil {
 				return err
@@ -248,7 +273,12 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 			}
 		}
 		return nil
-	})
+	}
+	if lexRan {
+		err = withLexicalReadTx(ctx, s.pool, searchTx)
+	} else {
+		err = store.WithReadOnlyIterativeScanTx(ctx, s.pool, searchTx)
+	}
 	if err != nil {
 		res.LatencyMS = time.Since(start).Milliseconds()
 		return res, err
@@ -270,12 +300,45 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 
 	sortHits(hits, sortBy)
 	res.TotalCount = len(hits)
-	if offset < len(hits) {
-		end := min(len(hits), offset+limit)
-		res.Items = hits[offset:end]
-	}
+	lexExhausted := !lexRan || len(lexRows) < candidateWindow
+	semExhausted := !semRan || len(semRows) < candidateWindow
+	setCandidateSearchPage(&res, hits, offset, limit, lexExhausted && semExhausted)
 	res.LatencyMS = time.Since(start).Milliseconds()
 	return res, nil
+}
+
+func setBrowsePagination(res *core.KBSearchResult, offset int) {
+	res.TotalIsExact = true
+	res.HasMore = offset+len(res.Items) < res.TotalCount
+}
+
+func setCandidateSearchPage(res *core.KBSearchResult, hits []core.KBSearchHit, offset, limit int, totalExact bool) {
+	res.TotalCount = len(hits)
+	res.TotalIsExact = totalExact
+	if offset < len(hits) {
+		res.Items = hits[offset:min(len(hits), offset+limit)]
+	} else {
+		res.Items = []core.KBSearchHit{}
+	}
+	res.HasMore = offset+len(res.Items) < len(hits) || !res.TotalIsExact
+}
+
+func withLexicalReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(*sqlcgen.Queries) error) error {
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("begin lexical search tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000; SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL pg_trgm.word_similarity_threshold = 0.25;"); err != nil {
+		return fmt.Errorf("set lexical search parameters: %w", err)
+	}
+	if err := fn(sqlcgen.New(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit lexical search tx: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) searchVector(ctx context.Context, query string) *pgvector.HalfVector {
@@ -391,6 +454,13 @@ func excludedKBScopes(mode core.PersonaMode, hasWorkTools bool) []string {
 	return []string{}
 }
 
+func scopeAccessError(mode core.PersonaMode, hasWorkTools bool, scope string) error {
+	if slices.Contains(excludedKBScopes(mode, hasWorkTools), scope) {
+		return ErrScopeRestricted
+	}
+	return nil
+}
+
 func matchesDeletedMode(rec core.KBRecord, mode string) bool {
 	switch mode {
 	case core.KBDeletedModeAll:
@@ -406,17 +476,90 @@ func matchesMetadataFilters(metadata json.RawMessage, filters map[string]string)
 	if len(filters) == 0 {
 		return true
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(metadata, &fields); err != nil {
+	var fields map[string]any
+	dec := json.NewDecoder(strings.NewReader(string(metadata)))
+	dec.UseNumber()
+	if err := dec.Decode(&fields); err != nil {
 		return false
 	}
 	for key, want := range filters {
-		var value *string
-		if err := json.Unmarshal(fields[key], &value); err != nil || value == nil || *value != want {
+		var got string
+		switch value := fields[key].(type) {
+		case string:
+			got = value
+		case json.Number:
+			var ok bool
+			got, ok = postgresJSONNumberText(value.String())
+			if !ok {
+				return false
+			}
+		case bool:
+			got = strconv.FormatBool(value)
+		default:
+			return false
+		}
+		if got != want {
 			return false
 		}
 	}
 	return true
+}
+
+// jsonb ->> renders numeric values in decimal notation; expand JSON exponents
+// without passing through float64 so large integers retain every digit.
+func postgresJSONNumberText(raw string) (string, bool) {
+	sign := ""
+	if strings.HasPrefix(raw, "-") {
+		sign, raw = "-", raw[1:]
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == 'e' || r == 'E' })
+	if len(parts) == 0 || len(parts) > 2 {
+		return "", false
+	}
+	exponent := 0
+	if len(parts) == 2 {
+		var err error
+		exponent, err = strconv.Atoi(parts[1])
+		if err != nil || exponent < -10000 || exponent > 10000 {
+			return "", false
+		}
+	}
+	mantissa := parts[0]
+	point := strings.IndexByte(mantissa, '.')
+	fracDigits := 0
+	if point >= 0 {
+		fracDigits = len(mantissa) - point - 1
+		mantissa = mantissa[:point] + mantissa[point+1:]
+	}
+	if mantissa == "" {
+		return "", false
+	}
+	for _, r := range mantissa {
+		if r < '0' || r > '9' {
+			return "", false
+		}
+	}
+	decimal := len(mantissa) - fracDigits + exponent
+	if decimal <= 0 {
+		mantissa = "0" + strings.Repeat("0", -decimal) + mantissa
+		decimal = 1
+	}
+	if decimal > len(mantissa) {
+		mantissa += strings.Repeat("0", decimal-len(mantissa))
+	}
+	integer, fraction := mantissa[:decimal], ""
+	if decimal < len(mantissa) {
+		fraction = mantissa[decimal:]
+	}
+	integer = strings.TrimLeft(integer, "0")
+	if integer == "" {
+		integer = "0"
+	}
+	result := sign + integer
+	if fraction != "" {
+		result += "." + fraction
+	}
+	return result, true
 }
 
 func makeSearchHit(rec core.KBRecord, score float64, source, query string, includeBody bool) core.KBSearchHit {

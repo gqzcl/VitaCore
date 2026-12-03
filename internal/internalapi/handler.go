@@ -1,6 +1,7 @@
 package internalapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,11 @@ type Handler struct {
 	mux          *http.ServeMux
 	recallSlots  chan struct{}
 	personaSlots chan struct{}
+	ingestSlots  chan struct{}
 }
+
+type adminContextKey struct{}
+type forceWorkModeContextKey struct{}
 
 func NewHandler(deps Dependencies) *Handler {
 	if deps.DefaultTrustTier == "" {
@@ -50,7 +55,7 @@ func NewHandler(deps Dependencies) *Handler {
 	deps.Config.AllowedOrigins = slices.Clone(deps.Config.AllowedOrigins)
 	h := &Handler{
 		deps: deps, mux: http.NewServeMux(),
-		recallSlots: make(chan struct{}, 16), personaSlots: make(chan struct{}, 16),
+		recallSlots: make(chan struct{}, 16), personaSlots: make(chan struct{}, 16), ingestSlots: make(chan struct{}, 16),
 	}
 	h.mux.HandleFunc("POST /internal/recall", h.guard(h.recall))
 	h.mux.HandleFunc("POST /internal/ingest", h.guard(h.ingest))
@@ -81,15 +86,23 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Memory-Api-Key")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode")
 			w.Header().Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if key := h.deps.Config.MemoryAPIKey; key != "" && !authenticated(r.Header, key) {
+		credentials := requestCredentials(r.Header)
+		admin := h.deps.Config.AdminAPIKey != "" && credentialsMatch(credentials, h.deps.Config.AdminAPIKey)
+		memory := h.deps.Config.MemoryAPIKey != "" && credentialsMatch(credentials, h.deps.Config.MemoryAPIKey)
+		if (h.deps.Config.AdminAPIKey != "" || h.deps.Config.MemoryAPIKey != "") && !admin && !memory {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
+		ctx := context.WithValue(r.Context(), adminContextKey{}, admin)
+		force := h.deps.Config.ForceWorkMode || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Pavo-Force-Work-Mode")), "true") ||
+			strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Pavo-Force-Work-Mode")), "1")
+		ctx = context.WithValue(ctx, forceWorkModeContextKey{}, force)
+		r = r.WithContext(ctx)
 		next(w, r)
 	}
 }
@@ -142,12 +155,35 @@ func parseOrigin(value string) *url.URL {
 	return u
 }
 
-func authenticated(headers http.Header, key string) bool {
-	if subtle.ConstantTimeCompare([]byte(headers.Get("X-Memory-Api-Key")), []byte(key)) == 1 {
-		return true
+func requestCredentials(headers http.Header) []string {
+	credentials := append([]string{}, headers.Values("X-Admin-Api-Key")...)
+	credentials = append(credentials, headers.Values("X-Memory-Api-Key")...)
+	for _, value := range headers.Values("Authorization") {
+		scheme, token, ok := strings.Cut(value, " ")
+		if ok && strings.EqualFold(scheme, "Bearer") {
+			credentials = append(credentials, strings.TrimSpace(token))
+		}
 	}
-	scheme, token, ok := strings.Cut(headers.Get("Authorization"), " ")
-	return ok && strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare([]byte(token), []byte(key)) == 1
+	return credentials
+}
+
+func credentialsMatch(credentials []string, key string) bool {
+	for _, credential := range credentials {
+		if subtle.ConstantTimeCompare([]byte(credential), []byte(key)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func isAdminFromCtx(ctx context.Context) bool {
+	admin, _ := ctx.Value(adminContextKey{}).(bool)
+	return admin
+}
+
+func forceWorkModeFromCtx(ctx context.Context) bool {
+	force, _ := ctx.Value(forceWorkModeContextKey{}).(bool)
+	return force
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
