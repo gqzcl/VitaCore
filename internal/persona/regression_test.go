@@ -81,7 +81,13 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 						}
 					}
 				}
-				for _, forbidden := range []string{"量子之海", "星穹铁道", "原神", "枫丹", "芙宁娜"} {
+				forbiddenLore := []string{
+					"量子之海", "星穹铁道", "原神", "枫丹", "芙宁娜",
+					"崩坏3", "崩坏", "薇塔", "娑", "金星", "弗楼沙", "盐雪圣城",
+					"天慧之眼", "度星者", "假面愚者", "花火", "阿婕塔", "琪亚娜", "丽塔",
+					"白丝绒小姐", "孑遗千星", "七个小薇塔", "希儿", "德丽莎", "格蕾修",
+				}
+				for _, forbidden := range forbiddenLore {
 					if strings.Contains(whole, forbidden) {
 						t.Errorf("fictional lore leaked: %q", forbidden)
 					}
@@ -122,6 +128,18 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 					t.Fatal("revision change did not change prefix")
 				}
 			})
+		}
+	}
+	rawSnap := c.active.Load()
+	rawText := strings.ToLower(string(snapshotJSON(rawSnap.documents)))
+	for _, forbidden := range []string{
+		"量子之海", "星穹铁道", "原神", "枫丹", "芙宁娜",
+		"崩坏3", "崩坏", "薇塔", "娑", "金星", "弗楼沙", "盐雪圣城",
+		"天慧之眼", "度星者", "假面愚者", "花火", "阿婕塔", "琪亚娜", "丽塔",
+		"白丝绒小姐", "孑遗千星", "七个小薇塔", "希儿", "德丽莎", "格蕾修",
+	} {
+		if strings.Contains(rawText, strings.ToLower(forbidden)) {
+			t.Errorf("fictional lore leaked in raw persona-repo snapshot: %q", forbidden)
 		}
 	}
 }

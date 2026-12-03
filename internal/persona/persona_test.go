@@ -28,8 +28,26 @@ func TestLoadPersonaRepository(t *testing.T) {
 	if len(s.documents.IR) == 0 || s.personaID == "" || s.identity.DisplayName == "" {
 		t.Fatal("empty persona IR")
 	}
-	if len(s.rules) != 5 || len(s.modes) != 4 || len(s.anchors) != 4 || len(s.patches) != 5 {
+	if len(s.rules) != 5 || len(s.modes) != 4 || len(s.anchors) != 10 || len(s.patches) != 5 {
 		t.Fatalf("got %d rules, %d modes, %d anchors, %d patches", len(s.rules), len(s.modes), len(s.anchors), len(s.patches))
+	}
+	staticCount := 0
+	aAnchorModes := make(map[core.PersonaMode]bool, 4)
+	for _, anchor := range s.anchors {
+		if anchor.Static {
+			staticCount++
+		}
+		if anchor.AAnchor {
+			aAnchorModes[anchor.Mode] = true
+		}
+	}
+	if staticCount < 3 {
+		t.Fatalf("got %d static anchors, want at least 3", staticCount)
+	}
+	for _, mode := range []core.PersonaMode{core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeCasualChat, core.ModeIncognito} {
+		if !aAnchorModes[mode] {
+			t.Fatalf("missing dedicated A-Anchor for mode %q", mode)
+		}
 	}
 	if len(s.hash) != 64 || s.commitSHA == "" {
 		t.Fatalf("invalid source identifiers: hash=%q commit=%q", s.hash, s.commitSHA)
@@ -147,7 +165,7 @@ func TestWorkScopeAndTailBudget(t *testing.T) {
 	}}
 	got := compileForTest(t, c, "gpt-5", core.ModeWorkAnalysis, 12, false, p).EphemeralTailText
 	if strings.Contains(got, "private-sentinel") || !strings.Contains(got, "project-sentinel") ||
-		!strings.Contains(got, `<a_anchor id="anchor-base-work-cold"`) {
+		!strings.Contains(got, `<a_anchor id="anchor-dyn-work-analysis"`) {
 		t.Fatalf("unexpected tail: %q", got)
 	}
 	if core.EstimateTokens(got) > 1800 {
