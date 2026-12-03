@@ -82,7 +82,11 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 	if err != nil || slug == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	model, err := s.deps.Governance.GetMentalModel(ctx, s.tenant(ctx, ""), nil, slug)
+	scopes := core.ResolveEffectiveScopes(nil, "", s.effectiveHasWorkTools(ctx, false))
+	if len(scopes) == 0 {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	model, err := s.deps.Governance.GetMentalModel(ctx, s.tenant(ctx, ""), scopes, slug)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
@@ -96,6 +100,9 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 }
 
 func (s *Server) latestDiaryResource(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	if s.effectiveHasWorkTools(ctx, false) {
+		return nil, errors.New("dream diary is restricted in work mode")
+	}
 	if s.deps.Dream == nil {
 		return nil, errDreamUnavailable
 	}
@@ -110,7 +117,11 @@ func (s *Server) activeGraveyardResource(ctx context.Context, _ *mcp.ReadResourc
 	if s.deps.Governance == nil {
 		return nil, errGovernanceUnavailable
 	}
-	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, s.tenant(ctx, ""), nil, 0)
+	scopes := core.ResolveEffectiveScopes(nil, "", s.effectiveHasWorkTools(ctx, false))
+	if len(scopes) == 0 {
+		return jsonResource([]core.GraveyardEntry{})
+	}
+	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, s.tenant(ctx, ""), scopes, 0)
 	if err != nil {
 		return nil, err
 	}

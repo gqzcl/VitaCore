@@ -104,13 +104,15 @@ type ForgetRequest struct {
 
 // ForgetResult reports affected records and created tombstones.
 type ForgetResult struct {
-	EpisodesForgotten int64  `json:"episodes_forgotten"`
-	EdgesRejected     int64  `json:"edges_rejected"`
-	RulesQuarantined  int64  `json:"rules_quarantined"`
-	TurnsErased       int64  `json:"turns_erased"`
-	JobsCancelled     int64  `json:"jobs_cancelled"`
-	TombstoneID       string `json:"tombstone_id,omitempty"`
-	SessionForgotten  bool   `json:"session_forgotten"`
+	EpisodesForgotten      int64  `json:"episodes_forgotten"`
+	EdgesRejected          int64  `json:"edges_rejected"`
+	RulesQuarantined       int64  `json:"rules_quarantined"`
+	TurnsErased            int64  `json:"turns_erased"`
+	JobsCancelled          int64  `json:"jobs_cancelled"`
+	ModelsDeleted          int64  `json:"models_deleted,omitempty"`
+	DreamProposalsRedacted int64  `json:"dream_proposals_redacted,omitempty"`
+	TombstoneID            string `json:"tombstone_id,omitempty"`
+	SessionForgotten       bool   `json:"session_forgotten"`
 }
 
 // GraveyardEntry represents a verified L3 dead-end graveyard record.

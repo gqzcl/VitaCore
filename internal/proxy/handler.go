@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,9 +24,16 @@ import (
 )
 
 const (
-	maxProxyRequestBytes = 16 << 20
-	maxProxyCaptureBytes = 2 << 20
+	maxProxyRequestBytes     = 16 << 20
+	maxProxyCaptureBytes     = 2 << 20
+	incompleteBypassSentinel = "__incomplete_bypass__"
 )
+
+type bypassFingerprintStore interface {
+	RecordBypassFingerprints(ctx context.Context, tenantID, sessionID string, fingerprints []string) error
+	ListBypassFingerprints(ctx context.Context, tenantID, sessionID string) ([]string, error)
+	ClearBypassFingerprint(ctx context.Context, tenantID, sessionID, fingerprint string) error
+}
 
 // Dependencies are the proxy's runtime services.
 type Dependencies struct {
@@ -40,17 +48,19 @@ type Dependencies struct {
 
 // Handler serves the OpenAI and Anthropic proxy endpoints.
 type Handler struct {
-	deps           Dependencies
-	client         *http.Client
-	tenant         string
-	modes          ModeTracker
-	static         staticPrompts
-	bypasses       bypassTracker
-	routes         *http.ServeMux
-	recallSlots    chan struct{}
-	compileSlots   chan struct{}
-	auditSlots     chan struct{}
-	cacheRecorder  core.RetrievalAuditCacheRecorder
+	deps          Dependencies
+	client        *http.Client
+	tenant        string
+	modes         ModeTracker
+	static        staticPrompts
+	bypasses      bypassTracker
+	bypassStore   bypassFingerprintStore
+	bypassSlots   chan struct{}
+	routes        *http.ServeMux
+	recallSlots   chan struct{}
+	compileSlots  chan struct{}
+	auditSlots    chan struct{}
+	cacheRecorder core.RetrievalAuditCacheRecorder
 }
 
 func NewHandler(deps Dependencies) *Handler {
@@ -87,6 +97,8 @@ func NewHandler(deps Dependencies) *Handler {
 	if h.cacheRecorder == nil {
 		h.cacheRecorder, _ = deps.Ingestor.(core.RetrievalAuditCacheRecorder)
 	}
+	h.bypassStore, _ = deps.Ingestor.(bypassFingerprintStore)
+	h.bypassSlots = make(chan struct{}, 64)
 	h.routes.HandleFunc("POST /v1/chat/completions", h.forward)
 	h.routes.HandleFunc("POST /v1/responses", h.forward)
 	h.routes.HandleFunc("POST /anthropic/v1/messages", h.forward)
@@ -155,16 +167,18 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 	}
 	firstUser := firstUserText(history)
 	bypassSession := sessionID(r, firstUser)
+	redactor := credentialRedactor(r.Header, h.deps.Config.MemoryAPIKey, h.deps.Config.AdminAPIKey)
+	if redactor != nil {
+		bypassSession = redactor.Replace(bypassSession)
+	}
 	var mode core.PersonaMode
 	var prompt core.CompiledPrompt
 	var batch ingestBatch
 	var degraded bool
 	var recall core.RecallRequest
 	if !bypass {
-		redactor := credentialRedactor(r.Header, h.deps.Config.MemoryAPIKey, h.deps.Config.AdminAPIKey)
-		filteredHistory := h.bypasses.filterReplay(bypassSession, history, h.strip)
 		batch = ingestBatch{
-			history: filteredHistory, channel: "proxy", model: model, family: family,
+			history: history, session: bypassSession, channel: "proxy", model: model, family: family,
 			redactor: redactor,
 		}
 		if anthropic {
@@ -175,10 +189,6 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			if turn.role == "user" {
 				query = strings.TrimSpace(turn.text)
 			}
-		}
-		batch.session = bypassSession
-		if batch.redactor != nil {
-			batch.session = batch.redactor.Replace(batch.session)
 		}
 		workTools := sortTools(body) || h.deps.Config.ForceWorkMode || headerTrue(r.Header.Get("X-Pavo-Force-Work-Mode"))
 		var switched, compacted bool
@@ -240,7 +250,7 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			applyOverrides(body, prompt.WireOverrides, family, responses)
 		}
 	} else {
-		h.bypasses.markTurns(bypassSession, history, h.strip)
+		h.recordBypass(r.Context(), bypassSession, h.turnFingerprints(history))
 		if anthropic {
 			bypassMode := explicitMode(r.Header.Get("X-Persona-Mode"))
 			if bypassMode == "" {
@@ -305,6 +315,9 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			capture.parse = captureAnthropicEvent
 		}
 		reply, complete = teeSSE(w, resp.Body, shouldIngest || shouldAudit || shouldBypassCapture, &capture)
+		if shouldBypassCapture {
+			complete = complete && capture.done
+		}
 		usage = capture.usage
 	} else {
 		capBuf := &boundedBuffer{limit: maxProxyCaptureBytes}
@@ -334,10 +347,20 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			_ = h.cacheRecorder.RecordRetrievalCacheUsage(ctx, h.tenant, recall.RequestID, usage.read, usage.write)
 		})
 	}
-	if bypass && complete && strings.TrimSpace(reply) != "" {
-		h.bypasses.markTurn(bypassSession, "assistant", reply, h.strip)
+	if bypass {
+		switch {
+		case !complete:
+			h.recordBypass(r.Context(), bypassSession, []string{incompleteBypassSentinel})
+		case strings.TrimSpace(reply) != "":
+			h.recordBypass(r.Context(), bypassSession, []string{turnFingerprint("assistant", reply, h.strip)})
+		}
 	}
 	if complete && shouldIngest {
+		var safe bool
+		batch.history, safe = h.filterReplay(r.Context(), bypassSession, batch.history)
+		if !safe {
+			return
+		}
 		batch.reply = reply
 		if batch.redactor != nil {
 			batch.model = batch.redactor.Replace(batch.model)
@@ -562,9 +585,10 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 type bypassTracker struct {
-	mu       sync.Mutex
-	sessions map[string]map[string]struct{}
-	order    map[string][]string
+	mu           sync.Mutex
+	sessions     map[string]map[string]struct{}
+	order        map[string][]string
+	sessionOrder []string
 }
 
 func firstUserText(history []historyTurn) string {
@@ -584,74 +608,147 @@ func turnFingerprint(role, text string, strip func(string) string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (t *bypassTracker) markTurns(session string, turns []historyTurn, strip func(string) string) {
+func (h *Handler) turnFingerprints(turns []historyTurn) []string {
+	fingerprints := make([]string, 0, len(turns))
 	for _, turn := range turns {
-		t.markTurn(session, turn.role, turn.text, strip)
+		if strings.TrimSpace(turn.text) != "" {
+			fingerprints = append(fingerprints, turnFingerprint(turn.role, turn.text, h.strip))
+		}
 	}
+	return fingerprints
 }
 
-func (t *bypassTracker) markTurn(session, role, text string, strip func(string) string) {
-	if strings.TrimSpace(text) == "" {
-		return
+func (h *Handler) recordBypass(ctx context.Context, session string, fingerprints []string) bool {
+	if len(fingerprints) == 0 {
+		return true
 	}
-	fp := turnFingerprint(role, text, strip)
+	h.bypasses.mark(session, fingerprints)
+	if h.bypassStore == nil {
+		return true
+	}
+	// A client disconnect can be the reason we need to record an incomplete capture.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 200*time.Millisecond)
+	defer cancel()
+	return h.bypassStore.RecordBypassFingerprints(ctx, h.tenant, session, fingerprints) == nil
+}
+
+func (t *bypassTracker) mark(session string, fingerprints []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.sessions == nil {
 		t.sessions = make(map[string]map[string]struct{})
 		t.order = make(map[string][]string)
 	}
-	if len(t.sessions) >= 256 && t.sessions[session] == nil {
-		t.sessions = make(map[string]map[string]struct{})
-		t.order = make(map[string][]string)
-	}
 	set := t.sessions[session]
 	if set == nil {
+		if len(t.sessions) >= 256 {
+			oldest := t.sessionOrder[0]
+			t.sessionOrder = t.sessionOrder[1:]
+			delete(t.sessions, oldest)
+			delete(t.order, oldest)
+		}
 		set = make(map[string]struct{})
 		t.sessions[session] = set
+		t.sessionOrder = append(t.sessionOrder, session)
 	}
-	if _, exists := set[fp]; exists {
-		return
-	}
-	if len(t.order[session]) >= 256 {
-		evict := t.order[session][0]
-		t.order[session] = append(t.order[session][1:], fp)
-		delete(set, evict)
-	} else {
+	for _, fp := range fingerprints {
+		if _, exists := set[fp]; exists {
+			continue
+		}
+		set[fp] = struct{}{}
+		// The guard must survive fingerprint eviction until a complete follow-up.
+		if fp == incompleteBypassSentinel {
+			continue
+		}
+		if len(t.order[session]) >= 256 {
+			delete(set, t.order[session][0])
+			t.order[session] = t.order[session][1:]
+		}
 		t.order[session] = append(t.order[session], fp)
 	}
-	set[fp] = struct{}{}
 }
 
-func (t *bypassTracker) filterReplay(session string, history []historyTurn, strip func(string) string) []historyTurn {
-	lastUser := -1
-	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].role == "user" {
-			lastUser = i
-			break
+func (t *bypassTracker) fingerprints(session string) map[string]struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return maps.Clone(t.sessions[session])
+}
+
+func (t *bypassTracker) clearIncomplete(session string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.sessions[session], incompleteBypassSentinel)
+}
+
+func (h *Handler) clearIncompleteBypass(ctx context.Context, session string) {
+	if h.bypassStore != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 200*time.Millisecond)
+		defer cancel()
+		if err := h.bypassStore.ClearBypassFingerprint(ctx, h.tenant, session, incompleteBypassSentinel); err != nil {
+			return
 		}
 	}
-	if lastUser <= 0 {
-		return history
+	h.bypasses.clearIncomplete(session)
+}
+
+func (h *Handler) filterReplay(ctx context.Context, session string, history []historyTurn) ([]historyTurn, bool) {
+	var persisted []string
+	if h.bypassStore != nil {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Millisecond)
+		var ok bool
+		persisted, ok = bounded(readCtx, h.bypassSlots, func() ([]string, error) {
+			return h.bypassStore.ListBypassFingerprints(readCtx, h.tenant, session)
+		})
+		cancel()
+		if !ok {
+			// A partial fingerprint set cannot establish that the transcript is safe to ingest.
+			return nil, false
+		}
 	}
-	t.mu.Lock()
-	set := t.sessions[session]
+	set := h.bypasses.fingerprints(session)
+	if set == nil && len(persisted) != 0 {
+		set = make(map[string]struct{}, len(persisted))
+	}
+	for _, fp := range persisted {
+		set[fp] = struct{}{}
+	}
 	if len(set) == 0 {
-		t.mu.Unlock()
-		return history
+		return history, true
 	}
-	out := make([]historyTurn, 0, len(history))
-	for i, turn := range history {
-		if i < lastUser {
-			fp := turnFingerprint(turn.role, turn.text, strip)
-			if _, bypassed := set[fp]; bypassed {
-				continue
+	if _, incomplete := set[incompleteBypassSentinel]; incomplete {
+		lastUser := -1
+		for i := len(history) - 1; i >= 0; i-- {
+			if history[i].role == "user" {
+				lastUser = i
+				break
 			}
 		}
-		out = append(out, turn)
+		var latest []historyTurn
+		if lastUser >= 0 {
+			turn := history[lastUser]
+			if _, bypassed := set[turnFingerprint(turn.role, turn.text, h.strip)]; !bypassed {
+				latest = []historyTurn{turn}
+			}
+		}
+		// Remember excluded turns so subsequent cumulative requests cannot replay them.
+		fingerprints := make([]string, 0, len(history))
+		for i, turn := range history {
+			if i != lastUser && strings.TrimSpace(turn.text) != "" {
+				fingerprints = append(fingerprints, turnFingerprint(turn.role, turn.text, h.strip))
+			}
+		}
+		if h.recordBypass(ctx, session, fingerprints) {
+			h.clearIncompleteBypass(ctx, session)
+		}
+		return latest, true
 	}
-	t.mu.Unlock()
-	return out
+	out := make([]historyTurn, 0, len(history))
+	for _, turn := range history {
+		if _, bypassed := set[turnFingerprint(turn.role, turn.text, h.strip)]; !bypassed {
+			out = append(out, turn)
+		}
+	}
+	return out, true
 }
 
 func writeDiagnostics(header http.Header, mode core.PersonaMode, prefix string, degraded, bypass bool, latency time.Duration) {

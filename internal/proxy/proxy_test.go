@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,6 +49,43 @@ type ingestFunc func(context.Context, []core.TurnIngestRecord, string) (int, err
 
 func (fn ingestFunc) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngestRecord, job string) (int, error) {
 	return fn(ctx, turns, job)
+}
+
+type testBypassStore struct {
+	ingestFunc
+	mu           sync.Mutex
+	fingerprints map[[3]string]struct{}
+}
+
+func (s *testBypassStore) RecordBypassFingerprints(_ context.Context, tenant, session string, fingerprints []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fingerprints == nil {
+		s.fingerprints = make(map[[3]string]struct{})
+	}
+	for _, fp := range fingerprints {
+		s.fingerprints[[3]string{tenant, session, fp}] = struct{}{}
+	}
+	return nil
+}
+
+func (s *testBypassStore) ListBypassFingerprints(_ context.Context, tenant, session string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var fingerprints []string
+	for key := range s.fingerprints {
+		if key[0] == tenant && key[1] == session {
+			fingerprints = append(fingerprints, key[2])
+		}
+	}
+	return fingerprints, nil
+}
+
+func (s *testBypassStore) ClearBypassFingerprint(_ context.Context, tenant, session, fingerprint string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.fingerprints, [3]string{tenant, session, fingerprint})
+	return nil
 }
 
 type testDefense struct{}
@@ -768,7 +806,7 @@ func TestProxyCompactionReanchorsAndReservesOutput(t *testing.T) {
 func TestProxyOriginWhitelist(t *testing.T) {
 	calls := 0
 	h := NewHandler(Dependencies{
-		Config: config.Config{AllowedOrigins: []string{"http://127.0.0.1"}},
+		Config:   config.Config{AllowedOrigins: []string{"http://127.0.0.1"}},
 		Compiler: compileFunc(sampleCompiler), Defense: testDefense{},
 		HTTPClient: localTransport(func(*http.Request) (int, string) {
 			calls++
@@ -816,7 +854,7 @@ func TestProxyForceWorkModeConfigAndHeader(t *testing.T) {
 				}),
 			})
 			headers := map[string]string{
-				"X-Memory-Scope": "personal_life, work",
+				"X-Memory-Scope":  "personal_life, work",
 				"X-Admin-Api-Key": "adm-secret",
 			}
 			if tc.headerVal != "" {
@@ -831,10 +869,20 @@ func TestProxyForceWorkModeConfigAndHeader(t *testing.T) {
 }
 
 func TestProxyBypassHistoryDoesNotReplayIntoIngest(t *testing.T) {
+	t.Run("in memory", func(t *testing.T) { testBypassHistory(t, false) })
+	t.Run("after restart", func(t *testing.T) { testBypassHistory(t, true) })
+}
+
+func testBypassHistory(t *testing.T, restart bool) {
+	t.Helper()
 	records := make(chan []core.TurnIngestRecord, 2)
 	reply := `{"choices":[{"message":{"content":"bypassed assistant secret"}}]}`
 	turn := 0
-	h := NewHandler(Dependencies{
+	ingestor := ingestFunc(func(_ context.Context, turns []core.TurnIngestRecord, _ string) (int, error) {
+		records <- turns
+		return len(turns), nil
+	})
+	deps := Dependencies{
 		Compiler: compileFunc(sampleCompiler), Defense: testDefense{},
 		HTTPClient: localTransport(func(*http.Request) (int, string) {
 			turn++
@@ -843,11 +891,12 @@ func TestProxyBypassHistoryDoesNotReplayIntoIngest(t *testing.T) {
 			}
 			return 200, `{"choices":[{"message":{"content":"normal reply"}}]}`
 		}),
-		Ingestor: ingestFunc(func(_ context.Context, turns []core.TurnIngestRecord, _ string) (int, error) {
-			records <- turns
-			return len(turns), nil
-		}),
-	})
+		Ingestor: ingestor,
+	}
+	if restart {
+		deps.Ingestor = &testBypassStore{ingestFunc: ingestor}
+	}
+	h := NewHandler(deps)
 
 	req1 := string(encode(map[string]any{
 		"model": "gpt-4o", "messages": []map[string]string{{"role": "user", "content": "bypassed user secret"}},
@@ -855,6 +904,9 @@ func TestProxyBypassHistoryDoesNotReplayIntoIngest(t *testing.T) {
 	out1 := post(h, chatPath, req1, map[string]string{"X-Memory-Bypass": "true", "X-Session-Id": "s-bypass"})
 	if out1.Code != 200 {
 		t.Fatalf("bypass request failed: %d", out1.Code)
+	}
+	if restart {
+		h = NewHandler(deps)
 	}
 
 	req2 := string(encode(map[string]any{
@@ -873,6 +925,113 @@ func TestProxyBypassHistoryDoesNotReplayIntoIngest(t *testing.T) {
 	joined := string(encode(got))
 	if strings.Contains(joined, "bypassed") || len(got) != 2 || got[0].RawContent != "normal follow-up" || got[1].RawContent != "normal reply" {
 		t.Fatalf("bypassed history replayed into ingest: %+v", got)
+	}
+}
+
+func TestProxyBypassTrackerEvictsOnlyOldestSessions(t *testing.T) {
+	h := NewHandler(Dependencies{
+		HTTPClient: localTransport(func(*http.Request) (int, string) { return http.StatusOK, simpleReply }),
+	})
+	for i := 0; i < 300; i++ {
+		session := fmt.Sprintf("bypass-%d", i)
+		out := post(h, chatPath, simpleChat, map[string]string{"X-Session-Id": session, "X-Memory-Bypass": "true"})
+		if out.Code != http.StatusOK {
+			t.Fatalf("bypass request for %s failed: %d", session, out.Code)
+		}
+	}
+	if got := len(h.bypasses.sessions); got != 256 {
+		t.Errorf("tracked %d sessions, want 256", got)
+	}
+	history := []historyTurn{{role: "user", text: "hello"}, {role: "user", text: "normal follow-up"}}
+	for _, i := range []int{44, 255, 299} {
+		session := fmt.Sprintf("bypass-%d", i)
+		got, ok := h.filterReplay(context.Background(), session, history)
+		if !ok || !reflect.DeepEqual(got, history[1:]) {
+			t.Errorf("recent session %s did not filter bypassed turn: %v", session, got)
+		}
+	}
+	if got := h.bypasses.fingerprints("bypass-43"); len(got) != 0 {
+		t.Error("oldest session was not evicted")
+	}
+}
+
+func TestProxyIncompleteBypassCapture(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stream    bool
+		assistant string
+	}{
+		{name: "oversized JSON", assistant: strings.Repeat("x", maxProxyCaptureBytes+1)},
+		{name: "oversized SSE", stream: true, assistant: strings.Repeat("x", maxProxyCaptureBytes+1)},
+		{name: "SSE without terminal event", stream: true, assistant: "partially streamed private reply"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const session = "incomplete-bypass"
+			const bypassedUser = "private bypassed user text"
+			const latestUser = "normal follow-up"
+			const normalReply = "normal reply"
+			request := func(stream bool, turns ...map[string]string) string {
+				return string(encode(map[string]any{"model": "gpt-4o", "stream": stream, "messages": turns}))
+			}
+			messages := []map[string]string{
+				{"role": "user", "content": bypassedUser},
+				{"role": "assistant", "content": tc.assistant},
+				{"role": "user", "content": latestUser},
+			}
+			bypassReply := fmt.Sprintf(`{"choices":[{"message":{"content":%q}}]}`, tc.assistant)
+			if tc.stream {
+				bypassReply = fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", tc.assistant)
+				if len(tc.assistant) > maxProxyCaptureBytes {
+					bypassReply += "data: [DONE]\n\n"
+				}
+			}
+			records := make(chan []core.TurnIngestRecord, 2)
+			store := &testBypassStore{ingestFunc: func(_ context.Context, turns []core.TurnIngestRecord, _ string) (int, error) {
+				records <- turns
+				return len(turns), nil
+			}}
+			deps := Dependencies{
+				Defense: testDefense{}, Ingestor: store,
+				HTTPClient: localTransport(func(*http.Request) (int, string) { return http.StatusOK, bypassReply }),
+			}
+			bypassHeaders := map[string]string{"X-Session-Id": session, "X-Memory-Bypass": "true"}
+			h := NewHandler(deps)
+			out := post(h, chatPath, request(tc.stream, messages[0]), bypassHeaders)
+			if out.Code != http.StatusOK || out.Body.String() != bypassReply {
+				t.Fatalf("expected unmodified bypass response, status=%d bytes=%d", out.Code, out.Body.Len())
+			}
+			fp, err := store.ListBypassFingerprints(t.Context(), core.DefaultTenantID, session)
+			if err != nil || len(fp) != 2 || !slices.Contains(fp, incompleteBypassSentinel) {
+				t.Fatalf("expected the bypassed user fingerprint and incomplete sentinel, got %v, %v", fp, err)
+			}
+			deps.HTTPClient = localTransport(func(*http.Request) (int, string) {
+				return http.StatusOK, fmt.Sprintf(`{"choices":[{"message":{"content":%q}}]}`, normalReply)
+			})
+			h = NewHandler(deps)
+			headers := map[string]string{"X-Session-Id": session}
+			out = post(h, chatPath, request(false, messages...), headers)
+			if out.Code != http.StatusOK {
+				t.Fatalf("follow-up request failed: %d", out.Code)
+			}
+			got := receive(t, records)
+			if len(got) != 2 || got[0].RawContent != latestUser || got[1].RawContent != normalReply {
+				t.Fatalf("follow-up ingested %d turns, want only the new user turn and reply", len(got))
+			}
+			fp, err = store.ListBypassFingerprints(t.Context(), core.DefaultTenantID, session)
+			if err != nil || slices.Contains(fp, incompleteBypassSentinel) {
+				t.Fatalf("expected the incomplete sentinel to be cleared, got %v, %v", fp, err)
+			}
+
+			messages = append(messages, map[string]string{"role": "user", "content": "another follow-up"})
+			out = post(NewHandler(deps), chatPath, request(false, messages...), headers)
+			if out.Code != http.StatusOK {
+				t.Fatalf("cumulative replay request failed: %d", out.Code)
+			}
+			got = receive(t, records)
+			if len(got) != 3 || got[0].RawContent != latestUser || got[1].RawContent != "another follow-up" || got[2].RawContent != normalReply {
+				t.Fatalf("cumulative replay ingested %d turns, want the two normal user turns and reply", len(got))
+			}
+		})
 	}
 }
 

@@ -525,9 +525,23 @@ export const KnowledgeBasePage: React.FC<KnowledgeBasePageProps> = ({
 
   const handleReviewed = (result: KBReviewProposalResult) => {
     if (result.proposal.status !== 'approved') return;
+    const matchesOpen = Boolean(detail && (
+      result.applied?.record.record_id === detail.record.record_id ||
+      result.applied_log?.record_code === detail.record.record_code ||
+      result.proposal.target_record_id === detail.record.record_id ||
+      result.proposal.target_record_code === detail.record.record_code
+    ));
+    if (result.proposal.action_type === 'delete' && detail && matchesOpen) {
+      const { record_id, record_code } = detail.record;
+      setDetail((current) => current?.record.record_id === record_id ? null : current);
+      setSelectedCode((current) => current === record_code ? '' : current);
+      setGraphCenter((current) => current === record_code ? undefined : current);
+      setWriteBanner(null);
+      refreshArchives();
+      return;
+    }
     refreshArchives();
-    if (detail && (result.applied?.record.record_id === detail.record.record_id ||
-      result.applied_log?.record_code === detail.record.record_code)) {
+    if (detail && matchesOpen) {
       void openRecord(detail.record.record_code);
     }
   };

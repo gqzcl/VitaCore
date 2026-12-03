@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vitacore/vitacore/internal/core"
 )
@@ -82,6 +84,77 @@ func TestLegacySessionLifecycle(t *testing.T) {
 	requestMCP(t, handler, http.MethodDelete, endpoint, key, sessionID, "", http.StatusNotFound)
 	if len(memory.recalls) != 0 {
 		t.Fatal("a request from the closed session reached the memory service")
+	}
+}
+
+func TestLegacySessionPrincipalAndRequestWorkMode(t *testing.T) {
+	deps, memory, _ := testDependencies(core.TrustUserExplicit)
+	deps.Config.MemoryAPIKey, deps.Config.AdminAPIKey = "agent-key", "admin-key"
+	_, dream := addPhase23Services(&deps)
+	handler := NewServer(deps).HTTPHandler()
+	const endpoint = "/mcp/legacy"
+	adminID := initializeLegacy(t, handler, "admin-key")
+	agentID := initializeLegacy(t, handler, "agent-key")
+	const decision = `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dream_decide","arguments":{"dream_run_id":"run-1","action":"reject"}}}`
+	for _, tc := range []struct{ id, otherKey string }{{adminID, "agent-key"}, {agentID, "admin-key"}} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			resp := requestMCP(t, handler, method, endpoint, tc.otherKey, tc.id, decision, http.StatusForbidden)
+			if resp.Body.String() != "Forbidden\n" {
+				t.Errorf("cross-principal %s response = %q", method, resp.Body.String())
+			}
+		}
+	}
+	agent := requestMCP(t, handler, http.MethodPost, endpoint, "agent-key", agentID, decision, http.StatusOK)
+	if !strings.Contains(agent.Body.String(), "administrator authorization required") || len(dream.decisions) != 0 {
+		t.Fatalf("agent decision reached Dream or returned an unexpected response: %s", agent.Body.String())
+	}
+	requestMCP(t, handler, http.MethodPost, endpoint, "admin-key", adminID, decision, http.StatusOK)
+	if got := received(t, dream.decisions); got.Action != "reject" {
+		t.Errorf("admin decision = %+v", got)
+	}
+
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{{"", false}, {" TrUe ", true}, {"1", true}, {"false", false}, {"", false}} {
+		req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(recallBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer agent-key")
+		req.Header.Set("Mcp-Session-Id", agentID)
+		if tc.header != "" {
+			req.Header.Set("X-Pavo-Force-Work-Mode", tc.header)
+		}
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "项目事实") {
+			t.Fatalf("legacy recall status = %d, body = %s", resp.Code, resp.Body.String())
+		}
+		if got := received(t, memory.recalls).HasWorkTools; got != tc.want {
+			t.Errorf("work-mode header %q yielded HasWorkTools=%t, want %t", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestLegacySessionRegistryIdleAndCapacity(t *testing.T) {
+	r := legacySessionRegistry{owners: make(map[string]legacySessionOwner)}
+	now := time.Now()
+	for i := range legacySessionLimit {
+		r.bind(fmt.Sprint(i), "admin", now.Add(time.Duration(i)*time.Millisecond))
+	}
+	active := now.Add(time.Minute)
+	if !r.allows("0", "admin", active) || r.allows("1", "memory", active) {
+		t.Fatal("registry failed to distinguish the owner and another principal")
+	}
+	r.bind("new", "memory", active)
+	if _, exists := r.owners["1"]; exists || len(r.owners) != legacySessionLimit {
+		t.Fatal("registry must evict only the oldest session")
+	}
+	if !r.allows("0", "admin", now.Add(legacySessionTTL)) {
+		t.Fatal("accepted activity must extend the idle TTL")
+	}
+	if r.allows("new", "memory", active.Add(legacySessionTTL)) || r.allows("new", "memory", active.Add(legacySessionTTL+time.Minute)) {
+		t.Fatal("expired sessions must be forbidden")
 	}
 }
 

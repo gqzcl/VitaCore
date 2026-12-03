@@ -390,7 +390,7 @@ func TestPhase2DBLexicalFallbackAndUntrustedReview(t *testing.T) {
 		if err := svc.SetLexicalBackend(backend); err != nil {
 			t.Fatal(err)
 		}
-		written := requireInsight(t, svc, core.InsightInput{ScopeDomain: "work", Summary: "项目词法回归"})
+		written := requireInsight(t, svc, core.InsightInput{ScopeDomain: "work", Summary: "项目词法回归", TrustTier: core.TrustUserExplicit})
 		packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "项目词法回归", AllowedScopes: []string{"work"}})
 		if err != nil || packet.Degraded || packet.OmittedDiagnostics["lexical_backend_fallback"] != 1 || !hasRecallItem(packet, written.EpisodeID) {
 			t.Fatalf("fallback for %s = %+v, %v", backend, packet, err)

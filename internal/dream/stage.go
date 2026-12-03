@@ -99,6 +99,10 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 		return demoted[p.target.ID] || demoted[*p.after.(episodeChange).KeepID]
 	})
 
+	episodes := make(map[uuid.UUID]sqlcgen.MemoryEpisode, len(data.episodes))
+	for _, ep := range data.episodes {
+		episodes[ep.EpisodeID] = ep
+	}
 	var diff strings.Builder
 	for _, p := range slices.Concat(light, rem, deep) {
 		after, err := json.MarshalIndent(p.after, "", "  ")
@@ -121,11 +125,16 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 		hash.Write([]byte(p.action))
 		hash.Write(key)
 		hash.Write(after)
+		evidenceSessions, evidenceTurns, err := data.proposalLineage(p, episodes)
+		if err != nil {
+			return err
+		}
 		row, err := q.InsertDreamProposal(ctx, sqlcgen.InsertDreamProposalParams{
 			DreamRunID: run.DreamRunID, OperationHash: fmt.Sprintf("%x", hash.Sum(nil)),
 			Phase: p.phase, ActionType: p.action, RiskLevel: p.risk, TargetTable: p.target.Table,
 			TargetID:    pgtype.UUID{Bytes: p.target.ID, Valid: p.target.ID != uuid.Nil},
 			BeforeState: p.before, AfterState: after, EvidenceQuotes: quoteJSON, Decision: "pending",
+			EvidenceSessionIds: evidenceSessions, EvidenceTurnIds: evidenceTurns,
 		})
 		if err != nil {
 			return err
@@ -137,6 +146,79 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 		TenantID: run.TenantID, DreamRunID: run.DreamRunID,
 		NarrativeDiary: optionalText(summary.template()), UnifiedDiffMd: pgtype.Text{String: diff.String(), Valid: true},
 	})
+}
+
+func quoteLineage(quotes []quoteRef, byTurn map[uuid.UUID]sqlcgen.ConversationTurn) ([]string, []uuid.UUID) {
+	sessions := make([]string, 0, len(quotes))
+	turns := make([]uuid.UUID, 0, len(quotes))
+	for _, ref := range quotes {
+		turns = append(turns, ref.TurnID)
+		if turn, ok := byTurn[ref.TurnID]; ok {
+			sessions = append(sessions, turn.SessionID)
+		}
+	}
+	return sessions, turns
+}
+
+func normalizeLineage(sessions []string, turns []uuid.UUID) ([]string, []uuid.UUID) {
+	sessions = slices.DeleteFunc(sessions, func(id string) bool { return id == "" })
+	turns = slices.DeleteFunc(turns, func(id uuid.UUID) bool { return id == uuid.Nil })
+	slices.Sort(sessions)
+	slices.SortFunc(turns, compareUUID)
+	if len(sessions) == 0 {
+		sessions = []string{}
+	}
+	if len(turns) == 0 {
+		turns = []uuid.UUID{}
+	}
+	return slices.Compact(sessions), slices.Compact(turns)
+}
+
+func (d stageData) proposalLineage(p proposal, episodes map[uuid.UUID]sqlcgen.MemoryEpisode) ([]string, []uuid.UUID, error) {
+	sessions, turns := quoteLineage(p.quotes, d.byTurn)
+	if p.before != nil {
+		// Snapshots retain lineage even when the affected row predates this run's window.
+		var prior struct {
+			SourceSessionID string      `json:"source_session_id"`
+			SourceTurnIDs   []uuid.UUID `json:"source_turn_ids"`
+			Sessions        []string    `json:"evidence_session_ids"`
+			Turns           []uuid.UUID `json:"evidence_turn_ids"`
+		}
+		if err := json.Unmarshal(p.before, &prior); err != nil {
+			return nil, nil, fmt.Errorf("read %s proposal lineage: %w", p.action, err)
+		}
+		sessions = append(sessions, prior.SourceSessionID)
+		sessions = append(sessions, prior.Sessions...)
+		turns = append(turns, prior.SourceTurnIDs...)
+		turns = append(turns, prior.Turns...)
+	}
+	switch change := p.after.(type) {
+	case episodeChange:
+		if change.KeepID != nil {
+			kept := episodes[*change.KeepID]
+			sessions = append(sessions, kept.SourceSessionID)
+			turns = append(turns, kept.SourceTurnIds...)
+		}
+	case edgeChange:
+		turns = append(turns, change.Evidence.Turns...)
+	case ruleChange:
+		sessions = append(sessions, change.Sessions...)
+		turns = append(turns, change.Turns...)
+	case modelChange:
+		sessions = append(sessions, change.EvidenceSessionIDs...)
+		turns = append(turns, change.EvidenceTurnIDs...)
+		turns = append(turns, change.Evidence.Turns...)
+	case pairChange:
+		sessions = append(sessions, change.Sessions...)
+		turns = append(turns, change.Turns...)
+	}
+	for _, id := range turns {
+		if turn, ok := d.byTurn[id]; ok {
+			sessions = append(sessions, turn.SessionID)
+		}
+	}
+	sessions, turns = normalizeLineage(sessions, turns)
+	return sessions, turns, nil
 }
 
 func writeDiff(out *strings.Builder, id uuid.UUID, p proposal, after []byte) {

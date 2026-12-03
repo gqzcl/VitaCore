@@ -291,6 +291,7 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		ChangeNote:   in.ChangeNote,
 		EditorActor:  in.EditorActor,
 		TrustTier:    s.callerTier(ctx),
+		HasWorkTools: s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
@@ -344,6 +345,7 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		EditorActor:     in.EditorActor,
 		ExpectedVersion: in.ExpectedVersion,
 		TrustTier:       s.callerTier(ctx),
+		HasWorkTools:    s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
@@ -404,6 +406,7 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 		Reason:        in.Reason,
 		EditorActor:   in.EditorActor,
 		TrustTier:     s.callerTier(ctx),
+		HasWorkTools:  s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
@@ -435,6 +438,7 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 		RelationType: in.RelationType,
 		Note:         in.Note,
 		TrustTier:    s.callerTier(ctx),
+		HasWorkTools: s.effectiveHasWorkTools(ctx, false),
 	})
 	if err != nil {
 		return nil, res, err
@@ -456,6 +460,7 @@ func (s *Server) kbAppendEntry(ctx context.Context, _ *mcp.CallToolRequest, in k
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
+	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
 	res, err := s.deps.KnowledgeBase.AppendEntry(ctx, in.KBAppendEntryInput)
 	if err != nil {
 		return nil, res, err
@@ -477,6 +482,7 @@ func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
+	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
 	res, err := s.deps.KnowledgeBase.DeleteRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -496,6 +502,7 @@ func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
+	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
 	res, err := s.deps.KnowledgeBase.RestoreRecord(ctx, in)
 	if err != nil {
 		return nil, res, err

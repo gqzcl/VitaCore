@@ -22,6 +22,7 @@ type sseCapture struct {
 	maxBytes  int
 	truncated bool
 	failed    bool
+	done      bool
 	sawDelta  bool
 	usage     cacheUsage
 	name      string
@@ -75,7 +76,9 @@ func (s *sseCapture) readLine() {
 }
 
 func (s *sseCapture) event() {
-	if len(s.data) != 0 || s.name != "" {
+	if bytes.Equal(bytes.TrimSpace(s.data), []byte("[DONE]")) {
+		s.done = true
+	} else if len(s.data) != 0 || s.name != "" {
 		s.parse(s, s.name, asObject(s.data))
 		if s.text.Len() > s.limitBytes() {
 			s.truncated = true
@@ -115,6 +118,7 @@ func captureOpenAIEvent(s *sseCapture, _ string, event object) {
 		s.text.WriteString(asString(event["delta"]))
 		s.sawDelta = true
 	case "response.completed":
+		s.done = true
 		if !s.sawDelta {
 			s.text.WriteString(replyText(event["response"]))
 		}
@@ -123,8 +127,10 @@ func captureOpenAIEvent(s *sseCapture, _ string, event object) {
 	default:
 		if asString(event["object"]) == "chat.completion.chunk" || event["choices"] != nil {
 			choice := firstChoice(event)
-			if asString(choice["finish_reason"]) == "content_filter" {
+			if reason := asString(choice["finish_reason"]); reason == "content_filter" {
 				s.failed = true
+			} else if reason != "" {
+				s.done = true
 			}
 			_, delta, _ := transformText(asObject(choice["delta"])["content"], nil)
 			s.text.WriteString(delta)

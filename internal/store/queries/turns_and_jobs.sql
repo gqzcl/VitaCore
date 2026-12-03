@@ -151,3 +151,25 @@ WHERE tenant_id = $1
 SELECT COUNT(*)
 FROM memory_jobs
 WHERE tenant_id = $1;
+
+-- name: InsertProxyBypassFingerprint :exec
+INSERT INTO proxy_bypass_fingerprints (
+    tenant_id, session_id, turn_fingerprint
+) VALUES (
+    $1, $2, $3
+)
+ON CONFLICT (tenant_id, session_id, turn_fingerprint) DO NOTHING;
+
+-- name: ListProxyBypassFingerprints :many
+SELECT turn_fingerprint
+FROM proxy_bypass_fingerprints
+WHERE tenant_id = $1
+  AND session_id = $2
+ORDER BY created_at DESC
+LIMIT $3;
+
+-- name: DeleteProxyBypassFingerprint :exec
+DELETE FROM proxy_bypass_fingerprints
+WHERE tenant_id = $1
+  AND session_id = $2
+  AND turn_fingerprint = $3;

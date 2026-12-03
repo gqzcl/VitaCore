@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -303,11 +302,7 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		return nil
 	}
 	state := trustState(tier)
-	usesNonUserSources := slices.ContainsFunc(turns, func(turn sqlcgen.ConversationTurn) bool {
-		return turn.Role != "user"
-	})
-	if state == sqlcgen.TrustStateEnumVerified && (len(batch.Facts) == 0 || usesNonUserSources) &&
-		!episodeGroundedInUserTurns(batch.Summary, turns) {
+	if state == sqlcgen.TrustStateEnumVerified && !episodeGroundedInUserTurns(batch.Summary, turns) {
 		state = sqlcgen.TrustStateEnumCandidate
 	}
 	channel := sqlcgen.DisclosureChannelEnumSubconscious

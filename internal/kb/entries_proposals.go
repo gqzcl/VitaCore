@@ -17,6 +17,9 @@ import (
 )
 
 func (s *Service) AppendEntry(ctx context.Context, in core.KBAppendEntryInput) (core.KBAppendEntryResult, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBAppendEntryResult{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBAppendEntryResult{}, errDBUnavailable
 	}
@@ -59,6 +62,9 @@ func (s *Service) appendEntryTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queri
 	}
 	cur, err := lockRecord(ctx, q, in.TenantID, ref)
 	if err != nil {
+		return core.KBAppendEntryResult{}, err
+	}
+	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, cur.ScopeDomain); err != nil {
 		return core.KBAppendEntryResult{}, err
 	}
 	if err := ensureActive(cur.DeletedAt); err != nil {
@@ -184,23 +190,29 @@ func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsReq
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := sqlcgen.New(s.pool).ListKBWriteProposals(ctx, sqlcgen.ListKBWriteProposalsParams{
-		TenantID: tenant, Status: status, Limit: int32(min(limit, 100)),
+	result := core.KBListProposalsResult{TenantID: tenant}
+	excluded := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	err := s.withReadSnapshot(ctx, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+		rows, err := q.ListKBWriteProposals(ctx, sqlcgen.ListKBWriteProposalsParams{
+			TenantID: tenant, Status: status, Limit: int32(min(limit, 100)),
+		})
+		if err != nil {
+			return err
+		}
+		result.Proposals = make([]core.KBWriteProposal, 0, len(rows))
+		for _, row := range rows {
+			restricted, err := proposalScopeExcluded(ctx, q, row, excluded)
+			if err != nil {
+				return err
+			}
+			if !restricted {
+				result.Proposals = append(result.Proposals, toCoreProposal(row))
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return core.KBListProposalsResult{}, err
-	}
-	result := core.KBListProposalsResult{TenantID: tenant, Proposals: make([]core.KBWriteProposal, 0, len(rows))}
-	excluded := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
-	for _, row := range rows {
-		restricted, err := proposalScopeExcluded(ctx, sqlcgen.New(s.pool), row, excluded)
-		if err != nil {
-			return core.KBListProposalsResult{}, err
-		}
-		if restricted {
-			continue
-		}
-		result.Proposals = append(result.Proposals, toCoreProposal(row))
 	}
 	return result, nil
 }
@@ -347,16 +359,15 @@ func (s *Service) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queri
 		if err != nil {
 			return core.KBReviewProposalResult{}, err
 		}
-		var record core.KBRecord
+		result := core.KBReviewProposalResult{AppliedLink: &applied}
 		if targetID != "" {
 			r, err := q.GetKBRecordByID(ctx, sqlcgen.GetKBRecordByIDParams{TenantID: row.TenantID, RecordID: uuid.UUID(row.TargetRecordID.Bytes)})
 			if err != nil {
 				return core.KBReviewProposalResult{}, err
 			}
-			record = toCoreRecordFromRow(r)
+			result.Applied = &core.KBRecordWriteResult{Record: toCoreRecordFromRow(r)}
 		}
-		_ = applied
-		return core.KBReviewProposalResult{Applied: &core.KBRecordWriteResult{Record: record}}, nil
+		return result, nil
 	default:
 		return core.KBReviewProposalResult{}, fmt.Errorf("unsupported proposal action %q", row.ActionType)
 	}
@@ -366,56 +377,74 @@ func proposalScopeExcluded(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.
 	if len(excluded) == 0 {
 		return false, nil
 	}
-	if row.ActionType == "link" {
-		var linkIn core.KBLinkInput
-		if json.Unmarshal(row.ProposedPayload, &linkIn) == nil {
-			for _, ref := range []string{linkIn.SrcCode, linkIn.DstCode} {
-				ref = strings.TrimSpace(ref)
-				if ref == "" {
-					continue
-				}
-				rec, err := resolveRecordReadOnly(ctx, q, row.TenantID, ref)
-				if errors.Is(err, pgx.ErrNoRows) {
-					return true, nil
-				}
-				if err != nil {
-					return false, err
-				}
-				if slices.Contains(excluded, rec.ScopeDomain) {
-					return true, nil
-				}
-			}
-		}
+	var payload struct {
+		ScopeDomain   string   `json:"scope_domain"`
+		RelatedCodes  []string `json:"related_codes"`
+		SrcCode       string   `json:"src_code"`
+		DstCode       string   `json:"dst_code"`
+		TargetVersion int32    `json:"target_version"`
 	}
-	var payload map[string]json.RawMessage
-	dec := json.NewDecoder(strings.NewReader(string(row.ProposedPayload)))
-	if dec.Decode(&payload) == nil {
-		var scope string
-		if json.Unmarshal(payload["scope_domain"], &scope) == nil && slices.Contains(excluded, scope) {
-			return true, nil
-		}
+	if err := json.Unmarshal(row.ProposedPayload, &payload); err != nil {
+		return true, nil
+	}
+	if slices.Contains(excluded, normalizeScope(payload.ScopeDomain, "")) {
+		return true, nil
 	}
 	if row.TargetRecordID.Valid {
-		target, err := q.GetKBRecordByID(ctx, sqlcgen.GetKBRecordByIDParams{TenantID: row.TenantID, RecordID: uuid.UUID(row.TargetRecordID.Bytes)})
+		targetID := uuid.UUID(row.TargetRecordID.Bytes)
+		target, err := q.GetKBRecordByID(ctx, sqlcgen.GetKBRecordByIDParams{TenantID: row.TenantID, RecordID: targetID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return true, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		return slices.Contains(excluded, target.ScopeDomain), nil
+		if slices.Contains(excluded, target.ScopeDomain) {
+			return true, nil
+		}
+		if row.ActionType == "rollback" {
+			version, err := q.GetKBRecordVersion(ctx, sqlcgen.GetKBRecordVersionParams{
+				TenantID: row.TenantID, RecordID: targetID, VersionNo: payload.TargetVersion,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return true, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			return slices.Contains(excluded, version.ScopeDomain), nil
+		}
+	}
+	refs := payload.RelatedCodes
+	if row.ActionType == "link" {
+		refs = []string{payload.SrcCode, payload.DstCode}
+	}
+	for _, ref := range refs {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			continue
+		}
+		rec, err := resolveRecordReadOnly(ctx, q, row.TenantID, ref)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(excluded, rec.ScopeDomain) {
+			return true, nil
+		}
 	}
 	return false, nil
 }
 
 func (s *Service) manageLinkTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, in core.KBLinkInput) (core.KBLinkResult, error) {
-	_ = tx // The caller owns the transaction; all SQL uses its transaction-bound Queries.
 	action := strings.ToLower(strings.TrimSpace(in.Action))
-	src, err := resolveRecordReadOnly(ctx, q, in.TenantID, in.SrcCode)
+	src, err := lockLinkRecord(ctx, tx, q, in.TenantID, in.SrcCode)
 	if err != nil {
 		return core.KBLinkResult{}, err
 	}
-	dst, err := resolveRecordReadOnly(ctx, q, in.TenantID, in.DstCode)
+	dst, err := lockLinkRecord(ctx, tx, q, in.TenantID, in.DstCode)
 	if err != nil {
 		return core.KBLinkResult{}, err
 	}
@@ -423,7 +452,7 @@ func (s *Service) manageLinkTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Querie
 		return core.KBLinkResult{}, errors.New("cannot link a record to itself")
 	}
 	rel := strings.ToLower(strings.TrimSpace(in.RelationType))
-	if rel == "" {
+	if action == "add" && rel == "" {
 		rel = core.KBRelRelated
 	}
 	out := core.KBLinkResult{Action: action, SrcCode: src.RecordCode, DstCode: dst.RecordCode, RelationType: rel}

@@ -457,6 +457,7 @@ export interface KBReviewProposalResult {
   proposal: KBWriteProposal;
   applied?: KBRecordWriteResult;
   applied_log?: KBAppendEntryResult;
+  applied_link?: KBLinkResult;
 }
 
 export interface KBDeleteRecordResult {

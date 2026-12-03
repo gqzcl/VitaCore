@@ -20,6 +20,8 @@ import (
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
+var errDreamDBUnavailable = errors.New("dream database is unavailable")
+
 type Engine struct {
 	pool           *pgxpool.Pool
 	tenantID       string
@@ -82,10 +84,16 @@ func optionalText(s string) pgtype.Text {
 }
 
 func (e *Engine) RunDry(ctx context.Context, tenantID string, from, to time.Time) (string, error) {
+	if e == nil || e.pool == nil {
+		return "", errDreamDBUnavailable
+	}
 	return e.runDry(ctx, tenantOrDefault(tenantID, e.tenantID), window{from, to}, false)
 }
 
 func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued bool) (string, error) {
+	if e == nil || e.pool == nil {
+		return "", errDreamDBUnavailable
+	}
 	if !w.valid() {
 		return "", fmt.Errorf("dream window requires from < to and both timestamps")
 	}
@@ -131,18 +139,30 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 }
 
 func (e *Engine) Inspect(ctx context.Context, tenantID, dreamRunID string) (core.DreamInspectResult, error) {
+	if e == nil || e.pool == nil {
+		return core.DreamInspectResult{}, errDreamDBUnavailable
+	}
 	return e.InspectWithOptions(ctx, tenantID, dreamRunID, true)
 }
 
 func (e *Engine) InspectWithOptions(ctx context.Context, tenantID, dreamRunID string, includeHumanDiary bool) (core.DreamInspectResult, error) {
+	if e == nil || e.pool == nil {
+		return core.DreamInspectResult{}, errDreamDBUnavailable
+	}
 	return e.inspect(ctx, tenantOrDefault(tenantID, e.tenantID), dreamRunID, false, includeHumanDiary)
 }
 
 func (e *Engine) LatestDiary(ctx context.Context, tenantID string) (core.DreamInspectResult, error) {
+	if e == nil || e.pool == nil {
+		return core.DreamInspectResult{}, errDreamDBUnavailable
+	}
 	return e.inspect(ctx, tenantOrDefault(tenantID, e.tenantID), "", true, true)
 }
 
 func (e *Engine) inspect(ctx context.Context, tenant, id string, latestDiary, includeHumanDiary bool) (core.DreamInspectResult, error) {
+	if e == nil || e.pool == nil {
+		return core.DreamInspectResult{}, errDreamDBUnavailable
+	}
 	var result core.DreamInspectResult
 	tx, err := e.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -210,6 +230,9 @@ func windowKey(w window) string {
 }
 
 func (e *Engine) TriggerAsync(ctx context.Context, req core.DreamTriggerRequest) (core.DreamTriggerResult, error) {
+	if e == nil || e.pool == nil {
+		return core.DreamTriggerResult{}, errDreamDBUnavailable
+	}
 	tenant := tenantOrDefault(req.TenantID, e.tenantID)
 	to := e.now().UTC()
 	if req.To != nil {
@@ -279,6 +302,9 @@ func (e *Engine) TriggerAsync(ctx context.Context, req core.DreamTriggerRequest)
 }
 
 func (e *Engine) RunDreamJob(ctx context.Context, tenantID string, payload json.RawMessage) error {
+	if e == nil || e.pool == nil {
+		return errDreamDBUnavailable
+	}
 	var w window
 	if err := json.Unmarshal(payload, &w); err != nil {
 		return fmt.Errorf("decode dream job: %w", err)

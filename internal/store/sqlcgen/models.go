@@ -302,18 +302,20 @@ type ConversationTurn struct {
 }
 
 type DreamProposal struct {
-	ProposalID     uuid.UUID   `json:"proposal_id"`
-	DreamRunID     uuid.UUID   `json:"dream_run_id"`
-	OperationHash  string      `json:"operation_hash"`
-	Phase          string      `json:"phase"`
-	ActionType     string      `json:"action_type"`
-	RiskLevel      string      `json:"risk_level"`
-	TargetTable    string      `json:"target_table"`
-	TargetID       pgtype.UUID `json:"target_id"`
-	BeforeState    []byte      `json:"before_state"`
-	AfterState     []byte      `json:"after_state"`
-	EvidenceQuotes []byte      `json:"evidence_quotes"`
-	Decision       string      `json:"decision"`
+	ProposalID         uuid.UUID   `json:"proposal_id"`
+	DreamRunID         uuid.UUID   `json:"dream_run_id"`
+	OperationHash      string      `json:"operation_hash"`
+	Phase              string      `json:"phase"`
+	ActionType         string      `json:"action_type"`
+	RiskLevel          string      `json:"risk_level"`
+	TargetTable        string      `json:"target_table"`
+	TargetID           pgtype.UUID `json:"target_id"`
+	BeforeState        []byte      `json:"before_state"`
+	AfterState         []byte      `json:"after_state"`
+	EvidenceQuotes     []byte      `json:"evidence_quotes"`
+	Decision           string      `json:"decision"`
+	EvidenceSessionIds []string    `json:"evidence_session_ids"`
+	EvidenceTurnIds    []uuid.UUID `json:"evidence_turn_ids"`
 }
 
 type DreamRun struct {
@@ -614,18 +616,20 @@ type MemoryTombstone struct {
 }
 
 type MentalModel struct {
-	ModelPageID      uuid.UUID          `json:"model_page_id"`
-	TenantID         string             `json:"tenant_id"`
-	ScopeDomain      string             `json:"scope_domain"`
-	TopicSlug        string             `json:"topic_slug"`
-	Title            string             `json:"title"`
-	MarkdownContent  string             `json:"markdown_content"`
-	SourceEdgeIds    []uuid.UUID        `json:"source_edge_ids"`
-	EvidenceCount    int32              `json:"evidence_count"`
-	WatermarkTs      pgtype.Timestamptz `json:"watermark_ts"`
-	VersionNo        int32              `json:"version_no"`
-	IsPinnedBriefing bool               `json:"is_pinned_briefing"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	ModelPageID        uuid.UUID          `json:"model_page_id"`
+	TenantID           string             `json:"tenant_id"`
+	ScopeDomain        string             `json:"scope_domain"`
+	TopicSlug          string             `json:"topic_slug"`
+	Title              string             `json:"title"`
+	MarkdownContent    string             `json:"markdown_content"`
+	SourceEdgeIds      []uuid.UUID        `json:"source_edge_ids"`
+	EvidenceCount      int32              `json:"evidence_count"`
+	WatermarkTs        pgtype.Timestamptz `json:"watermark_ts"`
+	VersionNo          int32              `json:"version_no"`
+	IsPinnedBriefing   bool               `json:"is_pinned_briefing"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	EvidenceSessionIds []string           `json:"evidence_session_ids"`
+	EvidenceTurnIds    []uuid.UUID        `json:"evidence_turn_ids"`
 }
 
 type ModelCalibrationPatch struct {
@@ -654,6 +658,13 @@ type PersonaRevision struct {
 	CanonicalHash   string             `json:"canonical_hash"`
 	IsActive        bool               `json:"is_active"`
 	SyncedAt        pgtype.Timestamptz `json:"synced_at"`
+}
+
+type ProxyBypassFingerprint struct {
+	TenantID        string             `json:"tenant_id"`
+	SessionID       string             `json:"session_id"`
+	TurnFingerprint string             `json:"turn_fingerprint"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
 type RetrievalAuditLog struct {

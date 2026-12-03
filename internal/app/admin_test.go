@@ -101,6 +101,34 @@ func TestAdminMissingDistribution(t *testing.T) {
 	}
 }
 
+func TestDegradedAppDisablesDream(t *testing.T) {
+	application, err := New(t.Context(), config.Config{
+		DatabaseURL: "invalid database connection string", DreamCron: "invalid cron expression",
+	}, Options{AllowDegradedDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	if application.Pool != nil || application.Dream != nil {
+		t.Fatal("degraded app should have no pool or Dream engine")
+	}
+	handler := application.HTTPHandler()
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dream_inspect","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dream_trigger","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"memory://dreams/latest-diary"}}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "dream service is unavailable") {
+			t.Errorf("degraded Dream request %s returned %d %s", body, resp.Code, resp.Body.String())
+		}
+	}
+}
+
 func TestAppRejectsUnsupportedEmbeddingDim(t *testing.T) {
 	if _, err := New(t.Context(), config.Config{EmbeddingDim: 768}, Options{SkipDB: true}); err == nil {
 		t.Fatal("expected error for unsupported non-1024 PAVO_EMBEDDING_DIM")

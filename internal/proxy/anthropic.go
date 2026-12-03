@@ -100,6 +100,9 @@ func captureAnthropicEvent(s *sseCapture, name string, event object) {
 		s.failed = true
 		return
 	}
+	if name == "message_stop" || kind == "message_stop" {
+		s.done = true
+	}
 	if kind == "content_block_delta" || kind == "" && name == "content_block_delta" {
 		delta := asObject(event["delta"])
 		if asString(delta["type"]) == "text_delta" {

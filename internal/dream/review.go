@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -29,6 +30,27 @@ type rowSnapshot struct {
 	Key    rowKey          `json:"key"`
 	Before json.RawMessage `json:"before,omitempty"`
 	After  json.RawMessage `json:"after"`
+}
+
+func snapshotMatches(key rowKey, current, expected json.RawMessage) bool {
+	if bytes.Equal(current, expected) {
+		return true
+	}
+	if key.Table != modelsTable || len(current) == 0 || len(expected) == 0 {
+		return false
+	}
+	// Migration 0008 adds empty lineage to existing rows. Older snapshots
+	// can still match when those newly added columns have never been populated.
+	var live, saved map[string]json.RawMessage
+	if json.Unmarshal(current, &live) != nil || json.Unmarshal(expected, &saved) != nil {
+		return false
+	}
+	for _, field := range []string{"evidence_session_ids", "evidence_turn_ids"} {
+		if _, exists := saved[field]; !exists && bytes.Equal(live[field], []byte("[]")) {
+			delete(live, field)
+		}
+	}
+	return maps.EqualFunc(live, saved, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) })
 }
 
 func readRow(ctx context.Context, tx pgx.Tx, tenant string, key rowKey, lock bool) (json.RawMessage, error) {
@@ -80,10 +102,16 @@ func lockRun(ctx context.Context, tx pgx.Tx, tenant string, id uuid.UUID) (strin
 }
 
 func (e *Engine) ApplyDecision(ctx context.Context, dreamRunID, action string, excludeProposalIDs []string) error {
+	if e == nil || e.pool == nil {
+		return errDreamDBUnavailable
+	}
 	return e.ApplyDecisionForTenant(ctx, "", dreamRunID, action, excludeProposalIDs)
 }
 
 func (e *Engine) ApplyDecisionForTenant(ctx context.Context, tenantID, dreamRunID, action string, excludeProposalIDs []string) error {
+	if e == nil || e.pool == nil {
+		return errDreamDBUnavailable
+	}
 	switch action {
 	case "accept", "partial_accept", "reject":
 	default:
@@ -229,7 +257,7 @@ func (e *Engine) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Querie
 			return nil, err
 		}
 	}
-	if !bytes.Equal(change.Before, p.BeforeState) {
+	if !snapshotMatches(*key, change.Before, p.BeforeState) {
 		return nil, fmt.Errorf("target changed since staging")
 	}
 
@@ -328,23 +356,28 @@ func lockCleanTurns(ctx context.Context, tx pgx.Tx, tenant, scope string, ids []
 }
 
 func checkEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev evidence) error {
+	_, err := checkedEvidenceTurns(ctx, tx, tenant, ev)
+	return err
+}
+
+func checkedEvidenceTurns(ctx context.Context, tx pgx.Tx, tenant string, ev evidence) (map[uuid.UUID]sqlcgen.ConversationTurn, error) {
 	turns, err := lockCleanTurns(ctx, tx, tenant, ev.Scope, ev.Turns)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	byID := make(map[uuid.UUID]sqlcgen.ConversationTurn, len(turns))
 	for _, t := range turns {
-		byID[t.ID] = sqlcgen.ConversationTurn{CleanContent: t.Content}
+		byID[t.ID] = sqlcgen.ConversationTurn{SessionID: t.Session, CleanContent: t.Content}
 	}
 	if len(ev.Quotes) == 0 || len(verifiedQuotes(ev.Quotes, byID)) != len(ev.Quotes) {
-		return fmt.Errorf("staged quotes no longer match their source turns")
+		return nil, fmt.Errorf("staged quotes no longer match their source turns")
 	}
 	blocked, err := tombstonedEvidence(ctx, tx, tenant, ev)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if blocked {
-		return fmt.Errorf("staged evidence matches a memory tombstone")
+		return nil, fmt.Errorf("staged evidence matches a memory tombstone")
 	}
 	if len(ev.Episodes) > 0 {
 		rows, err := tx.Query(ctx, `SELECT episode_id FROM memory_episodes e
@@ -356,17 +389,17 @@ func checkEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev evidence) e
 			AND NOT EXISTS (SELECT 1 FROM forgotten_sessions fs WHERE fs.tenant_id = e.tenant_id AND fs.session_id = e.source_session_id)
 			ORDER BY episode_id FOR SHARE OF e`, tenant, ev.Scope, ev.Episodes, ev.Turns)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(ids) != len(ev.Episodes) {
-			return fmt.Errorf("source episodes are unavailable or tainted")
+			return nil, fmt.Errorf("source episodes are unavailable or tainted")
 		}
 	}
-	return nil
+	return byID, nil
 }
 
 func applyPair(ctx context.Context, tx pgx.Tx, tenant string, existed bool, change pairChange) error {
@@ -445,9 +478,14 @@ func (e *Engine) applyRule(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, t
 }
 
 func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, id uuid.UUID, watermark time.Time, before json.RawMessage, change modelChange) (uuid.UUID, error) {
-	if err := checkEvidence(ctx, tx, tenant, change.Evidence); err != nil {
+	byTurn, err := checkedEvidenceTurns(ctx, tx, tenant, change.Evidence)
+	if err != nil {
 		return id, err
 	}
+	// Older staged drafts have quotes but no explicit lineage fields.
+	sessions, turns := quoteLineage(change.Evidence.Quotes, byTurn)
+	sessions = append(sessions, change.EvidenceSessionIDs...)
+	turns = append(turns, change.EvidenceTurnIDs...)
 	eligible, err := priorModelEdges(ctx, tx, tenant, change.Evidence.Scope, change.EdgeIDs)
 	if err != nil {
 		return id, err
@@ -456,16 +494,20 @@ func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 		return id, fmt.Errorf("source edge lineage changed")
 	}
 	if id == uuid.Nil {
+		sessions, turns = normalizeLineage(sessions, turns)
 		// A concurrent insertion must not replace an unreviewed prior page.
 		err := tx.QueryRow(ctx, `INSERT INTO mental_models
-			(tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, is_pinned_briefing)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING model_page_id`,
+			(tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, is_pinned_briefing,
+			 evidence_session_ids, evidence_turn_ids)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING model_page_id`,
 			tenant, change.Evidence.Scope, change.TopicSlug, change.Title, change.Markdown,
-			change.EdgeIDs, change.EvidenceCount, watermark, change.Pinned).Scan(&id)
+			change.EdgeIDs, change.EvidenceCount, watermark, change.Pinned, sessions, turns).Scan(&id)
 		return id, err
 	}
 	var prior struct {
-		Markdown string `json:"markdown_content"`
+		Markdown string      `json:"markdown_content"`
+		Sessions []string    `json:"evidence_session_ids"`
+		Turns    []uuid.UUID `json:"evidence_turn_ids"`
 	}
 	if err := json.Unmarshal(before, &prior); err != nil {
 		return id, err
@@ -473,19 +515,27 @@ func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 	if retained, ok := retainModel(prior.Markdown, change.Markdown); !ok || retained != change.Markdown {
 		return id, fmt.Errorf("reviewed mental model draft loses prior entries")
 	}
+	sessions, turns = normalizeLineage(append(sessions, prior.Sessions...), append(turns, prior.Turns...))
 	page, err := q.UpsertMentalModel(ctx, sqlcgen.UpsertMentalModelParams{
 		TenantID: tenant, ScopeDomain: change.Evidence.Scope, TopicSlug: change.TopicSlug, Title: change.Title,
 		MarkdownContent: change.Markdown, SourceEdgeIds: change.EdgeIDs, EvidenceCount: change.EvidenceCount,
 		WatermarkTs: timestamp(watermark), IsPinnedBriefing: change.Pinned,
+		EvidenceSessionIds: sessions, EvidenceTurnIds: turns,
 	})
 	return page.ModelPageID, err
 }
 
 func (e *Engine) Rollback(ctx context.Context, dreamRunID string) error {
+	if e == nil || e.pool == nil {
+		return errDreamDBUnavailable
+	}
 	return e.RollbackForTenant(ctx, "", dreamRunID)
 }
 
 func (e *Engine) RollbackForTenant(ctx context.Context, tenantID, dreamRunID string) error {
+	if e == nil || e.pool == nil {
+		return errDreamDBUnavailable
+	}
 	id, err := uuid.Parse(dreamRunID)
 	if err != nil {
 		return err
@@ -512,7 +562,7 @@ func (e *Engine) RollbackForTenant(ctx context.Context, tenantID, dreamRunID str
 			if err != nil {
 				return err
 			}
-			if !bytes.Equal(current, snap.After) {
+			if !snapshotMatches(snap.Key, current, snap.After) {
 				return fmt.Errorf("cannot roll back %s %s after a subsequent change", snap.Key.Table, snap.Key.ID)
 			}
 			if err := restoreRow(ctx, tx, q, tenant, snap); err != nil {
@@ -585,6 +635,8 @@ func restoreRow(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 		// rollback restores both values as well as the page content.
 		_, err := tx.Exec(ctx, `UPDATE mental_models t SET title = prior.title, markdown_content = prior.markdown_content,
 			source_edge_ids = prior.source_edge_ids, evidence_count = prior.evidence_count, watermark_ts = prior.watermark_ts,
+			evidence_session_ids = COALESCE(prior.evidence_session_ids, '{}'::text[]),
+			evidence_turn_ids = COALESCE(prior.evidence_turn_ids, '{}'::uuid[]),
 			version_no = prior.version_no, is_pinned_briefing = prior.is_pinned_briefing, updated_at = prior.updated_at
 			FROM jsonb_populate_record(NULL::mental_models, $3) prior
 			WHERE t.tenant_id = $1 AND t.model_page_id = $2`, tenant, key.ID, snap.Before)

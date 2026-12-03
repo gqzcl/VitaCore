@@ -195,7 +195,7 @@ func (q *Queries) GetEntityByID(ctx context.Context, arg GetEntityByIDParams) (K
 }
 
 const getMentalModelBySlug = `-- name: GetMentalModelBySlug :one
-SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at
+SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at, evidence_session_ids, evidence_turn_ids
 FROM mental_models
 WHERE tenant_id = $1
   AND scope_domain = ANY($2::TEXT[])
@@ -226,6 +226,8 @@ func (q *Queries) GetMentalModelBySlug(ctx context.Context, arg GetMentalModelBy
 		&i.VersionNo,
 		&i.IsPinnedBriefing,
 		&i.UpdatedAt,
+		&i.EvidenceSessionIds,
+		&i.EvidenceTurnIds,
 	)
 	return i, err
 }
@@ -691,7 +693,7 @@ func (q *Queries) ListEpisodesNeedingEmbedding(ctx context.Context, arg ListEpis
 }
 
 const listMentalModelsByScopes = `-- name: ListMentalModelsByScopes :many
-SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at
+SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at, evidence_session_ids, evidence_turn_ids
 FROM mental_models
 WHERE tenant_id = $1
   AND scope_domain = ANY($2::TEXT[])
@@ -727,6 +729,8 @@ func (q *Queries) ListMentalModelsByScopes(ctx context.Context, arg ListMentalMo
 			&i.VersionNo,
 			&i.IsPinnedBriefing,
 			&i.UpdatedAt,
+			&i.EvidenceSessionIds,
+			&i.EvidenceTurnIds,
 		); err != nil {
 			return nil, err
 		}

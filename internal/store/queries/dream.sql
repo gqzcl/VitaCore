@@ -57,14 +57,18 @@ WHERE tenant_id = $1
 -- name: InsertDreamProposal :one
 INSERT INTO dream_proposals (
     dream_run_id, operation_hash, phase, action_type, risk_level,
-    target_table, target_id, before_state, after_state, evidence_quotes, decision
+    target_table, target_id, before_state, after_state, evidence_quotes, decision,
+    evidence_session_ids, evidence_turn_ids
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9, $10, $11
+    $6, $7, $8, $9, $10, $11,
+    COALESCE(sqlc.arg(evidence_session_ids)::TEXT[], '{}'), COALESCE(sqlc.arg(evidence_turn_ids)::UUID[], '{}')
 )
 ON CONFLICT (dream_run_id, operation_hash) DO UPDATE SET
-    after_state     = EXCLUDED.after_state,
-    evidence_quotes = EXCLUDED.evidence_quotes
+    after_state          = EXCLUDED.after_state,
+    evidence_quotes      = EXCLUDED.evidence_quotes,
+    evidence_session_ids = EXCLUDED.evidence_session_ids,
+    evidence_turn_ids    = EXCLUDED.evidence_turn_ids
 RETURNING *;
 
 -- name: ListDreamProposalsByRun :many
@@ -136,20 +140,24 @@ WHERE tenant_id = $1
 -- name: UpsertMentalModel :one
 INSERT INTO mental_models (
     tenant_id, scope_domain, topic_slug, title, markdown_content,
-    source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing
+    source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing,
+    evidence_session_ids, evidence_turn_ids
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, 1, $9
+    $6, $7, $8, 1, $9,
+    COALESCE(sqlc.arg(evidence_session_ids)::TEXT[], '{}'), COALESCE(sqlc.arg(evidence_turn_ids)::UUID[], '{}')
 )
 ON CONFLICT (tenant_id, scope_domain, topic_slug) DO UPDATE SET
-    title              = EXCLUDED.title,
-    markdown_content   = EXCLUDED.markdown_content,
-    source_edge_ids    = EXCLUDED.source_edge_ids,
-    evidence_count     = EXCLUDED.evidence_count,
-    watermark_ts       = EXCLUDED.watermark_ts,
-    version_no         = mental_models.version_no + 1,
-    is_pinned_briefing = EXCLUDED.is_pinned_briefing,
-    updated_at         = now()
+    title                = EXCLUDED.title,
+    markdown_content     = EXCLUDED.markdown_content,
+    source_edge_ids      = EXCLUDED.source_edge_ids,
+    evidence_count       = EXCLUDED.evidence_count,
+    watermark_ts         = EXCLUDED.watermark_ts,
+    version_no           = mental_models.version_no + 1,
+    is_pinned_briefing   = EXCLUDED.is_pinned_briefing,
+    evidence_session_ids = EXCLUDED.evidence_session_ids,
+    evidence_turn_ids    = EXCLUDED.evidence_turn_ids,
+    updated_at           = now()
 RETURNING *;
 
 -- name: DeleteMentalModelByID :exec

@@ -269,18 +269,22 @@ type deadEndsResult struct {
 }
 
 func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in deadEndsInput) (*mcp.CallToolResult, deadEndsResult, error) {
+	scopes := core.ResolveEffectiveScopes(in.Scopes, "", s.effectiveHasWorkTools(ctx, false))
+	if len(scopes) == 0 {
+		return nil, deadEndsResult{Entries: []core.GraveyardEntry{}}, nil
+	}
 	tenant := s.tenant(ctx, in.TenantID)
 	if strings.TrimSpace(in.Query) != "" {
 		if s.deps.Memory == nil {
 			return nil, deadEndsResult{}, errors.New("memory service is unavailable")
 		}
-		entries, err := s.deps.Memory.SearchGraveyard(ctx, tenant, in.Scopes, in.Query, in.MaxResults)
+		entries, err := s.deps.Memory.SearchGraveyard(ctx, tenant, scopes, in.Query, in.MaxResults)
 		return nil, deadEndsResult{Entries: entries}, err
 	}
 	if s.deps.Governance == nil {
 		return nil, deadEndsResult{}, errGovernanceUnavailable
 	}
-	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, tenant, in.Scopes, in.MaxResults)
+	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, tenant, scopes, in.MaxResults)
 	return nil, deadEndsResult{Entries: entries}, err
 }
 
@@ -291,6 +295,9 @@ type dreamInspectInput struct {
 }
 
 func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dreamInspectInput) (*mcp.CallToolResult, core.DreamInspectResult, error) {
+	if s.effectiveHasWorkTools(ctx, false) {
+		return nil, core.DreamInspectResult{}, errors.New("dream inspection is restricted in work mode")
+	}
 	if s.deps.Dream == nil {
 		return nil, core.DreamInspectResult{}, errDreamUnavailable
 	}

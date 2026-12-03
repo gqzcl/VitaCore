@@ -22,13 +22,15 @@ type observation struct {
 }
 
 type modelChange struct {
-	TopicSlug     string      `json:"topic_slug"`
-	Title         string      `json:"title"`
-	Markdown      string      `json:"markdown_content"`
-	EdgeIDs       []uuid.UUID `json:"source_edge_ids"`
-	EvidenceCount int32       `json:"evidence_count"`
-	Pinned        bool        `json:"is_pinned_briefing"`
-	Evidence      evidence    `json:"evidence"`
+	TopicSlug          string      `json:"topic_slug"`
+	Title              string      `json:"title"`
+	Markdown           string      `json:"markdown_content"`
+	EdgeIDs            []uuid.UUID `json:"source_edge_ids"`
+	EvidenceCount      int32       `json:"evidence_count"`
+	Pinned             bool        `json:"is_pinned_briefing"`
+	Evidence           evidence    `json:"evidence"`
+	EvidenceSessionIDs []string    `json:"evidence_session_ids,omitempty"`
+	EvidenceTurnIDs    []uuid.UUID `json:"evidence_turn_ids,omitempty"`
 }
 
 type ruleChange struct {
@@ -316,6 +318,10 @@ func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev ev
 	change.Markdown = draft.String()
 	change.EvidenceCount = int32(len(ev.Quotes))
 	prior, exists := models[topicKey{scope: key.scope, theme: slug}]
+	sessions, turns := quoteLineage(ev.Quotes, d.byTurn)
+	change.EvidenceSessionIDs, change.EvidenceTurnIDs = normalizeLineage(
+		append(sessions, prior.EvidenceSessionIds...), append(turns, prior.EvidenceTurnIds...),
+	)
 	if !exists {
 		return proposal{
 			phase: "rem", action: "upsert_mental_model", risk: "high_review",

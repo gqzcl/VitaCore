@@ -198,7 +198,8 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		t.Errorf("persona resource = %s (%v)", body, err)
 	}
 	body = readResource(t, ctx, session, "memory://mental-models/%E6%A3%80%E7%B4%A2", "text/markdown")
-	checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Slug: "检索"})
+	scopes := core.ResolveEffectiveScopes(nil, "", false)
+	checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Scopes: scopes, Slug: "检索"})
 	if body != "# Mental model" {
 		t.Errorf("mental model resource = %q", body)
 	}
@@ -208,7 +209,7 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		t.Errorf("dream diary resource = %q", body)
 	}
 	body = readResource(t, ctx, session, "memory://graveyard/active", "application/json")
-	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: tenant})
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: tenant, Scopes: scopes})
 	var entries []core.GraveyardEntry
 	if err := json.Unmarshal([]byte(body), &entries); err != nil || len(entries) != 1 || entries[0].RuleID != "active-1" {
 		t.Errorf("graveyard resource = %s (%v)", body, err)
@@ -220,7 +221,7 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		if !errors.As(err, &rpcErr) || rpcErr.Code != mcp.CodeResourceNotFound || rpcErr.Message != "Resource not found" {
 			t.Errorf("%s: expected SDK resource-not-found error, got %v", uri, err)
 		}
-		checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Slug: slug})
+		checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Scopes: scopes, Slug: slug})
 	}
 	body = readResource(t, ctx, session, "kb://categories", "application/json")
 	checkForwarded(t, kb.taxonomies, tenant)
@@ -386,7 +387,9 @@ func TestOptionalServicesUnavailable(t *testing.T) {
 	}
 
 	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": "database"})
-	checkForwarded(t, memory.graveyardSearches, graveyardRequest{Tenant: core.DefaultTenantID, Query: "database"})
+	checkForwarded(t, memory.graveyardSearches, graveyardRequest{
+		Tenant: core.DefaultTenantID, Query: "database", Scopes: core.ResolveEffectiveScopes(nil, "", false),
+	})
 	for _, test := range []struct {
 		name string
 		args map[string]any

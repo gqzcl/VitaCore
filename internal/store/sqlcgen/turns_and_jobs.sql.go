@@ -188,6 +188,24 @@ func (q *Queries) CountSessionTurns(ctx context.Context, arg CountSessionTurnsPa
 	return count, err
 }
 
+const deleteProxyBypassFingerprint = `-- name: DeleteProxyBypassFingerprint :exec
+DELETE FROM proxy_bypass_fingerprints
+WHERE tenant_id = $1
+  AND session_id = $2
+  AND turn_fingerprint = $3
+`
+
+type DeleteProxyBypassFingerprintParams struct {
+	TenantID        string `json:"tenant_id"`
+	SessionID       string `json:"session_id"`
+	TurnFingerprint string `json:"turn_fingerprint"`
+}
+
+func (q *Queries) DeleteProxyBypassFingerprint(ctx context.Context, arg DeleteProxyBypassFingerprintParams) error {
+	_, err := q.db.Exec(ctx, deleteProxyBypassFingerprint, arg.TenantID, arg.SessionID, arg.TurnFingerprint)
+	return err
+}
+
 const enqueueMemoryJob = `-- name: EnqueueMemoryJob :one
 INSERT INTO memory_jobs (
     tenant_id, job_type, idempotency_key, payload, priority, run_after
@@ -328,6 +346,26 @@ func (q *Queries) GetTurnsByIDs(ctx context.Context, arg GetTurnsByIDsParams) ([
 	return items, nil
 }
 
+const insertProxyBypassFingerprint = `-- name: InsertProxyBypassFingerprint :exec
+INSERT INTO proxy_bypass_fingerprints (
+    tenant_id, session_id, turn_fingerprint
+) VALUES (
+    $1, $2, $3
+)
+ON CONFLICT (tenant_id, session_id, turn_fingerprint) DO NOTHING
+`
+
+type InsertProxyBypassFingerprintParams struct {
+	TenantID        string `json:"tenant_id"`
+	SessionID       string `json:"session_id"`
+	TurnFingerprint string `json:"turn_fingerprint"`
+}
+
+func (q *Queries) InsertProxyBypassFingerprint(ctx context.Context, arg InsertProxyBypassFingerprintParams) error {
+	_, err := q.db.Exec(ctx, insertProxyBypassFingerprint, arg.TenantID, arg.SessionID, arg.TurnFingerprint)
+	return err
+}
+
 const insertTurnIdempotent = `-- name: InsertTurnIdempotent :one
 INSERT INTO conversation_turns (
     tenant_id, session_id, session_kind, scope_domain, channel, role,
@@ -381,6 +419,41 @@ func (q *Queries) InsertTurnIdempotent(ctx context.Context, arg InsertTurnIdempo
 	var turn_id uuid.UUID
 	err := row.Scan(&turn_id)
 	return turn_id, err
+}
+
+const listProxyBypassFingerprints = `-- name: ListProxyBypassFingerprints :many
+SELECT turn_fingerprint
+FROM proxy_bypass_fingerprints
+WHERE tenant_id = $1
+  AND session_id = $2
+ORDER BY created_at DESC
+LIMIT $3
+`
+
+type ListProxyBypassFingerprintsParams struct {
+	TenantID  string `json:"tenant_id"`
+	SessionID string `json:"session_id"`
+	Limit     int32  `json:"limit"`
+}
+
+func (q *Queries) ListProxyBypassFingerprints(ctx context.Context, arg ListProxyBypassFingerprintsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listProxyBypassFingerprints, arg.TenantID, arg.SessionID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var turn_fingerprint string
+		if err := rows.Scan(&turn_fingerprint); err != nil {
+			return nil, err
+		}
+		items = append(items, turn_fingerprint)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSessionTurns = `-- name: ListSessionTurns :many

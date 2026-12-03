@@ -30,6 +30,7 @@ type Querier interface {
 	DeleteKBCategory(ctx context.Context, arg DeleteKBCategoryParams) (int64, error)
 	DeleteKBRecordLink(ctx context.Context, arg DeleteKBRecordLinkParams) (int64, error)
 	DeleteMentalModelByID(ctx context.Context, arg DeleteMentalModelByIDParams) error
+	DeleteProxyBypassFingerprint(ctx context.Context, arg DeleteProxyBypassFingerprintParams) error
 	EnqueueMemoryJob(ctx context.Context, arg EnqueueMemoryJobParams) (uuid.UUID, error)
 	EraseTurnsBySession(ctx context.Context, arg EraseTurnsBySessionParams) (int64, error)
 	FailJob(ctx context.Context, arg FailJobParams) (int64, error)
@@ -72,6 +73,7 @@ type Querier interface {
 	InsertKGEdge(ctx context.Context, arg InsertKGEdgeParams) (uuid.UUID, error)
 	InsertMemoryEditProposal(ctx context.Context, arg InsertMemoryEditProposalParams) (InsertMemoryEditProposalRow, error)
 	InsertMemoryEpisode(ctx context.Context, arg InsertMemoryEpisodeParams) (uuid.UUID, error)
+	InsertProxyBypassFingerprint(ctx context.Context, arg InsertProxyBypassFingerprintParams) error
 	InsertRetrievalAuditLog(ctx context.Context, arg InsertRetrievalAuditLogParams) error
 	InsertTombstone(ctx context.Context, arg InsertTombstoneParams) (uuid.UUID, error)
 	InsertTurnIdempotent(ctx context.Context, arg InsertTurnIdempotentParams) (uuid.UUID, error)
@@ -109,6 +111,7 @@ type Querier interface {
 	ListModelCalibrationPatches(ctx context.Context) ([]ModelCalibrationPatch, error)
 	ListPendingEditProposals(ctx context.Context, arg ListPendingEditProposalsParams) ([]MemoryEditProposal, error)
 	ListPinnedMentalModels(ctx context.Context, arg ListPinnedMentalModelsParams) ([]ListPinnedMentalModelsRow, error)
+	ListProxyBypassFingerprints(ctx context.Context, arg ListProxyBypassFingerprintsParams) ([]string, error)
 	ListRulesNeedingEmbedding(ctx context.Context, arg ListRulesNeedingEmbeddingParams) ([]ListRulesNeedingEmbeddingRow, error)
 	ListSessionTurns(ctx context.Context, arg ListSessionTurnsParams) ([]ConversationTurn, error)
 	ListStyleAnchorsNeedingEmbedding(ctx context.Context, arg ListStyleAnchorsNeedingEmbeddingParams) ([]ListStyleAnchorsNeedingEmbeddingRow, error)

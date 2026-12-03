@@ -15,6 +15,9 @@ import (
 )
 
 func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput) (core.KBDeleteRecordResult, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBDeleteRecordResult{}, ErrIncognitoBlocked
+	}
 	if in.HardDelete {
 		if err := requireHumanAdmin(in.TrustTier); err != nil {
 			return core.KBDeleteRecordResult{}, err
@@ -32,6 +35,9 @@ func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput)
 	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		row, err := lockRecord(ctx, q, tenant, ref)
 		if err != nil {
+			return err
+		}
+		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, row.ScopeDomain); err != nil {
 			return err
 		}
 		result = core.KBDeleteRecordResult{
@@ -73,6 +79,9 @@ func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput)
 }
 
 func (s *Service) RestoreRecord(ctx context.Context, in core.KBRestoreRecordInput) (core.KBRecord, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBRecord{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBRecord{}, errDBUnavailable
 	}
@@ -85,6 +94,9 @@ func (s *Service) RestoreRecord(ctx context.Context, in core.KBRestoreRecordInpu
 	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		row, err := lockRecord(ctx, q, tenant, ref)
 		if err != nil {
+			return err
+		}
+		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, row.ScopeDomain); err != nil {
 			return err
 		}
 		policy, err := categoryWritePolicy(ctx, tx, tenant, row.CategorySlug, false)

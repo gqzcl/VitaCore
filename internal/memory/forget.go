@@ -139,6 +139,9 @@ func (s *Service) forgetSession(ctx context.Context, tenant, session, reason str
 		if err != nil {
 			return err
 		}
+		if err := forgetSessionDerivations(ctx, tx, tenant, session, &result); err != nil {
+			return err
+		}
 		result.TurnsErased, err = q.EraseTurnsBySession(ctx, sqlcgen.EraseTurnsBySessionParams{TenantID: tenant, SessionID: session})
 		return err
 	})
@@ -147,4 +150,67 @@ func (s *Service) forgetSession(ctx context.Context, tenant, session, reason str
 	}
 	result.SessionForgotten = true
 	return result, nil
+}
+
+func forgetSessionDerivations(ctx context.Context, tx pgx.Tx, tenant, session string, result *core.ForgetResult) error {
+	var turnIDs, episodeIDs, edgeIDs []uuid.UUID
+	err := tx.QueryRow(ctx, `WITH source AS (
+		SELECT ARRAY(SELECT turn_id FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2) AS turn_ids
+	)
+	SELECT turn_ids,
+		ARRAY(SELECT episode_id FROM memory_episodes WHERE tenant_id = $1
+			AND (source_session_id = $2 OR source_turn_ids && source.turn_ids)),
+		ARRAY(SELECT edge_id FROM kg_edges WHERE tenant_id = $1
+			AND (source_session_id = $2 OR source_turn_ids && source.turn_ids))
+	FROM source`, tenant, session).Scan(&turnIDs, &episodeIDs, &edgeIDs)
+	if err != nil {
+		return fmt.Errorf("collect forgotten session lineage: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `DELETE FROM mental_models WHERE tenant_id = $1
+		AND ($2 = ANY(evidence_session_ids) OR evidence_turn_ids && $3::uuid[] OR source_edge_ids && $4::uuid[])
+		RETURNING model_page_id`, tenant, session, turnIDs, edgeIDs)
+	if err != nil {
+		return fmt.Errorf("delete session-derived mental models: %w", err)
+	}
+	modelIDs, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return fmt.Errorf("collect deleted mental model IDs: %w", err)
+	}
+	result.ModelsDeleted = int64(len(modelIDs))
+
+	rows, err = tx.Query(ctx, `UPDATE dream_proposals p
+		SET evidence_quotes = '[]'::jsonb, before_state = NULL,
+			after_state = '{"redacted":true,"reason":"session_forgotten"}'::jsonb,
+			evidence_session_ids = '{}', evidence_turn_ids = '{}',
+			decision = CASE WHEN p.decision = 'pending' THEN 'rejected' ELSE p.decision END
+		FROM dream_runs r WHERE r.dream_run_id = p.dream_run_id AND r.tenant_id = $1
+		AND ($2 = ANY(p.evidence_session_ids) OR p.evidence_turn_ids && $3::uuid[]
+			OR (p.target_table = 'memory_episodes' AND p.target_id = ANY($4::uuid[]))
+			OR (p.target_table = 'kg_edges' AND p.target_id = ANY($5::uuid[]))
+			OR (p.target_table = 'mental_models' AND p.target_id = ANY($6::uuid[])))
+		RETURNING p.dream_run_id`, tenant, session, turnIDs, episodeIDs, edgeIDs, modelIDs)
+	if err != nil {
+		return fmt.Errorf("redact session-derived dream proposals: %w", err)
+	}
+	runIDs, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return fmt.Errorf("collect redacted dream run IDs: %w", err)
+	}
+	result.DreamProposalsRedacted = int64(len(runIDs))
+	if len(runIDs) == 0 {
+		return nil
+	}
+	// Multiple proposals can reference the same run. ANY updates each run once.
+	_, err = tx.Exec(ctx, `UPDATE dream_runs
+		SET unified_diff_md = '[REDACTED: source session forgotten]',
+			narrative_diary = CASE WHEN narrative_diary IS NOT NULL THEN '[REDACTED: source session forgotten]' ELSE NULL END,
+			rollback_snapshot = NULL,
+			status = CASE WHEN status = 'staged' THEN 'discarded' ELSE status END,
+			decided_at = CASE WHEN status = 'staged' THEN COALESCE(decided_at, now()) ELSE decided_at END
+		WHERE tenant_id = $1 AND dream_run_id = ANY($2::uuid[])`, tenant, runIDs)
+	if err != nil {
+		return fmt.Errorf("sanitize session-derived dream runs: %w", err)
+	}
+	return nil
 }

@@ -259,6 +259,69 @@ func TestToolsEndToEnd(t *testing.T) {
 	}
 }
 
+func TestForcedWorkModeResourcesAndTools(t *testing.T) {
+	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.ForceWorkMode = true
+	governance, dream := addPhase23Services(&deps)
+	ctx, session := connectStatelessMCP(t, deps)
+	scopes := []string{"general", "knowledge", "work", "project"}
+
+	readResource(t, ctx, session, mentalModelResourcePrefix+"project", "text/markdown")
+	checkForwarded(t, governance.models, mentalModelRequest{Tenant: deps.Config.TenantID, Scopes: scopes, Slug: "project"})
+	readResource(t, ctx, session, activeGraveyardResourceURI, "application/json")
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: scopes})
+	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: latestDiaryResourceURI}); err == nil ||
+		!strings.Contains(err.Error(), "dream diary is restricted in work mode") {
+		t.Errorf("dream diary resource returned %v", err)
+	}
+	expectToolError(t, ctx, session, "dream_inspect", map[string]any{"include_human_diary": true}, "dream inspection is restricted in work mode")
+	if len(dream.diaries) != 0 || len(dream.inspections) != 0 {
+		t.Fatal("request in work mode reached the Dream service")
+	}
+
+	const query = "database"
+	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", nil)
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: scopes})
+	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": query, "scopes": []string{"personal_life", "diary", "work"}})
+	checkForwarded(t, memory.graveyardSearches, graveyardRequest{Tenant: deps.Config.TenantID, Query: query, Scopes: []string{"work"}})
+	for _, text := range []string{"", query} {
+		res := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": text, "scopes": []string{"personal_life", "diary"}})
+		if res.Entries == nil || len(res.Entries) != 0 {
+			t.Errorf("private-only scopes returned %+v", res)
+		}
+	}
+	if len(memory.graveyardSearches) != 0 || len(governance.graveyards) != 0 {
+		t.Fatal("private-only request reached a graveyard service")
+	}
+}
+
+func TestForcedWorkModeKBWrites(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.ForceWorkMode = true
+	kb := newTestKB()
+	deps.KnowledgeBase = kb
+	ctx, session := connectStatelessMCP(t, deps)
+	const code = "TECH-0001"
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		work func() bool
+	}{
+		{"kb_create_record", map[string]any{"category_slug": "tech", "title": "Notes", "body_markdown": "Test archive"}, func() bool { return received(t, kb.creates).HasWorkTools }},
+		{"kb_update_record", map[string]any{"record_code": code, "title": "New title"}, func() bool { return received(t, kb.updates).HasWorkTools }},
+		{"kb_append_entry", map[string]any{"record_code": code, "entry_text": "Test note"}, func() bool { return received(t, kb.appends).HasWorkTools }},
+		{"kb_rollback_record", map[string]any{"record_code": code, "target_version": 1}, func() bool { return received(t, kb.rollbacks).HasWorkTools }},
+		{"kb_manage_links", map[string]any{"action": "add", "src_code": code, "dst_code": "TECH-0002"}, func() bool { return received(t, kb.links).HasWorkTools }},
+		{"kb_delete_record", map[string]any{"record_code": code}, func() bool { return received(t, kb.deletes).HasWorkTools }},
+		{"kb_restore_record", map[string]any{"record_code": code}, func() bool { return received(t, kb.restores).HasWorkTools }},
+	} {
+		callTool[json.RawMessage](t, ctx, session, tc.tool, tc.args)
+		if !tc.work() {
+			t.Errorf("%s did not forward forced work mode", tc.tool)
+		}
+	}
+}
+
 func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
 	t.Helper()
 	list, err := session.ListTools(ctx, nil)

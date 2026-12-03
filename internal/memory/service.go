@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,7 +137,7 @@ func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngest
 		if err != nil || forgotten {
 			return err
 		}
-		previous, skip, err := sessionChain(ctx, tx, p, sanitized)
+		previous, skip, err := s.sessionChain(ctx, tx, p, sanitized)
 		if err != nil {
 			return err
 		}
@@ -197,44 +198,113 @@ func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngest
 	return len(p.TurnIDs), nil
 }
 
-func sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, incoming []sqlcgen.InsertTurnIdempotentParams) (string, int, error) {
+func (s *Service) sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, incoming []sqlcgen.InsertTurnIdempotentParams) (string, int, error) {
 	rows, err := tx.Query(ctx, `SELECT turn_chain_hash, role, clean_content, scope_domain
-		FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2 AND erased_at IS NULL
-		ORDER BY created_at DESC, turn_id DESC LIMIT $3`, p.TenantID, p.SessionID, len(incoming))
+		FROM (
+			SELECT turn_chain_hash, role, clean_content, scope_domain, created_at, turn_id
+			FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2 AND erased_at IS NULL
+			ORDER BY created_at DESC, turn_id DESC LIMIT $3
+		) sub ORDER BY created_at ASC, turn_id ASC`, p.TenantID, p.SessionID, max(len(incoming)*4, 1024))
 	if err != nil {
 		return "", 0, err
 	}
 	type turnKey struct{ hash, role, content, scope string }
-	history := make([]turnKey, 0, len(incoming))
+	defer rows.Close()
+	var stored []turnKey
+	byHash := make(map[string]turnKey)
 	for rows.Next() {
 		var turn turnKey
 		if err := rows.Scan(&turn.hash, &turn.role, &turn.content, &turn.scope); err != nil {
-			rows.Close()
 			return "", 0, err
 		}
-		history = append(history, turn)
+		stored = append(stored, turn)
+		byHash[turn.hash] = turn
 	}
 	if err := rows.Err(); err != nil {
 		return "", 0, err
 	}
-	if len(history) == 0 {
+	if len(stored) == 0 {
 		return "genesis", 0, nil
 	}
-	// Full-history resends and retried batches can overlap the persisted suffix.
-	for overlap := len(history); overlap > 0; overlap-- {
-		match := true
-		for i := range overlap {
-			old, next := history[overlap-1-i], incoming[i]
-			if old.role != next.Role || old.content != next.CleanContent {
-				match = false
+	// Follow the original chain through forks regardless of the incoming scope.
+	prev, matched := "genesis", 0
+	for i, next := range incoming {
+		hash := s.ComputeChainHash(prev, next.Role, next.CleanContent)
+		if turn, ok := byHash[hash]; !ok || turn.role != next.Role || turn.content != next.CleanContent {
+			break
+		}
+		prev, matched = hash, i+1
+	}
+	if matched > 0 {
+		return prev, matched, nil
+	}
+
+	// A collision at genesis can give the chronological prefix a different hash.
+	matches := func(turn turnKey, next sqlcgen.InsertTurnIdempotentParams) bool {
+		return turn.role == next.Role && turn.content == next.CleanContent
+	}
+	limit := min(len(stored), len(incoming))
+	for matched < limit && matches(stored[matched], incoming[matched]) {
+		matched++
+	}
+	if matched > 0 {
+		return stored[matched-1].hash, matched, nil
+	}
+
+	// Sliding history windows may begin at the persisted suffix.
+	last := stored[len(stored)-1].hash
+	for overlap := limit; overlap > 0; overlap-- {
+		suffix := stored[len(stored)-overlap:]
+		matched = 0
+		for i, turn := range suffix {
+			if !matches(turn, incoming[i]) {
 				break
 			}
+			matched++
 		}
-		if match {
-			return history[0].hash, overlap, nil
+		if matched == overlap {
+			return last, overlap, nil
 		}
 	}
-	return history[0].hash, 0, nil
+	return last, 0, nil
+}
+
+func (s *Service) RecordBypassFingerprints(ctx context.Context, tenantID, sessionID string, fingerprints []string) error {
+	if s.pool == nil || sessionID == "" || !slices.ContainsFunc(fingerprints, func(fp string) bool { return fp != "" }) {
+		return nil
+	}
+	tenant := s.tenant(tenantID)
+	return store.WithTx(ctx, s.pool, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+		for _, fingerprint := range fingerprints {
+			if fingerprint == "" {
+				continue
+			}
+			if err := q.InsertProxyBypassFingerprint(ctx, sqlcgen.InsertProxyBypassFingerprintParams{
+				TenantID: tenant, SessionID: sessionID, TurnFingerprint: fingerprint,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Service) ListBypassFingerprints(ctx context.Context, tenantID, sessionID string) ([]string, error) {
+	if s.pool == nil || sessionID == "" {
+		return nil, nil
+	}
+	return sqlcgen.New(s.pool).ListProxyBypassFingerprints(ctx, sqlcgen.ListProxyBypassFingerprintsParams{
+		TenantID: s.tenant(tenantID), SessionID: sessionID, Limit: 512,
+	})
+}
+
+func (s *Service) ClearBypassFingerprint(ctx context.Context, tenantID, sessionID, fingerprint string) error {
+	if s.pool == nil || sessionID == "" || fingerprint == "" {
+		return nil
+	}
+	return sqlcgen.New(s.pool).DeleteProxyBypassFingerprint(ctx, sqlcgen.DeleteProxyBypassFingerprintParams{
+		TenantID: s.tenant(tenantID), SessionID: sessionID, TurnFingerprint: fingerprint,
+	})
 }
 
 func (d Defense) cleanToolCalls(raw json.RawMessage) ([]byte, error) {
@@ -332,6 +402,10 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	}
 	tier := trustedTier(in.TrustTier)
 	state := trustState(tier)
+	// Direct insights carry no source turns. Only the user's explicit input can verify them.
+	if state == sqlcgen.TrustStateEnumVerified && tier != sqlcgen.SourceTrustTierEnumUserExplicit {
+		state = sqlcgen.TrustStateEnumCandidate
+	}
 	var vector *pgvector.HalfVector
 	if state != sqlcgen.TrustStateEnumQuarantined {
 		vector = s.embed(ctx, summary)
@@ -498,7 +572,9 @@ func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.
 		edge.DstEntityID = pgtype.UUID{Bytes: id, Valid: true}
 		edge.LiteralValue = pgtype.Text{}
 	}
-	if !quarantined && edge.SourceSessionID != "" && cleanProofTier(edge.SourceTrustTier) {
+	// A turnless candidate cannot contribute independent evidence for another edge.
+	canCorroborate := state == sqlcgen.TrustStateEnumVerified || len(edge.SourceTurnIds) > 0
+	if !quarantined && canCorroborate && edge.SourceSessionID != "" && cleanProofTier(edge.SourceTrustTier) {
 		id, err := corroborateFact(ctx, tx, q, edge)
 		if err != nil || id != uuid.Nil {
 			return id, err

@@ -22,6 +22,74 @@ import (
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
+func TestDreamEntryPointsWithoutPool(t *testing.T) {
+	ctx := t.Context()
+	for _, receiver := range []struct {
+		name string
+		e    *Engine
+	}{{"nil receiver", nil}, {"nil pool", NewEngine(nil, config.Config{})}} {
+		t.Run(receiver.name, func(t *testing.T) {
+			e := receiver.e
+			for name, call := range map[string]func() error{
+				"RunDry":                 func() error { _, err := e.RunDry(ctx, "", time.Time{}, time.Time{}); return err },
+				"runDry":                 func() error { _, err := e.runDry(ctx, "", window{}, false); return err },
+				"RunDreamJob":            func() error { return e.RunDreamJob(ctx, "", nil) },
+				"Inspect":                func() error { _, err := e.Inspect(ctx, "", ""); return err },
+				"InspectWithOptions":     func() error { _, err := e.InspectWithOptions(ctx, "", "", true); return err },
+				"LatestDiary":            func() error { _, err := e.LatestDiary(ctx, ""); return err },
+				"inspect":                func() error { _, err := e.inspect(ctx, "", "", false, false); return err },
+				"TriggerAsync":           func() error { _, err := e.TriggerAsync(ctx, core.DreamTriggerRequest{}); return err },
+				"ApplyDecision":          func() error { return e.ApplyDecision(ctx, "", "", nil) },
+				"ApplyDecisionForTenant": func() error { return e.ApplyDecisionForTenant(ctx, "", "", "", nil) },
+				"Rollback":               func() error { return e.Rollback(ctx, "") },
+				"RollbackForTenant":      func() error { return e.RollbackForTenant(ctx, "", "") },
+			} {
+				t.Run(name, func(t *testing.T) {
+					if err := call(); !errors.Is(err, errDreamDBUnavailable) {
+						t.Errorf("got %v, want %v", err, errDreamDBUnavailable)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestDreamProposalLineage(t *testing.T) {
+	quote, source, canonical := uuid.New(), uuid.New(), uuid.New()
+	keepID := uuid.New()
+	d := stageData{byTurn: map[uuid.UUID]sqlcgen.ConversationTurn{quote: {SessionID: "quoted"}}}
+	lineage, err := json.Marshal(map[string]any{"source_session_id": "source", "source_turn_ids": []uuid.UUID{quote, source, source}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := proposal{
+		action: "dedup_episode", before: lineage,
+		after: episodeChange{KeepID: &keepID}, quotes: []quoteRef{{TurnID: quote}, {TurnID: quote}},
+	}
+	sessions, turns, err := d.proposalLineage(p, map[uuid.UUID]sqlcgen.MemoryEpisode{
+		keepID: {SourceSessionID: "canonical", SourceTurnIds: []uuid.UUID{canonical}},
+	})
+	wantTurns := []uuid.UUID{quote, source, canonical}
+	slices.SortFunc(wantTurns, compareUUID)
+	if err != nil || !slices.Equal(sessions, []string{"canonical", "quoted", "source"}) || !slices.Equal(turns, wantTurns) {
+		t.Fatalf("proposal lineage = %v %v (%v)", sessions, turns, err)
+	}
+	sessions, turns, err = d.proposalLineage(proposal{}, nil)
+	if err != nil || sessions == nil || len(sessions) != 0 || turns == nil || len(turns) != 0 {
+		t.Fatalf("empty proposal lineage = %#v %#v (%v)", sessions, turns, err)
+	}
+}
+
+func TestMentalModelSnapshotFromBeforeLineageMigration(t *testing.T) {
+	key := rowKey{Table: modelsTable}
+	saved := json.RawMessage(`{"title":"model"}`)
+	empty := json.RawMessage(`{"title":"model","evidence_session_ids":[],"evidence_turn_ids":[]}`)
+	active := json.RawMessage(`{"title":"model","evidence_session_ids":["session-1"],"evidence_turn_ids":[]}`)
+	if !snapshotMatches(key, empty, saved) || snapshotMatches(key, active, saved) {
+		t.Fatal("legacy snapshot should match only while added lineage fields are empty")
+	}
+}
+
 func TestEbbinghaus(t *testing.T) {
 	s, r := ebbinghaus(30, 3, 0.6, 0.4, 2)
 	expected := 7 * (1 + 1.5*math.Log(4) + 2.5*0.6 + 0.4) / 4
@@ -307,9 +375,12 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 	edge := db.graphEdge(t, entity, "valid-edge", "user_explicit", "Atlas uses the reliable lock.", valid)
 	unverifiedEdge := db.graphEdge(t, entity, "valid-edge", "user_explicit", "Invented edge with no verbatim evidence.", valid)
 	taintedEdge := db.graphEdge(t, entity, "tool", "user_explicit", "This verbatim but mixed statement is tainted.", toolClean, tool)
+	priorTurn := db.turn(t, "prior-model-session", "interactive", "user_explicit", "Prior notes.")
+	db.exec(t, `UPDATE conversation_turns SET created_at = $3 WHERE tenant_id = $1 AND turn_id = $2`, priorTurn, db.now.Add(-3*time.Hour))
 	db.exec(t, `INSERT INTO mental_models(tenant_id,scope_domain,topic_slug,title,markdown_content,
-		watermark_ts,version_no,is_pinned_briefing,updated_at)
-		VALUES ($1,'work','write-locks','Write locks',E'## Prior notes\n- One\n- Two\n- Three\n', $2, 7,true,$2)`, db.now.Add(-2*time.Hour))
+		watermark_ts,version_no,is_pinned_briefing,updated_at,evidence_session_ids,evidence_turn_ids)
+		VALUES ($1,'work','write-locks','Write locks',E'## Prior notes\n- One\n- Two\n- Three\n', $2, 7,true,$2,
+		ARRAY['prior-model-session'], $3)`, db.now.Add(-2*time.Hour), []uuid.UUID{priorTurn})
 
 	future := db.graphEdge(t, entity, "valid-edge", "user_explicit", "Atlas uses the reliable lock.", valid)
 	db.exec(t, `UPDATE kg_edges SET created_at = $3 WHERE tenant_id = $1 AND edge_id = $2`, future, db.now.Add(time.Second))
@@ -371,6 +442,7 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 	if counts["create_l3_rule"] != 2 || counts["promote_l1_edge"] != 1 || counts["lifecycle_demote"] != 2 || excluded == "" {
 		t.Fatalf("unexpected proposal counts %v, exclusion=%q", counts, excluded)
 	}
+	assertStagedModelLineage(t, db, uuid.MustParse(run), priorTurn)
 	if err := e.ApplyDecision(db.ctx, run, "partial_accept", []string{excluded}); err != nil {
 		t.Fatal(err)
 	}
@@ -436,6 +508,7 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 	if pairs != 3 || demoted != 2 || rules != 2 || version != 8 {
 		t.Fatalf("expected applied pair, episode, rule, model changes, got %d %d %d %d", pairs, demoted, rules, version)
 	}
+	assertAppliedModelLineage(t, db, runID)
 
 	// A concurrent edit must make the whole rollback atomic, including rows
 	// that would otherwise be restored earlier in reverse order.
@@ -466,6 +539,55 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 	result, err = e.Inspect(db.ctx, db.tenant, run)
 	if err != nil || result.Run.Status != "rolled_back" {
 		t.Fatalf("rollback status: %s, %v", result.Run.Status, err)
+	}
+}
+
+func assertStagedModelLineage(t *testing.T, db dreamDB, runID, priorTurn uuid.UUID) {
+	t.Helper()
+	proposals, err := sqlcgen.New(db.pool).ListDreamProposalsByRun(db.ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range proposals {
+		if len(p.EvidenceSessionIds) == 0 || p.EvidenceTurnIds == nil {
+			t.Fatalf("missing lineage arrays on %s proposal", p.ActionType)
+		}
+		if p.ActionType == "upsert_mental_model" && p.TargetID.Valid &&
+			(!slices.Contains(p.EvidenceSessionIds, "prior-model-session") || !slices.Contains(p.EvidenceTurnIds, priorTurn)) {
+			t.Fatal("updated model proposal lost prior lineage")
+		}
+	}
+}
+
+func assertAppliedModelLineage(t *testing.T, db dreamDB, runID uuid.UUID) {
+	t.Helper()
+	proposals, err := sqlcgen.New(db.pool).ListDreamProposalsByRun(db.ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inserted, updated bool
+	for _, p := range proposals {
+		if p.ActionType != "upsert_mental_model" || p.Decision != "accepted" {
+			continue
+		}
+		var change modelChange
+		if err := json.Unmarshal(p.AfterState, &change); err != nil {
+			t.Fatal(err)
+		}
+		var sessions []string
+		var turns []uuid.UUID
+		err := db.pool.QueryRow(db.ctx, `SELECT evidence_session_ids,evidence_turn_ids FROM mental_models
+			WHERE tenant_id=$1 AND scope_domain=$2 AND topic_slug=$3`, db.tenant, change.Evidence.Scope, change.TopicSlug).Scan(&sessions, &turns)
+		if err != nil || len(sessions) == 0 || len(turns) == 0 ||
+			!slices.Equal(sessions, change.EvidenceSessionIDs) || !slices.Equal(turns, change.EvidenceTurnIDs) {
+			t.Fatalf("model %s persisted lineage = %v %v (%v), want %v %v", change.TopicSlug,
+				sessions, turns, err, change.EvidenceSessionIDs, change.EvidenceTurnIDs)
+		}
+		inserted = inserted || !p.TargetID.Valid
+		updated = updated || p.TargetID.Valid
+	}
+	if !inserted || !updated {
+		t.Fatal("expected both inserted and updated mental models")
 	}
 }
 

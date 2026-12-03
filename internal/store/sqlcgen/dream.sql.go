@@ -171,29 +171,35 @@ func (q *Queries) GetLatestDreamRun(ctx context.Context, tenantID string) (Dream
 const insertDreamProposal = `-- name: InsertDreamProposal :one
 INSERT INTO dream_proposals (
     dream_run_id, operation_hash, phase, action_type, risk_level,
-    target_table, target_id, before_state, after_state, evidence_quotes, decision
+    target_table, target_id, before_state, after_state, evidence_quotes, decision,
+    evidence_session_ids, evidence_turn_ids
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9, $10, $11
+    $6, $7, $8, $9, $10, $11,
+    COALESCE($12::TEXT[], '{}'), COALESCE($13::UUID[], '{}')
 )
 ON CONFLICT (dream_run_id, operation_hash) DO UPDATE SET
-    after_state     = EXCLUDED.after_state,
-    evidence_quotes = EXCLUDED.evidence_quotes
-RETURNING proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision
+    after_state          = EXCLUDED.after_state,
+    evidence_quotes      = EXCLUDED.evidence_quotes,
+    evidence_session_ids = EXCLUDED.evidence_session_ids,
+    evidence_turn_ids    = EXCLUDED.evidence_turn_ids
+RETURNING proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision, evidence_session_ids, evidence_turn_ids
 `
 
 type InsertDreamProposalParams struct {
-	DreamRunID     uuid.UUID   `json:"dream_run_id"`
-	OperationHash  string      `json:"operation_hash"`
-	Phase          string      `json:"phase"`
-	ActionType     string      `json:"action_type"`
-	RiskLevel      string      `json:"risk_level"`
-	TargetTable    string      `json:"target_table"`
-	TargetID       pgtype.UUID `json:"target_id"`
-	BeforeState    []byte      `json:"before_state"`
-	AfterState     []byte      `json:"after_state"`
-	EvidenceQuotes []byte      `json:"evidence_quotes"`
-	Decision       string      `json:"decision"`
+	DreamRunID         uuid.UUID   `json:"dream_run_id"`
+	OperationHash      string      `json:"operation_hash"`
+	Phase              string      `json:"phase"`
+	ActionType         string      `json:"action_type"`
+	RiskLevel          string      `json:"risk_level"`
+	TargetTable        string      `json:"target_table"`
+	TargetID           pgtype.UUID `json:"target_id"`
+	BeforeState        []byte      `json:"before_state"`
+	AfterState         []byte      `json:"after_state"`
+	EvidenceQuotes     []byte      `json:"evidence_quotes"`
+	Decision           string      `json:"decision"`
+	EvidenceSessionIds []string    `json:"evidence_session_ids"`
+	EvidenceTurnIds    []uuid.UUID `json:"evidence_turn_ids"`
 }
 
 func (q *Queries) InsertDreamProposal(ctx context.Context, arg InsertDreamProposalParams) (DreamProposal, error) {
@@ -209,6 +215,8 @@ func (q *Queries) InsertDreamProposal(ctx context.Context, arg InsertDreamPropos
 		arg.AfterState,
 		arg.EvidenceQuotes,
 		arg.Decision,
+		arg.EvidenceSessionIds,
+		arg.EvidenceTurnIds,
 	)
 	var i DreamProposal
 	err := row.Scan(
@@ -224,6 +232,8 @@ func (q *Queries) InsertDreamProposal(ctx context.Context, arg InsertDreamPropos
 		&i.AfterState,
 		&i.EvidenceQuotes,
 		&i.Decision,
+		&i.EvidenceSessionIds,
+		&i.EvidenceTurnIds,
 	)
 	return i, err
 }
@@ -284,7 +294,7 @@ func (q *Queries) ListActiveEpisodesForForgetting(ctx context.Context, tenantID 
 }
 
 const listDreamProposalsByRun = `-- name: ListDreamProposalsByRun :many
-SELECT proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision
+SELECT proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision, evidence_session_ids, evidence_turn_ids
 FROM dream_proposals
 WHERE dream_run_id = $1
 ORDER BY
@@ -314,6 +324,8 @@ func (q *Queries) ListDreamProposalsByRun(ctx context.Context, dreamRunID uuid.U
 			&i.AfterState,
 			&i.EvidenceQuotes,
 			&i.Decision,
+			&i.EvidenceSessionIds,
+			&i.EvidenceTurnIds,
 		); err != nil {
 			return nil, err
 		}
@@ -519,7 +531,7 @@ func (q *Queries) ListInteractiveTurnsForDream(ctx context.Context, arg ListInte
 }
 
 const listMentalModelsForDream = `-- name: ListMentalModelsForDream :many
-SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at
+SELECT model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at, evidence_session_ids, evidence_turn_ids
 FROM mental_models
 WHERE tenant_id = $1
 ORDER BY updated_at DESC
@@ -547,6 +559,8 @@ func (q *Queries) ListMentalModelsForDream(ctx context.Context, tenantID string)
 			&i.VersionNo,
 			&i.IsPinnedBriefing,
 			&i.UpdatedAt,
+			&i.EvidenceSessionIds,
+			&i.EvidenceTurnIds,
 		); err != nil {
 			return nil, err
 		}
@@ -760,33 +774,39 @@ func (q *Queries) UpdateEpisodeLifecycleAndRetention(ctx context.Context, arg Up
 const upsertMentalModel = `-- name: UpsertMentalModel :one
 INSERT INTO mental_models (
     tenant_id, scope_domain, topic_slug, title, markdown_content,
-    source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing
+    source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing,
+    evidence_session_ids, evidence_turn_ids
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, 1, $9
+    $6, $7, $8, 1, $9,
+    COALESCE($10::TEXT[], '{}'), COALESCE($11::UUID[], '{}')
 )
 ON CONFLICT (tenant_id, scope_domain, topic_slug) DO UPDATE SET
-    title              = EXCLUDED.title,
-    markdown_content   = EXCLUDED.markdown_content,
-    source_edge_ids    = EXCLUDED.source_edge_ids,
-    evidence_count     = EXCLUDED.evidence_count,
-    watermark_ts       = EXCLUDED.watermark_ts,
-    version_no         = mental_models.version_no + 1,
-    is_pinned_briefing = EXCLUDED.is_pinned_briefing,
-    updated_at         = now()
-RETURNING model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at
+    title                = EXCLUDED.title,
+    markdown_content     = EXCLUDED.markdown_content,
+    source_edge_ids      = EXCLUDED.source_edge_ids,
+    evidence_count       = EXCLUDED.evidence_count,
+    watermark_ts         = EXCLUDED.watermark_ts,
+    version_no           = mental_models.version_no + 1,
+    is_pinned_briefing   = EXCLUDED.is_pinned_briefing,
+    evidence_session_ids = EXCLUDED.evidence_session_ids,
+    evidence_turn_ids    = EXCLUDED.evidence_turn_ids,
+    updated_at           = now()
+RETURNING model_page_id, tenant_id, scope_domain, topic_slug, title, markdown_content, source_edge_ids, evidence_count, watermark_ts, version_no, is_pinned_briefing, updated_at, evidence_session_ids, evidence_turn_ids
 `
 
 type UpsertMentalModelParams struct {
-	TenantID         string             `json:"tenant_id"`
-	ScopeDomain      string             `json:"scope_domain"`
-	TopicSlug        string             `json:"topic_slug"`
-	Title            string             `json:"title"`
-	MarkdownContent  string             `json:"markdown_content"`
-	SourceEdgeIds    []uuid.UUID        `json:"source_edge_ids"`
-	EvidenceCount    int32              `json:"evidence_count"`
-	WatermarkTs      pgtype.Timestamptz `json:"watermark_ts"`
-	IsPinnedBriefing bool               `json:"is_pinned_briefing"`
+	TenantID           string             `json:"tenant_id"`
+	ScopeDomain        string             `json:"scope_domain"`
+	TopicSlug          string             `json:"topic_slug"`
+	Title              string             `json:"title"`
+	MarkdownContent    string             `json:"markdown_content"`
+	SourceEdgeIds      []uuid.UUID        `json:"source_edge_ids"`
+	EvidenceCount      int32              `json:"evidence_count"`
+	WatermarkTs        pgtype.Timestamptz `json:"watermark_ts"`
+	IsPinnedBriefing   bool               `json:"is_pinned_briefing"`
+	EvidenceSessionIds []string           `json:"evidence_session_ids"`
+	EvidenceTurnIds    []uuid.UUID        `json:"evidence_turn_ids"`
 }
 
 func (q *Queries) UpsertMentalModel(ctx context.Context, arg UpsertMentalModelParams) (MentalModel, error) {
@@ -800,6 +820,8 @@ func (q *Queries) UpsertMentalModel(ctx context.Context, arg UpsertMentalModelPa
 		arg.EvidenceCount,
 		arg.WatermarkTs,
 		arg.IsPinnedBriefing,
+		arg.EvidenceSessionIds,
+		arg.EvidenceTurnIds,
 	)
 	var i MentalModel
 	err := row.Scan(
@@ -815,6 +837,8 @@ func (q *Queries) UpsertMentalModel(ctx context.Context, arg UpsertMentalModelPa
 		&i.VersionNo,
 		&i.IsPinnedBriefing,
 		&i.UpdatedAt,
+		&i.EvidenceSessionIds,
+		&i.EvidenceTurnIds,
 	)
 	return i, err
 }

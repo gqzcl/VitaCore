@@ -68,6 +68,21 @@ func NewServer(deps Dependencies) *Server {
 			Name: "vitacore-pavo", Version: "0.1.0",
 		}, nil),
 	}
+	s.mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if req != nil {
+				if extra := req.GetExtra(); extra != nil && extra.Header != nil {
+					tier, forceWork, _, ok := s.resolveHTTPAuth(extra.Header)
+					if !ok {
+						return nil, errors.New("unauthorized")
+					}
+					ctx = context.WithValue(ctx, callerTierContextKey{}, tier)
+					ctx = context.WithValue(ctx, forceWorkModeContextKey{}, forceWork)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name: "recall_memory", Description: "Recall scoped memories.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},

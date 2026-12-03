@@ -24,16 +24,16 @@ import (
 
 // App holds wired runtime dependencies for all pavo commands.
 type App struct {
-	Cfg       config.Config
-	Pool      *pgxpool.Pool
-	Defense   memory.Defense
-	Embedder  memory.Embedder
+	Cfg         config.Config
+	Pool        *pgxpool.Pool
+	Defense     memory.Defense
+	Embedder    memory.Embedder
 	Memory      *memory.Service
 	KB          *kb.Service
 	Dream       *dream.Engine
-	Persona   *persona.Compiler
-	Extractor memory.Extractor
-	Worker    *memory.Worker
+	Persona     *persona.Compiler
+	Extractor   memory.Extractor
+	Worker      *memory.Worker
 	Proxy       *proxy.Handler
 	MCPHTTP     *mcp.Server
 	MCPStdio    *mcp.Server
@@ -94,31 +94,27 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	}
 	compiler := persona.NewCompiler(pool, cfg.PersonaRepoDir, cfg.TenantID)
 	extractor := memory.NewLLMExtractor(cfg.ExtractionBaseURL, cfg.ExtractionModel, cfg.ExtractionAPIKey)
-	dreamEngine := dream.NewEngine(pool, cfg)
-	if engine, ok := any(dreamEngine).(interface {
-		SetEmbedder(core.VectorEmbedder, string)
-	}); ok && embedder != nil {
-		engine.SetEmbedder(embedder, cfg.EmbeddingModel)
-	}
 	worker := memory.NewWorkerForTenant(pool, extractor, embedder, cfg.TenantID)
-	worker.SetDreamHandler(dreamEngine.RunDreamJob)
-	if scheduler, ok := any(worker).(interface {
-		SetDreamCron(string, func(context.Context, string) error) error
-	}); ok {
-		err := scheduler.SetDreamCron(cfg.DreamCron, func(ctx context.Context, tenantID string) error {
+	var dreamEngine *dream.Engine
+	var dreamService core.DreamService
+	if pool != nil {
+		dreamEngine = dream.NewEngine(pool, cfg)
+		if embedder != nil {
+			dreamEngine.SetEmbedder(embedder, cfg.EmbeddingModel)
+		}
+		dreamService = dreamEngine
+		worker.SetDreamHandler(dreamEngine.RunDreamJob)
+		err := worker.SetDreamCron(cfg.DreamCron, func(ctx context.Context, tenantID string) error {
 			// Workers firing in the same minute must enqueue the same run window.
 			to := time.Now().UTC().Truncate(time.Minute)
 			_, err := dreamEngine.TriggerAsync(ctx, core.DreamTriggerRequest{TenantID: tenantID, To: &to})
 			return err
 		})
 		if err != nil {
-			if pool != nil {
-				pool.Close()
-			}
+			pool.Close()
 			return nil, fmt.Errorf("configure dream cron: %w", err)
 		}
 	}
-	dreamService, _ := any(dreamEngine).(core.DreamService)
 
 	proxyHandler := proxy.NewHandler(proxy.Dependencies{
 		Config:    cfg,

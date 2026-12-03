@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -366,6 +368,9 @@ func (s *Service) CreateRecord(ctx context.Context, in core.KBCreateRecordInput)
 }
 
 func (s *Service) createRecord(ctx context.Context, in core.KBCreateRecordInput, deferLinks bool) (core.KBRecordWriteResult, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBRecordWriteResult{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBRecordWriteResult{}, errDBUnavailable
 	}
@@ -389,13 +394,55 @@ func (s *Service) createRecord(ctx context.Context, in core.KBCreateRecordInput,
 }
 
 func (s *Service) createRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, in core.KBCreateRecordInput, embedding writeEmbedding, deferLinks bool) (core.KBRecordWriteResult, error) {
+	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, in.ScopeDomain); err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
 	if err := s.ensureDefaultCategories(ctx, tx, in.TenantID); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 
-	policy, err := categoryWritePolicy(ctx, tx, in.TenantID, in.CategorySlug, in.RecordCode == "")
-	if err != nil {
-		return core.KBRecordWriteResult{}, err
+	categories := map[string]struct{}{in.CategorySlug: {}}
+	var peerIDs []uuid.UUID
+	// Imports resolve links in a second pass so forward references and code
+	// remapping work. That path requires human admin privileges.
+	if !deferLinks {
+		var peerCodes []string
+		seenRefs := make(map[string]bool)
+		seenPeers := make(map[uuid.UUID]bool)
+		for _, ref := range in.RelatedCodes {
+			key := strings.ToUpper(strings.TrimSpace(ref))
+			if key == "" || seenRefs[key] {
+				continue
+			}
+			seenRefs[key] = true
+			peer, err := lockLinkRecord(ctx, tx, q, in.TenantID, ref)
+			if err != nil {
+				return core.KBRecordWriteResult{}, fmt.Errorf("related record %q: %w", ref, err)
+			}
+			if seenPeers[peer.RecordID] {
+				continue
+			}
+			if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, peer.ScopeDomain); err != nil {
+				return core.KBRecordWriteResult{}, err
+			}
+			seenPeers[peer.RecordID] = true
+			peerIDs = append(peerIDs, peer.RecordID)
+			peerCodes = append(peerCodes, peer.RecordCode)
+			if in.TrustTier != core.TrustUserExplicit {
+				categories[peer.CategorySlug] = struct{}{}
+			}
+		}
+		in.RelatedCodes = peerCodes
+	}
+	pending := false
+	// Auto-generated codes need a stronger lock on the source category.
+	// Use the same lock order for creates that link across categories.
+	for _, slug := range slices.Sorted(maps.Keys(categories)) {
+		policy, err := categoryWritePolicy(ctx, tx, in.TenantID, slug, slug == in.CategorySlug && in.RecordCode == "")
+		if err != nil {
+			return core.KBRecordWriteResult{}, err
+		}
+		pending = pending || needsReview(policy, in.TrustTier)
 	}
 	if in.RecordCode != "" {
 		if _, err := lookupRecordCode(ctx, q, in.TenantID, in.RecordCode); err == nil {
@@ -404,7 +451,7 @@ func (s *Service) createRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 			return core.KBRecordWriteResult{}, err
 		}
 	}
-	if needsReview(policy, in.TrustTier) {
+	if pending {
 		id, err := stageProposal(ctx, q, sqlcgen.InsertKBWriteProposalParams{
 			TenantID: in.TenantID, ActionType: "create", TargetRecordCode: in.RecordCode,
 			CategorySlug: in.CategorySlug, ChangeNote: in.ChangeNote, ProposerActor: in.EditorActor,
@@ -447,11 +494,11 @@ func (s *Service) createRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 	result := core.KBRecordWriteResult{
 		Record: toCoreRecordFromRow(sqlcgen.GetKBRecordByIDRow(inserted)), Embedded: vec != nil,
 	}
-	if !deferLinks {
-		result.LinksCreated, err = addRecordLinks(ctx, q, in.TenantID, inserted.RecordID, in.RelatedCodes)
-		if err != nil {
+	for _, peerID := range peerIDs {
+		if err := upsertRelatedLink(ctx, q, in.TenantID, inserted.RecordID, peerID); err != nil {
 			return core.KBRecordWriteResult{}, err
 		}
+		result.LinksCreated++
 	}
 	return result, nil
 }
@@ -461,6 +508,9 @@ func (s *Service) UpdateRecord(ctx context.Context, in core.KBUpdateRecordInput)
 }
 
 func (s *Service) updateRecord(ctx context.Context, in core.KBUpdateRecordInput, relatedCodes []string) (core.KBRecordWriteResult, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBRecordWriteResult{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBRecordWriteResult{}, errDBUnavailable
 	}
@@ -492,6 +542,9 @@ func (s *Service) updateRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
+	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, cur.ScopeDomain); err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
 	if err := ensureActive(cur.DeletedAt); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
@@ -500,6 +553,9 @@ func (s *Service) updateRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 	}
 	merged, redactions, err := s.mergeUpdateFields(cur, in)
 	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, merged.scopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	policy, err := categoryWritePolicy(ctx, tx, in.TenantID, merged.category, false)
@@ -652,14 +708,19 @@ func addRecordLinks(ctx context.Context, q *sqlcgen.Queries, tenant string, srcI
 		if peer.RecordID == srcID {
 			continue
 		}
-		if _, err := q.UpsertKBRecordLink(ctx, sqlcgen.UpsertKBRecordLinkParams{
-			TenantID: tenant, SrcRecordID: srcID, DstRecordID: peer.RecordID, RelationType: core.KBRelRelated,
-		}); err != nil {
+		if err := upsertRelatedLink(ctx, q, tenant, srcID, peer.RecordID); err != nil {
 			return 0, err
 		}
 		count++
 	}
 	return count, nil
+}
+
+func upsertRelatedLink(ctx context.Context, q *sqlcgen.Queries, tenant string, srcID, dstID uuid.UUID) error {
+	_, err := q.UpsertKBRecordLink(ctx, sqlcgen.UpsertKBRecordLinkParams{
+		TenantID: tenant, SrcRecordID: srcID, DstRecordID: dstID, RelationType: core.KBRelRelated,
+	})
+	return err
 }
 
 func (s *Service) GetRecord(ctx context.Context, req core.KBGetRecordRequest) (core.KBRecordDetail, error) {
@@ -753,6 +814,9 @@ func getRecordDetail(ctx context.Context, q *sqlcgen.Queries, tenant, ref string
 		}
 		detail.Versions = make([]core.KBRecordVersion, 0, len(verRows))
 		for _, v := range verRows {
+			if slices.Contains(excludeScopes, v.ScopeDomain) {
+				continue
+			}
 			detail.Versions = append(detail.Versions, toCoreVersion(v))
 		}
 	}
@@ -775,25 +839,36 @@ func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryReq
 		return core.KBRecordHistoryResult{}, errors.New("record_id or record_code is required")
 	}
 
-	q := sqlcgen.New(s.pool)
-	rec, err := resolveRecordReadOnly(ctx, q, tenant, ref)
-	if err != nil {
-		return core.KBRecordHistoryResult{}, err
-	}
-	if err := scopeAccessError(req.ActiveMode, req.HasWorkTools, rec.ScopeDomain); err != nil {
-		return core.KBRecordHistoryResult{}, err
-	}
-	verRows, err := q.ListKBRecordVersions(ctx, sqlcgen.ListKBRecordVersionsParams{
-		TenantID: tenant,
-		RecordID: rec.RecordID,
+	var rec resolvedRecord
+	var verRows []sqlcgen.KbRecordVersion
+	err := s.withReadSnapshot(ctx, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+		var err error
+		rec, err = lookupRecord(ctx, q, tenant, ref)
+		if err != nil {
+			return err
+		}
+		if err := scopeAccessError(req.ActiveMode, req.HasWorkTools, rec.ScopeDomain); err != nil {
+			return err
+		}
+		if err := ensureActive(rec.DeletedAt); err != nil {
+			return err
+		}
+		verRows, err = q.ListKBRecordVersions(ctx, sqlcgen.ListKBRecordVersionsParams{
+			TenantID: tenant, RecordID: rec.RecordID,
+		})
+		return err
 	})
 	if err != nil {
 		return core.KBRecordHistoryResult{}, err
 	}
 
+	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
 	versions := make([]core.KBRecordVersion, 0, len(verRows))
 	byNo := make(map[int32]core.KBRecordVersion, len(verRows))
 	for _, v := range verRows {
+		if slices.Contains(excludeScopes, v.ScopeDomain) {
+			continue
+		}
 		cv := toCoreVersion(v)
 		versions = append(versions, cv)
 		byNo[cv.VersionNo] = cv
@@ -810,32 +885,32 @@ func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryReq
 	if fromVer == 0 && toVer == 0 && len(versions) >= 2 {
 		toVer = versions[0].VersionNo
 		fromVer = versions[1].VersionNo
-	} else if fromVer > 0 && toVer == 0 {
-		toVer = rec.CurrentVersion
+	} else if fromVer > 0 && toVer == 0 && len(versions) > 0 {
+		toVer = versions[0].VersionNo
 	}
 
+	for _, version := range []int32{fromVer, toVer} {
+		if _, ok := byNo[version]; version != 0 && !ok {
+			return core.KBRecordHistoryResult{}, fmt.Errorf("version v%d not found for %s", version, rec.RecordCode)
+		}
+	}
 	if fromVer > 0 && toVer > 0 {
-		fromSnap, okFrom := byNo[fromVer]
-		if !okFrom {
-			return core.KBRecordHistoryResult{}, fmt.Errorf("version v%d not found for %s", fromVer, rec.RecordCode)
-		}
-		toSnap, okTo := byNo[toVer]
-		if !okTo {
-			return core.KBRecordHistoryResult{}, fmt.Errorf("version v%d not found for %s", toVer, rec.RecordCode)
-		}
 		res.CompareFrom = fromVer
 		res.CompareTo = toVer
 		res.UnifiedDiff = UnifiedDiff(
 			fmt.Sprintf("%s@v%d", rec.RecordCode, fromVer),
 			fmt.Sprintf("%s@v%d", rec.RecordCode, toVer),
-			formatVersionSnapshot(fromSnap),
-			formatVersionSnapshot(toSnap),
+			formatVersionSnapshot(byNo[fromVer]),
+			formatVersionSnapshot(byNo[toVer]),
 		)
 	}
 	return res, nil
 }
 
 func (s *Service) RollbackRecord(ctx context.Context, in core.KBRollbackInput) (core.KBRecordWriteResult, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBRecordWriteResult{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBRecordWriteResult{}, errDBUnavailable
 	}
@@ -882,6 +957,9 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
+	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, cur.ScopeDomain); err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
 	if err := ensureActive(cur.DeletedAt); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
@@ -890,6 +968,9 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		return core.KBRecordWriteResult{}, fmt.Errorf("version v%d not found for %s", in.TargetVersion, cur.RecordCode)
 	}
 	if err != nil {
+		return core.KBRecordWriteResult{}, err
+	}
+	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, target.ScopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	category := target.CategorySlug
@@ -918,7 +999,7 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 			TenantID: in.TenantID, ActionType: "rollback", TargetRecordID: pgtype.UUID{Bytes: cur.RecordID, Valid: true},
 			TargetRecordCode: cur.RecordCode, CategorySlug: category, ChangeNote: reason, ProposerActor: actor, SourceTrustTier: tier,
 		}, in)
-		return core.KBRecordWriteResult{Record: toCoreRecordFromRow(cur), RedactedSecrets: red, PendingReview: true, StagedProposalID: id}, err
+		return core.KBRecordWriteResult{RedactedSecrets: red, PendingReview: true, StagedProposalID: id}, err
 	}
 	text := buildEmbedText(cur.RecordCode, target.Title, target.Summary, target.BodyMarkdown)
 	vec, err := embedding.forText(text)
@@ -947,6 +1028,9 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 }
 
 func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBLinkResult, error) {
+	if in.ActiveMode == core.ModeIncognito {
+		return core.KBLinkResult{}, ErrIncognitoBlocked
+	}
 	if s.pool == nil {
 		return core.KBLinkResult{}, errDBUnavailable
 	}
@@ -973,13 +1057,19 @@ func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBL
 
 	var out core.KBLinkResult
 	err := store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		src, err := resolveRecordReadOnly(ctx, q, tenant, srcRef)
+		src, err := lockLinkRecord(ctx, tx, q, tenant, srcRef)
 		if err != nil {
 			return fmt.Errorf("source record %q: %w", srcRef, err)
 		}
-		dst, err := resolveRecordReadOnly(ctx, q, tenant, dstRef)
+		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, src.ScopeDomain); err != nil {
+			return err
+		}
+		dst, err := lockLinkRecord(ctx, tx, q, tenant, dstRef)
 		if err != nil {
 			return fmt.Errorf("target record %q: %w", dstRef, err)
+		}
+		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, dst.ScopeDomain); err != nil {
+			return err
 		}
 		if src.RecordID == dst.RecordID {
 			return errors.New("cannot link a record to itself")
@@ -1207,6 +1297,23 @@ func lockRecord(ctx context.Context, q *sqlcgen.Queries, tenant, ref string) (sq
 	}
 	row, err := q.GetKBRecordByIDForUpdate(ctx, sqlcgen.GetKBRecordByIDForUpdateParams{TenantID: tenant, RecordID: current.RecordID})
 	return sqlcgen.GetKBRecordByIDRow(row), err
+}
+
+// A link needs stable endpoint scope and category without taking an exclusive
+// row lock. Re-read those fields when taking the lock in case the record moved.
+func lockLinkRecord(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant, ref string) (sqlcgen.GetKBRecordByIDRow, error) {
+	row, err := resolveRecordReadOnly(ctx, q, tenant, ref)
+	if err != nil {
+		return sqlcgen.GetKBRecordByIDRow{}, err
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT record_code, category_slug, scope_domain, deleted_at
+		FROM kb_records WHERE tenant_id = $1 AND record_id = $2 FOR SHARE`,
+		tenant, row.RecordID).Scan(&row.RecordCode, &row.CategorySlug, &row.ScopeDomain, &row.DeletedAt)
+	if err != nil {
+		return sqlcgen.GetKBRecordByIDRow{}, err
+	}
+	return row, ensureActive(row.DeletedAt)
 }
 
 func normalizeStatus(raw, fallback string) (string, error) {
