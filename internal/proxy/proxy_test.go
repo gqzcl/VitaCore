@@ -764,3 +764,153 @@ func TestProxyCompactionReanchorsAndReservesOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyOriginWhitelist(t *testing.T) {
+	calls := 0
+	h := NewHandler(Dependencies{
+		Config: config.Config{AllowedOrigins: []string{"http://127.0.0.1"}},
+		Compiler: compileFunc(sampleCompiler), Defense: testDefense{},
+		HTTPClient: localTransport(func(*http.Request) (int, string) {
+			calls++
+			return 200, simpleReply
+		}),
+	})
+	bad := post(h, chatPath, simpleChat, map[string]string{"Origin": "https://evil.example"})
+	if bad.Code != http.StatusForbidden || calls != 0 {
+		t.Fatalf("expected 403 for untrusted Origin, got %d (calls=%d)", bad.Code, calls)
+	}
+	ok := post(h, chatPath, simpleChat, map[string]string{"Origin": "http://127.0.0.1:5173"})
+	if ok.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("expected 200 for allowed loopback Origin, got %d (calls=%d)", ok.Code, calls)
+	}
+}
+
+func TestProxyForceWorkModeConfigAndHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		forceCfg  bool
+		headerVal string
+	}{
+		{name: "config", forceCfg: true},
+		{name: "header", headerVal: "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sawForce bool
+			h := NewHandler(Dependencies{
+				Config:   config.Config{ForceWorkMode: tc.forceCfg, AdminAPIKey: "adm-secret"},
+				Compiler: compileFunc(sampleCompiler), Defense: testDefense{},
+				Retriever: recallFunc(func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+					sawForce = req.HasWorkTools
+					for _, scope := range req.AllowedScopes {
+						if scope == "personal_life" {
+							t.Errorf("personal_life scope leaked under ForceWorkMode: %+v", req.AllowedScopes)
+						}
+					}
+					return core.RecallPacket{}, nil
+				}),
+				HTTPClient: localTransport(func(r *http.Request) (int, string) {
+					if r.Header.Get("X-Pavo-Force-Work-Mode") != "" || r.Header.Get("X-Admin-Api-Key") != "" {
+						t.Errorf("control/admin headers leaked upstream: %v", r.Header)
+					}
+					return 200, simpleReply
+				}),
+			})
+			headers := map[string]string{
+				"X-Memory-Scope": "personal_life, work",
+				"X-Admin-Api-Key": "adm-secret",
+			}
+			if tc.headerVal != "" {
+				headers["X-Pavo-Force-Work-Mode"] = tc.headerVal
+			}
+			out := post(h, chatPath, simpleChat, headers)
+			if out.Code != 200 || !sawForce {
+				t.Fatalf("expected forced work mode recall, code=%d sawForce=%t", out.Code, sawForce)
+			}
+		})
+	}
+}
+
+func TestProxyBypassHistoryDoesNotReplayIntoIngest(t *testing.T) {
+	records := make(chan []core.TurnIngestRecord, 2)
+	reply := `{"choices":[{"message":{"content":"bypassed assistant secret"}}]}`
+	turn := 0
+	h := NewHandler(Dependencies{
+		Compiler: compileFunc(sampleCompiler), Defense: testDefense{},
+		HTTPClient: localTransport(func(*http.Request) (int, string) {
+			turn++
+			if turn == 1 {
+				return 200, reply
+			}
+			return 200, `{"choices":[{"message":{"content":"normal reply"}}]}`
+		}),
+		Ingestor: ingestFunc(func(_ context.Context, turns []core.TurnIngestRecord, _ string) (int, error) {
+			records <- turns
+			return len(turns), nil
+		}),
+	})
+
+	req1 := string(encode(map[string]any{
+		"model": "gpt-4o", "messages": []map[string]string{{"role": "user", "content": "bypassed user secret"}},
+	}))
+	out1 := post(h, chatPath, req1, map[string]string{"X-Memory-Bypass": "true", "X-Session-Id": "s-bypass"})
+	if out1.Code != 200 {
+		t.Fatalf("bypass request failed: %d", out1.Code)
+	}
+
+	req2 := string(encode(map[string]any{
+		"model": "gpt-4o",
+		"messages": []map[string]string{
+			{"role": "user", "content": "bypassed user secret"},
+			{"role": "assistant", "content": "bypassed assistant secret"},
+			{"role": "user", "content": "normal follow-up"},
+		},
+	}))
+	out2 := post(h, chatPath, req2, map[string]string{"X-Session-Id": "s-bypass"})
+	if out2.Code != 200 {
+		t.Fatalf("follow-up request failed: %d", out2.Code)
+	}
+	got := receive(t, records)
+	joined := string(encode(got))
+	if strings.Contains(joined, "bypassed") || len(got) != 2 || got[0].RawContent != "normal follow-up" || got[1].RawContent != "normal reply" {
+		t.Fatalf("bypassed history replayed into ingest: %+v", got)
+	}
+}
+
+func TestProxyRequestAndResponseLimits(t *testing.T) {
+	ingested := false
+	bigText := strings.Repeat("a", maxProxyCaptureBytes+1024)
+	bigReply := fmt.Sprintf(`{"choices":[{"message":{"content":"%s"}}]}`, bigText)
+	h := NewHandler(Dependencies{
+		Compiler: compileFunc(sampleCompiler), Defense: testDefense{},
+		HTTPClient: localTransport(func(r *http.Request) (int, string) {
+			if r.Header.Get("X-Want-SSE") == "1" {
+				return 200, fmt.Sprintf("data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"%s\"}}]}\n\ndata: [DONE]\n\n", bigText)
+			}
+			return 200, bigReply
+		}),
+		Ingestor: ingestFunc(func(context.Context, []core.TurnIngestRecord, string) (int, error) {
+			ingested = true
+			return 0, nil
+		}),
+	})
+
+	tooBigReq := `{"model":"gpt-4o","messages":[{"role":"user","content":"` + strings.Repeat("x", maxProxyRequestBytes+64) + `"}]}`
+	overReq := post(h, chatPath, tooBigReq, nil)
+	if overReq.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for >16MiB request, got %d", overReq.Code)
+	}
+
+	out := post(h, chatPath, simpleChat, nil)
+	if out.Code != http.StatusOK || len(out.Body.Bytes()) != len(bigReply) {
+		t.Fatalf("expected full passthrough of oversized JSON response: code=%d len=%d want=%d", out.Code, len(out.Body.Bytes()), len(bigReply))
+	}
+
+	sseReq := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	sseOut := post(h, chatPath, sseReq, map[string]string{"X-Want-SSE": "1"})
+	if sseOut.Code != http.StatusOK || !strings.Contains(sseOut.Body.String(), "[DONE]") || !strings.Contains(sseOut.Body.String(), bigText) {
+		t.Fatalf("expected full passthrough of oversized SSE response, code=%d len=%d", sseOut.Code, sseOut.Body.Len())
+	}
+	if ingested {
+		t.Fatal("truncated oversized responses must not be ingested")
+	}
+}

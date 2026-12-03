@@ -51,6 +51,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	if cfg.TenantID == "" {
 		cfg.TenantID = core.DefaultTenantID
 	}
+	if cfg.EmbeddingDim != 0 && cfg.EmbeddingDim != 1024 {
+		return nil, fmt.Errorf("unsupported PAVO_EMBEDDING_DIM=%d: database halfvec HNSW indexes currently require 1024 dimensions", cfg.EmbeddingDim)
+	}
 
 	var pool *pgxpool.Pool
 	if !opts.SkipDB {

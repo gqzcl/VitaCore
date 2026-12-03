@@ -718,6 +718,24 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		t.Fatalf("failed staging personal_life move proposal: %v %+v", err, stagedLifeProposal)
 	}
 
+	// Stage a link proposal from a work record (src) to a personal_life record (dst) via guarded category move,
+	// or directly move peerWork to sec-guarded and link peerWork -> lifeRec so TargetRecordCode is peerWork!
+	moveWorkGuarded := "sec-guarded"
+	stagedWorkMove, err := application.KB.UpdateRecord(ctx, core.KBUpdateRecordInput{
+		TenantID: tenantID, RecordCode: peerWork.Record.RecordCode,
+		CategorySlug: &moveWorkGuarded, TrustTier: core.TrustUserExplicit,
+	})
+	if err != nil || stagedWorkMove.PendingReview {
+		t.Fatalf("expected admin move of peerWork to guarded category, got err=%v %+v", err, stagedWorkMove)
+	}
+	stagedCrossLink, err := application.KB.ManageLink(ctx, core.KBLinkInput{
+		TenantID: tenantID, Action: "add", SrcCode: peerWork.Record.RecordCode, DstCode: lifeRec.Record.RecordCode,
+		RelationType: "references", TrustTier: core.TrustAssistantDerived,
+	})
+	if err != nil || !stagedCrossLink.PendingReview {
+		t.Fatalf("expected pending link proposal from guarded work to personal_life: err=%v %+v", err, stagedCrossLink)
+	}
+
 	callKBToolError(t, ctx, agentSession, "kb_get_record", map[string]any{
 		"record_code": lifeRec.Record.RecordCode, "mode": "incognito",
 	})
@@ -727,6 +745,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 	callKBToolError(t, ctx, agentSession, "kb_export_bundle", map[string]any{
 		"active_mode": "incognito",
 	})
+
 	callKBToolError(t, ctx, agentSession, "kb_get_record", map[string]any{
 		"record_code": lifeRec.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
 	})
@@ -753,9 +772,17 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		"status": "pending", "active_mode": "work_engineering", "has_work_tools": true,
 	})
 	for _, prop := range workProposals.Proposals {
-		if prop.TargetRecordCode == lifeRec.Record.RecordCode {
-			t.Fatalf("work proposals leaked personal_life proposal: %+v", prop)
+		if prop.TargetRecordCode == lifeRec.Record.RecordCode || prop.ProposalID == stagedCrossLink.StagedProposalID {
+			t.Fatalf("work proposals leaked personal_life or cross-link proposal: %+v", prop)
 		}
+	}
+	// Restore peerWork back to sec-direct before section 6 runs.
+	moveWorkDirect := "sec-direct"
+	if _, err := application.KB.UpdateRecord(ctx, core.KBUpdateRecordInput{
+		TenantID: tenantID, RecordCode: peerWork.Record.RecordCode,
+		CategorySlug: &moveWorkDirect, TrustTier: core.TrustUserExplicit,
+	}); err != nil {
+		t.Fatalf("restore peerWork category: %v", err)
 	}
 	incognitoProposals := callKBTool[core.KBListProposalsResult](t, ctx, agentSession, "kb_list_proposals", map[string]any{
 		"status": "pending", "active_mode": "incognito",

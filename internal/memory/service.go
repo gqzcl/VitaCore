@@ -164,8 +164,8 @@ func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngest
 				err = tx.QueryRow(ctx, `SELECT EXISTS (
 					SELECT 1 FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2
 					  AND turn_chain_hash = $3 AND erased_at IS NULL
-					  AND role = $4 AND clean_content = $5 AND scope_domain = $6
-				)`, p.TenantID, p.SessionID, hash, turn.Role, turn.CleanContent, turn.ScopeDomain).Scan(&replay)
+					  AND role = $4 AND clean_content = $5
+				)`, p.TenantID, p.SessionID, hash, turn.Role, turn.CleanContent).Scan(&replay)
 				if err != nil {
 					return err
 				}
@@ -225,7 +225,7 @@ func sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, incoming []sqlcg
 		match := true
 		for i := range overlap {
 			old, next := history[overlap-1-i], incoming[i]
-			if old.role != next.Role || old.content != next.CleanContent || old.scope != next.ScopeDomain {
+			if old.role != next.Role || old.content != next.CleanContent {
 				match = false
 				break
 			}

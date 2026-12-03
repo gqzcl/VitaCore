@@ -366,6 +366,27 @@ func proposalScopeExcluded(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.
 	if len(excluded) == 0 {
 		return false, nil
 	}
+	if row.ActionType == "link" {
+		var linkIn core.KBLinkInput
+		if json.Unmarshal(row.ProposedPayload, &linkIn) == nil {
+			for _, ref := range []string{linkIn.SrcCode, linkIn.DstCode} {
+				ref = strings.TrimSpace(ref)
+				if ref == "" {
+					continue
+				}
+				rec, err := resolveRecordReadOnly(ctx, q, row.TenantID, ref)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return true, nil
+				}
+				if err != nil {
+					return false, err
+				}
+				if slices.Contains(excluded, rec.ScopeDomain) {
+					return true, nil
+				}
+			}
+		}
+	}
 	var payload map[string]json.RawMessage
 	dec := json.NewDecoder(strings.NewReader(string(row.ProposedPayload)))
 	if dec.Decode(&payload) == nil {

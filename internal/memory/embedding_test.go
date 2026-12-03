@@ -1,7 +1,9 @@
 package memory
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,5 +83,84 @@ func TestMemoryDBEmbeddingSpace(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("INT8 episode was not recalled: %+v", packet)
+	}
+}
+
+type stubEmbedder func(context.Context, string) ([]float32, error)
+
+func (f stubEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	return f(ctx, text)
+}
+
+func TestRecallEmbeddingDegradationReasons(t *testing.T) {
+	_, svc, _ := integrationMemory(t)
+	ctx := t.Context()
+	req := core.RecallRequest{QueryText: "diag probe", AllowedScopes: []string{"work"}}
+
+	for _, tc := range []struct {
+		name     string
+		embedder Embedder
+		wantKey  string
+	}{
+		{
+			name: "dim_mismatch",
+			embedder: stubEmbedder(func(context.Context, string) ([]float32, error) {
+				return make([]float32, 768), nil
+			}),
+			wantKey: "embed_dim_mismatch",
+		},
+		{
+			name: "error",
+			embedder: stubEmbedder(func(context.Context, string) ([]float32, error) {
+				return nil, errors.New("connection refused")
+			}),
+			wantKey: "embed_error",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc.embedder = tc.embedder
+			packet, err := svc.Recall(ctx, req)
+			if err != nil {
+				t.Fatalf("Recall error: %v", err)
+			}
+			if packet.OmittedDiagnostics[tc.wantKey] != 1 {
+				t.Fatalf("expected OmittedDiagnostics[%q]=1, got %+v", tc.wantKey, packet.OmittedDiagnostics)
+			}
+		})
+	}
+}
+
+func TestCrossScopeHistoryReplayDoesNotCloneTurns(t *testing.T) {
+	pool, svc, tenant := integrationMemory(t)
+	ctx := t.Context()
+
+	inserted1, err := svc.IngestTurnsAtomic(ctx, []core.TurnIngestRecord{
+		{TenantID: tenant, SessionID: "s-cross", ScopeDomain: "personal_life", Channel: "proxy", Role: "user", RawContent: "weekend coffee", TrustTier: core.TrustUserExplicit, TokenCount: 2},
+		{TenantID: tenant, SessionID: "s-cross", ScopeDomain: "personal_life", Channel: "proxy", Role: "assistant", RawContent: "enjoy your coffee", TrustTier: core.TrustAssistantDerived, TokenCount: 3},
+	}, "extract_turns")
+	if err != nil || inserted1 != 2 {
+		t.Fatalf("initial ingest failed: inserted=%d err=%v", inserted1, err)
+	}
+
+	inserted2, err := svc.IngestTurnsAtomic(ctx, []core.TurnIngestRecord{
+		{TenantID: tenant, SessionID: "s-cross", ScopeDomain: "work", Channel: "proxy", Role: "user", RawContent: "weekend coffee", TrustTier: core.TrustUserExplicit, TokenCount: 2},
+		{TenantID: tenant, SessionID: "s-cross", ScopeDomain: "work", Channel: "proxy", Role: "assistant", RawContent: "enjoy your coffee", TrustTier: core.TrustAssistantDerived, TokenCount: 3},
+		{TenantID: tenant, SessionID: "s-cross", ScopeDomain: "work", Channel: "proxy", Role: "user", RawContent: "debug pg18 index", TrustTier: core.TrustUserExplicit, TokenCount: 3},
+		{TenantID: tenant, SessionID: "s-cross", ScopeDomain: "work", Channel: "proxy", Role: "assistant", RawContent: "checking index", TrustTier: core.TrustAssistantDerived, TokenCount: 2},
+	}, "extract_turns")
+	if err != nil || inserted2 != 2 {
+		t.Fatalf("cross-scope replay expected only 2 new work turns, got inserted=%d err=%v", inserted2, err)
+	}
+
+	var workCount, lifeCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE scope_domain = 'work'),
+		       count(*) FILTER (WHERE scope_domain = 'personal_life')
+		FROM conversation_turns
+		WHERE tenant_id = $1 AND session_id = 's-cross' AND erased_at IS NULL`, tenant).Scan(&workCount, &lifeCount); err != nil {
+		t.Fatal(err)
+	}
+	if workCount != 2 || lifeCount != 2 {
+		t.Fatalf("expected 2 personal_life and 2 work turns, got work=%d personal_life=%d", workCount, lifeCount)
 	}
 }

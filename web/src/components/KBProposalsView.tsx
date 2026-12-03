@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { VitaCoreMcpClient } from '../api/mcpClient';
-import type { KBListProposalsResult, KBProposalStatus, KBReviewProposalResult, KBWriteProposal } from '../api/types';
+import type {
+  KBListProposalsResult,
+  KBProposalActionType,
+  KBProposalStatus,
+  KBReviewProposalResult,
+  KBWriteProposal,
+} from '../api/types';
 import { formatDateTime, safeJsonPretty } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ErrorNotice } from './ErrorNotice';
@@ -13,7 +19,14 @@ interface KBProposalsViewProps {
 }
 
 type ProposalAction = 'approve' | 'reject';
-const ACTION_LABEL = { create: '新建档案', update: '更新档案', append: '追加条目' };
+const ACTION_LABEL: Record<KBProposalActionType, string> = {
+  create: '新建档案',
+  update: '更新档案',
+  append: '追加条目',
+  rollback: '回滚档案',
+  delete: '移入回收站',
+  link: '变更关联',
+};
 const PROPOSAL_LIMIT = 100;
 
 export function KBProposalsView({ client, tenant, onReviewed }: KBProposalsViewProps) {
@@ -108,7 +121,7 @@ export function KBProposalsView({ client, tenant, onReviewed }: KBProposalsViewP
                 aria-pressed={item.proposal_id === selected}
                 onClick={() => { setSelected(item.proposal_id); setNote(''); }}
               >
-                <span className="vc-kb-item__top"><strong>{ACTION_LABEL[item.action_type]}</strong> <StatusBadge status={item.status} /></span>
+                <span className="vc-kb-item__top"><strong>{ACTION_LABEL[item.action_type] ?? item.action_type}</strong> <StatusBadge status={item.status} /></span>
                 <span>{item.target_record_code || item.category_slug}</span>
                 <span className="vc-small vc-muted">{formatDateTime(item.created_at)}</span>
               </button>

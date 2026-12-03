@@ -102,18 +102,21 @@ func TestAnthropicMessagesAndIngestion(t *testing.T) {
 		t.Fatalf("unexpected HTTP result %d %v", out.Code, out.Header())
 	}
 	got := receive(t, records)
-	if len(got) != 4 || got[2].RawContent != "latest" || got[3].RawContent != "first [REDACTED] [REDACTED] [REDACTED] [REDACTED]" {
-		t.Fatal("unexpected captured Anthropic text or credential redaction")
+	if len(got) != 4 || got[2].RawContent != "latest" || got[3].RawContent != fmt.Sprintf("first [REDACTED] [REDACTED] %s %s", version, beta) {
+		t.Fatalf("unexpected captured Anthropic text or credential redaction: %+v", got)
 	}
 	for _, turn := range got {
 		if turn.Channel != "anthropic_proxy" || turn.SessionID != "anthropic-session" || turn.ScopeDomain != "work" {
 			t.Error("incorrect ingestion metadata")
 		}
 	}
-	for _, secret := range []string{key, upstreamKey, token, version, beta} {
+	for _, secret := range []string{key, upstreamKey, token} {
 		if strings.Contains(string(encode(got)), secret) || strings.Contains(string(encode(out.Header())), secret) {
-			t.Error("upstream credential or control header persisted")
+			t.Error("upstream credential or private header persisted")
 		}
+	}
+	if !strings.Contains(got[3].RawContent, version) || !strings.Contains(got[3].RawContent, beta) {
+		t.Error("public Anthropic-Version / Anthropic-Beta text should not be redacted")
 	}
 }
 

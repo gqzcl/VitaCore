@@ -501,6 +501,11 @@ export const KnowledgeBasePage: React.FC<KnowledgeBasePageProps> = ({
         setRecordMessage(`已恢复 ${result.record_code}。`);
       } else {
         const { result } = await client.callTool<KBDeleteRecordResult>('kb_delete_record', { ...args, hard_delete: action === 'purge' });
+        if (result.pending_review) {
+          setRecordMessage(`已提交移入回收站提案 ${result.staged_proposal_id ?? ''}，待管理员审核。`.trim());
+          refreshArchives();
+          return;
+        }
         setRecordMessage(result.hard_delete ? `已彻底清除 ${result.record_code}。` : `已将 ${result.record_code} 移入回收站。`);
       }
       if (detail?.record.record_id === record.record_id && action === 'trash') {
@@ -599,7 +604,7 @@ export const KnowledgeBasePage: React.FC<KnowledgeBasePageProps> = ({
     setLinkBusy(true);
     setDetailError(null);
     try {
-      await client.callTool<KBLinkResult>('kb_manage_links', {
+      const { result } = await client.callTool<KBLinkResult>('kb_manage_links', {
         tenant_id: tenantArg,
         action,
         src_code: srcCode,
@@ -610,6 +615,11 @@ export const KnowledgeBasePage: React.FC<KnowledgeBasePageProps> = ({
       if (action === 'add') {
         setLinkDstCode('');
         setLinkNote('');
+      }
+      if (result.pending_review) {
+        setRecordMessage(`已提交关联变更提案 ${result.staged_proposal_id ?? ''}，待管理员审核。`.trim());
+        refreshArchives();
+        return;
       }
       setGraphRevision((version) => version + 1);
       await openRecord(srcCode, 'read');

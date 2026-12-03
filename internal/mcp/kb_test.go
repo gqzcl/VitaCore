@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ type testKB struct {
 	graphs          chan core.KBGraphRequest
 	exports         chan core.KBExportRequest
 	imports         chan core.KBImportRequest
+	pendingReply    bool
 }
 
 func newTestKB() *testKB {
@@ -157,6 +159,9 @@ func (k *testKB) RecordHistory(_ context.Context, req core.KBRecordHistoryReques
 
 func (k *testKB) RollbackRecord(_ context.Context, in core.KBRollbackInput) (core.KBRecordWriteResult, error) {
 	k.rollbacks <- in
+	if k.pendingReply {
+		return core.KBRecordWriteResult{PendingReview: true, StagedProposalID: "prop-rb"}, nil
+	}
 	return core.KBRecordWriteResult{
 		Record: core.KBRecord{
 			RecordID: "rec-1", TenantID: in.TenantID, RecordCode: in.RecordCode, CategorySlug: "tech",
@@ -169,6 +174,9 @@ func (k *testKB) RollbackRecord(_ context.Context, in core.KBRollbackInput) (cor
 
 func (k *testKB) ManageLink(_ context.Context, in core.KBLinkInput) (core.KBLinkResult, error) {
 	k.links <- in
+	if k.pendingReply {
+		return core.KBLinkResult{PendingReview: true, StagedProposalID: "prop-link"}, nil
+	}
 	return core.KBLinkResult{
 		Action: in.Action, SrcCode: in.SrcCode, DstCode: in.DstCode, RelationType: in.RelationType, Affected: 1,
 	}, nil
@@ -187,6 +195,9 @@ func (k *testKB) AppendEntry(_ context.Context, in core.KBAppendEntryInput) (cor
 
 func (k *testKB) DeleteRecord(_ context.Context, in core.KBDeleteRecordInput) (core.KBDeleteRecordResult, error) {
 	k.deletes <- in
+	if k.pendingReply {
+		return core.KBDeleteRecordResult{PendingReview: true, StagedProposalID: "prop-del"}, nil
+	}
 	return core.KBDeleteRecordResult{RecordID: "rec-1", RecordCode: "TECH-0001", HardDelete: in.HardDelete}, nil
 }
 
@@ -365,6 +376,31 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 	if deleted.RecordID != "rec-1" || !deleted.HardDelete {
 		t.Errorf("kb_delete_record returned %+v", deleted)
 	}
+
+	// Verify pending_review text receipts for rollback, link, and soft delete do not claim immediate mutation.
+	kb.rollbacks = make(chan core.KBRollbackInput, 1)
+	kb.links = make(chan core.KBLinkInput, 1)
+	kb.deletes = make(chan core.KBDeleteRecordInput, 1)
+	kb.pendingReply = true
+	rbStagedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "kb_rollback_record", Arguments: map[string]any{"record_code": "TECH-0001", "target_version": 1},
+	})
+	if err != nil || rbStagedRes.IsError || !strings.Contains(rbStagedRes.Content[0].(*mcp.TextContent).Text, "Staged archive rollback proposal") {
+		t.Fatalf("unexpected staged rollback receipt: err=%v res=%+v", err, rbStagedRes)
+	}
+	linkStagedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "kb_manage_links", Arguments: map[string]any{"action": "add", "src_code": "TECH-0001", "dst_code": "PROJ-0001"},
+	})
+	if err != nil || linkStagedRes.IsError || !strings.Contains(linkStagedRes.Content[0].(*mcp.TextContent).Text, "Staged archive link proposal") {
+		t.Fatalf("unexpected staged link receipt: err=%v res=%+v", err, linkStagedRes)
+	}
+	delStagedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "kb_delete_record", Arguments: map[string]any{"record_code": "TECH-0001"},
+	})
+	if err != nil || delStagedRes.IsError || !strings.Contains(delStagedRes.Content[0].(*mcp.TextContent).Text, "Staged archive delete proposal") {
+		t.Fatalf("unexpected staged delete receipt: err=%v res=%+v", err, delStagedRes)
+	}
+	kb.pendingReply = false
 
 	restored := callTool[core.KBRecord](t, ctx, session, "kb_restore_record", map[string]any{"record_code": "TECH-0001"})
 	checkForwarded(t, kb.restores, core.KBRestoreRecordInput{TenantID: tenant, RecordCode: "TECH-0001", TrustTier: deps.DefaultTrustTier})

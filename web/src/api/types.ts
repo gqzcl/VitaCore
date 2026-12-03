@@ -429,10 +429,12 @@ export interface KBAppendEntryResult {
   staged_proposal_id?: string;
 }
 
+export type KBProposalActionType = 'create' | 'update' | 'append' | 'rollback' | 'delete' | 'link';
+
 export interface KBWriteProposal {
   proposal_id: string;
   tenant_id: string;
-  action_type: 'create' | 'update' | 'append';
+  action_type: KBProposalActionType;
   target_record_id?: string;
   target_record_code?: string;
   category_slug: string;

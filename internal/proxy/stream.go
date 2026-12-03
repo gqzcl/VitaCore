@@ -13,18 +13,40 @@ import (
 	"github.com/vitacore/vitacore/internal/core"
 )
 
+const maxSSECaptureBytes = 2 << 20
+
 type sseCapture struct {
-	line     []byte
-	data     []byte
-	text     strings.Builder
-	failed   bool
-	sawDelta bool
-	usage    cacheUsage
-	name     string
-	parse    func(*sseCapture, string, object)
+	line      []byte
+	data      []byte
+	text      strings.Builder
+	maxBytes  int
+	truncated bool
+	failed    bool
+	sawDelta  bool
+	usage     cacheUsage
+	name      string
+	parse     func(*sseCapture, string, object)
+}
+
+func (s *sseCapture) limitBytes() int {
+	if s.maxBytes > 0 {
+		return s.maxBytes
+	}
+	return maxSSECaptureBytes
 }
 
 func (s *sseCapture) add(chunk []byte) {
+	if s.truncated {
+		return
+	}
+	limit := s.limitBytes()
+	if len(s.line)+len(s.data)+s.text.Len()+len(chunk) > limit {
+		s.truncated = true
+		s.line = s.line[:0]
+		s.data = s.data[:0]
+		s.name = ""
+		return
+	}
 	for len(chunk) > 0 {
 		line, rest, complete := bytes.Cut(chunk, []byte("\n"))
 		s.line = append(s.line, line...)
@@ -55,6 +77,9 @@ func (s *sseCapture) readLine() {
 func (s *sseCapture) event() {
 	if len(s.data) != 0 || s.name != "" {
 		s.parse(s, s.name, asObject(s.data))
+		if s.text.Len() > s.limitBytes() {
+			s.truncated = true
+		}
 	}
 	s.data = s.data[:0]
 	s.name = ""
@@ -129,11 +154,13 @@ func teeSSE(w http.ResponseWriter, upstream io.Reader, collect bool, capture *ss
 			}
 		}
 		if err == io.EOF {
-			if len(capture.line) > 0 {
-				capture.readLine()
+			if !capture.truncated {
+				if len(capture.line) > 0 {
+					capture.readLine()
+				}
+				capture.event()
 			}
-			capture.event()
-			return capture.text.String(), !capture.failed
+			return capture.text.String(), !capture.failed && !capture.truncated
 		}
 		if err != nil {
 			return "", false

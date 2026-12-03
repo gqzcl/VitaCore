@@ -408,6 +408,9 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
+	if res.PendingReview {
+		return textResult(fmt.Sprintf("Staged archive rollback proposal %s for review.", res.StagedProposalID)), res, nil
+	}
 	return textResult(fmt.Sprintf("Rolled back %s to v%d (new current v%d).", res.Record.RecordCode, in.TargetVersion, res.Record.CurrentVersion)), res, nil
 }
 
@@ -435,6 +438,9 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 	})
 	if err != nil {
 		return nil, res, err
+	}
+	if res.PendingReview {
+		return textResult(fmt.Sprintf("Staged archive link proposal %s for review.", res.StagedProposalID)), res, nil
 	}
 	return textResult(fmt.Sprintf("Link %s between %s and %s (%s, affected=%d).", res.Action, res.SrcCode, res.DstCode, res.RelationType, res.Affected)), res, nil
 }
@@ -474,6 +480,9 @@ func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 	res, err := s.deps.KnowledgeBase.DeleteRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
+	}
+	if res.PendingReview {
+		return textResult(fmt.Sprintf("Staged archive delete proposal %s for review.", res.StagedProposalID)), res, nil
 	}
 	if res.HardDelete {
 		return textResult(fmt.Sprintf("Permanently deleted %s.", res.RecordCode)), res, nil

@@ -127,23 +127,34 @@ func postJSON(ctx context.Context, url, key string, payload, result any) error {
 }
 
 func bgeVector(ctx context.Context, embedder Embedder, text string) *pgvector.HalfVector {
+	vec, _ := bgeVectorWithReason(ctx, embedder, text)
+	return vec
+}
+
+func bgeVectorWithReason(ctx context.Context, embedder Embedder, text string) (*pgvector.HalfVector, string) {
 	if embedder == nil || text == "" {
-		return nil
+		return nil, ""
 	}
 	values, err := embedder.Embed(ctx, text)
-	if err != nil || ctx.Err() != nil || len(values) != embeddingDim {
-		return nil
+	if ctx.Err() != nil {
+		return nil, "embed_timeout"
+	}
+	if err != nil {
+		return nil, "embed_error"
+	}
+	if len(values) != embeddingDim {
+		return nil, "embed_dim_mismatch"
 	}
 	nonzero := false
 	for _, value := range values {
 		if math.IsNaN(float64(value)) || math.Abs(float64(value)) > 65504 {
-			return nil
+			return nil, "embed_invalid_values"
 		}
 		nonzero = nonzero || math.Abs(float64(value)) > 0x1p-25
 	}
 	if !nonzero {
-		return nil
+		return nil, "embed_invalid_values"
 	}
 	vector := pgvector.NewHalfVector(values)
-	return &vector
+	return &vector, ""
 }

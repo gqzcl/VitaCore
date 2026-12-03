@@ -14,11 +14,17 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+)
+
+const (
+	maxProxyRequestBytes = 16 << 20
+	maxProxyCaptureBytes = 2 << 20
 )
 
 // Dependencies are the proxy's runtime services.
@@ -34,16 +40,17 @@ type Dependencies struct {
 
 // Handler serves the OpenAI and Anthropic proxy endpoints.
 type Handler struct {
-	deps          Dependencies
-	client        *http.Client
-	tenant        string
-	modes         ModeTracker
-	static        staticPrompts
-	routes        *http.ServeMux
-	recallSlots   chan struct{}
-	compileSlots  chan struct{}
-	auditSlots    chan struct{}
-	cacheRecorder core.RetrievalAuditCacheRecorder
+	deps           Dependencies
+	client         *http.Client
+	tenant         string
+	modes          ModeTracker
+	static         staticPrompts
+	bypasses       bypassTracker
+	routes         *http.ServeMux
+	recallSlots    chan struct{}
+	compileSlots   chan struct{}
+	auditSlots     chan struct{}
+	cacheRecorder  core.RetrievalAuditCacheRecorder
 }
 
 func NewHandler(deps Dependencies) *Handler {
@@ -98,14 +105,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
+	origins := r.Header.Values("Origin")
+	if len(origins) > 0 {
+		allowed := h.deps.Config.AllowedOrigins
+		if len(allowed) == 0 {
+			allowed = defaultProxyAllowedOrigins
+		}
+		if len(origins) != 1 || !originAllowed(origins[0], allowed) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+	}
 	if key := h.deps.Config.MemoryAPIKey; key != "" &&
 		subtle.ConstantTimeCompare([]byte(key), []byte(r.Header.Get("X-Memory-Api-Key"))) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxProxyRequestBytes)
 	payload, err := io.ReadAll(r.Body)
 	if err != nil {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "cannot read request body", http.StatusBadRequest)
 		return
 	}
@@ -129,33 +153,34 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			body["system"], c.dirty = clean, true
 		}
 	}
+	firstUser := firstUserText(history)
+	bypassSession := sessionID(r, firstUser)
 	var mode core.PersonaMode
 	var prompt core.CompiledPrompt
 	var batch ingestBatch
 	var degraded bool
 	var recall core.RecallRequest
 	if !bypass {
+		redactor := credentialRedactor(r.Header, h.deps.Config.MemoryAPIKey, h.deps.Config.AdminAPIKey)
+		filteredHistory := h.bypasses.filterReplay(bypassSession, history, h.strip)
 		batch = ingestBatch{
-			history: history, channel: "proxy", model: model, family: family,
-			redactor: credentialRedactor(r.Header, h.deps.Config.MemoryAPIKey),
+			history: filteredHistory, channel: "proxy", model: model, family: family,
+			redactor: redactor,
 		}
 		if anthropic {
 			batch.channel = "anthropic_proxy"
 		}
-		var first, query string
+		var query string
 		for _, turn := range history {
 			if turn.role == "user" {
-				if first == "" {
-					first = strings.TrimSpace(turn.text)
-				}
 				query = strings.TrimSpace(turn.text)
 			}
 		}
-		batch.session = sessionID(r, first)
+		batch.session = bypassSession
 		if batch.redactor != nil {
 			batch.session = batch.redactor.Replace(batch.session)
 		}
-		workTools := sortTools(body)
+		workTools := sortTools(body) || h.deps.Config.ForceWorkMode || headerTrue(r.Header.Get("X-Pavo-Force-Work-Mode"))
 		var switched, compacted bool
 		mode, switched, compacted = h.modes.observe(batch.session, r.Header.Get("X-Persona-Mode"), query,
 			workTools, model, r.Header.Get("X-Prev-Model"), len(c.messages))
@@ -214,16 +239,19 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 			c.inject(prompt, family, model, latest)
 			applyOverrides(body, prompt.WireOverrides, family, responses)
 		}
-	} else if anthropic {
-		bypassMode := explicitMode(r.Header.Get("X-Persona-Mode"))
-		if bypassMode == "" {
-			bypassMode = commandMode(c.latestUserText(latest))
-		}
-		if bypassMode != core.ModeIncognito || family == "claude" {
-			c.dropAssistantPrefill(history)
-		}
-		if prev := r.Header.Get("X-Prev-Model"); prev != "" && core.DetectModelFamily(prev) != family {
-			c.dropAnthropicThinking(latest)
+	} else {
+		h.bypasses.markTurns(bypassSession, history, h.strip)
+		if anthropic {
+			bypassMode := explicitMode(r.Header.Get("X-Persona-Mode"))
+			if bypassMode == "" {
+				bypassMode = commandMode(c.latestUserText(latest))
+			}
+			if bypassMode != core.ModeIncognito || family == "claude" {
+				c.dropAssistantPrefill(history)
+			}
+			if prev := r.Header.Get("X-Prev-Model"); prev != "" && core.DetectModelFamily(prev) != family {
+				c.dropAnthropicThinking(latest)
+			}
 		}
 	}
 	c.save()
@@ -266,22 +294,24 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 	shouldIngest := !bypass && mode != core.ModeIncognito && resp.StatusCode < http.StatusBadRequest &&
 		h.deps.Ingestor != nil && h.deps.Defense != nil
 	shouldAudit := recall.RequestID != "" && h.cacheRecorder != nil && resp.StatusCode < http.StatusBadRequest
+	shouldBypassCapture := bypass && resp.StatusCode < http.StatusBadRequest
 	if isSSE || (streaming && resp.StatusCode < http.StatusBadRequest) {
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(resp.StatusCode)
-		capture := sseCapture{parse: captureOpenAIEvent}
+		capture := sseCapture{maxBytes: maxProxyCaptureBytes, parse: captureOpenAIEvent}
 		if anthropic {
 			capture.parse = captureAnthropicEvent
 		}
-		reply, complete = teeSSE(w, resp.Body, shouldIngest || shouldAudit, &capture)
+		reply, complete = teeSSE(w, resp.Body, shouldIngest || shouldAudit || shouldBypassCapture, &capture)
 		usage = capture.usage
 	} else {
-		data, readErr := io.ReadAll(resp.Body)
+		capBuf := &boundedBuffer{limit: maxProxyCaptureBytes}
 		w.WriteHeader(resp.StatusCode)
-		n, writeErr := w.Write(data)
-		complete = readErr == nil && writeErr == nil && n == len(data)
+		_, copyErr := io.Copy(io.MultiWriter(w, capBuf), resp.Body)
+		complete = copyErr == nil && !capBuf.truncated
+		data := capBuf.buf.Bytes()
 		if complete && shouldAudit {
 			response := asObject(data)
 			if anthropic {
@@ -290,7 +320,7 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 				usage = openAICacheUsage(response)
 			}
 		}
-		if complete && shouldIngest {
+		if complete && (shouldIngest || shouldBypassCapture) {
 			if anthropic {
 				reply = anthropicReplyText(data)
 			} else {
@@ -303,6 +333,9 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request) {
 		h.backgroundAudit(func(ctx context.Context) {
 			_ = h.cacheRecorder.RecordRetrievalCacheUsage(ctx, h.tenant, recall.RequestID, usage.read, usage.write)
 		})
+	}
+	if bypass && complete && strings.TrimSpace(reply) != "" {
+		h.bypasses.markTurn(bypassSession, "assistant", reply, h.strip)
 	}
 	if complete && shouldIngest {
 		batch.reply = reply
@@ -382,7 +415,9 @@ func copyHeaders(dst, src http.Header, request bool) {
 	}
 	for key, values := range src {
 		name := strings.ToLower(key)
-		if connectionFields[name] || strings.HasPrefix(name, "x-memory-") || strings.HasPrefix(name, "x-vitacore-") {
+		if connectionFields[name] || strings.HasPrefix(name, "x-memory-") ||
+			strings.HasPrefix(name, "x-vitacore-") || strings.HasPrefix(name, "x-pavo-") ||
+			name == "x-admin-api-key" {
 			continue
 		}
 		switch name {
@@ -432,9 +467,9 @@ func sessionID(r *http.Request, firstUser string) string {
 	return "session-" + hex.EncodeToString(hash[:])
 }
 
-func credentialRedactor(headers http.Header, memoryKey string) *strings.Replacer {
+func credentialRedactor(headers http.Header, memoryKey, adminKey string) *strings.Replacer {
 	var pairs []string
-	for _, name := range []string{"X-Api-Key", "Anthropic-Version", "Anthropic-Beta"} {
+	for _, name := range []string{"X-Api-Key", "X-Memory-Api-Key", "X-Admin-Api-Key"} {
 		for _, value := range headers.Values(name) {
 			if value != "" {
 				pairs = append(pairs, value, "[REDACTED]")
@@ -449,13 +484,174 @@ func credentialRedactor(headers http.Header, memoryKey string) *strings.Replacer
 			}
 		}
 	}
-	if memoryKey != "" {
-		pairs = append(pairs, memoryKey, "[REDACTED]")
+	for _, secret := range []string{memoryKey, adminKey} {
+		if secret != "" {
+			pairs = append(pairs, secret, "[REDACTED]")
+		}
 	}
 	if len(pairs) == 0 {
 		return nil
 	}
 	return strings.NewReplacer(pairs...)
+}
+
+var defaultProxyAllowedOrigins = []string{
+	"http://localhost", "https://localhost", "http://127.0.0.1", "https://127.0.0.1",
+}
+
+func originAllowed(origin string, allowedOrigins []string) bool {
+	actual := parseProxyOrigin(origin)
+	if actual == nil {
+		return false
+	}
+	for _, value := range allowedOrigins {
+		allowed := parseProxyOrigin(value)
+		if allowed == nil || actual.Scheme != allowed.Scheme ||
+			!strings.EqualFold(actual.Hostname(), allowed.Hostname()) {
+			continue
+		}
+		if actual.Port() == allowed.Port() {
+			return true
+		}
+		switch strings.ToLower(allowed.Hostname()) {
+		case "localhost", "127.0.0.1", "::1":
+			if allowed.Port() == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func parseProxyOrigin(value string) *url.URL {
+	if strings.ContainsAny(value, "*, \t\r\n") {
+		return nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" ||
+		strings.Contains(value, "#") || strings.HasSuffix(u.Host, ":") {
+		return nil
+	}
+	return u
+}
+
+type boundedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 {
+		b.truncated = true
+		return len(p), nil
+	}
+	remain := b.limit - b.buf.Len()
+	if remain <= 0 {
+		b.truncated = true
+		return len(p), nil
+	}
+	if len(p) > remain {
+		b.buf.Write(p[:remain])
+		b.truncated = true
+		return len(p), nil
+	}
+	b.buf.Write(p)
+	return len(p), nil
+}
+
+type bypassTracker struct {
+	mu       sync.Mutex
+	sessions map[string]map[string]struct{}
+	order    map[string][]string
+}
+
+func firstUserText(history []historyTurn) string {
+	for _, turn := range history {
+		if turn.role == "user" {
+			return strings.TrimSpace(turn.text)
+		}
+	}
+	return ""
+}
+
+func turnFingerprint(role, text string, strip func(string) string) string {
+	if strip != nil {
+		text = strip(text)
+	}
+	sum := sha256.Sum256([]byte(role + "\x00" + strings.TrimSpace(text)))
+	return hex.EncodeToString(sum[:])
+}
+
+func (t *bypassTracker) markTurns(session string, turns []historyTurn, strip func(string) string) {
+	for _, turn := range turns {
+		t.markTurn(session, turn.role, turn.text, strip)
+	}
+}
+
+func (t *bypassTracker) markTurn(session, role, text string, strip func(string) string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	fp := turnFingerprint(role, text, strip)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.sessions == nil {
+		t.sessions = make(map[string]map[string]struct{})
+		t.order = make(map[string][]string)
+	}
+	if len(t.sessions) >= 256 && t.sessions[session] == nil {
+		t.sessions = make(map[string]map[string]struct{})
+		t.order = make(map[string][]string)
+	}
+	set := t.sessions[session]
+	if set == nil {
+		set = make(map[string]struct{})
+		t.sessions[session] = set
+	}
+	if _, exists := set[fp]; exists {
+		return
+	}
+	if len(t.order[session]) >= 256 {
+		evict := t.order[session][0]
+		t.order[session] = append(t.order[session][1:], fp)
+		delete(set, evict)
+	} else {
+		t.order[session] = append(t.order[session], fp)
+	}
+	set[fp] = struct{}{}
+}
+
+func (t *bypassTracker) filterReplay(session string, history []historyTurn, strip func(string) string) []historyTurn {
+	lastUser := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].role == "user" {
+			lastUser = i
+			break
+		}
+	}
+	if lastUser <= 0 {
+		return history
+	}
+	t.mu.Lock()
+	set := t.sessions[session]
+	if len(set) == 0 {
+		t.mu.Unlock()
+		return history
+	}
+	out := make([]historyTurn, 0, len(history))
+	for i, turn := range history {
+		if i < lastUser {
+			fp := turnFingerprint(turn.role, turn.text, strip)
+			if _, bypassed := set[fp]; bypassed {
+				continue
+			}
+		}
+		out = append(out, turn)
+	}
+	t.mu.Unlock()
+	return out
 }
 
 func writeDiagnostics(header http.Header, mode core.PersonaMode, prefix string, degraded, bypass bool, latency time.Duration) {

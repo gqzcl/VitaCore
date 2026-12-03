@@ -82,7 +82,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		packet.OmittedDiagnostics["lexical_extension_conflict"] = 1
 		return packet, nil
 	}
-	vector := r.recallVector(ctx, query)
+	vector, embedReason := r.recallVector(ctx, query)
 	var rows []sqlcgen.HybridRecallLexicalRow
 	var warnings []sqlcgen.SearchGraveyardLexicalRow
 	var pinned []sqlcgen.ListPinnedMentalModelsRow
@@ -193,6 +193,9 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	if warning != "" {
 		packet.OmittedDiagnostics["lexical_backend_fallback"] = 1
 	}
+	if vector == nil && embedReason != "" {
+		packet.OmittedDiagnostics[embedReason] = 1
+	}
 	packet.LatencyMS = time.Since(start).Milliseconds()
 	r.auditRecall(req, scopes, packet, included)
 	return packet, nil
@@ -213,9 +216,9 @@ func (r *PGTRetriever) withLexicalTx(ctx context.Context, run func(*sqlcgen.Quer
 	return tx.Commit(ctx)
 }
 
-func (r *PGTRetriever) recallVector(ctx context.Context, query string) *pgvector.HalfVector {
+func (r *PGTRetriever) recallVector(ctx context.Context, query string) (*pgvector.HalfVector, string) {
 	if r.embedder == nil || query == "" {
-		return nil
+		return nil, ""
 	}
 	deadline, _ := ctx.Deadline()
 	embeddingCtx, cancel := context.WithTimeout(ctx, min(time.Until(deadline)/2, 80*time.Millisecond))
@@ -223,18 +226,23 @@ func (r *PGTRetriever) recallVector(ctx context.Context, query string) *pgvector
 	select {
 	case r.embeddingSlots <- struct{}{}:
 	default:
-		return nil
+		return nil, "embed_slots_full"
 	}
-	result := make(chan *pgvector.HalfVector, 1)
+	type vecResult struct {
+		vec    *pgvector.HalfVector
+		reason string
+	}
+	result := make(chan vecResult, 1)
 	go func() {
 		defer func() { <-r.embeddingSlots }()
-		result <- bgeVector(embeddingCtx, r.embedder, query)
+		v, reason := bgeVectorWithReason(embeddingCtx, r.embedder, query)
+		result <- vecResult{vec: v, reason: reason}
 	}()
 	select {
 	case <-embeddingCtx.Done():
-		return nil
-	case vector := <-result:
-		return vector
+		return nil, "embed_timeout"
+	case res := <-result:
+		return res.vec, res.reason
 	}
 }
 
@@ -499,7 +507,7 @@ func (s *Service) SearchGraveyard(ctx context.Context, tenantID string, scopes [
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	query, _ = s.Defense.clean(query)
-	vector := s.recallVector(ctx, query)
+	vector, _ := s.recallVector(ctx, query)
 	var out []core.GraveyardEntry
 	err := store.WithReadOnlyIterativeScanTx(ctx, s.pool, func(q *sqlcgen.Queries) error {
 		rows, err := searchGraveyard(ctx, q, s.tenant(tenantID), scopes, query, int32(min(maxResults, 100)), embeddingSpace(s.embedder), vector)

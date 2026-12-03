@@ -100,3 +100,9 @@ func TestAdminMissingDistribution(t *testing.T) {
 		t.Errorf("missing distribution response = %d %q", result.Code, result.Body.String())
 	}
 }
+
+func TestAppRejectsUnsupportedEmbeddingDim(t *testing.T) {
+	if _, err := New(t.Context(), config.Config{EmbeddingDim: 768}, Options{SkipDB: true}); err == nil {
+		t.Fatal("expected error for unsupported non-1024 PAVO_EMBEDDING_DIM")
+	}
+}
