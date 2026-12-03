@@ -1,68 +1,120 @@
 # VitaCore (`pavo`)
 
-**VitaCore** 是一个以 **PostgreSQL 18** 为唯一存储核心、以 **Git 托管 Persona IR** 为不可变灵魂底座的跨模型个人 Agent 记忆与人格系统。终端 CLI 与守护进程统一编译为单个 Go 静态二进制 **`pavo`**，并附带基于 `/healthz` 与 `/mcp` 的本地个人管理台前端 (`web/`)。
+> **PostgreSQL 18 单库驱动的跨模型个人 Agent 记忆、共享知识档案库与不可变人格内核**
 
-核心目标：**换模型不换人**——在 Claude、GPT、Gemini、DeepSeek、Qwen 及本地模型间自由切换，始终保持同一份双时态记忆、同一套避坑经验（死胡同墓地）以及稳定鲜活的专属人格。
+![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?logo=postgresql&logoColor=white)
+![MCP Protocol](https://img.shields.io/badge/MCP-2026--07--28%20%2B%20Legacy%20%2B%20stdio-6B4FBB)
+![Architecture](https://img.shields.io/badge/Deploy-Single%20Static%20Binary%20%2B%20Embedded%20Web-2EA44F)
 
-## 目录结构
+**核心理念：换模型不换人。**  
+在 Claude、GPT、Gemini、DeepSeek、Qwen 或本地模型之间任意切换时，底层推理模型只是可替换的无状态 CPU；**双时态个人记忆、防重踩坑墓地（Graveyard）、显式维护的知识档案库（KB）与 Git 托管的不可变 L0 人格** 始终由 **VitaCore (`pavo`)** 统一持有并精准投喂。
 
-```text
-VitaCore/
-├── AGENTS.md                        # Antigravity (agy) 与 Codex 共用的根目录开发契约
-├── .agents/rules/                   # 模块级细分工程约束（PG18 / 代理编译 / 安全治理）
-├── docs/
-│   ├── ARCHITECTURE.md              # 统一架构与详细功能设计（融合两份报告与脱敏人格）
-│   ├── KNOWLEDGE_BASE.md            # 个人与 Agent 共享分类知识档案库 (`kb`) 规格与使用指南
-│   ├── KB_ROADMAP.md                # 知识档案库后续 P2/P3 演进路线图与待做参考
-│   ├── SYNTHESIS_DIFF.md            # 两份研究报告取长补短与查漏补缺记录
-│   ├── PHASE1_SPEC.md               # Phase 0 & Phase 1 任务清单、验收门禁与演进状态
-│   ├── PHASE2_SPEC.md               # Phase 2 向量维护、L1 图谱治理、Anthropic/MCP 扩展与编译增强
-│   ├── PHASE3_SPEC.md               # Phase 3 Light → REM → Deep 做梦引擎与管理台前端
-│   ├── INTEGRATION_PITFALLS.md      # 跨平台接入（Antigravity/Claude/Codex/归档导入）避坑工程约束
-│   └── VITA_PERSONA_GUIDE.md        # 脱敏人格设定与防 OOC 校验参考
-├── persona-repo/                    # L0 Git 托管人格仓库（运行时只读挂载 :ro）
-├── integrations/                    # 外部客户端 Hooks 脚本、配置模板（hooks/）与 ChatGPT/Claude 冷同步工具（cold-sync/）
-├── deploy/docker-compose.yml        # PostgreSQL 18 + 可选 PGroonga/ParadeDB
-├── internal/
-│   ├── core/                        # 零依赖领域模型与接口契约（contracts.go / types.go / phase23.go）
-│   ├── config/                      # 运行时配置加载（环境变量与 .env 回退）
-│   ├── app/                         # 运行时依赖装配与 HTTP 路由接线（含 /admin/ 与 /internal/*）
-│   ├── internalapi/                 # 轻量 /internal/recall 与 /internal/ingest 路由（严格白名单 CORS）
-│   ├── store/                       # Goose SQL 迁移（0001–0007）、sqlc 查询与生成代码
-│   ├── persona/                     # Git IR 同步、6 桶跨模型编译器、多目标导出（marker 合并）与语风回归矩阵
-│   ├── proxy/                       # OpenAI Chat/Responses 与 Anthropic Messages 透明代理 + SSE TeeStream
-│   ├── mcp/                         # 无状态 /mcp、有状态 /mcp/legacy、32 工具、6 资源/模板与 stdio
-│   ├── memory/                      # 防御、A-MAC、四路混合召回、L1 图谱治理、词法 Profile 与 Reembed
-│   ├── kb/                          # 分类知识档案库（编号档案、渐进式检索、动态 Schema、时间线、提案阀、图谱、导入导出与回滚）
-│   ├── dream/                       # Light → REM → Deep 离线做梦引擎、门控、Diff/日记与回滚
-│   └── e2e/                         # Phase 1、Phase 2/3 与知识档案库隔离 PG18 端到端验收测试
-├── cmd/pavo/main.go                 # 单二进制 CLI 入口
-└── web/                             # 本机个人管理员前端控制台（Vite + React + TypeScript，见 web/README.md）
+单个零依赖外部运行时组件（仅需 PostgreSQL 18 + 可选本地 Embedding 服务）的静态 Go 二进制 `pavo`，同时集成 **透明多协议网关、MCP Server、异步抽取/做梦 Worker、CLI 治理工具与内嵌个人 Web 管理台 (`/admin/`)**。
+
+---
+
+## 核心特色与设计亮点
+
+- **Git 托管 L0 不可变人格 & 跨模型 6 桶编译器**
+  - L0 人格（`persona-repo/`）以去人称 Persona IR 存于 Git，运行时容器 `:ro` 物理只读，任何 Agent、MCP 工具或后台任务无法改写灵魂底座。
+  - **Split-Prefix KV Cache 友好拓扑**：按 `Tools → L0 静态壳与模型补丁 → 静态基底 Anchors` 锁定缓存前缀断点；动态召回记忆、动态 Few-shot 与 A-Anchor 仅附着在最新用户消息尾部（`<vitacore_ephemeral>`），并在下轮自动剥离。
+  - 集成滞回模态切档、五大模型家族校准补丁、切换模型时自动摘要旧异构回复的**跨模型历史净化器**，以及防长对话漂移的周期 A-Anchor。
+
+- **PostgreSQL 18 单库全栈引擎（零多库同步）**
+  - 全面利用 PG18 原生特性：`uuidv7()` 时间递增主键、显式 `STORED` `fts_tsv` 生成列、`halfvec` 按模型空间建部分表达式 HNSW 索引、`SET LOCAL hnsw.iterative_scan = relaxed_order`、`btree_gist` 排他事实防冲突，以及 `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` 原生事务队列。
+  - **四路混合 RRF 召回 + 200ms 硬熔断**：语义向量（0.35）+ 可插拔中文词法（`fts_simple_trgm` / `PGroonga` / `pg_search`）（0.20）+ 2 跳双时态有界递归图扩散（0.25）+ L1 事实向量（0.20），叠加**加权艾宾浩斯遗忘调制**；超过 200ms 自动熔断降级透传静态 L0 壳，绝不阻塞主对话。
+
+- **双轨统一接入（MCP + 透明网关 + Hooks）**
+  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，提供 **32 个标准化工具与 6 类只读资源/模板**。
+  - **轨道 B（透明反向代理）**：原生转发 OpenAI `/v1/chat/completions`、`/v1/responses`（支持 `store: false` 与 `previous_response_id`）及 Anthropic `/anthropic/v1/messages`，SSE 全程 `X-Accel-Buffering: no` 零缓冲逐包 Flush，并按历史哈希树去重分支回放。
+  - **轨道 C（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
+
+- **个人与 Agent 共享分类知识档案库 (`kb`)**
+  - 统一档案卡片 + 分类动态 `field_schema` + 前缀编号（默认 `TECH`/`PROJ`/`SOP`/`EVNT`/`PERS`/`NOTE` 及自定义分类），同时支持结构化字段筛选、Markdown 正文与时间戳追加日志（`entries`）。
+  - **渐进式检索**：默认仅返轻量摘要卡与片段，按需用 `kb_get_record` 拉取全量详情、双向关联图谱（Bounded BFS）、Unified Diff 版本对比与无损 `N+1` 回滚，支持分类合并重编号自动重定向（`kb_code_aliases`）与批量导入导出。
+  - **8 路径写入安全阀**：所有写操作（含创建联动 `related_codes`、更新、追加、回滚、软删、恢复、链接管理、分类迁移）统一受分类策略（`direct` / `pending_review`）与人类审批门禁保护。
+
+- **Light → REM → Deep 夜间离线做梦引擎**
+  - 夜间定时或手动异步触发干跑，严格过滤非交互与已遗忘会话：Light 去重并更新共现 → REM 逐字回查 `conversation_turns` 引证核验 → Deep 执行结构性污点过滤、OpenClaw 多维晋升门控与加权艾宾浩斯遗忘。
+  - 高风险结论（晋升 L1 事实、L3 规则/死胡同墓地、`mental_models` 心智模型更新）全部以 `Unified Diff` 与人类只读日记 **`DREAMS.md`** 暂存待审，支持整批/部分采纳及**单事务完整快照回滚**。
+
+- **纵深安全与隐私防护闭环**
+  - **双级鉴权与会话绑定**：`PAVO_ADMIN_API_KEY`（人类管理员）与 `PAVO_MEMORY_API_KEY`（Agent）严格分权；非回环地址缺少密钥 `fail-closed` 拒绝启动；`/mcp/legacy` 强制主体绑定与逐包重新鉴权。
+  - **MemDrift 强工作模式隔离**：`work_*` 模态、携带代码/运维工具、`PAVO_FORCE_WORK_MODE=true` 或请求头 `X-Pavo-Force-Work-Mode: true` 硬性屏蔽 `personal_life` 域（覆盖记忆召回、MCP 资源、Dream、KB 读写回执及历史版本快照）。
+  - **真无痕与血缘级联遗忘**：`X-Memory-Bypass: true` 持久化无明文 SHA-256 指纹并在截断/中断时启用防重放保底；无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
+
+- **内嵌本地个人管理台 Web UI (`/admin/`)**
+  - 编译时一键内嵌至二进制（`make build-with-web`），零持久化存储运行期 API Key（仅存浏览器内存），提供健康诊断、双时态图谱检索、做梦 Diff/日记审批、L0 只读/墓地检查与知识档案库工作台（含 `Cmd/Ctrl + K` 指令面板与交互图谱）。
+
+---
+
+## 系统架构总览
+
+```mermaid
+flowchart TB
+    Clients["Chat Clients / IDE / Coding Agents<br/>Claude Code · Codex · Antigravity · Web UI"]
+    subgraph Gateway["VitaCore Single Binary: pavo"]
+        Proxy["Transparent Proxy & /internal/*<br/>OpenAI · Responses · Anthropic · SSE Tee"]
+        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>32 Tools · 6 Resources"]
+        Compiler["Cross-Model Compiler<br/>Split-Prefix KV · A-Anchor · Sanitizer"]
+        Memory["Memory & KB & Dream Core<br/>A-MAC · 4-Way RRF · 8-Path KB Valve · Light/REM/Deep"]
+        AdminWeb["Embedded Web Admin UI (/admin/)"]
+    end
+    GitL0[("Git L0 Persona Repo (:ro)<br/>persona-repo/")]
+    PG18[("PostgreSQL 18 Single Core<br/>26 Tables · pgvector halfvec<br/>Bitemporal · SKIP LOCKED Jobs · KB")]
+    Worker["Async Background Worker<br/>pavo worker + Nightly Dream Cron"]
+    Embed["Local Embedding / LLM<br/>bge-m3-int8 (1024d) · Extraction LLM"]
+
+    Clients --> Proxy
+    Clients --> MCP
+    Clients --> AdminWeb
+    Proxy --> Compiler
+    Proxy --> Memory
+    MCP --> Memory
+    AdminWeb --> MCP
+    GitL0 -->|Read-Only Sync| Compiler
+    Memory --> PG18
+    Compiler --> PG18
+    Worker -->|SKIP LOCKED + NOTIFY| PG18
+    Worker --> Embed
+    Memory -.->|200ms Hard Timeout| Embed
 ```
 
-## 快速启动
+### L0–L3 与知识档案库分层存储全景
 
-### 1. 准备本地配置
+| 层级 | 核心内容 | 权威存储 | 写入与审阅机制 | 上下文投喂位置 |
+| :--- | :--- | :--- | :--- | :--- |
+| **L0 不可变人格层** | Persona IR、不可变用户铁律、情境切档、基底锚点 | Git 仓库 (`:ro`) + PG 只读投影 | 仅人类 Git Commit/PR | **静态前缀区**（强 KV 缓存） |
+| **L1 图谱与心智模型** | 实体、别名、双时态事实边 (`valid` + `system`)、`mental_models` | PostgreSQL 18 | Agent 无证据落 `candidate`；高信任或做梦审批转 `verified` | 静态模型 + 动态尾部 `<explicit_facts>` |
+| **L2 情景记忆流** | 原始 `conversation_turns` 证据与自包含 `memory_episodes` | PostgreSQL 18 | 网关单事务入队；Worker 经 A-MAC + 墓碑过滤提炼；艾宾浩斯遗忘 | 动态尾部 `<subconscious_context>` |
+| **L3 规则与死胡同墓地** | 可执行经验规则与避坑四元组（方法/失败原因/代价/替代方案） | PostgreSQL 18 | 跨 ≥3 会话做梦提炼 + 人类 Diff 审批或 `/bless` | 动态尾部高优先级置顶 |
+| **共享知识档案库 (`kb`)** | 编号卡片、动态 JSONB 属性、Markdown 正文、时间线、图谱、版本 | PostgreSQL 18 (`0005–0007`) | 按分类 `direct` / `pending_review` 与 8 路径安全阀治理，支持无损回滚 | Agent 通过 `kb_*` MCP 渐进按需读取 |
+
+---
+
+## 快速开始
+
+### 1. 环境准备
+
+- **Go** `1.24+`
+- **PostgreSQL 18**（需 `pgvector 0.8+`、`btree_gist`、`pg_trgm`；仓库内 `deploy/docker-compose.yml` 已开箱配好 `pgvector/pgvector:pg18`）
+- **可选工具**：`goose` & `sqlc`（仅开发修改数据库 Schema 时需要）、`Node.js 20+`（仅编译前端时需要）
+- **可选本地 Embedding**：推荐在宿主机 `127.0.0.1:11435` 运行 OpenAI 兼容的 `bge-m3-int8`（1024 维）；未启动或超时时自动平滑回退词法+图谱召回
+
+### 2. 初始化配置与 PostgreSQL 18
 
 ```bash
+git clone https://github.com/gqzcl/VitaCore.git
 cd VitaCore
 cp -n .env.example .env
+# 按需修改 .env 中的 PAVO_MEMORY_API_KEY、PAVO_ADMIN_API_KEY 与 EXTRACTION / DREAM 模型密钥
+
+make up        # 启动 PostgreSQL 18 容器
+make migrate   # 执行 0001–0008 数据库迁移
 ```
 
-### 2. 启动 PostgreSQL 18 并验证数据库迁移
-
-```bash
-# 启动默认 PG18 (pgvector/pgvector:pg18，兼容 x86_64 与 ARM64)
-make up
-
-# 执行数据库迁移（0001–0007）与 sqlc 代码生成检查
-make migrate
-make sqlc
-```
-
-### 3. 接入本机 Embedding 服务
-
-`pavo` 在宿主机运行，默认向 `http://127.0.0.1:11435/v1/embeddings` 请求 `bge-m3-int8`，并把 1024 维向量存入 PostgreSQL。启动现有的本机 Embedding 服务后，可以用以下命令检查接口：
+若启用本机 Embedding 服务，可先用以下健康检查确认 `1024` 维向量输出正常：
 
 ```bash
 curl -fsS http://127.0.0.1:11435/v1/embeddings \
@@ -70,36 +122,142 @@ curl -fsS http://127.0.0.1:11435/v1/embeddings \
   -d '{"model":"bge-m3-int8","input":"VitaCore 本地嵌入检查"}'
 ```
 
-如需使用其他服务，请设置 `PAVO_EMBEDDING_PROVIDER`、`PAVO_EMBEDDING_BASE_URL` 和 `PAVO_EMBEDDING_MODEL`。也可以显式选择已有的独立 Ollama 服务。模型名同时是 PostgreSQL 的向量空间标识，不同的模型或量化版本应使用各自的标识。旧 `bge-m3` 向量保留原标签并继续支持词法召回，切换后不会自动全库改写；需要受控补算历史向量或切换模型空间时，可使用 `./bin/pavo reembed --dry-run` 预览并在确认后执行 `--apply`。服务超时时，召回会回退到词法检索。
-
-### 4. 启动后端、CLI 与管理台前端
+### 3. 构建并启动（含内嵌 Web 管理台）
 
 ```bash
-make build          # 构建后端与 CLI 二进制（若本地存在 ./web/dist 或设置 PAVO_WEB_DIST_DIR，/admin/ 自动托管）
-# 或一步打包前端并内嵌进单二进制：
-make build-with-web
-./bin/pavo sync
-./bin/pavo serve
+make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
+./bin/pavo sync       # 将 persona-repo/ L0 人格编译投影至 PostgreSQL
+./bin/pavo serve      # 启动网关 (默认 http://127.0.0.1:8080，管理台 /admin/)
 ```
 
-- 安全与隔离默认策略：
-  - 若 `pavo serve` 监听非回环地址（如 `0.0.0.0:8080`、`:8080`），必须设置 `PAVO_MEMORY_API_KEY`，否则 fail-closed 拒绝启动；
-  - 建议配置独立的 `PAVO_ADMIN_API_KEY` 区分人类管理员（用于 Web 管理台审批 KB/Dream 提案、分类管理、硬删除、批量导入与租户覆写）与仅具备常规 Agent 权限的 `PAVO_MEMORY_API_KEY`；
-  - 工作专用节点可开启 `PAVO_FORCE_WORK_MODE=true`（或请求头 `X-Pavo-Force-Work-Mode: true`），强制屏蔽 `personal_life` 域，调用方传参不可降级。
-- 另开终端运行 `./bin/pavo worker` 处理异步抽取与 `dream_run` 队列（按 `PAVO_DREAM_CRON` 自动定时入队干跑，仅暂存待审），或通过 `./bin/pavo mcp-stdio` 接入本地 MCP 客户端。
-- 常用治理命令：`pavo kb`（`categories`/`upsert-category`/`delete-category`/`search`/`get`/`create`/`update`/`append`/`delete`/`restore`/`proposals`/`history`/`rollback`/`link`/`graph`/`export`/`import`）、`pavo recall`（含 `--format ephemeral --timeout-ms 200`）、`pavo ingest`、`pavo export-persona`（`--replace-markers` 安全合并外部规则块）、`pavo facts pending|approve|reject|alias|graph`、`pavo graveyard`、`pavo dream`（`--dry-run` / `--async` / `inspect` / `diary` / `accept` / `partial-accept` / `reject` / `rollback`）、`pavo reembed`、`pavo forget`。
-- 外部 Agent 接入与历史导入：`integrations/hooks/` 提供 Antigravity、Claude Code、Codex CLI 接入脚本与配置示例；`integrations/cold-sync/` 提供 ChatGPT/Claude 归档离线解析（默认 `--dry-run`）。接入红线见 [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md)。
-- 启动开发期管理台（同源代理转发 `/healthz` 与 `/mcp`）或直接访问 `pavo serve` 托管的 `http://127.0.0.1:8080/admin/`，详见 [web/README.md](web/README.md)：
+另开一个终端启动异步抽取与夜间做梦 Worker：
 
 ```bash
-cd web
-npm install
-VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev
+./bin/pavo worker
 ```
 
-各阶段规格与验收记录见：
-- [Phase 0 & Phase 1 规格与验收门禁](docs/PHASE1_SPEC.md)
-- [Phase 2 规格与验收记录](docs/PHASE2_SPEC.md)
-- [Phase 3 做梦引擎与管理台前端规格](docs/PHASE3_SPEC.md)
-- [个人与 Agent 共享分类知识档案库 (`kb`) 规格与使用指南](docs/KNOWLEDGE_BASE.md)
-- [知识档案库后续 P2/P3 演进路线图与待做参考](docs/KB_ROADMAP.md)
+---
+
+## 使用方式
+
+### 方式一：作为多模型透明代理网关使用
+
+将任意兼容 OpenAI 或 Anthropic 客户端的 Base URL 指向 `http://127.0.0.1:8080`（或 `/anthropic`），即可无感获得跨模型记忆注入、KV 缓存友好的 Split-Prefix 编译与对话异步沉淀：
+
+- **OpenAI Chat Completions**：`POST http://127.0.0.1:8080/v1/chat/completions`
+- **OpenAI Responses API**：`POST http://127.0.0.1:8080/v1/responses`（默认强制 `store: false`）
+- **Anthropic Messages API**：`POST http://127.0.0.1:8080/anthropic/v1/messages`
+
+常用请求控制头（透传给代理，不会泄露给上游）：
+
+| Header | 说明 |
+| :--- | :--- |
+| `X-Memory-Api-Key` | VitaCore 网关鉴权凭据（当配置了 `PAVO_MEMORY_API_KEY` 或 `PAVO_ADMIN_API_KEY` 时必填） |
+| `X-Memory-Scope` | 指定作用域白名单（如 `work,project,knowledge`；工作模式自动剥离 `personal_life`） |
+| `X-Persona-Mode` | 显式切换人格模态：`work_engineering` / `work_analysis` / `casual_chat` / `incognito` |
+| `X-Pavo-Force-Work-Mode` | 设为 `true` 强制锁死工作域隔离，客户端/模型均无法通过参数降级 |
+| `X-Memory-Bypass` | 设为 `true` 开启单轮真无痕模式：不召回、不注入、不落盘，并持久化指纹防止后续重放 |
+| `X-Memory-Diagnostics` | 设为 `true` 在响应头返回召回耗时、桶占用与降级原因诊断 |
+
+```bash
+curl -N http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -H "X-Memory-Api-Key: $PAVO_MEMORY_API_KEY" \
+  -H "X-Persona-Mode: casual_chat" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"帮我回忆下上次讨论的分库方案？"}]}'
+```
+
+### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
+
+VitaCore 内置 **32 个 MCP 工具**与 **6 个只读资源/模板**，支持以下三种接入方式：
+
+- **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`
+- **有状态兼容端点（MCP 2025-11-25）**：`http://127.0.0.1:8080/mcp/legacy`
+- **本地 Stdio 直连**：直接配置客户端执行 `./bin/pavo mcp-stdio`
+
+核心工具组速览：
+- **记忆与人格**：`bootstrap_session`、`recall_memory`、`memory_briefing`、`query_graph`、`check_dead_ends`、`get_persona_context`、`commit_memory`、`record_insight`、`memory_forget`、`propose_memory_edit`、`reflect_synthesis`
+- **离线做梦审阅**：`dream_trigger`、`dream_inspect`、`dream_decide`
+- **知识档案库 (`kb`)**：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
+- **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
+
+### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台
+
+访问 `http://127.0.0.1:8080/admin/` 打开个人管理台（或开发态在 `web/` 下 `VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev`），填写管理凭据即可在浏览器内存会话内审阅做梦 `Unified Diff`、管理双时态图谱与操作知识档案库。
+
+`pavo` 完整子命令速查：
+
+| 命令 | 用途 | 常用示例 |
+| :--- | :--- | :--- |
+| `pavo serve` | 启动统一代理、MCP 与 `/admin/` 网关 | `./bin/pavo serve --listen 127.0.0.1:8080` |
+| `pavo worker` | 运行异步记忆抽取、队列回收与夜间做梦调度 | `./bin/pavo worker` |
+| `pavo mcp-stdio` | 以标准输入输出运行 MCP Server | `./bin/pavo mcp-stdio` |
+| `pavo sync` | 从只读 Git `persona-repo/` 同步编译 L0 | `./bin/pavo sync` |
+| `pavo export-persona` | 导出多客户端规则文件（支持 marker 安全合并） | `./bin/pavo export-persona --replace-markers` |
+| `pavo recall` | CLI 混合召回（支持 `<vitacore_ephemeral>` 输出与 200ms 限制） | `./bin/pavo recall --format ephemeral --timeout-ms 200 "PG18"` |
+| `pavo ingest` | 手动写入单轮对话进入异步抽取队列 | `./bin/pavo ingest --session s1 --scope work ...` |
+| `pavo reembed` | 按模型空间增量补算/切换向量维度索引 | `./bin/pavo reembed --dry-run` |
+| `pavo facts` | 审阅候选事实、设置实体别名与图谱查询 | `./bin/pavo facts pending` / `approve <id>` / `alias` |
+| `pavo graveyard` | 检索历史死胡同教训四元组 | `./bin/pavo graveyard "docker"` |
+| `pavo dream` | 手动触发离线做梦、审阅日记、采纳与单事务回滚 | `./bin/pavo dream --dry-run` / `accept <run-id>` / `rollback <run-id>` |
+| `pavo forget` | 遗忘指定记忆、声明或整段会话（含级联清理与墓碑） | `./bin/pavo forget --session s1` |
+| `pavo kb` | 知识档案库全功能 CLI（分类/检索/增改/追加/提案/diff/图谱/导入导出） | `./bin/pavo kb search "排错"` / `history TECH-0001` |
+
+### 方式四：外部客户端 Hooks 与历史归档冷同步
+
+- **编码 Agent Hooks（`integrations/hooks/`）**：提供 Antigravity、Claude Code、Codex CLI 接入脚本与配置模板，通过 `/internal/recall` 与 `/internal/ingest` 在不侵入本地环境的前提下自动同步上下文。
+- **历史归档导入（`integrations/cold-sync/`）**：支持解析 ChatGPT 与 Claude 导出的离线归档 JSON，默认 `--dry-run` 预览确认后再导入。接入细节与注意事项详见 [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md)。
+
+---
+
+## 安全与生产部署建议
+
+1. **双密钥分权**：务必分别配置高权限的 `PAVO_ADMIN_API_KEY`（仅本人持于 CLI / Web 管理台，用于审批提案、硬删除、`dream_decide`、分类变更与跨租户操作）与常规 Agent 用的 `PAVO_MEMORY_API_KEY`。
+2. **公网/局域网监听保护**：监听非回环地址（如 `0.0.0.0:8080`）时，网关要求必须配置 `PAVO_MEMORY_API_KEY`，未配置会在启动时直接失败退出。
+3. **工作专用节点隔离**：在公司或纯编码环境下建议设置 `PAVO_FORCE_WORK_MODE=true`，使服务在代码层强制屏蔽所有 `personal_life` 私域记忆与档案内容。
+4. **L0 只读挂载**：容器或生产部署时请将 `persona-repo/` 以 `:ro` 只读方式挂载给 `pavo serve` 与 `pavo worker`。
+
+---
+
+## 目录结构与文档导航
+
+```text
+VitaCore/
+├── AGENTS.md                        # 项目开发契约与工程铁律
+├── cmd/pavo/                        # 单二进制 CLI 与子命令入口
+├── docs/                            # 完整系统架构、KB 规范、阶段验收与人格设计文档
+├── persona-repo/                    # Git 托管 L0 不可变人格仓库（运行时建议 :ro 挂载）
+├── integrations/                    # 外部客户端 Hooks 与 ChatGPT/Claude 冷同步工具
+├── deploy/docker-compose.yml        # PG18 + pgvector（含可选 PGroonga/ParadeDB）编排
+├── internal/                        # 核心 Go 模块（core/config/app/store/persona/proxy/mcp/internalapi/memory/kb/dream/e2e）
+└── web/                             # 本地个人管理台前端（Vite + React 19 + TypeScript）
+```
+
+详细设计与规格文档：
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 总体系统架构、L0–L3 状态模型、PG18 引擎、双轨网关与安全演化（Schema `0001–0008`） |
+| [KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | 个人与 Agent 共享分类知识档案库 (`kb`) 详细设计、32/18 工具契约与使用手册 |
+| [KB_ROADMAP.md](docs/KB_ROADMAP.md) | 知识档案库后续 P2/P3 演进路线与待做事项记录 |
+| [PHASE1_SPEC.md](docs/PHASE1_SPEC.md) | Phase 0 & Phase 1 核心架构规格与退出验收门禁 |
+| [PHASE2_SPEC.md](docs/PHASE2_SPEC.md) | Phase 2 向量空间治理、L1 图谱、Anthropic/MCP 协议扩展与编译增强 |
+| [PHASE3_SPEC.md](docs/PHASE3_SPEC.md) | Phase 3 离线三阶段做梦引擎与本地管理台前端规格及验收记录 |
+| [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md) | 跨平台接入与历史归档同步的工程避坑清单 |
+| [VITA_PERSONA_GUIDE.md](docs/VITA_PERSONA_GUIDE.md) | 脱敏 L0 人格心理架构、话术特征、情境切档与防 OOC 检验基准 |
+| [SYNTHESIS_DIFF.md](docs/SYNTHESIS_DIFF.md) | 方案融合取舍与设计差异备忘 |
+| [web/README.md](web/README.md) | 管理台前端设计边界、运行期内存凭据规范与开发调试说明 |
+
+---
+
+## 开发与验证命令
+
+```bash
+make up               # 启动本地 PostgreSQL 18
+make migrate          # 执行全部 SQL 迁移（0001–0008）
+make sqlc             # 校验并生成 sqlc 数据访问代码
+make check-hygiene    # 检查文档与迁移卫生约束
+make test             # 运行全量 Go 测试（含 -race 竞态检测）
+make build-with-web   # 构建前端并生成内嵌 Web 管理台的单一静态二进制 bin/pavo
+```

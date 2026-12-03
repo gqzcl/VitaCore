@@ -73,6 +73,7 @@
 | 三阶段算法、门控与 PG18 回滚集成 | `internal/dream/dream_test.go`（`TestEbbinghaus`、`TestPromotionGate`、`TestMentalModelRetention`、`TestREMQuoteGrounding`、`TestREMMixedLineage`、`TestDreamPG18StageApplyRollback`、`TestDreamPG18QueueAndReject`） | **已通过（`-race`）** |
 | CLI 做梦全生命周期 E2E | `internal/e2e/phase23_e2e_test.go`（`TestP23_DreamLifecycleCLIEndToEnd`） | **已通过（`-race`）** |
 | 知识档案库全链路与安全收口 E2E | `internal/e2e/kb_e2e_test.go`（`TestKBArchiveE2E`、`TestKBArchiveV2E2E`、`TestKBSecurityHardeningE2E`）+ `internal/e2e/hygiene_test.go` | **已通过（`-race`）** |
-| 前端单测、类型检查与构建 | `cd web && npm run typecheck && npm run test`（7 个测试文件、38 项用例全部通过）+ `npm run build` | **已通过** |
+| 全栈安全、隔离与血缘审计回归 | `internal/mcp`（`/mcp/legacy` 会话绑定/逐包鉴权、资源与 Dream 强工作模式拦截）、`internal/kb`（8 路径安全阀/版本快照/链接审批）、`internal/memory`（`assistant_derived` 降级 `candidate`、对话分支去重、会话遗忘级联 Dream 脱敏、独立 summary grounding）、`internal/dream`（nil-pool 防护、血缘持久化）、`internal/proxy`（持久化 bypass 指纹与截断保底） | **已通过（PG18 + `-race`）** |
+| 前端单测、类型检查与构建 | `cd web && npm run typecheck && npm run test`（7 个测试文件、40 项用例全部通过）+ `npm run build` | **已通过** |
 | 真实浏览器隔离联调验收（Phase 3 基线） | 隔离合成租户 `test_ui_admin` + `pavo serve` + Vite 代理：验证 401/运行期内存鉴权、当时 12 工具 / 4 资源基线、`/mcp/legacy`、`recall_memory` 防 MemDrift、`query_graph` 双时态与引证、`dream_inspect` + `Unified Diff` + `DREAMS.md` + `Escape` 取消确认框 + `partial_accept` 实际更新、L0 只读/墓地/心智模型、`1280x800` 与 `390x844` 无溢出、`0` 条 JS 错误（验收后已清空测试租户） | **已通过（历史基线）** |
 | 真实外部 LLM 与第三方客户端联调 | — | **按计划暂缓** |
