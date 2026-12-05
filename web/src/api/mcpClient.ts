@@ -126,7 +126,7 @@ export class VitaCoreMcpClient {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {},
         clientInfo: {
-          name: 'vitacore-admin-web',
+          name: 'vitacore-vita',
           version: '0.1.0',
         },
       },

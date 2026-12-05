@@ -1,16 +1,27 @@
-# VitaCore (`pavo`) 管理台前端 (`web/`)
+# VitaCore (`pavo`) 前端界面 (`web/`)
 
-本目录为 VitaCore 的本机个人管理员前端控制台（Vite + React + TypeScript），完全通过 Go 后端实际挂载的 `/healthz` 与 `/mcp`（及可选探测 `/mcp/legacy`）接入，未扩展额外管理 REST API，严格保留 L0 人格物理只读边界与运行期内存凭据策略。
+本目录为 VitaCore 的个人记忆与人格界面（Vite + React + TypeScript），仅通过 Go 后端实际挂载的 `/healthz` 与 `/mcp` 端点接入，默认先以明确标注的「样本记忆」展示记忆核心与演化机制，填入运行期 Key 后即可切换至本机 `pavo` 实时数据。
+
+## 六个房间
+
+| 路径 | 房间 | 对应能力与 MCP 接口 |
+| --- | --- | --- |
+| `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、`/healthz` 200ms 熔断仪表、艾宾浩斯遗忘潮汐、`record_insight` 写入 |
+| `#/recall` | **01 回忆** | `recall_memory` 四路召回、Split-Prefix 6 桶缓存拓扑、`<explicit_facts>` / `<subconscious_context>` / `<graveyard_warnings>` 三栏与 `<vitacore_ephemeral data_only="true">` 预览、遗忘曲线实验台 |
+| `#/time` | **02 时间** | `query_graph` 与 `memory_briefing` 双时态演化泳道（`valid_period` 开放上界 `NULL` vs `system_from`）、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉与 L1 心智模型 |
+| `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（含 `DREAMS.md` 人类只读日记）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员确认的 `dream_decide` |
+| `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列与动工前关键词预检 |
+| `#/canon` | **05 宪法** | `get_persona_context` L0 `:ro` 物理只读展示（`IR-001`–`IR-005`、三层心理结构、四大情境矩阵、五大家族补丁、Voice-DNA 锚点与编译后 `static_shell`） |
 
 ## 本地开发
 
-在仓库根目录启动已构建的后端，并确保 PostgreSQL 18 正在运行。
+在仓库根目录启动 PostgreSQL 18 与已构建的后端：
 
 ```bash
 ./bin/pavo serve
 ```
 
-另开终端，从仓库根目录启动 Vite。
+另开终端启动 Vite 开发服务器：
 
 ```bash
 cd web
@@ -18,18 +29,18 @@ npm ci
 npm run dev
 ```
 
-访问 `http://127.0.0.1:5173/`。Vite 将 `/healthz` 和 `/mcp`（含 `/mcp/legacy`）代理至 `http://127.0.0.1:8080`，可通过 `VITACORE_BACKEND_URL` 调整目标。开发时修改代码后手动刷新页面，以兼容管理台的 CSP。
+访问 `http://127.0.0.1:5173/`（可通过 `VITACORE_BACKEND_URL` 调整代理目标）。页面启用严格 CSP，禁止内联脚本（`hmr: false`），修改源码后手动刷新即可。
 
 ## Go 同源托管
 
-使用提供 `build-with-web` 目标的 Go 集成版本，在仓库根目录执行：
+在仓库根目录执行：
 
 ```bash
 make build-with-web
 ./bin/pavo serve
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。管理台通过同源根路径访问 `/healthz` 和 `/mcp`。后端启用 `PAVO_ADMIN_API_KEY`（解锁人工审批、分类管理、硬删除、正式批量导入与做梦决策）或 `PAVO_MEMORY_API_KEY` 时，在顶栏输入对应的运行期 Key 并点击“应用 Key”。
+访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「样本记忆」按钮，输入 `PAVO_ADMIN_API_KEY` 或 `PAVO_MEMORY_API_KEY` 即可连接本机 `pavo`。
 
 ## 验证前端
 
@@ -39,43 +50,10 @@ npm run test
 npm run build
 ```
 
-构建产物位于 `web/dist/`。
+构建产物输出至 `web/dist/`。
 
-## 安全与凭据约束
+## 安全与凭据边界
 
-- 运行期 `X-Memory-Api-Key` **仅保存在浏览器内存**（`VitaCoreMcpClient` 实例字段），页面刷新后自动清空。
-- 源码、构建产物、`localStorage`、`sessionStorage`、Cookie 与 URL 查询参数均**不保存**任何凭据。
-- 所有破坏性、管理员审批及高风险写入操作（`record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_trigger`、`dream_decide`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_review_proposal`、`kb_import_bundle(dry_run: false)`）均通过 `ConfirmDialog` 确认框展示具体影响范围，由操作者手动确认后才会发起调用；常规档案编辑/追加表单（`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_manage_links`、`kb_upsert_category`、`kb_restore_record`、`kb_delete_record(soft)`）由用户在表单提交按钮显式触发，不会后台自动执行遗忘、回滚、彻底删除、批量重嵌入或历史回填。
-
-## 接口对照与能力边界
-
-### 已接入 HTTP / MCP 接口
-
-| 前端模块 | 后端端点 / MCP 方法 / 资源 URI | 权限与用途 |
-| --- | --- | --- |
-| 顶栏与“健康与连接”页 | `GET /healthz` | 进程存活探测，返回 `{"status":"ok"}` 与延迟 |
-| 顶栏与“健康与连接”页 | `POST /mcp` (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`) | 无状态 MCP Streamable HTTP 握手与能力清单拉取 |
-| “健康与连接”页 | `POST /mcp/legacy` (`initialize`) | 可选探测有状态 MCP 会话兼容端点（`Mcp-Session-Id`） |
-| “知识档案库”页 | `kb_list_categories`、`kb_search`、`kb_get_record`、`kb_record_history`、`kb_list_proposals`、`kb_link_graph`、`kb_export_bundle`（只读）；资源 `kb://categories`、`kb://records/{code}` | 渐进式多维/属性检索、`Cmd/Ctrl+K` 指令面板、SVG 关联图谱、暗色终端主题切换、只读快照与批量导出 |
-| “知识档案库”页 | `kb_upsert_category`、`kb_delete_category`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_review_proposal`、`kb_manage_links`、`kb_rollback_record`、`kb_import_bundle` | 分类动态 Schema 与安全阀、时间线追加日志、提案审批、回收站恢复与清除、版本回滚、批量导入 |
-| “记忆与图谱”页 | `recall_memory`（只读） | 四路混合检索、双通道显式/潜意识输出、200ms 熔断降级状态 |
-| “记忆与图谱”页 | `memory_briefing`（只读） | 当前作用域主题简报（心智模型、关键事实、避坑） |
-| “记忆与图谱”页 | `query_graph`（只读） | 1-2 跳双时态图谱检索，区分 `valid_period` 与 `system_from` 及 `source_quotes` |
-| “记忆与图谱”页 | `record_insight` / `propose_memory_edit` / `reflect_synthesis` / `memory_forget` | 受控写入、修订提案暂存、主题反思综合与高危遗忘（均需二次确认） |
-| “离线做梦”页 | `dream_inspect`（只读）、`memory://dreams/latest-diary`（只读资源） | 查看运行摘要、提案与原文引证、Unified Diff、`DREAMS.md` 叙事日记 |
-| “离线做梦”页 | `dream_trigger`、`dream_decide` | 入队异步做梦任务；提交 `accept` / `partial_accept` / `reject` 审批决策 |
-| “人格与墓地”页 | `get_persona_context`（只读）、`persona://l0/{mode}`（只读资源） | L0 四模态人格只读检查（零编辑入口） |
-| “人格与墓地”页 | `check_dead_ends`（只读）、`memory://graveyard/active`（只读资源） | 活跃经验墓地四元组检索与只读浏览 |
-| “人格与墓地”页 | `memory://mental-models/{slug}`（只读资源） | 按 `topic_slug` 读取 L1 心智模型 Markdown 原文 |
-
-### 当前接口暂缺的能力（页面明确展示边界）
-
-| 能力 | 缺失契约说明 | 本机 CLI / 替代途径 |
-| --- | --- | --- |
-| 候选事实人工审阅队列与直接晋升/拒绝 | `GovernanceService.ListCandidateFacts` / `ReviewCandidateFact` 未暴露为 MCP 工具或 HTTP API；`query_graph` 仅返回 `verified`/`corroborated` 边 | `pavo facts pending --include-quarantined`、`pavo facts approve <id>`、`pavo facts reject <id>`；或通过“离线做梦”页审阅 `promote_l1_edge` 提案 |
-| 实体别名消歧注册 | `GovernanceService.RegisterAlias` 未暴露为 MCP 工具或 HTTP API | `pavo facts alias --canonical <名> --alias <别名>` |
-| 记忆修订提案列表与审批 | `propose_memory_edit` 可写入提案，但查询与决策未暴露 MCP 工具 | 仅暂存至数据库待审队列 |
-| 做梦历史运行列表与可审计回滚 | 无 `dream_list` 接口；`DreamEngine.Rollback` 未暴露 MCP 工具 | 查询需已知 `dream_run_id`；回滚需本机执行 `pavo dream rollback <dream-run-id>` |
-| 受控向量回填与重嵌入切换 | `GovernanceService.Reembed` 未暴露 MCP 工具或 HTTP API | `pavo reembed --dry-run` / `--apply` |
-| L0 Git 人格同步 | L0 物理只读，`SyncFromGit` 仅限本机 CLI | 修改 `persona-repo/` 提交 Git 后执行 `pavo sync` |
-| 资源工具租户限制 | `resources/read` 以及 `record_insight`、`memory_forget` 在服务端固定使用 `PAVO_TENANT_ID` 默认租户 | 切换目标租户需重启对应配置的 `pavo serve` |
+- **纯内存凭据**：运行期 `X-Memory-Api-Key` 仅保存在 `VitaCoreMcpClient` 实例内存字段中，页面刷新即清空；不读写 `localStorage`、`sessionStorage`、Cookie 或 URL 参数。
+- **L0 物理只读**：前端零 L0 编辑入口；调整核心人格需通过人类修改 `persona-repo/` 并提交 Git PR 后执行 `pavo sync`。
+- **受控写入确认**：实时写入 `record_insight`、入队 `dream_trigger` 与做梦决策 `dream_decide` 均需界面内二次确认后才会发出调用。

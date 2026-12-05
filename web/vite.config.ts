@@ -1,9 +1,19 @@
-import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vitest/config';
 
 declare const process: { env: Record<string, string | undefined> };
 
 const backendTarget = process.env.VITACORE_BACKEND_URL || 'http://127.0.0.1:8080';
+const proxy = {
+  '/healthz': {
+    target: backendTarget,
+    changeOrigin: false,
+  },
+  '/mcp': {
+    target: backendTarget,
+    changeOrigin: false,
+  },
+};
 
 export default defineConfig({
   base: './',
@@ -14,31 +24,13 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: {
-      '/healthz': {
-        target: backendTarget,
-        changeOrigin: false,
-      },
-      '/mcp': {
-        target: backendTarget,
-        changeOrigin: false,
-      },
-    },
+    proxy,
   },
   preview: {
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: {
-      '/healthz': {
-        target: backendTarget,
-        changeOrigin: false,
-      },
-      '/mcp': {
-        target: backendTarget,
-        changeOrigin: false,
-      },
-    },
+    proxy,
   },
   test: {
     environment: 'node',

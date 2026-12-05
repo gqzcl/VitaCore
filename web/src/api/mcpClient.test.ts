@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import viteConfig from '../../vite.config';
-import { decideDream, inspectDream } from './dreamRequests';
 import { VitaCoreMcpClient } from './mcpClient';
+import { LiveSource } from './source';
 import { McpClientError, RecallPacket } from './types';
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {
@@ -296,30 +296,37 @@ describe('VitaCoreMcpClient', () => {
     expect(fetchImpl.mock.calls.map(([input]) => input)).toEqual(['/healthz', '/mcp', '/mcp/legacy']);
   });
 
-  it('opts in to the human diary and sends the same trimmed tenant for both dream tools', async () => {
+  it('opts in to the human diary and excludes proposals only on partial_accept via LiveSource', async () => {
     const requests: unknown[] = [];
     const client = new VitaCoreMcpClient({
       fetchImpl: async (_input, init) => {
         requests.push(JSON.parse(String(init?.body)).params);
-        return jsonResponse({ jsonrpc: '2.0', result: { structuredContent: {} } });
+        return jsonResponse({ jsonrpc: '2.0', result: { structuredContent: { run: { dream_run_id: 'run-1' } } } });
       },
     });
+    const source = new LiveSource(client);
 
-    await inspectDream(client, ' run-1 ', ' tenant-1 ');
-    await decideDream(client, 'run-1', ' tenant-1 ', 'partial_accept', ['proposal-1']);
-    await inspectDream(client, '', ' ');
-    await decideDream(client, 'run-1', ' ', 'reject', ['proposal-1']);
+    await source.dream();
+    await source.decideDream('run-1', 'partial_accept', ['proposal-1']);
+    await source.decideDream('run-1', 'reject', ['proposal-1']);
 
     expect(requests).toEqual([
-      { name: 'dream_inspect', arguments: {
-        dream_run_id: 'run-1', tenant_id: 'tenant-1', include_human_diary: true,
-      } },
-      { name: 'dream_decide', arguments: {
-        dream_run_id: 'run-1', tenant_id: 'tenant-1', action: 'partial_accept',
-        exclude_proposal_ids: ['proposal-1'],
-      } },
       { name: 'dream_inspect', arguments: { include_human_diary: true } },
-      { name: 'dream_decide', arguments: { dream_run_id: 'run-1', action: 'reject' } },
+      {
+        name: 'dream_decide',
+        arguments: {
+          dream_run_id: 'run-1',
+          action: 'partial_accept',
+          exclude_proposal_ids: ['proposal-1'],
+        },
+      },
+      {
+        name: 'dream_decide',
+        arguments: {
+          dream_run_id: 'run-1',
+          action: 'reject',
+        },
+      },
     ]);
   });
 });
