@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { DreamInspectResult, DreamProposalView } from '../api/types';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SPECIMEN_DREAM } from '../data/specimen';
 
 type Stage = 'all' | 'light' | 'rem' | 'deep';
@@ -73,17 +74,21 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
   const [loading, setLoading] = useState(true);
   const [stage, setStage] = useState<Stage>('all');
   const [view, setView] = useState<'proposals' | 'diff'>('proposals');
+  const [runIdQuery, setRunIdQuery] = useState('');
+  const [winFrom, setWinFrom] = useState('');
+  const [winTo, setWinTo] = useState('');
+  const [rawDiary, setRawDiary] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
   const [confirm, setConfirm] = useState<ActionKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [err, setErr] = useState('');
 
-  const load = async () => {
+  const load = async (targetRunId = runIdQuery) => {
     setLoading(true);
     setErr('');
     try {
-      const res = await ctx.source.dream();
+      const res = await ctx.source.dream(targetRunId);
       setDream(res ? structuredClone(res) : null);
       setExcluded(new Set());
       setConfirm(null);
@@ -125,7 +130,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
     setNotice('');
     try {
       if (kind === 'trigger') {
-        const jobId = await ctx.source.triggerDream();
+        const jobId = await ctx.source.triggerDream(winFrom, winTo);
         setNotice(`已入队做梦任务（job ${jobId}）。Worker 会在后台完成 Light → REM → Deep 三阶段。`);
         setConfirm(null);
         return;
@@ -195,15 +200,71 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading}>
             刷新
           </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={async () => {
+              if (rawDiary !== null) {
+                setRawDiary(null);
+                return;
+              }
+              try {
+                const r = await ctx.source.readResource('memory://dreams/latest-diary');
+                setRawDiary(r.text);
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            {rawDiary !== null ? '收起日记资源' : 'latest-diary 资源'}
+          </button>
           <button type="button" className="btn-ink" onClick={() => setConfirm('trigger')} disabled={busy || ctx.mode === 'incognito'}>
             入队一次做梦
           </button>
         </div>
       </header>
 
+      <form
+        className="dream-lookup"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void load(runIdQuery);
+        }}
+      >
+        <input
+          value={runIdQuery}
+          onChange={(e) => setRunIdQuery(e.target.value)}
+          placeholder="按 dream_run_id 检索历史做梦运行（留空即取最新）"
+          aria-label="按 dream_run_id 检索"
+        />
+        <button type="submit" className="btn-ghost" disabled={loading}>
+          查询运行
+        </button>
+        {runIdQuery && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setRunIdQuery('');
+              void load('');
+            }}
+          >
+            回到最新
+          </button>
+        )}
+      </form>
+
+      {rawDiary !== null && <pre className="res-inline">{rawDiary}</pre>}
+
       {confirm === 'trigger' && (
         <div className="confirm-strip">
-          <span>将向 PostgreSQL <code>memory_jobs</code> 队列推入一次异步做梦任务（仅在后台执行，不阻塞对话）。</span>
+          <div className="trigger-opts">
+            <span>将向 PostgreSQL <code>memory_jobs</code> 队列推入一次异步做梦任务（可选指定 RFC3339 时间窗）。</span>
+            <div className="form-row-2">
+              <input value={winFrom} onChange={(e) => setWinFrom(e.target.value)} placeholder="from (RFC3339，可选)" />
+              <input value={winTo} onChange={(e) => setWinTo(e.target.value)} placeholder="to (RFC3339，可选)" />
+            </div>
+          </div>
           <div>
             <button type="button" className="btn-ghost" onClick={() => setConfirm(null)}>取消</button>
             <button type="button" className="btn-ink" onClick={() => void execute('trigger')} disabled={busy}>确认入队</button>
@@ -297,22 +358,6 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
 
               {dream.run.status === 'awaiting_review' && (
                 <div className="decision-wrap">
-                  {confirm && confirm !== 'trigger' && (
-                    <div className="confirm-strip">
-                      <span>
-                        {confirm === 'accept' && `将批准全部 ${reviewable.length} 条可审提案（门控拦截的 ${gatedCount} 条不会晋升）。`}
-                        {confirm === 'partial_accept' && `将批准 ${approvedCount} 条，排除 ${excludedCount} 条。`}
-                        {confirm === 'reject' && `将驳回本轮全部待审提案，记忆库保持原样。`}
-                        {ctx.source.kind === 'live' && ' 需 PAVO_ADMIN_API_KEY；若需反悔可执行 pavo dream rollback。'}
-                      </span>
-                      <div>
-                        <button type="button" className="btn-ghost" onClick={() => setConfirm(null)}>取消</button>
-                        <button type="button" className="btn-seal" onClick={() => void execute(confirm)} disabled={busy}>
-                          {busy ? '落库中…' : '确认执行'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
                   <div className="decision-bar">
                     <span className="mono">
                       批准 <b>{approvedCount}</b> · 排除 <b>{excludedCount}</b> · 门控拦截 <b>{gatedCount}</b>
@@ -337,6 +382,34 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                   </div>
                 </div>
               )}
+
+              <ConfirmDialog
+                open={Boolean(confirm && confirm !== 'trigger')}
+                danger={confirm === 'reject'}
+                busy={busy}
+                title={
+                  confirm === 'accept'
+                    ? '确认全部批准做梦提案'
+                    : confirm === 'partial_accept'
+                      ? '确认部分批准做梦提案'
+                      : '确认驳回本轮做梦提案'
+                }
+                summary={
+                  confirm === 'accept'
+                    ? `将批准全部 ${reviewable.length} 条可审提案（门控拦截的 ${gatedCount} 条不会晋升）。`
+                    : confirm === 'partial_accept'
+                      ? `将批准 ${approvedCount} 条，排除 ${excludedCount} 条。`
+                      : '将驳回本轮全部待审提案，记忆库保持原样。'
+                }
+                details={
+                  ctx.source.kind === 'live'
+                    ? ['需人类管理员权限 PAVO_ADMIN_API_KEY。', '若需回滚可执行 pavo dream rollback <dream-run-id>。']
+                    : undefined
+                }
+                confirmLabel="确认执行"
+                onConfirm={() => confirm && confirm !== 'trigger' && void execute(confirm)}
+                onCancel={() => setConfirm(null)}
+              />
             </section>
           </div>
         </>

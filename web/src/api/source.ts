@@ -1,14 +1,38 @@
 import { VitaCoreMcpClient } from './mcpClient';
 import type {
   DreamInspectResult,
+  ForgetResult,
   GraphQueryResult,
   GraveyardEntry,
   InsightResult,
+  KBAppendEntryResult,
+  KBCategory,
+  KBDeleteCategoryResult,
+  KBDeleteRecordResult,
+  KBEntryKind,
+  KBExportBundle,
+  KBFieldSchema,
+  KBGraphResult,
+  KBImportResult,
+  KBLinkResult,
+  KBListProposalsResult,
+  KBProposalStatus,
+  KBRecord,
+  KBRecordDetail,
+  KBRecordHistoryResult,
+  KBRecordWriteResult,
+  KBReviewProposalResult,
+  KBSearchResult,
+  KBTaxonomyResult,
+  KBWritePolicy,
+  McpResourceContent,
   MemoryBriefing,
+  MemoryEditProposalResult,
   MemoryItem,
   PersonaContext,
   PersonaMode,
   RecallPacket,
+  ReflectSynthesisResult,
 } from './types';
 import { MODE_FACES, type Mote } from '../data/model';
 import {
@@ -19,6 +43,7 @@ import {
   SPECIMEN_MOTES,
   SPECIMEN_NODES,
 } from '../data/specimen';
+import { SpecimenKBStore, type KBSearchReq } from '../data/specimenKB';
 import { retention, strengthDays } from '../lib/forgetting';
 
 export type SourceKind = 'live' | 'specimen';
@@ -30,18 +55,124 @@ export interface CoreSnapshot {
   briefing: MemoryBriefing;
 }
 
+export interface RecordInsightInput {
+  summary: string;
+  disclosure_channel: 'explicit' | 'subconscious';
+  scope_domain: string;
+  thematic_scope?: string;
+  session_id?: string;
+  importance_score?: number;
+  arousal_score?: number;
+  subject_entity?: string;
+  predicate?: string;
+  object_value?: string;
+  is_object_entity?: boolean;
+  valid_from?: string;
+  valid_to?: string;
+}
+
+export interface ProposeMemoryEditInput {
+  target_table: string;
+  target_id?: string;
+  scope_domain?: string;
+  proposed_change: unknown;
+  reason: string;
+}
+
+export interface ForgetMemoryInput {
+  memory_id?: string;
+  claim?: string;
+  session_id?: string;
+  scope_domain?: string;
+  reason?: string;
+}
+
 export interface VitaSource {
   kind: SourceKind;
+  tenantId: string;
   health(): Promise<{ ok: boolean; latencyMs: number }>;
   persona(mode: PersonaMode): Promise<PersonaContext>;
   core(mode: PersonaMode): Promise<CoreSnapshot>;
   recall(query: string, mode: PersonaMode): Promise<RecallPacket>;
   graph(query: string, mode: PersonaMode, asOf?: string): Promise<GraphQueryResult>;
   deadEnds(query: string): Promise<GraveyardEntry[]>;
-  dream(): Promise<DreamInspectResult | null>;
+  dream(runId?: string): Promise<DreamInspectResult | null>;
   decideDream(runId: string, action: 'accept' | 'partial_accept' | 'reject', exclude: string[]): Promise<void>;
-  triggerDream(): Promise<string>;
+  triggerDream(from?: string, to?: string): Promise<string>;
   remember(summary: string, channel: 'explicit' | 'subconscious', scope: string): Promise<InsightResult>;
+  rememberFull(input: RecordInsightInput): Promise<InsightResult>;
+  proposeEdit(input: ProposeMemoryEditInput): Promise<MemoryEditProposalResult>;
+  reflect(topic: string, mode: PersonaMode, scopes?: string[]): Promise<ReflectSynthesisResult>;
+  forget(input: ForgetMemoryInput): Promise<ForgetResult>;
+  readResource(uri: string): Promise<McpResourceContent>;
+
+  // 知识档案库 (kb) — 18 MCP 工具
+  kbListCategories(): Promise<KBTaxonomyResult>;
+  kbUpsertCategory(input: {
+    slug: string;
+    code_prefix?: string;
+    name: string;
+    description?: string;
+    field_schema?: KBFieldSchema[];
+    agent_write_policy?: KBWritePolicy;
+  }): Promise<KBCategory>;
+  kbDeleteCategory(input: { slug: string; target_slug?: string; renumber?: boolean }): Promise<KBDeleteCategoryResult>;
+  kbSearch(req: KBSearchReq): Promise<KBSearchResult>;
+  kbGetRecord(code: string, mode: PersonaMode, opts?: { include_versions?: boolean }): Promise<KBRecordDetail>;
+  kbCreateRecord(input: {
+    category_slug?: string;
+    record_code?: string;
+    title: string;
+    summary?: string;
+    body_markdown: string;
+    tags?: string[];
+    status?: string;
+    scope_domain?: string;
+    metadata?: Record<string, unknown>;
+    related_codes?: string[];
+    change_note?: string;
+  }): Promise<KBRecordWriteResult>;
+  kbUpdateRecord(input: {
+    record_code: string;
+    category_slug?: string;
+    title?: string;
+    summary?: string;
+    body_markdown?: string;
+    tags?: string[];
+    status?: string;
+    scope_domain?: string;
+    metadata?: Record<string, unknown>;
+    change_note?: string;
+    expected_version?: number;
+  }): Promise<KBRecordWriteResult>;
+  kbAppendEntry(input: { record_code: string; entry_kind: KBEntryKind; entry_text: string }): Promise<KBAppendEntryResult>;
+  kbDeleteRecord(code: string, hardDelete?: boolean): Promise<KBDeleteRecordResult>;
+  kbRestoreRecord(code: string): Promise<KBRecord>;
+  kbListProposals(status?: KBProposalStatus | '', mode?: PersonaMode): Promise<KBListProposalsResult>;
+  kbReviewProposal(proposalId: string, action: 'approve' | 'reject', reviewNote?: string): Promise<KBReviewProposalResult>;
+  kbRecordHistory(code: string, mode: PersonaMode, fromVer?: number, toVer?: number): Promise<KBRecordHistoryResult>;
+  kbRollbackRecord(code: string, targetVersion: number, reason?: string): Promise<KBRecordWriteResult>;
+  kbManageLinks(input: {
+    action: 'add' | 'remove';
+    src_code: string;
+    dst_code: string;
+    relation_type?: string;
+    note?: string;
+  }): Promise<KBLinkResult>;
+  kbLinkGraph(req: { center_code?: string; category_slug?: string; mode?: PersonaMode }): Promise<KBGraphResult>;
+  kbExportBundle(req: {
+    category_slug?: string;
+    status?: string;
+    format?: 'json' | 'markdown';
+    include_deleted?: boolean;
+    mode?: PersonaMode;
+  }): Promise<KBExportBundle>;
+  kbImportBundle(req: {
+    categories?: unknown[];
+    items: unknown[];
+    on_conflict?: 'skip' | 'update' | 'new_code';
+    dry_run?: boolean;
+  }): Promise<KBImportResult>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -51,7 +182,14 @@ const arr = <T,>(v: T[] | null | undefined): T[] => (Array.isArray(v) ? v : []);
 
 export class LiveSource implements VitaSource {
   kind: SourceKind = 'live';
-  constructor(private client: VitaCoreMcpClient) {}
+  readonly tenantId: string;
+  constructor(private client: VitaCoreMcpClient, tenantId = '') {
+    this.tenantId = tenantId.trim();
+  }
+
+  private get t(): string | undefined {
+    return this.tenantId || undefined;
+  }
 
   async health() {
     const h = await this.client.checkHealth({ timeoutMs: 4000 });
@@ -65,14 +203,14 @@ export class LiveSource implements VitaSource {
 
   async core(mode: PersonaMode): Promise<CoreSnapshot> {
     const [b, g, d] = await Promise.allSettled([
-      this.client.callTool<MemoryBriefing>('memory_briefing', { mode }),
-      this.client.callTool<GraphQueryResult>('query_graph', { query_text: '我', mode, max_results: 40 }),
-      this.client.callTool<{ entries: GraveyardEntry[] | null }>('check_dead_ends', { query: '', max_results: 12 }),
+      this.client.callTool<MemoryBriefing>('memory_briefing', { mode, tenant_id: this.t }),
+      this.client.callTool<GraphQueryResult>('query_graph', { query_text: '我', mode, max_results: 40, tenant_id: this.t }),
+      this.client.callTool<{ entries: GraveyardEntry[] | null }>('check_dead_ends', { query: '', max_results: 12, tenant_id: this.t }),
     ]);
     const briefing: MemoryBriefing =
       b.status === 'fulfilled'
         ? b.value.result
-        : { tenant_id: 'default', active_scopes: [], key_facts: [], mental_models: [], dead_ends: [] };
+        : { tenant_id: this.t ?? 'default', active_scopes: [], key_facts: [], mental_models: [], dead_ends: [] };
     const graph: GraphQueryResult = g.status === 'fulfilled' ? g.value.result : { seed_entities: [], edges: [] };
     const graveyard = d.status === 'fulfilled' ? arr(d.value.result.entries) : arr(briefing.dead_ends);
     const motes: Mote[] = [
@@ -99,6 +237,7 @@ export class LiveSource implements VitaSource {
       query,
       mode,
       include_graveyard: true,
+      tenant_id: this.t,
     });
     return {
       ...result,
@@ -116,6 +255,7 @@ export class LiveSource implements VitaSource {
       as_of: asOf,
       max_depth: 2,
       max_results: 60,
+      tenant_id: this.t,
     });
     return { ...result, seed_entities: arr(result.seed_entities), edges: arr(result.edges) };
   }
@@ -124,13 +264,18 @@ export class LiveSource implements VitaSource {
     const { result } = await this.client.callTool<{ entries: GraveyardEntry[] | null }>('check_dead_ends', {
       query,
       max_results: 20,
+      tenant_id: this.t,
     });
     return arr(result.entries);
   }
 
-  async dream() {
+  async dream(runId?: string) {
     try {
-      const { result } = await this.client.callTool<DreamInspectResult>('dream_inspect', { include_human_diary: true });
+      const { result } = await this.client.callTool<DreamInspectResult>('dream_inspect', {
+        dream_run_id: runId?.trim() || undefined,
+        tenant_id: this.t,
+        include_human_diary: true,
+      });
       return result?.run ? result : null;
     } catch {
       return null;
@@ -140,28 +285,280 @@ export class LiveSource implements VitaSource {
   async decideDream(runId: string, action: 'accept' | 'partial_accept' | 'reject', exclude: string[]) {
     await this.client.callTool('dream_decide', {
       dream_run_id: runId,
+      tenant_id: this.t,
       action,
       exclude_proposal_ids: action === 'partial_accept' ? exclude : undefined,
     });
   }
 
-  async triggerDream() {
-    const { result } = await this.client.callTool<{ job_id: string }>('dream_trigger', {});
+  async triggerDream(from?: string, to?: string) {
+    const { result } = await this.client.callTool<{ job_id: string }>('dream_trigger', {
+      from: from?.trim() || undefined,
+      to: to?.trim() || undefined,
+      tenant_id: this.t,
+    });
     return result.job_id;
   }
 
   async remember(summary: string, channel: 'explicit' | 'subconscious', scope: string) {
+    return this.rememberFull({ summary, disclosure_channel: channel, scope_domain: scope });
+  }
+
+  async rememberFull(input: RecordInsightInput) {
     const { result } = await this.client.callTool<InsightResult>('record_insight', {
-      summary,
-      disclosure_channel: channel,
-      scope_domain: scope,
+      ...input,
+      valid_from: input.valid_from?.trim() || undefined,
+      valid_to: input.valid_to?.trim() || undefined,
+    });
+    return result;
+  }
+
+  async proposeEdit(input: ProposeMemoryEditInput) {
+    const { result } = await this.client.callTool<MemoryEditProposalResult>('propose_memory_edit', {
+      ...input,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async reflect(topic: string, mode: PersonaMode, scopes?: string[]) {
+    const { result } = await this.client.callTool<ReflectSynthesisResult>('reflect_synthesis', {
+      topic,
+      mode,
+      scopes,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async forget(input: ForgetMemoryInput) {
+    const { result } = await this.client.callTool<ForgetResult>('memory_forget', { ...input });
+    return result;
+  }
+
+  async readResource(uri: string) {
+    return this.client.readResource(uri);
+  }
+
+  async kbListCategories() {
+    const { result } = await this.client.callTool<KBTaxonomyResult>('kb_list_categories', {
+      tenant_id: this.t,
+      tag_limit: 50,
+    });
+    return { ...result, categories: arr(result.categories), top_tags: arr(result.top_tags) };
+  }
+
+  async kbUpsertCategory(input: {
+    slug: string;
+    code_prefix?: string;
+    name: string;
+    description?: string;
+    field_schema?: KBFieldSchema[];
+    agent_write_policy?: KBWritePolicy;
+  }) {
+    const { result } = await this.client.callTool<KBCategory>('kb_upsert_category', {
+      ...input,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbDeleteCategory(input: { slug: string; target_slug?: string; renumber?: boolean }) {
+    const { result } = await this.client.callTool<KBDeleteCategoryResult>('kb_delete_category', {
+      ...input,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbSearch(req: KBSearchReq) {
+    const { result } = await this.client.callTool<KBSearchResult>('kb_search', {
+      ...req,
+      tenant_id: this.t,
+    });
+    return { ...result, items: arr(result.items) };
+  }
+
+  async kbGetRecord(code: string, mode: PersonaMode, opts?: { include_versions?: boolean }) {
+    const { result } = await this.client.callTool<KBRecordDetail>('kb_get_record', {
+      record_code: code,
+      include_links: true,
+      include_versions: opts?.include_versions ?? false,
+      mode,
+      tenant_id: this.t,
+    });
+    return {
+      ...result,
+      outgoing_links: arr(result.outgoing_links),
+      incoming_links: arr(result.incoming_links),
+      entries: arr(result.entries),
+      versions: arr(result.versions),
+    };
+  }
+
+  async kbCreateRecord(input: {
+    category_slug?: string;
+    record_code?: string;
+    title: string;
+    summary?: string;
+    body_markdown: string;
+    tags?: string[];
+    status?: string;
+    scope_domain?: string;
+    metadata?: Record<string, unknown>;
+    related_codes?: string[];
+    change_note?: string;
+  }) {
+    const { result } = await this.client.callTool<KBRecordWriteResult>('kb_create_record', {
+      ...input,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbUpdateRecord(input: {
+    record_code: string;
+    category_slug?: string;
+    title?: string;
+    summary?: string;
+    body_markdown?: string;
+    tags?: string[];
+    status?: string;
+    scope_domain?: string;
+    metadata?: Record<string, unknown>;
+    change_note?: string;
+    expected_version?: number;
+  }) {
+    const { result } = await this.client.callTool<KBRecordWriteResult>(
+      'kb_update_record',
+      { ...input, tenant_id: this.t },
+      { keepEmptyArgs: ['tags', 'summary'] }
+    );
+    return result;
+  }
+
+  async kbAppendEntry(input: { record_code: string; entry_kind: KBEntryKind; entry_text: string }) {
+    const { result } = await this.client.callTool<KBAppendEntryResult>('kb_append_entry', {
+      ...input,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbDeleteRecord(code: string, hardDelete = false) {
+    const { result } = await this.client.callTool<KBDeleteRecordResult>('kb_delete_record', {
+      record_code: code,
+      hard_delete: hardDelete || undefined,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbRestoreRecord(code: string) {
+    const { result } = await this.client.callTool<KBRecord>('kb_restore_record', {
+      record_code: code,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbListProposals(status?: KBProposalStatus | '', mode?: PersonaMode) {
+    const { result } = await this.client.callTool<KBListProposalsResult>('kb_list_proposals', {
+      status: status || undefined,
+      active_mode: mode,
+      tenant_id: this.t,
+    });
+    return { ...result, proposals: arr(result.proposals) };
+  }
+
+  async kbReviewProposal(proposalId: string, action: 'approve' | 'reject', reviewNote?: string) {
+    const { result } = await this.client.callTool<KBReviewProposalResult>('kb_review_proposal', {
+      proposal_id: proposalId,
+      action,
+      review_note: reviewNote?.trim() || undefined,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbRecordHistory(code: string, mode: PersonaMode, fromVer?: number, toVer?: number) {
+    const { result } = await this.client.callTool<KBRecordHistoryResult>('kb_record_history', {
+      record_code: code,
+      compare_from_version: fromVer,
+      compare_to_version: toVer,
+      mode,
+      tenant_id: this.t,
+    });
+    return { ...result, versions: arr(result.versions) };
+  }
+
+  async kbRollbackRecord(code: string, targetVersion: number, reason?: string) {
+    const { result } = await this.client.callTool<KBRecordWriteResult>('kb_rollback_record', {
+      record_code: code,
+      target_version: targetVersion,
+      reason: reason?.trim() || undefined,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbManageLinks(input: {
+    action: 'add' | 'remove';
+    src_code: string;
+    dst_code: string;
+    relation_type?: string;
+    note?: string;
+  }) {
+    const { result } = await this.client.callTool<KBLinkResult>('kb_manage_links', {
+      ...input,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbLinkGraph(req: { center_code?: string; category_slug?: string; mode?: PersonaMode }) {
+    const { result } = await this.client.callTool<KBGraphResult>('kb_link_graph', {
+      center_code: req.center_code?.trim() || undefined,
+      category_slug: req.category_slug?.trim() || undefined,
+      active_mode: req.mode,
+      tenant_id: this.t,
+    });
+    return { ...result, nodes: arr(result.nodes), edges: arr(result.edges) };
+  }
+
+  async kbExportBundle(req: {
+    category_slug?: string;
+    status?: string;
+    format?: 'json' | 'markdown';
+    include_deleted?: boolean;
+    mode?: PersonaMode;
+  }) {
+    const { result } = await this.client.callTool<KBExportBundle>('kb_export_bundle', {
+      category_slug: req.category_slug || undefined,
+      status: req.status || undefined,
+      format: req.format ?? 'json',
+      include_deleted: req.include_deleted,
+      active_mode: req.mode,
+      tenant_id: this.t,
+    });
+    return result;
+  }
+
+  async kbImportBundle(req: {
+    categories?: unknown[];
+    items: unknown[];
+    on_conflict?: 'skip' | 'update' | 'new_code';
+    dry_run?: boolean;
+  }) {
+    const { result } = await this.client.callTool<KBImportResult>('kb_import_bundle', {
+      ...req,
+      tenant_id: this.t,
     });
     return result;
   }
 }
 
 function itemToMote(f: MemoryItem, i: number): Mote {
-  // MCP 不暴露情景的时间与强度，用召回分数近似：分数越高越靠近核心。
   const score = Math.max(0, Math.min(1, f.score || 0.5));
   return {
     id: f.id || `live-${i}`,
@@ -209,6 +606,8 @@ function overlap(q: Set<string>, text: string) {
 
 export class SpecimenSource implements VitaSource {
   kind: SourceKind = 'specimen';
+  readonly tenantId = 'default';
+  private kb = new SpecimenKBStore();
 
   async health() {
     await sleep(60);
@@ -219,7 +618,7 @@ export class SpecimenSource implements VitaSource {
     const face = MODE_FACES.find((f) => f.id === mode) ?? MODE_FACES[0];
     return {
       persona_id: 'vitacore-vita-desensitized',
-      display_name: '薇塔',
+      display_name: '薇拉',
       playful_short_name: '小薇',
       git_commit_sha: '8b12bda2c288a5acdeb12f2bde8e15d127458447',
       canonical_hash: 'baf517518a890435e8167242cff78f6cba8485faa4e81e9efc229e5677d34920',
@@ -326,11 +725,13 @@ export class SpecimenSource implements VitaSource {
     const ok = allowedFor(mode);
     const t = asOf ? Date.parse(asOf) : Date.now();
     const q = query.trim();
-    const edges = SPECIMEN_EDGES.filter((e) => ok(e.scope_domain)).filter((e) => {
-      const from = Date.parse(e.valid_from);
-      const to = e.valid_to ? Date.parse(e.valid_to) : Infinity;
-      return from <= t && t < to;
-    }).filter((e) => !q || q === '我' || `${e.src_name}${e.dst_name}${e.fact_sentence}`.includes(q));
+    const edges = SPECIMEN_EDGES.filter((e) => ok(e.scope_domain))
+      .filter((e) => {
+        const from = Date.parse(e.valid_from);
+        const to = e.valid_to ? Date.parse(e.valid_to) : Infinity;
+        return from <= t && t < to;
+      })
+      .filter((e) => !q || q === '我' || `${e.src_name}${e.dst_name}${e.fact_sentence}`.includes(q));
     return { seed_entities: SPECIMEN_NODES, edges };
   }
 
@@ -346,25 +747,168 @@ export class SpecimenSource implements VitaSource {
       .sort((a, b) => b.similarity - a.similarity);
   }
 
-  async dream() {
+  async dream(runId?: string) {
     await sleep(100);
+    if (runId && runId.trim() && runId.trim() !== SPECIMEN_DREAM.run.dream_run_id) {
+      return null;
+    }
     return SPECIMEN_DREAM;
   }
 
   async decideDream() {
-    await sleep(500);
+    await sleep(300);
   }
 
   async triggerDream() {
-    await sleep(400);
+    await sleep(300);
     return 'specimen-job';
   }
 
   async remember(): Promise<InsightResult> {
-    await sleep(300);
+    await sleep(220);
     return { trust_state: 'candidate', blocked_by_tombstone: false, redacted_secrets: 0 };
+  }
+
+  async rememberFull(input: RecordInsightInput): Promise<InsightResult> {
+    await sleep(220);
+    return {
+      episode_id: 'sp-ep-new',
+      edge_id: input.subject_entity && input.predicate ? 'sp-edge-new' : undefined,
+      trust_state: 'candidate',
+      blocked_by_tombstone: false,
+      redacted_secrets: 0,
+    };
+  }
+
+  async proposeEdit(): Promise<MemoryEditProposalResult> {
+    await sleep(220);
+    return { proposal_id: 'sp-edit-1', status: 'pending', created_at: new Date().toISOString() };
+  }
+
+  async reflect(topic: string): Promise<ReflectSynthesisResult> {
+    await sleep(260);
+    return {
+      topic,
+      synthesized: `（样本反思）关于「${topic}」：多条证据指向同一个原则——热路径绝不阻塞，结论必须可回溯到原始对话。`,
+      evidence_ids: ['sp-1', 'sp-3'],
+      staged_proposal_id: 'sp-reflect-1',
+    };
+  }
+
+  async forget(): Promise<ForgetResult> {
+    await sleep(260);
+    return {
+      episodes_forgotten: 1,
+      edges_rejected: 1,
+      rules_quarantined: 0,
+      turns_erased: 2,
+      jobs_cancelled: 0,
+      tombstone_id: 'sp-tomb-1',
+      session_forgotten: true,
+    };
+  }
+
+  async readResource(uri: string): Promise<McpResourceContent> {
+    await sleep(60);
+    if (uri === 'memory://dreams/latest-diary') {
+      return { uri, mimeType: 'text/markdown', text: SPECIMEN_DREAM.narrative_diary ?? '' };
+    }
+    if (uri === 'memory://graveyard/active') {
+      return {
+        uri,
+        mimeType: 'text/markdown',
+        text: SPECIMEN_GRAVEYARD.map((g) => `## ${g.rule_id} ${g.title}\n- 走不通：${g.abandoned_approach}\n- 改走：${g.working_alternative}`).join('\n\n'),
+      };
+    }
+    if (uri.startsWith('memory://mental-models/')) {
+      const slug = uri.slice('memory://mental-models/'.length);
+      const mm = SPECIMEN_MENTAL_MODELS.find((m) => m.topic_slug === slug);
+      if (!mm) throw new Error(`样本心智模型 ${slug} 不存在`);
+      return { uri, mimeType: 'text/markdown', text: `# ${mm.title}\n\n${mm.markdown_content}` };
+    }
+    if (uri === 'kb://categories') {
+      return { uri, mimeType: 'application/json', text: JSON.stringify(this.kb.listTaxonomy(), null, 2) };
+    }
+    if (uri.startsWith('kb://records/')) {
+      const code = uri.slice('kb://records/'.length);
+      const detail = this.kb.getRecord(code, 'casual_chat');
+      return { uri, mimeType: 'text/markdown', text: `# ${detail.record.record_code} ${detail.record.title}\n\n${detail.record.body_markdown ?? ''}` };
+    }
+    return { uri, mimeType: 'text/plain', text: `（样本资源 ${uri}：连接真实 pavo 后可读取实时内容）` };
+  }
+
+  async kbListCategories() {
+    await sleep(60);
+    return this.kb.listTaxonomy();
+  }
+  async kbUpsertCategory(input: Parameters<VitaSource['kbUpsertCategory']>[0]) {
+    await sleep(80);
+    return this.kb.upsertCategory(input);
+  }
+  async kbDeleteCategory(input: Parameters<VitaSource['kbDeleteCategory']>[0]) {
+    await sleep(80);
+    return this.kb.deleteCategory(input);
+  }
+  async kbSearch(req: KBSearchReq) {
+    await sleep(50);
+    return this.kb.search(req);
+  }
+  async kbGetRecord(code: string, mode: PersonaMode, opts?: { include_versions?: boolean }) {
+    await sleep(50);
+    return this.kb.getRecord(code, mode, opts?.include_versions);
+  }
+  async kbCreateRecord(input: Parameters<VitaSource['kbCreateRecord']>[0]) {
+    await sleep(80);
+    return this.kb.createRecord(input);
+  }
+  async kbUpdateRecord(input: Parameters<VitaSource['kbUpdateRecord']>[0]) {
+    await sleep(80);
+    return this.kb.updateRecord(input);
+  }
+  async kbAppendEntry(input: Parameters<VitaSource['kbAppendEntry']>[0]) {
+    await sleep(60);
+    return this.kb.appendEntry(input);
+  }
+  async kbDeleteRecord(code: string, hardDelete = false) {
+    await sleep(60);
+    return this.kb.deleteRecord(code, hardDelete);
+  }
+  async kbRestoreRecord(code: string) {
+    await sleep(60);
+    return this.kb.restoreRecord(code);
+  }
+  async kbListProposals(status?: KBProposalStatus | '', mode?: PersonaMode) {
+    await sleep(60);
+    return this.kb.listProposals(status, mode);
+  }
+  async kbReviewProposal(proposalId: string, action: 'approve' | 'reject', reviewNote?: string) {
+    await sleep(80);
+    return this.kb.reviewProposal(proposalId, action, reviewNote);
+  }
+  async kbRecordHistory(code: string, mode: PersonaMode, fromVer?: number, toVer?: number) {
+    await sleep(50);
+    return this.kb.history(code, mode, fromVer, toVer);
+  }
+  async kbRollbackRecord(code: string, targetVersion: number, reason?: string) {
+    await sleep(80);
+    return this.kb.rollback(code, targetVersion, reason);
+  }
+  async kbManageLinks(input: Parameters<VitaSource['kbManageLinks']>[0]) {
+    await sleep(60);
+    return this.kb.manageLinks(input);
+  }
+  async kbLinkGraph(req: Parameters<VitaSource['kbLinkGraph']>[0]) {
+    await sleep(60);
+    return this.kb.linkGraph(req);
+  }
+  async kbExportBundle(req: Parameters<VitaSource['kbExportBundle']>[0]) {
+    await sleep(60);
+    return this.kb.exportBundle(req);
+  }
+  async kbImportBundle(req: Parameters<VitaSource['kbImportBundle']>[0]) {
+    await sleep(80);
+    return this.kb.importBundle(req);
   }
 }
 
-/** 规范化后的完整时间线（实时模式下 query_graph 只返回当前活跃切片）。 */
 export const SPECIMEN_TIMELINE = SPECIMEN_EDGES;

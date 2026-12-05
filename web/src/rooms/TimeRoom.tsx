@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { VitaCtx } from '../App';
 import { SPECIMEN_TIMELINE } from '../api/source';
 import type { GraphEdgeDetail, GraphNode, GraphQueryResult } from '../api/types';
+import { GovernancePanel } from '../components/GovernancePanel';
 import { MODE_FACES, SCOPES } from '../data/model';
 
 const SEEDS = [
@@ -32,7 +33,8 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   const [daysAgo, setDaysAgo] = useState(0);
   const [graph, setGraph] = useState<GraphQueryResult>({ seed_entities: [], edges: [] });
   const [selected, setSelected] = useState<GraphEdgeDetail | null>(null);
-  const [sideTab, setSideTab] = useState<'evidence' | 'models'>('evidence');
+  const [sideTab, setSideTab] = useState<'evidence' | 'models' | 'gov'>('evidence');
+  const [mmRaw, setMmRaw] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -261,9 +263,14 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
             <button type="button" role="tab" aria-selected={sideTab === 'models'} className={sideTab === 'models' ? 'on' : ''} onClick={() => setSideTab('models')}>
               心智模型 ({models.length})
             </button>
+            <button type="button" role="tab" aria-selected={sideTab === 'gov'} className={sideTab === 'gov' ? 'on' : ''} onClick={() => setSideTab('gov')}>
+              治理动作
+            </button>
           </div>
 
-          {sideTab === 'evidence' ? (
+          {sideTab === 'gov' ? (
+            <GovernancePanel ctx={ctx} />
+          ) : sideTab === 'evidence' ? (
             selected ? (
               <div className="evidence-drawer">
                 <div className="ev-triple">
@@ -334,15 +341,41 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
                       <code>{mm.topic_slug}</code>
                       <span>证据 ×{mm.evidence_count}</span>
                       {mm.is_pinned_briefing && <span className="tag-ok">已钉简报</span>}
+                      <button
+                        type="button"
+                        className="link ml-auto"
+                        onClick={async () => {
+                          if (mmRaw[mm.topic_slug] !== undefined) {
+                            setMmRaw((p) => {
+                              const n = { ...p };
+                              delete n[mm.topic_slug];
+                              return n;
+                            });
+                            return;
+                          }
+                          try {
+                            const r = await ctx.source.readResource(`memory://mental-models/${mm.topic_slug}`);
+                            setMmRaw((p) => ({ ...p, [mm.topic_slug]: r.text }));
+                          } catch (e) {
+                            setErr(e instanceof Error ? e.message : String(e));
+                          }
+                        }}
+                      >
+                        {mmRaw[mm.topic_slug] !== undefined ? '收起原文' : '原文资源'}
+                      </button>
                     </div>
-                    <ul className="mm-lines">
-                      {mm.markdown_content
-                        .split('\n')
-                        .filter((l) => l.trim())
-                        .map((line, idx) => (
-                          <li key={idx}>{line.replace(/^[-*]\s*/, '')}</li>
-                        ))}
-                    </ul>
+                    {mmRaw[mm.topic_slug] !== undefined ? (
+                      <pre className="res-inline">{mmRaw[mm.topic_slug]}</pre>
+                    ) : (
+                      <ul className="mm-lines">
+                        {mm.markdown_content
+                          .split('\n')
+                          .filter((l) => l.trim())
+                          .map((line, idx) => (
+                            <li key={idx}>{line.replace(/^[-*]\s*/, '')}</li>
+                          ))}
+                      </ul>
+                    )}
                   </article>
                 ))
               )}

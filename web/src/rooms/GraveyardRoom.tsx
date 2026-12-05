@@ -13,6 +13,7 @@ const QUICK = [
 export function GraveyardRoom({ ctx }: { ctx: VitaCtx }) {
   const [query, setQuery] = useState('');
   const [entries, setEntries] = useState<GraveyardEntry[]>([]);
+  const [rawRes, setRawRes] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -89,8 +90,27 @@ export function GraveyardRoom({ ctx }: { ctx: VitaCtx }) {
               {c.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={async () => {
+              if (rawRes !== null) {
+                setRawRes(null);
+                return;
+              }
+              try {
+                const r = await ctx.source.readResource('memory://graveyard/active');
+                setRawRes(r.text);
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            {rawRes !== null ? '收起资源原文' : 'memory://graveyard/active'}
+          </button>
         </div>
       </form>
+
+      {rawRes !== null && <pre className="res-inline">{rawRes}</pre>}
 
       {err && <div className="err-box">{err}</div>}
 

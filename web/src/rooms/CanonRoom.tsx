@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { PersonaMode } from '../api/types';
 import {
@@ -12,6 +13,8 @@ import {
 export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   const p = ctx.persona;
   const activeIds = new Set(p?.immutable_rule_ids ?? IMMUTABLE_RULES.map((r) => r.id));
+  const [l0Res, setL0Res] = useState<string | null>(null);
+  const [l0Err, setL0Err] = useState('');
 
   return (
     <div className="canon-room">
@@ -176,6 +179,25 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
 
       <details className="raw-shell">
         <summary>查看实时编译静态 L0 壳（static_shell · 只读）</summary>
+        <div className="raw-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={async () => {
+              setL0Err('');
+              try {
+                const r = await ctx.source.readResource(`persona://l0/${ctx.mode}`);
+                setL0Res(r.text);
+              } catch (e) {
+                setL0Err(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            读取 MCP 资源 persona://l0/{ctx.mode}
+          </button>
+        </div>
+        {l0Err && <p className="err">{l0Err}</p>}
+        {l0Res && <pre>{l0Res}</pre>}
         <pre>{p?.static_shell ?? '（未连接或无数据）'}</pre>
       </details>
     </div>
