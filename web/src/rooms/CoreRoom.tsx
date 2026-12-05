@@ -41,7 +41,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
           {now.getFullYear()}.{String(now.getMonth() + 1).padStart(2, '0')}.{String(now.getDate()).padStart(2, '0')} · 周{WEEK[now.getDay()]} · {SLOT_TITLE[slotOf(now)]}
         </div>
         <h1 className="greeting">{greet(mode, now)}</h1>
-        <div className="byline">— {persona?.display_name ?? '薇拉'} · {face.short}</div>
+        <div className="byline">— {persona?.display_name ?? '薇塔'} · {face.short}</div>
 
         <div className="faces" role="radiogroup" aria-label="情境切档">
           {MODE_FACES.map((f) => (

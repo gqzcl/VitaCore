@@ -56,7 +56,7 @@ export const SPECIMEN_MOTES: Mote[] = [
   m('提过一句想学大提琴，之后再没提。', 'personal_life', 95, 0.2, 0.3, 0, { channel: 'subconscious' }),
   m('早期的 embedding 用的是 768 维，后来统一到 bge-m3 1024 维。', 'project', 120, 0.4, 0.1, 1, { contradictions: 1 }),
   m('某次会议纪要：确认 L0 只能通过 Git PR 修改。', 'work', 150, 0.75, 0.2, 2),
-  m('凌晨两点还在调容器网络，被薇拉劝去睡觉。', 'personal_life', 4, 0.3, 0.6, 1, { channel: 'subconscious' }),
+  m('凌晨两点还在调容器网络，被薇塔劝去睡觉。', 'personal_life', 4, 0.3, 0.6, 1, { channel: 'subconscious' }),
   m('reembed 要走双写切换，不能停机。', 'knowledge', 8, 0.65, 0.2, 2),
   m('有一阵子想用 Python 重写 Worker，后来作罢。', 'project', 200, 0.2, 0.2, 0, { contradictions: 1 }),
   m('Trigger：碰到并发写冲突 → Judgment：先查排他约束，再考虑锁。', 'work', 15, 0.9, 0.3, 4, { kind: 'rule', pinned: true }),

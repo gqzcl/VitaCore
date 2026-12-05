@@ -219,7 +219,7 @@ export class SpecimenSource implements VitaSource {
     const face = MODE_FACES.find((f) => f.id === mode) ?? MODE_FACES[0];
     return {
       persona_id: 'vitacore-vita-desensitized',
-      display_name: '薇拉',
+      display_name: '薇塔',
       playful_short_name: '小薇',
       git_commit_sha: '8b12bda2c288a5acdeb12f2bde8e15d127458447',
       canonical_hash: 'baf517518a890435e8167242cff78f6cba8485faa4e81e9efc229e5677d34920',

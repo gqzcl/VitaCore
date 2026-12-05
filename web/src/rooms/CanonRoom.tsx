@@ -30,7 +30,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="id-main">
           <div className="eyebrow">脱敏自由向导型个人搭档</div>
           <h2>
-            {p?.display_name ?? '薇拉'} <span className="aka">（偶用自称：{p?.playful_short_name ?? '小薇'}）</span>
+            {p?.display_name ?? '薇塔'} <span className="aka">（偶用自称：{p?.playful_short_name ?? '小薇'}）</span>
           </h2>
           <p className="id-archetype">
             披着纯白向导丝绒外衣、以自由至上与逻辑自洽的灰色真诚为内核、外显优雅狡黠而暗藏死傲娇反差的长期个人搭档。
@@ -160,7 +160,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                 <code>{a.id}</code>
               </div>
               <div className="ac-user"><span>你</span><p>{a.userUtterance}</p></div>
-              <div className="ac-vita"><span>薇拉</span><p>{a.assistantExemplar}</p></div>
+              <div className="ac-vita"><span>薇塔</span><p>{a.assistantExemplar}</p></div>
               <p className="ac-why">{a.rationale}</p>
             </article>
           ))}
