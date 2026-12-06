@@ -9,7 +9,7 @@
 2. **双通道防跟踪狂 + 防 MemDrift**：
    - 召回结果必须先执行 `Scope Before Ranking` 域白名单过滤。
    - 输出拆分为 `<explicit_facts>`（允许自然引用）与 `<subconscious_context>`（仅静默校准风格与深度，禁止口头说“我记得你曾说过”）。
-   - `work_*` 模态或请求携带代码/运维/财务工具时，代码层硬性剔除 `personal_life` 域记忆。
+   - `work_*` / `isolation_policy: work_isolated` 模态或请求携带代码/运维/财务工具时，代码层硬性剔除 `personal_life` 域记忆。
 3. **墓碑与会话血缘遗忘**：
    - 单条遗忘/驳回必须写入 `memory_tombstones`（NFC UTF-8 哈希 + 向量近义拦截，默认初始阈值 0.90）。
    - 会话污染支持 `pavo forget --session <id>`：写入 `forgotten_sessions` 墓碑并按血缘原子清理 L1/L2/队列残留，混杂受污染证据的 L3 结论整条下线重算。

@@ -56,6 +56,6 @@ npm run build
 
 ## 安全与凭据边界
 
-- **纯内存凭据**：运行期 `X-Memory-Api-Key` 仅保存在 `VitaCoreMcpClient` 实例内存字段中，页面刷新即清空；不读写 `localStorage`、`sessionStorage`、Cookie 或 URL 参数。
+- **运行期凭据边界**：默认仅保存于 `VitaCoreMcpClient` 实例内存字段，不写入 `sessionStorage`、Cookie 或 URL 参数；当访问本机回环地址（`localhost` / `127.0.0.1` / `[::1]`）且用户显式勾选「记住凭据」时，才会写入本机 `localStorage`（非回环地址自动禁用持久化）。
 - **L0 物理只读与人工治理通道**：Agent、MCP 工具与夜间做梦引擎对 L0 保持零写权限；`#/canon` 下的 L0 编辑、服务端默认情境切换与 MCP 工具描述覆写通过独立 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 路由严格校验 `PAVO_ADMIN_API_KEY`（拒绝 `PAVO_MEMORY_API_KEY`），经编译验证写入 `persona-repo/` 并热同步后立即同步刷新管理页全局展示。
 - **高危写入确认**：`record_insight`（实时/精细写入）、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_decide`、`kb_review_proposal`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_import_bundle(dry_run: false)`、写入 L0 `persona-repo/` 与实盘覆写/恢复 MCP 工具文案均需 `ConfirmDialog` 二次确认后才会发出调用。

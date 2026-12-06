@@ -16,10 +16,11 @@
 
 ## 核心特色与设计亮点
 
-- **Git 托管 L0 不可变人格 & 跨模型 6 桶编译器**
-  - L0 人格（`persona-repo/`）以去人称 Persona IR 存于 Git，运行时容器 `:ro` 物理只读，任何 Agent、MCP 工具或后台任务无法改写灵魂底座。
+- **数据驱动的 L0 人格与情境引擎 & 跨模型 6 桶编译器**
+  - L0 配置（`persona-repo/`）托管于 Git 仓库与 PG 只读投影，支持在 `persona.ir.yaml` 自由定义通用工作原则、表达风格或自定义人格章节，并在 `modes.yaml` 定义 **1..N 个**自定义情境与正交的 `isolation_policy`（`full` / `work_isolated` / `incognito`），无需绑定特定角色设定。
+  - **人类专属在线治理边界**：任何 Agent、MCP 工具或后台任务对 L0 保持**零写权限**；仅人类管理员可在 Web 管理台 `#/canon` 持 `PAVO_ADMIN_API_KEY` 通过 `/admin/api/persona` 在线编辑（表单/YAML/预设模板切换）并实时热同步至 PG18 与管理台全部页面，或通过 `pavo sync` 同步。
   - **Split-Prefix KV Cache 友好拓扑**：按 `Tools → L0 静态壳与模型补丁 → 静态基底 Anchors` 锁定缓存前缀断点；动态召回记忆、动态 Few-shot 与 A-Anchor 仅附着在最新用户消息尾部（`<vitacore_ephemeral>`），并在下轮自动剥离。
-  - 集成滞回模态切档、五大模型家族校准补丁、切换模型时自动摘要旧异构回复的**跨模型历史净化器**，以及防长对话漂移的周期 A-Anchor。
+  - 集成滞回模态切档、模型家族校准补丁、切换模型时自动摘要旧异构回复的**跨模型历史净化器**，以及防长对话漂移的周期 A-Anchor。
 
 - **PostgreSQL 18 单库全栈引擎（零多库同步）**
   - 全面利用 PG18 原生特性：`uuidv7()` 时间递增主键、显式 `STORED` `fts_tsv` 生成列、`halfvec` 按模型空间建部分表达式 HNSW 索引、`SET LOCAL hnsw.iterative_scan = relaxed_order`、`btree_gist` 排他事实防冲突，以及 `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` 原生事务队列。
@@ -44,8 +45,8 @@
   - **MemDrift 强工作模式隔离**：`work_*` 模态、携带代码/运维工具、`PAVO_FORCE_WORK_MODE=true` 或请求头 `X-Pavo-Force-Work-Mode: true` 硬性屏蔽 `personal_life` 域（覆盖记忆召回、MCP 资源、Dream、KB 读写回执及历史版本快照）。
   - **真无痕与血缘级联遗忘**：`X-Memory-Bypass: true` 持久化无明文 SHA-256 指纹并在截断/中断时启用防重放保底；无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
-- **内嵌本地个人管理台 Web UI (`/admin/`)**
-  - 编译时一键内嵌至二进制（`make build-with-web`），零持久化存储运行期 API Key（仅存浏览器内存），提供健康诊断、双时态图谱检索、做梦 Diff/日记审批、L0 只读/墓地检查与知识档案库工作台（含 `Cmd/Ctrl + K` 指令面板与交互图谱）。
+- **内嵌个人管理台 Web UI (`/admin/`)**
+  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供 7 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 宪法` / `06 档案`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 32 个 MCP 工具的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
 
 ---
 
@@ -62,7 +63,7 @@ flowchart TB
         AdminWeb["Embedded Web Admin UI (/admin/)"]
     end
     GitL0[("Git L0 Persona Repo (:ro)<br/>persona-repo/")]
-    PG18[("PostgreSQL 18 Single Core<br/>26 Tables · pgvector halfvec<br/>Bitemporal · SKIP LOCKED Jobs · KB")]
+    PG18[("PostgreSQL 18 Single Core<br/>28 Tables · pgvector halfvec<br/>Bitemporal · SKIP LOCKED Jobs · KB")]
     Worker["Async Background Worker<br/>pavo worker + Nightly Dream Cron"]
     Embed["Local Embedding / LLM<br/>bge-m3-int8 (1024d) · Extraction LLM"]
 
@@ -112,7 +113,7 @@ cp -n .env.example .env
 # 按需修改其中的 PAVO_MEMORY_API_KEY、PAVO_ADMIN_API_KEY 与 EXTRACTION / DREAM 模型密钥
 
 make up        # 启动 PostgreSQL 18 容器
-make migrate   # 执行 0001–0008 数据库迁移
+make migrate   # 执行 0001–0010 数据库迁移
 ```
 
 若启用本机 Embedding 服务，可先用以下健康检查确认 `1024` 维向量输出正常：
@@ -155,7 +156,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 | :--- | :--- |
 | `X-Memory-Api-Key` | VitaCore 网关鉴权凭据（当配置了 `PAVO_MEMORY_API_KEY` 或 `PAVO_ADMIN_API_KEY` 时必填） |
 | `X-Memory-Scope` | 指定作用域白名单（如 `work,project,knowledge`；工作模式自动剥离 `personal_life`） |
-| `X-Persona-Mode` | 显式切换人格模态：`work_engineering` / `work_analysis` / `casual_chat` / `incognito` |
+| `X-Persona-Mode` | 显式切换人格与隔离情境（支持任意在 `modes.yaml` 定义的情境 ID，如 `work_engineering` / `casual_chat` / `work` / `incognito`） |
 | `X-Pavo-Force-Work-Mode` | 设为 `true` 强制锁死工作域隔离，客户端/模型均无法通过参数降级 |
 | `X-Memory-Bypass` | 设为 `true` 开启单轮真无痕模式：不召回、不注入、不落盘，并持久化指纹防止后续重放 |
 | `X-Memory-Diagnostics` | 设为 `true` 在响应头返回召回耗时、桶占用与降级原因诊断 |
@@ -171,9 +172,12 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 
 ### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
 
-VitaCore 内置 **32 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动隐藏 5 个纯管理员工具，仅暴露 27 个安全工具）与 **6 个只读资源/模板**，并在工具响应 `content[1]` 同步内联 JSON、`ServerOptions.Instructions` 与参数枚举 Schema，开箱兼容各类大模型 MCP 客户端：
+VitaCore 内置 **32 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动隐藏 5 个纯管理员工具，仅暴露 27 个安全工具）与 **6 个只读资源/模板**，并在工具响应 `content[1]` 同步内联 JSON、`ServerOptions.Instructions` 与中文功能目录，开箱兼容各类大模型 MCP 客户端：
 
-- **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`
+- **服务端默认情境与客户端绑定（模型免猜 `mode`）**：`mode` / `active_mode` 参数对模型均为可选项。未传时，服务端自动按「客户端连接绑定（`X-Pavo-Mode` 请求头、`/mcp?mode=<id>` 查询参数或 `pavo mcp-stdio --mode`） → 管理员持久化服务端默认情境（`PUT /admin/api/runtime-mode` / Web `#/canon`） → `modes.yaml` `default_mode`」顺序解析，并在 `work_isolated` 或工作工具下强制隔离私域数据。
+- **在线微调 MCP 文案**：人类管理员可在 Web `#/canon` →「MCP 工具描述」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
+
+- **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`（可按客户端绑定 `?mode=work_engineering` 或请求头 `X-Pavo-Mode`）
 - **有状态兼容端点（MCP 2025-11-25）**：`http://127.0.0.1:8080/mcp/legacy`
 - **本地 Stdio 直连**：推荐以最小权限与工作域锁死参数启动：
   ```bash
@@ -247,16 +251,12 @@ VitaCore/
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 总体系统架构、L0–L3 状态模型、PG18 引擎、双轨网关与安全演化（Schema `0001–0008`） |
-| [KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | 个人与 Agent 共享分类知识档案库 (`kb`) 详细设计、32/18 工具契约与使用手册 |
-| [KB_ROADMAP.md](docs/KB_ROADMAP.md) | 知识档案库后续 P2/P3 演进路线与待做事项记录 |
-| [PHASE1_SPEC.md](docs/PHASE1_SPEC.md) | Phase 0 & Phase 1 核心架构规格与退出验收门禁 |
-| [PHASE2_SPEC.md](docs/PHASE2_SPEC.md) | Phase 2 向量空间治理、L1 图谱、Anthropic/MCP 协议扩展与编译增强 |
-| [PHASE3_SPEC.md](docs/PHASE3_SPEC.md) | Phase 3 离线三阶段做梦引擎与本地管理台前端规格及验收记录 |
-| [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md) | 跨平台接入与历史归档同步的工程避坑清单 |
-| [VITA_PERSONA_GUIDE.md](docs/VITA_PERSONA_GUIDE.md) | 脱敏 L0 人格心理架构、话术特征、情境切档与防 OOC 检验基准 |
-| [SYNTHESIS_DIFF.md](docs/SYNTHESIS_DIFF.md) | 方案融合取舍与设计差异备忘 |
-| [web/README.md](web/README.md) | 管理台前端设计边界、运行期内存凭据规范与开发调试说明 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 总体系统架构、L0–L3 状态模型、PG18 引擎、双轨网关与安全演化（Schema `0001–0010`） |
+| [KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | 个人与 Agent 共享分类知识档案库 (`kb`) 详细设计、18 工具契约与 CLI/Web 使用手册 |
+| [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md) | 跨平台接入（Hooks / Remote MCP / `export-persona`）与历史归档同步的工程避坑清单 |
+| [web/README.md](web/README.md) | 管理台前端房间布局、运行期凭据边界与本地开发/构建说明 |
+| [integrations/hooks/README.md](integrations/hooks/README.md) | Antigravity、Claude Code 与 Codex CLI 的 Hook 与 MCP 接入指南 |
+| [integrations/cold-sync/README.md](integrations/cold-sync/README.md) | ChatGPT / Claude 离线归档冷同步导入与快捷指令脚本说明 |
 
 ---
 
@@ -264,7 +264,7 @@ VitaCore/
 
 ```bash
 make up               # 启动本地 PostgreSQL 18
-make migrate          # 执行全部 SQL 迁移（0001–0008）
+make migrate          # 执行全部 SQL 迁移（0001–0010）
 make sqlc             # 校验并生成 sqlc 数据访问代码
 make check-hygiene    # 检查文档与迁移卫生约束
 make test             # 运行全量 Go 测试（含 -race 竞态检测）

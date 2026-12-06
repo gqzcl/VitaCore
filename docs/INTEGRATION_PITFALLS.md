@@ -4,13 +4,14 @@
 
 ---
 
-## 1. 严禁全局有状态的 `switch_persona_mode` MCP 工具
+## 1. 严禁 Agent 可调用的全局 `switch_persona_mode` MCP 工具
 
-- **问题风险**：VitaCore 的 `/mcp` 端点按无状态 Streamable HTTP 设计。若实现一个服务端全局生效的 `switch_persona_mode` 工具，当用户同时在桌面端使用 Codex（工程模态 `work_engineering`）并在其他客户端闲聊（`casual_chat`）时，后一次切换会覆盖全局模态，引发 **MemDrift 域串扰**（把私人生活记忆误漏进研发上下文）或人格语风突然漂移。
+- **问题风险**：如果允许模型通过 MCP 工具自主切换服务端全局状态，编码 Agent（工作隔离态）和日常闲聊客户端之间会相互覆盖，引发 **MemDrift 域串扰**；同时如果强迫模型自己每次靠猜来传 `mode`，同样容易出错。
 - **工程铁律**：
-  - 始终保持模态**无状态、按请求传入**：所有 MCP 工具（`bootstrap_session`、`get_persona_context`、`recall_memory`、`query_graph`、`memory_briefing`）与 HTTP 接口均通过每次请求的 `mode` 参数指定当前模态，绝不持久化服务端全局活跃模态。
-  - 面向编码 Agent 挂载 `pavo mcp-stdio` 时，默认以 `--trust agent`（隐藏管理员提案审批与硬删工具，写入落 `candidate`）运行，并推荐强制传入 `--mode work_engineering --force-work-mode` 由服务端锁死工作域隔离，避免完全依赖模型自觉传参。
-  - 若客户端自身需要持久化切档，应在客户端本地会话状态或项目规则文件中维护，每次请求显式携带 `mode`。
+  - **绝不向 Agent 暴露修改全局情境的工具**；全局默认情境仅限人类管理员在 Web `#/canon` 或受 `PAVO_ADMIN_API_KEY` 保护的 `PUT /admin/api/runtime-mode` 中切换（持久化于 `runtime_settings`）。
+  - **连接级绑定 + 服务端兜底（模型免传 `mode`）**：
+    1. 编码 Agent 推荐通过 `pavo mcp-stdio --mode work_engineering --force-work-mode` 启动，或通过 Streamable HTTP URL/请求头按连接锁定（`/mcp?mode=work_engineering` 或 `X-Pavo-Mode: work_engineering`）；
+    2. 模型调用 `recall_memory`、`bootstrap_session`、`kb_search` 等工具时默认无需传 `mode`，服务端按「显式入参 → 连接绑定 → 管理员默认情境 → `modes.yaml` `default_mode`」确定性解析，并在 `work_isolated` / 工作工具下硬性屏蔽私域。
 
 ---
 
@@ -29,7 +30,7 @@
 
 - **问题风险**：本机 `pavo serve` 单二进制同时挂载了代理网关（`/v1/*`、`/anthropic/*`）、轻量记忆接口（`/internal/*`）、个人管理台（`/admin/`）和 MCP（`/mcp`、`/mcp/legacy`）。若通过 Cloudflare Tunnel、Tailscale Funnel 或反向代理把整个 `127.0.0.1:8080` 直接暴露到公网，会把管理台、代理通道和局部内网接口一并暴露。
 - **工程铁律**：
-  - **路径白名单**：任何公网反代/隧道层**仅允许转发 `/mcp`**（及按需 `/mcp/legacy`）；**严禁暴露 `/admin/`、`/internal/recall`、`/internal/ingest`、`/v1/*` 与 `/anthropic/*`**。
+  - **路径白名单**：任何公网反代/隧道层**仅允许转发 `/mcp`**（及按需 `/mcp/legacy`）；**严禁暴露 `/admin/`、`/admin/api/*`、`/internal/recall`、`/internal/ingest`、`/v1/*` 与 `/anthropic/*`**。
   - **强制鉴权**：只要开启公网转发，服务端必须配置强随机 `PAVO_MEMORY_API_KEY`（绝不裸奔无鉴权开放个人记忆库），使用 HTTPS 传输，且客户端凭据只能填入平台安全凭据配置栏（禁止发进对话内容）。
   - **严格 CORS 白名单**：`/mcp` 与 `/internal/*` 的 CORS `Access-Control-Allow-Origin` **禁止使用通配符 `*`**，仅精确回显 `PAVO_ALLOWED_ORIGINS` 白名单内匹配的 Origin。
 

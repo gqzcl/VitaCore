@@ -46,14 +46,14 @@ Add the marker pair to `GEMINI.md` in the workspace, then generate the Gemini sh
 "${PAVO_BIN:-pavo}" export-persona --target gemini --mode work_engineering --out GEMINI.md --replace-markers
 ```
 
-Merge one of these `vitacore` entries into `.agents/mcp_config.json`. For stdio, the `command` can be `pavo` on the App's `PATH` or your local executable path. For local Streamable HTTP, run `pavo serve` and use the `serverUrl` entry. For an authenticated server, configure `Authorization: Bearer …` through private client settings. A public reverse proxy should expose only the authenticated MCP route over HTTPS. [Antigravity MCP configuration](https://antigravity.google/docs/mcp)
+Merge one of these `vitacore` entries into `.agents/mcp_config.json`. For stdio, the `command` can be `pavo` on the App's `PATH` or your local executable path. For Streamable HTTP, run `pavo serve` and use the `serverUrl` entry (you can append `?mode=work_engineering` or set header `X-Pavo-Mode` to pin a mode for that client connection so the model does not need to specify `mode` on each tool call). For an authenticated server, configure `Authorization: Bearer …` through private client settings. A public reverse proxy should expose only the authenticated MCP route over HTTPS. [Antigravity MCP configuration](https://antigravity.google/docs/mcp)
 
 ```json
 {"mcpServers":{"vitacore":{"command":"pavo","args":["mcp-stdio","--mode","work_engineering","--force-work-mode"]}}}
 ```
 
 ```json
-{"mcpServers":{"vitacore":{"serverUrl":"http://127.0.0.1:8080/mcp"}}}
+{"mcpServers":{"vitacore":{"serverUrl":"http://127.0.0.1:8080/mcp?mode=work_engineering"}}}
 ```
 
 ## Claude Code
@@ -86,8 +86,8 @@ Add this block to the workspace's `CLAUDE.md`. To replace it with the compiled p
 
 ```markdown
 <!-- VITACORE:BEGIN -->
-Use VitaCore for relevant project context. Pass mode `work_engineering` and
-`has_work_tools: true` when calling `recall_memory`.
+Use VitaCore for relevant project context (bound to work isolation via mcp-stdio flags).
+Omit `mode` in tool calls unless switching explicitly.
 <!-- VITACORE:END -->
 ```
 
@@ -122,7 +122,7 @@ Add this block to the workspace's `AGENTS.md`. To replace it with the compiled p
 
 ```markdown
 <!-- VITACORE:BEGIN -->
-Use VitaCore for relevant project context. Pass mode `work_engineering` and
-`has_work_tools: true` when calling `recall_memory`.
+Use VitaCore for relevant project context (bound to work isolation via mcp-stdio flags).
+Omit `mode` in tool calls unless switching explicitly.
 <!-- VITACORE:END -->
 ```

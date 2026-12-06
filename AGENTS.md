@@ -2,10 +2,9 @@
 
 ## 项目定位
 VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Agent 记忆与人格系统，单 Go 二进制 `pavo` 同时提供 CLI、HTTP/MCP 双轨网关与异步 Worker。
-- 完整架构（已融合两份研究报告与脱敏人格蓝本）：`docs/ARCHITECTURE.md`
-- 个人与 Agent 共享知识档案库设计：`docs/KNOWLEDGE_BASE.md`（后续 P2/P3 演进参考：`docs/KB_ROADMAP.md`）
-- 融合取舍与查漏补缺清单：`docs/SYNTHESIS_DIFF.md`
-- 当前与各阶段里程碑及验收门槛：`docs/PHASE1_SPEC.md`、`docs/PHASE2_SPEC.md`、`docs/PHASE3_SPEC.md`
+- 总体系统架构与持久层边界：`docs/ARCHITECTURE.md`
+- 个人与 Agent 共享知识档案库契约与使用手册：`docs/KNOWLEDGE_BASE.md`
+- 跨平台接入与多客户端防踩坑规范：`docs/INTEGRATION_PITFALLS.md`
 - 模块细分约束：`.agents/rules/*.md`
 
 ## 固定技术栈
@@ -15,7 +14,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - 存储底座：PostgreSQL 18（`pgvector 0.8+` `halfvec` + `btree_gist` + `pg_trgm` + 可插拔中文检索后端 `fts_simple_trgm` / `pgroonga` / `pg_search`）
 
 ## 不可违背的工程铁律
-1. **L0 人格边界与人工管理通道**：严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/` 或覆盖 MCP 工具描述的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0 与工具描述。
+1. **L0 人格边界与人工管理通道**：严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/`、覆盖 MCP 工具描述或切换全局激活情境的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0、默认情境与工具描述。
 2. **PG18 与双时态语法约束**：
    - 全文 `tsvector` 生成列必须显式写 `STORED`（PG18 默认 `VIRTUAL` 不可建索引）。
    - 主键统一使用 PG18 原生 `uuidv7()`。
@@ -29,7 +28,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 5. **Split-Prefix KV Cache 与 MemDrift 隔离**：
    - 静态前缀（Tools → 编译 L0 壳 → 静态基底锚点）锁死在缓存断点前，严禁混入动态时间戳或召回记忆。
    - 瞬态记忆与动态 Few-shot 统一附着在最新 user 消息尾部，下轮入库与历史归一化时必须剥离（防回环再摄入与缓存击穿）。
-   - `work_*` 模态、携带代码/运维工具或开启 `PAVO_FORCE_WORK_MODE=true` / `X-Pavo-Force-Work-Mode: true` 时，代码层硬性屏蔽 `personal_life` 域记忆与档案（防 MemDrift，调用方不可降级）。
+   - `work_*` / `isolation_policy: work_isolated` 模态、携带代码/运维工具或开启 `PAVO_FORCE_WORK_MODE=true` / `X-Pavo-Force-Work-Mode: true` 时，代码层硬性屏蔽 `personal_life` 域记忆与档案（防 MemDrift，调用方不可降级）。
    - HTTP MCP 与 `/internal/*` 按 `PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权，非回环监听无 `PAVO_MEMORY_API_KEY` 拒绝启动。
 6. **数据访问层规范**：任何表结构变更必须新增 Goose SQL 迁移并运行 `sqlc generate`，禁止手改 `internal/store/sqlcgen/`。
 
@@ -38,16 +37,16 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/core/`：零外部依赖的领域模型与接口契约（所有包以此对齐）
 - `internal/config/` 与 `internal/app/`：配置加载与服务装配接线
 - `internal/internalapi/`：受鉴权与严格白名单 CORS 保护的 `/internal/recall` 与 `/internal/ingest` 轻量端点
-- `internal/store/`：Goose 迁移（`0001–0008`）、sqlc 查询与生成代码
-- `internal/persona/`：Git IR 同步、跨模型编译器、多目标只读导出与 marker 合并、滞回切档、五大模型补丁、压缩重锚定与 A-Anchor
+- `internal/store/`：Goose 迁移（`0001–0010`）、sqlc 查询与生成代码
+- `internal/persona/`：Git IR 同步、数据驱动自定义章节与 1..N 情境、跨模型编译器、多目标导出与 marker 合并、滞回切档、压缩重锚定与 A-Anchor
 - `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 18 个 `kb_*` 工具）、6 只读资源/模板（含 `kb://categories` 与 `kb://records/{code}`）与 `stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 18 个 `kb_*` 工具及中文文档目录）、6 只读资源/模板（含 `kb://categories` 与 `kb://records/{code}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚
 - `internal/dream/`：Light → REM → Deep 三阶段离线做梦引擎、门控、Diff/日记与单事务回滚
-- `internal/e2e/`：Phase 1、Phase 2/3、知识档案库与跨平台接入端到端集成验收测试
+- `internal/e2e/`：端到端与仓库卫生集成验收测试
 - `integrations/`：外部 Agent Hooks 脚本/配置示例（`hooks/`）与 ChatGPT/Claude 历史归档冷同步工具（`cold-sync/`）
-- `web/`：本机个人管理员前端控制台（直连 `/healthz` 与 `/mcp`，遵循 L0 只读与内存态运行期凭据边界）
+- `web/`：本机个人管理员前端控制台（直连 `/healthz`、`/mcp` 与 `/admin/api/*`，遵循 L0 Agent 只读与本机回环可选凭据边界）
 
 ## 标准验证命令
 - 启动本地 PG18：`make up`

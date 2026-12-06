@@ -92,7 +92,7 @@
 实现位于 [service.go](../internal/kb/service.go)、[entries_proposals.go](../internal/kb/entries_proposals.go)、[lifecycle.go](../internal/kb/lifecycle.go)、[portability.go](../internal/kb/portability.go)、[graph.go](../internal/kb/graph.go) 与 [diff.go](../internal/kb/diff.go)：
 
 1. **人类管理员 vs Agent 凭据边界（`PAVO_ADMIN_API_KEY` / `PAVO_MEMORY_API_KEY`）**：
-   - `pavo mcp-stdio` 与本机 CLI（`pavo kb`）拥有 `user_explicit` 人类管理员信任等级；HTTP MCP（`/mcp`、`/mcp/legacy`）与 `/internal/*` 默认仅授予 `assistant_derived` Agent 等级（即使开发期未配 Key 也绝不隐式升权），**只有匹配 `PAVO_ADMIN_API_KEY` 时才提升为 `user_explicit`**。
+   - 本机 CLI（`pavo kb`）拥有 `user_explicit` 人类管理员信任等级；`pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行（仅显式传 `--trust admin` 时授管理员权限）；HTTP MCP（`/mcp`、`/mcp/legacy`）与 `/internal/*` 默认仅授予 `assistant_derived` Agent 等级（即使开发期未配 Key 也绝不隐式升权），**只有匹配 `PAVO_ADMIN_API_KEY` 时才提升为 `user_explicit`**。
    - **禁止 Agent 调用的高危/管理动作**：`kb_review_proposal`、`kb_upsert_category`、`kb_delete_category`、`kb_delete_record(hard_delete: true)`、`kb_import_bundle`、`dream_decide` 均强制校验 `user_explicit`，Agent 无法自批自己的提案或将 `pending_review` 分类降级为 `direct`。
    - **非管理员租户锁定**：HTTP MCP / `/internal/recall` 仅允许人类管理员显式覆写 `tenant_id`，Agent 请求一律锁定服务端 `PAVO_TENANT_ID`。
 2. **Memory Defense 写前清洗**：通过 `memory.Defense.CleanText` 对标题、摘要、正文、标签、变更备注、追加日志文本及 `metadata` JSON 内部字符串递归执行隐形字符剥离、密钥正则/熵值脱敏（`[REDACTED_SECRET]`）与 NFC 规范化。
@@ -171,16 +171,10 @@
 ./bin/pavo reembed --tables kb_records --apply
 ```
 
-### 6.2 Web 管理台「知识档案库」页面 ([KnowledgeBasePage.tsx](../web/src/pages/KnowledgeBasePage.tsx))
+### 6.2 Web 管理台「06 档案」工作台 ([ArchiveRoom.tsx](../web/src/rooms/ArchiveRoom.tsx))
 
-访问 `http://127.0.0.1:8080/admin/`，如后端配置了 `PAVO_ADMIN_API_KEY`，请在顶栏运行期 Key 输入框填入管理员 Key（仅驻留浏览器内存）以解锁审批、分类管理、硬删除与正式导入；切换至「**知识档案库**」：
-- **全局 `Cmd/Ctrl + K` 指令面板 & 暗色科幻终端主题**：顶栏支持一键切换「日间清晰 / 暗色终端（`[data-theme="sci-fi-dark"]`）」与唤起指令面板；支持直接输入档案编号跳转或组合语法（`cat:tech status:active tag:pg18 attr:env=prod 关键词`）。
-- **分类动态表单与策略管理**：选定分类后自动渲染对应结构化属性输入与筛选器；「分类管理」支持编辑 `field_schema`、切换 `direct` / `pending_review` 写入策略，以及带 `ConfirmDialog` 保护的分类合并重编号。
-- **工作区四视图**：支持切换「**列表索引**」「**关联网络图谱**（纯 React+SVG 交互式节点点击跳转）」「**待审提案**（逐条查看载荷并批准/驳回）」与「**回收站**（恢复或二次确认彻底清除）」。
+访问 `http://127.0.0.1:8080/admin/#/archive`，通过顶栏右侧「样本记忆 / 连接状态」抽屉输入 `PAVO_ADMIN_API_KEY` 以解锁审批、分类管理、硬删除与正式导入；工作台支持：
+- **全局 `Cmd/Ctrl + K` 指令面板 & 昼/夜双主题**：支持切换日间（`day`）/ 午夜梦墨（`dream`）主题与快速检索，支持输入档案编号直达或组合筛选语法（`cat:tech status:active tag:pg18 attr:env=prod 关键词`）。
+- **分类动态表单与策略管理**：选定分类后自动渲染对应结构化属性输入与筛选器；「分类管理」支持编辑 `field_schema`、切换 `direct` / `pending_review` 写入策略，以及带 `ConfirmDialog` 二次确认的分类合并重编号。
+- **四视图工作区**：支持切换「**列表索引**」「**关联网络图谱**（SVG 交互节点直跳）」「**待审提案**（逐条核对载荷并批准/驳回）」与「**回收站**（恢复或二次确认硬删除）」。
 - **档案详情、时间线与导入导出**：详情页支持 `[[TECH-0001]]` 引用直跳、旧编号重定向提示、正文底部快捷追加时间线日志、Unified Diff 版本对比与回滚，以及一键 JSON/Markdown 批量导入导出弹窗（先 `dry-run` 预览后正式写入）。
-
----
-
-## 7. 后续演进参考
-
-暂未包含在当前版本中的 P2/P3 与扩展能力（如长文档切片向量化、AI 速记自动归档、与 L1/L3/DreamEngine 联动、代理热路径自动召回及附件托管），已统一整理在 [KB_ROADMAP.md](KB_ROADMAP.md) 中供后续迭代评估。

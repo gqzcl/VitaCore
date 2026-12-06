@@ -17,7 +17,7 @@
 
 | 层级 | 核心职责 | 权威介质 | 写入权限 | 时态与遗忘策略 | 上下文注入槽位 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **L0 核心人格层** | 去人称 Persona IR、人类不可变铁律、情境切档配置、基底语料锚点 | Git 仓库 + PG 只读投影快照 | 仅人类 Git Commit/PR（容器 `:ro` 挂载） | Git SHA 版本化，永不衰减（权重恒为 1.0） | 静态前缀区（Bucket 2 + 3，强缓存） |
+| **L0 核心人格层** | 数据驱动 Persona IR（自定义章节）、人类不可变铁律、1..N 情境策略（`full` / `work_isolated` / `incognito`）、可选锚点 | Git 仓库 + PG 只读投影快照 | 仅人类 Git Commit/PR 或人类专属 `/admin/api/persona`（Agent/MCP/Worker 零写权限） | Git SHA 版本化，永不衰减（权重恒为 1.0） | 静态前缀区（Bucket 2 + 3，强 KV 缓存） |
 | **L1 双时态图谱与心智模型** | 规范实体、别名、共现矩阵、双时态事实边、活体 Markdown 心智模型页 | PostgreSQL 18（`kg_*` + `mental_models`） | 异步抽取写 `candidate`，高信任校验或做梦审阅晋升 `verified` | 双时态（`valid_period` + `system_period`，开放上界为 `NULL`）；有效期内不衰减 | 静态心智模型（Bucket 3）+ 动态事实（Bucket 5） |
 | **L2 情景记忆流** | 不可变原始对话证据 + 主题化自包含情景摘要 | PostgreSQL 18（`conversation_turns` + `memory_episodes`） | 网关短事务落盘原始轮次；异步 Worker 经 A-MAC 过滤后提炼情景 | 单时态发生时间 + 加权艾宾浩斯遗忘（四态生命周期） | 动态尾部（Bucket 5 `<explicit_facts>` / `<subconscious_context>`） |
 | **L3 经验规则与死胡同墓地** | Trigger → Judgment 规则（含行动边界）与 Dead-End Graveyard 四元组 | PostgreSQL 18（`experience_rules`） | 仅离线做梦（跨 ≥3 会话复现）或用户显式 `/bless` 经 Diff 批准入库 | 长期常青，支持 `superseded_by_id` 演化链 | 动态尾部优先装填（Bucket 5 顶部） |
@@ -47,8 +47,9 @@
 
 ### 4.1 轨道 A：MCP Server（无状态 2026-07-28 + 向下兼容）
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
-- **Agent 易用性与安全**：
-  - `ServerOptions.Instructions` 内置触发指南，核心工具附带“做什么 / 何时用 / 勿误用”多段描述及 JSON Schema `enum` 约束；所有返回结构化数据的工具同时在 `Content[1]` 输出紧凑 JSON（超 32 KiB 时安全封装预览信封），确保仅读取 `content` 的客户端也能拿到完整结果。
+- **Agent 易用性、模式绑定与安全**：
+  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`/`tools/list` 热生效），`tool_docs.go` 为全部 32 个工具提供人类可读中文功能说明与权限边界标注；所有返回结构化数据的工具同时在 `Content[1]` 输出紧凑 JSON（超 32 KiB 时安全封装预览信封），确保仅读取 `content` 的客户端也能拿到完整结果。
+  - **服务端主导默认情境 + 客户端绑定**：工具 Schema 中 `mode`/`active_mode` 为可选自由字段（不锁死 4 值枚举），模型默认无需传参；未传 `mode` 时服务端按「`X-Pavo-Mode` 请求头 / `/mcp?mode=<id>` 参数 → `runtime_settings` 持久化服务端默认情境（`PUT /admin/api/runtime-mode`） → CLI `--mode` → `modes.yaml` `default_mode`」解析，同时若情境为 `work_isolated` 则强制触发 `HasWorkTools` 防 MemDrift 隔离。
   - `bootstrap_session` 默认去重省略冗余 `static_shell`（支持按需 `include_shell: true`）；`tools/list` 按调用身份向非管理员隐藏 `adminOnlyTools`（27 vs 32），同时保留后端 `requireAdmin` 二道防线。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
 - **工具与资源集（零 L0 写权限，共 32 工具 + 6 资源/模板）**：
@@ -67,9 +68,9 @@
 
 ## 5. 跨模型人格编译器（Cross-Model Persona Compiler）
 
-编译器将 Git 托管的去人称 L0 Persona IR（`persona-repo/`）编译为适配五大模型家族（Claude、OpenAI、Gemini、DeepSeek、Qwen）的稳定请求载荷：
+编译器将 Git 托管的数据驱动 L0 Persona IR（`persona-repo/`，支持任意自定义章节与 1..N 个情境配置）编译为适配五大模型家族（Claude、OpenAI、Gemini、DeepSeek、Qwen）的稳定请求载荷：
 1. **6 桶硬性 Token 预算与 Split-Prefix 拓扑**：
-   - Bucket 1（Tools，ASCII 排序不增删）→ Bucket 2（静态 L0 壳 + 纠偏补丁，日期粒度到日）→ Bucket 3（3 组静态基底 Voice-DNA 锚点 + 锁定心智模型）→ **Cache Boundary** → Bucket 4（净化历史）→ Bucket 5（本轮瞬态记忆 `<explicit_facts>` / `<subconscious_context>` + 动态 Few-shot + A-Anchor，上限 1,200–1,800 Token）→ Bucket 6（输出预留 ≥ 4,096 Token）。
+   - Bucket 1（Tools，按名称 ASCII 排序不增删）→ Bucket 2（静态 L0 壳 + 纠偏补丁，日期粒度到日）→ Bucket 3（可选静态基底锚点 + 锁定心智模型）→ **Cache Boundary** → Bucket 4（净化历史）→ Bucket 5（本轮瞬态记忆 `<explicit_facts>` / `<subconscious_context>` + 动态 Few-shot + A-Anchor，上限 1,200–1,800 Token）→ Bucket 6（输出预留 ≥ 4,096 Token）。
 2. **滞回锁定切档**：显式控制立即切档；自动切档要求新模态置信度连续 2 轮 > 0.78 或强工具边界，防止频繁击穿前缀缓存。
 3. **跨模型历史净化器**：切换模型家族时，保留全部 user 消息与最近 1–2 轮 assistant 回复，将更早异构模型长回复替换为 `one_sentence_sum` 中立单句摘要，彻底剥离 `reasoning_content`，并在尾部注入 ~100 Token A-Anchor。
 4. **周期性 A-Anchor 防漂移**：每 12–15 轮、每次上下文压缩后首轮、或跨模型切换时单发重锚定。
@@ -97,11 +98,11 @@
 - **混合档案卡片、动态 Schema 与发号器**：`kb_categories` 预置 6 类默认前缀（`TECH`/`PROJ`/`SOP`/`EVNT`/`PERS`/`NOTE`）并支持自定义扩展、分类级 `field_schema` 表单模板与 `agent_write_policy`（`direct` / `pending_review`）；`kb_records` 同时承载状态/作用域/标签/JSONB 元数据、Markdown 正文与 `kb_record_entries` 时间线追加日志。
 - **渐进式多模式检索与域隔离**：`kb_search` 默认仅返回轻量索引卡与 `snippet`（节省 Agent 上下文），支持目录浏览、编号直达、词法（`STORED` `fts_tsv` + `pg_trgm` + 子串）、`halfvec(1024)` 语义检索、RRF 混合检索与 JSONB `@>` 属性过滤；向量不可用时自动降级词法，并继承 `MemDrift` 与 `Memory Defense` 密钥脱敏。
 - **治理闭环与可移植性**：支持 `kb_write_proposals` 写入提案审阅、软删除回收站（`deleted_at`）恢复与清除、分类合并重编号及 `kb_code_aliases` 旧编号重定向、全量不可变版本 Unified Diff 与无损 `N+1` 回滚、`kb_record_links` 双向关联图谱，以及 JSON/Markdown 批量导入导出。
-- 详细表结构、MCP 契约与 CLI 用法见 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)，后续 P2/P3 演进参考见 [KB_ROADMAP.md](KB_ROADMAP.md)。
+- 详细表结构、MCP 契约与 CLI/Web 用法见 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)。
 
 ---
 
-## 8. 完整系统清单与安全持久化设计（Schema `0001–0008`）
+## 8. 完整系统清单与安全持久化设计（Schema `0001–0010`）
 
 ### 8.1 代码模块全景
 
@@ -109,17 +110,17 @@
 | :--- | :--- |
 | `cmd/pavo/` | 单 Go 二进制 CLI（15 个顶层子命令：`serve`、`worker`、`mcp-stdio`、`doctor`、`hook`、`sync`、`export-persona`、`recall`、`ingest`、`reembed`、`facts`、`graveyard`、`dream`、`forget`、`kb`） |
 | `internal/core/` | 零外部依赖领域模型、契约接口、`ResolveEffectiveScopes` 域策略、模型家族识别与 Token 估算 |
-| `internal/config/` & `internal/app/` | 多路径配置发现（`$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env` 与相对 `persona-repo` 解析）、`PAVO_EMBEDDING_DIM = 1024` 守卫、依赖装配、`DegradedDB` 显式状态、`/healthz` 与 `/admin/` 托管 |
-| `internal/store/` | Goose 迁移（`0001–0008`，26 张 PG18 核心表）、`sqlc` 类型安全查询、事务与 `uuidv7()` 双时态约束 |
-| `internal/persona/` | Git IR 只读同步（`os.OpenRoot`）、6 桶编译器、多目标 `--replace-markers` 导出、滞回切档、五大家族补丁与风格指纹回归 |
+| `internal/config/` & `internal/app/` | 多路径配置发现（`$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env`）、依赖装配、`DegradedDB` 显式状态、`/healthz`、人类专属 `/admin/api/*` 与 `/admin/` 托管 |
+| `internal/store/` | Goose 迁移（`0001–0010`，28 张 PG18 核心表）、`sqlc` 类型安全查询、事务与 `uuidv7()` 双时态约束 |
+| `internal/persona/` | Git IR 同步（`os.OpenRoot`）、数据驱动自定义章节与 1..N 情境、人类编辑器写入+本地 Commit+热同步、`PersonaOverview` 动态摘要与 6 桶编译器 |
 | `internal/proxy/` | OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、历史净化、`bypassTracker` 与有界采集 |
-| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`（会话绑定 + 逐包鉴权中间件）、32 个工具、6 个资源/模板与 `stdio` |
+| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、32 个工具（含中文文档目录与热覆写）、6 个资源/模板、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
 | `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、四路混合 RRF 召回、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |
 | `internal/kb/` | 个人与 Agent 共享知识档案库：分类动态 Schema、发号器与重定向、渐进式检索、时间线日志、8 路径安全阀、图谱、diff/回滚与导入导出 |
 | `internal/dream/` | Light → REM → Deep 三阶段离线做梦引擎、nil-pool 降级防护、结构性污点/OpenClaw 门控、单事务快照回滚与 `evidence_*` 血缘追踪 |
-| `integrations/` & `web/` | Antigravity / Claude Code / Codex Hooks 与归档冷同步脚本；Vite + React 19 + TypeScript 本地个人管理员台 |
-| `internal/e2e/` | Phase 1、Phase 2/3、KB 端到端与仓库卫生门禁（`hygiene_test.go`） |
+| `integrations/` & `web/` | Antigravity / Claude Code / Codex Hooks 与归档冷同步脚本；Vite + React 19 + TypeScript 7 房间个人管理台 |
+| `internal/e2e/` | 端到端集成测试与仓库卫生门禁（`hygiene_test.go`） |
 
 ### 8.2 PostgreSQL 18 迁移与核心表组
 
@@ -129,10 +130,11 @@
 4. **L3 规则、墓地、墓碑与遗忘**：`experience_rules`、`memory_tombstones`、`forgotten_sessions`、`memory_edit_proposals`（`0001`, `0003`）。
 5. **异步队列、离线做梦与审计**：`memory_jobs`、`dream_runs`、`dream_proposals`（`0008` 补充直接血缘列）、`retrieval_audit_logs`（`0001`, `0003`, `0004`）。
 6. **分类知识档案库 (`kb`)**：`kb_categories`、`kb_records`、`kb_record_versions`、`kb_record_entries`、`kb_write_proposals`、`kb_code_aliases`、`kb_record_links`（`0005–0007`）。
+7. **人类管理员运行期配置**：`mcp_tool_overrides`（`0009`，MCP 工具描述与 `ServerOptions.Instructions` 覆盖）、`runtime_settings`（`0010`，服务端激活默认情境 `active_default_mode`）。
 
 ### 8.3 纵深安全边界设计
 
 - **双级认证与监听保护**：非回环监听无 `PAVO_MEMORY_API_KEY` 启动即 `fail-closed`；`PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权。`/mcp/legacy` 在 HTTP 层绑定会话主体的同时，通过 `AddReceivingMiddleware` 每次分发从请求头实时重算权限等级与工作模式。
-- **全链路 MemDrift 强工作模式隔离**：满足 `work_*` 模态、工具声明检测、请求头 `X-Pavo-Force-Work-Mode: true` 或环境变量 `PAVO_FORCE_WORK_MODE=true` 之一时，调用方不可降级；强制屏蔽 `personal_life` / `diary` 域的记忆召回、MCP 心智模型与墓地资源、`dream_inspect`/`latest-diary` 入口，以及 KB 搜索、图谱、提案、全 7 类写回执与版本历史快照（按每版自身 `scope_domain` 在同一 `REPEATABLE READ` 快照内过滤）。
+- **全链路 MemDrift 强工作模式隔离**：满足 `work_*` / `isolation_policy: work_isolated` 模态、工具声明检测、请求头 `X-Pavo-Force-Work-Mode: true` 或环境变量 `PAVO_FORCE_WORK_MODE=true` 之一时，调用方不可降级；强制屏蔽 `personal_life` / `diary` 域的记忆召回、MCP 心智模型与墓地资源、`dream_inspect`/`latest-diary` 入口，以及 KB 搜索、图谱、提案、全 7 类写回执与版本历史快照（按每版自身 `scope_domain` 在同一 `REPEATABLE READ` 快照内过滤）。
 - **KB 8 路径安全阀**：`create`（含 `related_codes` 目标分类联动）、`update`、`append`、`rollback`、`delete`（含 `pending_review` 提案暂存）、`restore`、`manage_links`、`delete_category` 全部纳入权限与分类策略校验，受保护 `rollback` 暂存回执绝不泄露出目标正文。
 - **信任定级、幻觉拦截与遗忘血缘闭环**：无源 turn 证据的 `assistant_derived` 洞察固定为 `candidate`；抽取总结与事实引证解耦校验；`forgetSession` 同事务删除受影响 `mental_models` 并脱敏/置空 `dream_proposals` 与 `dream_runs` 快照；降级无库启动（`AllowDegradedDB`）下 Dream 全入口返回明确不可用错误，绝不击穿代理进程。
