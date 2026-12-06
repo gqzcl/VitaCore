@@ -361,4 +361,30 @@ describe('VitaCoreMcpClient', () => {
       },
     ]);
   });
+
+  it('returns full envelope and timing from callToolRaw without dropping empty args', async () => {
+    let sentArgs: unknown;
+    const client = new VitaCoreMcpClient({
+      fetchImpl: async (_input, init) => {
+        sentArgs = JSON.parse(String(init?.body)).params.arguments;
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: 'invalid query' }],
+            structuredContent: { detail: 'query_text required' },
+          },
+        });
+      },
+    });
+    const res = await client.callToolRaw('query_graph', { query_text: '', max_results: 10 });
+    expect(sentArgs).toEqual({ query_text: '', max_results: 10 });
+    expect(res.toolName).toBe('query_graph');
+    expect(res.mode).toBe('live');
+    expect(res.isError).toBe(true);
+    expect(res.errorMessage).toBe('invalid query');
+    expect(res.content).toEqual([{ type: 'text', text: 'invalid query' }]);
+    expect(res.structuredContent).toEqual({ detail: 'query_text required' });
+  });
 });

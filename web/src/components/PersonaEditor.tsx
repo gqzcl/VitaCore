@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { VitaCtx } from '../App';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PersonaEditTarget, VitaCtx } from '../App';
 import type { ImmutableRuleView, PersonaRepoState } from '../api/types';
 import { PERSONA_PRESETS, type PersonaPreset } from '../data/personaPresets';
+import {
+  findYamlKeyOffset,
+  parseAnchorsYaml,
+  parsePatchesYaml,
+  replaceBannedSlopBlock,
+  serializeAnchorsYaml,
+  serializePatchesYaml,
+  upsertBlockScalar,
+  upsertTopLevelScalar,
+  type ParsedAnchorsForm,
+  type ParsedPatchesForm,
+} from '../lib/personaYamlEdit';
 import { parseYamlDoc, unquoteYaml } from '../lib/yamlLite';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -216,12 +228,73 @@ function splitDomains(raw: string): string[] {
     .filter(Boolean);
 }
 
-export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
+interface ParsedIRBasic {
+  personaId: string;
+  description: string;
+  displayName: string;
+  playfulShortName: string;
+  archetype: string;
+  relationshipStance: string;
+  coreTemperament: string;
+  slopZh: string[];
+  slopEn: string[];
+  sectionKeys: string[];
+}
+
+const IR_SECTION_TITLE: Record<string, string> = {
+  core_psychology: '心理架构',
+  voice_dna: '声线与语言风格',
+  lifestyle_tastes_desensitized: '生活偏好与边界',
+  anti_ooc_guardrails: '防 OOC 红线',
+  working_principles: '工作与协作原则',
+  communication_style: '表达与沟通风格',
+  boundaries: '边界约束',
+};
+
+function parseIRBasic(yamlText: string): ParsedIRBasic {
+  const doc = parseYamlDoc(yamlText);
+  const idObj = (doc.identity && typeof doc.identity === 'object' ? doc.identity : {}) as Record<string, unknown>;
+  const voiceObj = (doc.voice_dna && typeof doc.voice_dna === 'object' ? doc.voice_dna : {}) as Record<string, unknown>;
+  const rawSlop = voiceObj.banned_slop_lexicon;
+  let slopZh: string[] = [];
+  let slopEn: string[] = [];
+  if (Array.isArray(rawSlop)) {
+    slopZh = rawSlop.map(String).filter(Boolean);
+  } else if (rawSlop && typeof rawSlop === 'object') {
+    const m = rawSlop as Record<string, unknown>;
+    if (Array.isArray(m.zh)) slopZh = m.zh.map(String).filter(Boolean);
+    if (Array.isArray(m.en)) slopEn = m.en.map(String).filter(Boolean);
+  }
+  const skip = new Set(['schema_version', 'persona_id', 'description', 'identity']);
+  const sectionKeys = Object.keys(doc).filter((k) => !skip.has(k));
+  return {
+    personaId: typeof doc.persona_id === 'string' ? doc.persona_id : '',
+    description: typeof doc.description === 'string' ? doc.description : '',
+    displayName: typeof idObj.display_name === 'string' ? idObj.display_name : '',
+    playfulShortName: typeof idObj.playful_short_name === 'string' ? idObj.playful_short_name : '',
+    archetype: typeof idObj.archetype === 'string' ? idObj.archetype : '',
+    relationshipStance: typeof idObj.relationship_stance === 'string' ? idObj.relationship_stance : '',
+    coreTemperament: typeof idObj.core_temperament === 'string' ? idObj.core_temperament : '',
+    slopZh,
+    slopEn,
+    sectionKeys,
+  };
+}
+
+export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaEditTarget | null }) {
   const [repo, setRepo] = useState<PersonaRepoState | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [activePath, setActivePath] = useState('modes.yaml');
+  const [irView, setIrView] = useState<'form' | 'yaml'>('form');
   const [rulesView, setRulesView] = useState<'form' | 'yaml'>('form');
   const [modesView, setModesView] = useState<'form' | 'yaml'>('form');
+  const [anchorsView, setAnchorsView] = useState<'form' | 'yaml'>('form');
+  const [patchesView, setPatchesView] = useState<'form' | 'yaml'>('form');
+  const [newSlopZh, setNewSlopZh] = useState('');
+  const [newSlopEn, setNewSlopEn] = useState('');
+  const [focusHint, setFocusHint] = useState('');
+  const [pendingYamlJumpKey, setPendingYamlJumpKey] = useState<string | null>(null);
+  const yamlRef = useRef<HTMLTextAreaElement>(null);
   const [gitCommit, setGitCommit] = useState(true);
   const [commitMsg, setCommitMsg] = useState('');
   const [loading, setLoading] = useState(true);
@@ -255,6 +328,31 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
     void loadRepo();
   }, [loadRepo]);
 
+  useEffect(() => {
+    if (!target) return;
+    setActivePath(target.path);
+    setFocusHint('');
+    if (target.path === 'persona.ir.yaml') {
+      if (!target.sectionKey || target.sectionKey === 'identity' || target.sectionKey === 'banned_slop_lexicon') {
+        setIrView('form');
+        setFocusHint(target.sectionKey === 'banned_slop_lexicon' ? '已定位到「禁止滑坡词」编辑区' : '已定位到「身份与基调」编辑区');
+      } else {
+        setIrView('yaml');
+        setPendingYamlJumpKey(target.sectionKey);
+        setFocusHint(`已定位到 ${IR_SECTION_TITLE[target.sectionKey] ?? target.sectionKey} (${target.sectionKey})`);
+      }
+    } else if (target.path === 'modes.yaml') {
+      setModesView('form');
+      if (target.sectionKey) setFocusHint(`已定位到情境：${target.sectionKey}`);
+    } else if (target.path === 'immutable_rules.yaml') {
+      setRulesView('form');
+    } else if (target.path === 'style_anchors.yaml') {
+      setAnchorsView('form');
+    } else if (target.path === 'patches/model_patches.yaml') {
+      setPatchesView('form');
+    }
+  }, [target]);
+
   const dirtyPaths = useMemo(() => {
     if (!repo) return [];
     return repo.files.filter((f) => (drafts[f.path] ?? f.content) !== f.content).map((f) => f.path);
@@ -262,8 +360,16 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
 
   const activeFile = repo?.files.find((f) => f.path === activePath) ?? repo?.files[0];
   const activeContent = activeFile ? (drafts[activeFile.path] ?? activeFile.content) : '';
+  const isIRFile = activeFile?.path === 'persona.ir.yaml';
   const isRulesFile = activeFile?.path === 'immutable_rules.yaml';
   const isModesFile = activeFile?.path === 'modes.yaml';
+  const isAnchorsFile = activeFile?.path === 'style_anchors.yaml';
+  const isPatchesFile = activeFile?.path === 'patches/model_patches.yaml';
+
+  const parsedIR = useMemo(
+    () => (isIRFile ? parseIRBasic(activeContent) : null),
+    [isIRFile, activeContent]
+  );
 
   const parsedRules = useMemo(
     () => (isRulesFile ? parseRulesYaml(activeContent) : null),
@@ -274,6 +380,29 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
     () => (isModesFile ? parseModesYaml(activeContent) : null),
     [isModesFile, activeContent]
   );
+
+  const parsedAnchors = useMemo(
+    () => (isAnchorsFile ? parseAnchorsYaml(activeContent) : null),
+    [isAnchorsFile, activeContent]
+  );
+
+  const parsedPatches = useMemo(
+    () => (isPatchesFile ? parsePatchesYaml(activeContent) : null),
+    [isPatchesFile, activeContent]
+  );
+
+  useEffect(() => {
+    if (!pendingYamlJumpKey || !isIRFile || irView !== 'yaml' || !yamlRef.current) return;
+    const off = findYamlKeyOffset(activeContent, pendingYamlJumpKey);
+    const el = yamlRef.current;
+    if (off) {
+      el.focus();
+      el.setSelectionRange(off.start, off.end);
+      const lineNo = activeContent.slice(0, off.start).split('\n').length - 1;
+      el.scrollTop = Math.max(0, lineNo * 19 - 60);
+    }
+    setPendingYamlJumpKey(null);
+  }, [pendingYamlJumpKey, isIRFile, irView, activeContent]);
 
   const updateDraft = (path: string, content: string) => {
     setDrafts((prev) => ({ ...prev, [path]: content }));
@@ -291,6 +420,14 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
 
   const updateModesForm = (next: ParsedModesForm) => {
     updateDraft('modes.yaml', serializeModesYaml(next));
+  };
+
+  const updateAnchorsForm = (next: ParsedAnchorsForm) => {
+    updateDraft('style_anchors.yaml', serializeAnchorsYaml(next));
+  };
+
+  const updatePatchesForm = (next: ParsedPatchesForm) => {
+    updateDraft('patches/model_patches.yaml', serializePatchesYaml(next));
   };
 
   const applyPreset = (preset: PersonaPreset) => {
@@ -463,6 +600,24 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
                     </p>
                   </div>
                   <div className="file-pane-actions">
+                    {isIRFile && (
+                      <div className="seg-toggle" role="group" aria-label="核心人格编辑视图">
+                        <button
+                          type="button"
+                          className={`seg-btn${irView === 'form' ? ' active' : ''}`}
+                          onClick={() => setIrView('form')}
+                        >
+                          基础表单
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn${irView === 'yaml' ? ' active' : ''}`}
+                          onClick={() => setIrView('yaml')}
+                        >
+                          YAML 源码
+                        </button>
+                      </div>
+                    )}
                     {isRulesFile && (
                       <div className="seg-toggle" role="group" aria-label="宪法编辑视图">
                         <button
@@ -499,6 +654,42 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
                         </button>
                       </div>
                     )}
+                    {isAnchorsFile && (
+                      <div className="seg-toggle" role="group" aria-label="锚点编辑视图">
+                        <button
+                          type="button"
+                          className={`seg-btn${anchorsView === 'form' ? ' active' : ''}`}
+                          onClick={() => setAnchorsView('form')}
+                        >
+                          锚点表单
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn${anchorsView === 'yaml' ? ' active' : ''}`}
+                          onClick={() => setAnchorsView('yaml')}
+                        >
+                          YAML 源码
+                        </button>
+                      </div>
+                    )}
+                    {isPatchesFile && (
+                      <div className="seg-toggle" role="group" aria-label="模型补丁编辑视图">
+                        <button
+                          type="button"
+                          className={`seg-btn${patchesView === 'form' ? ' active' : ''}`}
+                          onClick={() => setPatchesView('form')}
+                        >
+                          补丁表单
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn${patchesView === 'yaml' ? ' active' : ''}`}
+                          onClick={() => setPatchesView('yaml')}
+                        >
+                          YAML 源码
+                        </button>
+                      </div>
+                    )}
                     {(drafts[activeFile.path] ?? activeFile.content) !== activeFile.content && (
                       <button
                         type="button"
@@ -511,7 +702,188 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
                   </div>
                 </div>
 
-                {isRulesFile && rulesView === 'form' && parsedRules ? (
+                {focusHint && <div className="editor-alert ok">{focusHint}</div>}
+
+                {isIRFile && irView === 'form' && parsedIR ? (
+                  <div className="rules-form-wrap">
+                    <div className="rule-edit-card">
+                      <div className="sec-mini-h">
+                        <span>身份标识与基调 (identity)</span>
+                      </div>
+                      <div className="mode-form-row-2">
+                        <label className="rule-field">
+                          <span>人格标识 ID (persona_id)</span>
+                          <input
+                            type="text"
+                            className="mono"
+                            value={parsedIR.personaId}
+                            onChange={(e) => updateDraft('persona.ir.yaml', upsertTopLevelScalar(activeContent, 'persona_id', e.target.value))}
+                          />
+                        </label>
+                        <label className="rule-field">
+                          <span>显示名称 (display_name)</span>
+                          <input
+                            type="text"
+                            value={parsedIR.displayName}
+                            onChange={(e) => updateDraft('persona.ir.yaml', upsertBlockScalar(activeContent, 'identity', 'display_name', e.target.value))}
+                          />
+                        </label>
+                        <label className="rule-field">
+                          <span>偶用自称 (playful_short_name)</span>
+                          <input
+                            type="text"
+                            value={parsedIR.playfulShortName}
+                            onChange={(e) => updateDraft('persona.ir.yaml', upsertBlockScalar(activeContent, 'identity', 'playful_short_name', e.target.value))}
+                          />
+                        </label>
+                      </div>
+                      <label className="rule-field">
+                        <span>一句话定位说明 (description)</span>
+                        <input
+                          type="text"
+                          value={parsedIR.description}
+                          onChange={(e) => updateDraft('persona.ir.yaml', upsertTopLevelScalar(activeContent, 'description', e.target.value))}
+                        />
+                      </label>
+                      <label className="rule-field">
+                        <span>核心原型 (archetype)</span>
+                        <textarea
+                          rows={2}
+                          value={parsedIR.archetype}
+                          onChange={(e) => updateDraft('persona.ir.yaml', upsertBlockScalar(activeContent, 'identity', 'archetype', e.target.value))}
+                        />
+                      </label>
+                      <div className="form-row-2">
+                        <label className="rule-field">
+                          <span>关系定位 (relationship_stance)</span>
+                          <input
+                            type="text"
+                            value={parsedIR.relationshipStance}
+                            onChange={(e) => updateDraft('persona.ir.yaml', upsertBlockScalar(activeContent, 'identity', 'relationship_stance', e.target.value))}
+                          />
+                        </label>
+                        <label className="rule-field">
+                          <span>核心气质 (core_temperament)</span>
+                          <input
+                            type="text"
+                            value={parsedIR.coreTemperament}
+                            onChange={(e) => updateDraft('persona.ir.yaml', upsertBlockScalar(activeContent, 'identity', 'core_temperament', e.target.value))}
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="rule-edit-card">
+                      <div className="sec-mini-h">
+                        <span>人格章节快捷定位（心理架构 / 声线与语言风格 / 生活偏好 / 防 OOC 红线）</span>
+                      </div>
+                      <div className="ir-section-pills">
+                        {parsedIR.sectionKeys.map((sk) => (
+                          <button
+                            key={sk}
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => {
+                              setIrView('yaml');
+                              setPendingYamlJumpKey(sk);
+                              setFocusHint(`已定位到 ${IR_SECTION_TITLE[sk] ?? sk} (${sk})，可直接编辑嵌套文本与自定义章节`);
+                            }}
+                          >
+                            在 YAML 中编辑：{IR_SECTION_TITLE[sk] ?? sk} ({sk})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rule-edit-card">
+                      <div className="sec-mini-h">
+                        <span>禁止滑坡词表 (banned_slop_lexicon)</span>
+                      </div>
+                      <div className="slop-editor-cols">
+                        <div>
+                          <div className="rule-field">
+                            <span>中文禁用词（点词移除）</span>
+                          </div>
+                          <div className="slop-chips">
+                            {parsedIR.slopZh.map((w, i) => (
+                              <button
+                                key={`${w}-${i}`}
+                                type="button"
+                                className="slop-chip"
+                                title="点击移除"
+                                onClick={() => {
+                                  const nextZh = parsedIR.slopZh.filter((_, idx) => idx !== i);
+                                  updateDraft('persona.ir.yaml', replaceBannedSlopBlock(activeContent, nextZh, parsedIR.slopEn));
+                                }}
+                              >
+                                {w} ×
+                              </button>
+                            ))}
+                          </div>
+                          <div className="drawer-form" style={{ marginTop: 8 }}>
+                            <input
+                              value={newSlopZh}
+                              onChange={(e) => setNewSlopZh(e.target.value)}
+                              placeholder="添加中文禁用词…"
+                            />
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick={() => {
+                                const w = newSlopZh.trim();
+                                if (!w || parsedIR.slopZh.includes(w)) return;
+                                updateDraft('persona.ir.yaml', replaceBannedSlopBlock(activeContent, [...parsedIR.slopZh, w], parsedIR.slopEn));
+                                setNewSlopZh('');
+                              }}
+                            >
+                              添加
+                            </button>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="rule-field">
+                            <span>英文禁用词（点词移除）</span>
+                          </div>
+                          <div className="slop-chips">
+                            {parsedIR.slopEn.map((w, i) => (
+                              <button
+                                key={`${w}-${i}`}
+                                type="button"
+                                className="slop-chip"
+                                title="点击移除"
+                                onClick={() => {
+                                  const nextEn = parsedIR.slopEn.filter((_, idx) => idx !== i);
+                                  updateDraft('persona.ir.yaml', replaceBannedSlopBlock(activeContent, parsedIR.slopZh, nextEn));
+                                }}
+                              >
+                                {w} ×
+                              </button>
+                            ))}
+                          </div>
+                          <div className="drawer-form" style={{ marginTop: 8 }}>
+                            <input
+                              value={newSlopEn}
+                              onChange={(e) => setNewSlopEn(e.target.value)}
+                              placeholder="添加英文禁用词…"
+                            />
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick={() => {
+                                const w = newSlopEn.trim();
+                                if (!w || parsedIR.slopEn.includes(w)) return;
+                                updateDraft('persona.ir.yaml', replaceBannedSlopBlock(activeContent, parsedIR.slopZh, [...parsedIR.slopEn, w]));
+                                setNewSlopEn('');
+                              }}
+                            >
+                              添加
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : isRulesFile && rulesView === 'form' && parsedRules ? (
                   <div className="rules-form-wrap">
                     {parsedRules.parseWarning && (
                       <div className="editor-alert warn">{parsedRules.parseWarning}</div>
@@ -767,6 +1139,70 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
                               placeholder="进入该情境后模型应遵循的语气、优先级与输出风格"
                             />
                           </label>
+
+                          <div className="mode-form-extra">
+                            <label className="rule-field">
+                              <span>温度上限 (max_warmth: {(m.max_warmth ?? 0.5).toFixed(2)})</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                value={m.max_warmth ?? ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const next = [...parsedModes.modes];
+                                  next[idx] = {
+                                    ...m,
+                                    max_warmth: raw === '' ? undefined : Math.max(0, Math.min(1, Number(raw))),
+                                  };
+                                  updateModesForm({ ...parsedModes, modes: next });
+                                }}
+                                placeholder="0.00 - 1.00"
+                              />
+                            </label>
+                            <label className="rule-field">
+                              <span>推理强度 (reasoning_profile)</span>
+                              <select
+                                value={m.reasoning_profile}
+                                onChange={(e) => {
+                                  const next = [...parsedModes.modes];
+                                  next[idx] = { ...m, reasoning_profile: e.target.value };
+                                  updateModesForm({ ...parsedModes, modes: next });
+                                }}
+                              >
+                                <option value="">默认</option>
+                                <option value="low">low</option>
+                                <option value="medium">medium</option>
+                                <option value="medium_high">medium_high</option>
+                                <option value="high">high</option>
+                              </select>
+                            </label>
+                            <label className="check-label">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(m.tilde_allowed)}
+                                onChange={(e) => {
+                                  const next = [...parsedModes.modes];
+                                  next[idx] = { ...m, tilde_allowed: e.target.checked };
+                                  updateModesForm({ ...parsedModes, modes: next });
+                                }}
+                              />
+                              <span>允许波浪号 (tilde_allowed)</span>
+                            </label>
+                            <label className="check-label">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(m.playful_self_allowed)}
+                                onChange={(e) => {
+                                  const next = [...parsedModes.modes];
+                                  next[idx] = { ...m, playful_self_allowed: e.target.checked };
+                                  updateModesForm({ ...parsedModes, modes: next });
+                                }}
+                              />
+                              <span>允许俏皮自称 (playful_self_allowed)</span>
+                            </label>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -803,8 +1239,280 @@ export function PersonaEditor({ ctx }: { ctx: VitaCtx }) {
                       </span>
                     </div>
                   </div>
+                ) : isAnchorsFile && anchorsView === 'form' && parsedAnchors ? (
+                  <div className="rules-form-wrap">
+                    <div className="rules-form-list">
+                      {parsedAnchors.anchors.map((a, idx) => (
+                        <div key={`${idx}-${a.id}`} className="mode-form-card">
+                          <div className="mode-form-row">
+                            <label className="rule-field">
+                              <span>锚点 ID</span>
+                              <input
+                                type="text"
+                                className="mono"
+                                value={a.id}
+                                onChange={(e) => {
+                                  const next = [...parsedAnchors.anchors];
+                                  next[idx] = { ...a, id: e.target.value };
+                                  updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                                }}
+                              />
+                            </label>
+                            <label className="rule-field">
+                              <span>所属情境 (mode_tag)</span>
+                              <input
+                                type="text"
+                                className="mono"
+                                value={a.mode_tag}
+                                onChange={(e) => {
+                                  const next = [...parsedAnchors.anchors];
+                                  next[idx] = { ...a, mode_tag: e.target.value };
+                                  updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                                }}
+                              />
+                            </label>
+                            <label className="rule-field">
+                              <span>触发话题词 (逗号分隔)</span>
+                              <input
+                                type="text"
+                                value={a.topic_tags.join(', ')}
+                                onChange={(e) => {
+                                  const next = [...parsedAnchors.anchors];
+                                  next[idx] = { ...a, topic_tags: splitDomains(e.target.value) };
+                                  updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn-ghost rule-del-btn"
+                              onClick={() => {
+                                updateAnchorsForm({
+                                  ...parsedAnchors,
+                                  anchors: parsedAnchors.anchors.filter((_, i) => i !== idx),
+                                });
+                              }}
+                            >
+                              删除
+                            </button>
+                          </div>
+                          <div className="mode-form-extra">
+                            <label className="check-label">
+                              <input
+                                type="checkbox"
+                                checked={a.is_static_prefix}
+                                onChange={(e) => {
+                                  const next = [...parsedAnchors.anchors];
+                                  next[idx] = { ...a, is_static_prefix: e.target.checked };
+                                  updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                                }}
+                              />
+                              <span>锁入静态前缀 (is_static_prefix)</span>
+                            </label>
+                            <label className="check-label">
+                              <input
+                                type="checkbox"
+                                checked={a.is_a_anchor_pair}
+                                onChange={(e) => {
+                                  const next = [...parsedAnchors.anchors];
+                                  next[idx] = { ...a, is_a_anchor_pair: e.target.checked };
+                                  updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                                }}
+                              />
+                              <span>A-Anchor 重锚定对 (is_a_anchor_pair)</span>
+                            </label>
+                          </div>
+                          <label className="rule-field">
+                            <span>用户示例输入 (user_utterance)</span>
+                            <textarea
+                              rows={2}
+                              value={a.user_utterance}
+                              onChange={(e) => {
+                                const next = [...parsedAnchors.anchors];
+                                next[idx] = { ...a, user_utterance: e.target.value };
+                                updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                              }}
+                            />
+                          </label>
+                          <label className="rule-field">
+                            <span>标准示范回复 (assistant_exemplar)</span>
+                            <textarea
+                              rows={2}
+                              value={a.assistant_exemplar}
+                              onChange={(e) => {
+                                const next = [...parsedAnchors.anchors];
+                                next[idx] = { ...a, assistant_exemplar: e.target.value };
+                                updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                              }}
+                            />
+                          </label>
+                          <label className="rule-field">
+                            <span>设计意图说明 (rationale)</span>
+                            <input
+                              type="text"
+                              value={a.rationale}
+                              onChange={(e) => {
+                                const next = [...parsedAnchors.anchors];
+                                next[idx] = { ...a, rationale: e.target.value };
+                                updateAnchorsForm({ ...parsedAnchors, anchors: next });
+                              }}
+                            />
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="rules-form-footer">
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          const n = parsedAnchors.anchors.length + 1;
+                          updateAnchorsForm({
+                            ...parsedAnchors,
+                            anchors: [
+                              ...parsedAnchors.anchors,
+                              {
+                                id: `anchor-custom-${n}`,
+                                mode_tag: 'casual_chat',
+                                topic_tags: [],
+                                is_static_prefix: false,
+                                is_a_anchor_pair: false,
+                                user_utterance: '示例用户提问',
+                                assistant_exemplar: '示例标准回复',
+                                rationale: '',
+                                extras: {},
+                              },
+                            ],
+                          });
+                        }}
+                      >
+                        + 新增语气锚点
+                      </button>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        当前共 {parsedAnchors.anchors.length} 条锚点
+                      </span>
+                    </div>
+                  </div>
+                ) : isPatchesFile && patchesView === 'form' && parsedPatches ? (
+                  <div className="rules-form-wrap">
+                    <div className="rules-form-list">
+                      {parsedPatches.patches.map((pt, idx) => (
+                        <div key={`${idx}-${pt.model_family}`} className="mode-form-card">
+                          <div className="mode-form-row">
+                            <label className="rule-field">
+                              <span>模型家族 (model_family)</span>
+                              <input
+                                type="text"
+                                className="mono"
+                                value={pt.model_family}
+                                onChange={(e) => {
+                                  const next = [...parsedPatches.patches];
+                                  next[idx] = { ...pt, model_family: e.target.value };
+                                  updatePatchesForm({ ...parsedPatches, patches: next });
+                                }}
+                              />
+                            </label>
+                            <label className="rule-field">
+                              <span>匹配通配 (model_pattern)</span>
+                              <input
+                                type="text"
+                                className="mono"
+                                value={pt.model_pattern}
+                                onChange={(e) => {
+                                  const next = [...parsedPatches.patches];
+                                  next[idx] = { ...pt, model_pattern: e.target.value };
+                                  updatePatchesForm({ ...parsedPatches, patches: next });
+                                }}
+                              />
+                            </label>
+                            <label className="rule-field">
+                              <span>协议格式 (api_wire_format)</span>
+                              <input
+                                type="text"
+                                className="mono"
+                                value={pt.api_wire_format}
+                                onChange={(e) => {
+                                  const next = [...parsedPatches.patches];
+                                  next[idx] = { ...pt, api_wire_format: e.target.value };
+                                  updatePatchesForm({ ...parsedPatches, patches: next });
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn-ghost rule-del-btn"
+                              onClick={() => {
+                                updatePatchesForm({
+                                  ...parsedPatches,
+                                  patches: parsedPatches.patches.filter((_, i) => i !== idx),
+                                });
+                              }}
+                            >
+                              删除
+                            </button>
+                          </div>
+                          <label className="rule-field">
+                            <span>提示词语法 (prompt_syntax)</span>
+                            <input
+                              type="text"
+                              className="mono"
+                              value={pt.prompt_syntax}
+                              onChange={(e) => {
+                                const next = [...parsedPatches.patches];
+                                next[idx] = { ...pt, prompt_syntax: e.target.value };
+                                updatePatchesForm({ ...parsedPatches, patches: next });
+                              }}
+                            />
+                          </label>
+                          <label className="rule-field">
+                            <span>校准规则 (calibration_rules，每行一条)</span>
+                            <textarea
+                              rows={3}
+                              value={pt.calibration_rules.join('\n')}
+                              onChange={(e) => {
+                                const next = [...parsedPatches.patches];
+                                next[idx] = {
+                                  ...pt,
+                                  calibration_rules: e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+                                };
+                                updatePatchesForm({ ...parsedPatches, patches: next });
+                              }}
+                            />
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="rules-form-footer">
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          updatePatchesForm({
+                            ...parsedPatches,
+                            patches: [
+                              ...parsedPatches.patches,
+                              {
+                                model_family: 'custom',
+                                model_pattern: 'custom-%',
+                                api_wire_format: 'openai_chat',
+                                prompt_syntax: 'markdown_plain',
+                                calibration_rules: ['保持结论先行与语气一致'],
+                                extras: {},
+                              },
+                            ],
+                          });
+                        }}
+                      >
+                        + 新增模型补丁
+                      </button>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        当前共 {parsedPatches.patches.length} 条补丁
+                      </span>
+                    </div>
+                  </div>
                 ) : (
                   <textarea
+                    ref={yamlRef}
                     className="yaml-area mono"
                     value={activeContent}
                     onChange={(e) => updateDraft(activeFile.path, e.target.value)}

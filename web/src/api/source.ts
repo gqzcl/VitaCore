@@ -27,6 +27,7 @@ import type {
   KBWritePolicy,
   McpResourceContent,
   McpToolCatalog,
+  McpToolTestResult,
   MemoryBriefing,
   MemoryEditProposalResult,
   MemoryItem,
@@ -193,6 +194,7 @@ export interface VitaSource {
   getMcpToolCatalog(): Promise<McpToolCatalog>;
   setMcpToolOverride(targetKey: string, description: string): Promise<McpToolCatalog>;
   resetMcpToolOverride(targetKey: string): Promise<McpToolCatalog>;
+  callToolRaw(name: string, args: Record<string, unknown>): Promise<McpToolTestResult>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -612,6 +614,10 @@ export class LiveSource implements VitaSource {
   async resetMcpToolOverride(targetKey: string) {
     return this.client.resetMcpToolOverride(targetKey);
   }
+
+  async callToolRaw(name: string, args: Record<string, unknown>) {
+    return this.client.callToolRaw(name, args);
+  }
 }
 
 function itemToMote(f: MemoryItem, i: number): Mote {
@@ -1015,6 +1021,106 @@ export class SpecimenSource implements VitaSource {
   async resetMcpToolOverride(targetKey: string) {
     await sleep(80);
     return this.admin.resetMcpToolOverride(targetKey);
+  }
+
+  async callToolRaw(name: string, args: Record<string, unknown>): Promise<McpToolTestResult> {
+    const started = performance.now();
+    const ov = this.admin.getPersonaOverview();
+    const mode = typeof args.mode === 'string' && args.mode.trim() ? args.mode.trim() : ov.active_default_mode || 'casual_chat';
+    let structured: unknown;
+    let summary = '';
+    switch (name) {
+      case 'get_persona_context':
+        structured = await this.persona(mode);
+        summary = `Persona ${ov.display_name} (${mode})`;
+        break;
+      case 'bootstrap_session': {
+        const p = await this.persona(mode);
+        const coreSnap = await this.core(mode);
+        structured = { persona: p, briefing: coreSnap.briefing };
+        summary = `Bootstrapped session in mode ${mode}`;
+        break;
+      }
+      case 'recall_memory':
+        structured = await this.recall(String(args.query ?? 'PostgreSQL 存储'), mode);
+        summary = 'Recall completed (specimen simulation)';
+        break;
+      case 'memory_briefing':
+        structured = (await this.core(mode)).briefing;
+        summary = `Briefing for mode ${mode}`;
+        break;
+      case 'query_graph':
+        structured = await this.graph(String(args.query_text ?? '我'), mode, typeof args.as_of === 'string' ? args.as_of : undefined);
+        summary = 'Graph query completed (specimen simulation)';
+        break;
+      case 'check_dead_ends':
+        structured = { entries: await this.deadEnds(String(args.query ?? '')) };
+        summary = 'Dead ends checked (specimen simulation)';
+        break;
+      case 'dream_inspect':
+        structured = await this.dream(typeof args.dream_run_id === 'string' ? args.dream_run_id : undefined);
+        summary = 'Dream run inspected (specimen simulation)';
+        break;
+      case 'kb_list_categories':
+        structured = await this.kbListCategories();
+        summary = 'Listed KB categories (specimen simulation)';
+        break;
+      case 'kb_search':
+        structured = await this.kbSearch({
+          query: typeof args.query === 'string' ? args.query : '',
+          category_slug: typeof args.category_slug === 'string' ? args.category_slug : undefined,
+          mode,
+        });
+        summary = 'KB search completed (specimen simulation)';
+        break;
+      case 'kb_get_record':
+        structured = await this.kbGetRecord(String(args.record_code ?? 'TECH-0001'), mode);
+        summary = 'Loaded KB record (specimen simulation)';
+        break;
+      case 'kb_list_proposals':
+        structured = await this.kbListProposals(
+          typeof args.status === 'string' ? (args.status as KBProposalStatus) : 'pending',
+          mode
+        );
+        summary = 'Listed KB proposals (specimen simulation)';
+        break;
+      case 'kb_link_graph':
+        structured = await this.kbLinkGraph({
+          center_code: typeof args.center_code === 'string' ? args.center_code : undefined,
+          category_slug: typeof args.category_slug === 'string' ? args.category_slug : undefined,
+          mode,
+        });
+        summary = 'Loaded KB link graph (specimen simulation)';
+        break;
+      default:
+        structured = {
+          specimen_simulation: true,
+          tool: name,
+          received_arguments: args,
+          note: '样本模式未连接到真实 PostgreSQL 18，请在右上角「连接 pavo」后对该工具执行真实 MCP 调用。',
+        };
+        summary = `样本模式：已模拟回显 ${name} 参数；连接真实 pavo 后可实测完整执行结果。`;
+    }
+    const durationMs = Math.max(1, Math.round(performance.now() - started));
+    const jsonText = JSON.stringify(structured, null, 2);
+    return {
+      toolName: name,
+      mode: 'specimen',
+      durationMs,
+      isError: false,
+      content: [
+        { type: 'text', text: summary },
+        { type: 'text', text: jsonText },
+      ],
+      structuredContent: structured,
+      rawEnvelope: {
+        content: [
+          { type: 'text', text: summary },
+          { type: 'text', text: jsonText },
+        ],
+        structuredContent: structured,
+      },
+    };
   }
 }
 

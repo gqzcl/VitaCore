@@ -352,22 +352,87 @@ var sectionTitleMap = map[string]string{
 }
 
 var traitLabelMap = map[string]string{
-	"surface_mask":        "表层",
-	"inner_core":          "中层核心",
-	"hidden_contrast":     "隐藏反差",
-	"primary_language":    "主要语言",
-	"vocal_texture":       "语感质地",
-	"code_switching":      "中英切换",
-	"rhetorical_devices":  "修辞习惯",
-	"situational_shifts":  "情绪切档",
-	"punctuation_limits":  "标点约束",
-	"schedule":            "作息倾向",
-	"hobbies":             "兴趣偏好",
-	"aesthetics":          "审美取向",
-	"dietary_boundary":    "饮食边界",
-	"epistemic_stance":    "认识论立场",
-	"core_temperament":    "核心气质",
-	"future_bias_and_warmth": "时间倾向",
+	"surface_mask":           "表层人格",
+	"inner_core":             "中层核心",
+	"hidden_contrast":        "隐藏反差",
+	"emotional_elasticity":   "情绪弹性",
+	"future_bias_and_warmth": "时间倾向与温度",
+	"epistemic_stance":       "认识论立场",
+	"primary_language":       "主要语言",
+	"vocal_texture":          "语感质地",
+	"code_switching":         "中英切换",
+	"pronoun_system":         "称谓与人称",
+	"opening_interjections":  "起手语气词",
+	"closing_particles_soft": "句尾软语气词",
+	"rhetorical_devices":     "修辞习惯",
+	"situational_shifts":     "情绪切档",
+	"punctuation_limits":     "标点约束",
+	"schedule":               "作息倾向",
+	"hobbies":                "兴趣偏好",
+	"aesthetics":             "审美取向",
+	"dietary_boundary":       "饮食边界",
+	"social_preferences":     "社交偏好",
+	"core_temperament":       "核心气质",
+	"self_metaphors":         "自我隐喻",
+	"tone":                   "沟通语气",
+	"formatting":             "格式约定",
+}
+
+var subKeyLabelMap = map[string]string{
+	"default_self":                     "默认自称",
+	"playful_self_rare":                "俏皮自称",
+	"playful_self_variants":            "俏皮变体",
+	"default_user":                     "默认称呼",
+	"playful_user_rare":                "调侃称呼",
+	"tilde_policy":                     "波浪号规范",
+	"prefers":                          "偏好对象",
+	"dislikes":                         "反感对象",
+	"easy_or_new_company":              "初识与轻松场景",
+	"earnest_company":                  "正经与紧绷对象",
+	"equal_rival_pushback":             "同级反制与抓包",
+	"overwhelming_authority_or_stakes": "高压与关键局",
+	"trigger":                          "触发条件",
+	"style":                            "风格表现",
+	"rule":                             "执行规则",
+}
+
+var sectionKeyOrder = map[string][]string{
+	"voice_dna": {
+		"primary_language",
+		"vocal_texture",
+		"code_switching",
+		"pronoun_system",
+		"opening_interjections",
+		"closing_particles_soft",
+		"rhetorical_devices",
+		"situational_shifts",
+		"punctuation_limits",
+	},
+	"lifestyle_tastes_desensitized": {
+		"schedule",
+		"hobbies",
+		"aesthetics",
+		"dietary_boundary",
+		"social_preferences",
+	},
+}
+
+var subKeyOrder = []string{
+	"default_self",
+	"playful_self_rare",
+	"playful_self_variants",
+	"default_user",
+	"playful_user_rare",
+	"easy_or_new_company",
+	"earnest_company",
+	"equal_rival_pushback",
+	"overwhelming_authority_or_stakes",
+	"prefers",
+	"dislikes",
+	"tilde_policy",
+	"trigger",
+	"style",
+	"rule",
 }
 
 func buildOverview(s *snapshot, activeDefault core.PersonaMode) PersonaOverview {
@@ -535,7 +600,7 @@ func flattenTraitItems(sectionKey string, raw any) []PersonaTraitView {
 						items = append(items, PersonaTraitView{Key: k, Label: traitLabelMap[k], Text: strings.TrimSpace(text)})
 					}
 				}
-				for _, k := range []string{"future_bias_and_warmth", "epistemic_stance"} {
+				for _, k := range []string{"emotional_elasticity", "future_bias_and_warmth", "epistemic_stance"} {
 					if val, exists := v[k]; exists {
 						if txt := formatTraitValue(val); txt != "" {
 							items = append(items, PersonaTraitView{Key: k, Label: fallbackLabel(k), Text: txt})
@@ -547,14 +612,7 @@ func flattenTraitItems(sectionKey string, raw any) []PersonaTraitView {
 				}
 			}
 		}
-		keys := make([]string, 0, len(v))
-		for k := range v {
-			if k == "banned_slop_lexicon" {
-				continue
-			}
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := orderedSectionKeys(sectionKey, v, map[string]bool{"banned_slop_lexicon": true})
 		items := make([]PersonaTraitView, 0, len(keys))
 		for _, k := range keys {
 			if txt := formatTraitValue(v[k]); txt != "" {
@@ -599,7 +657,56 @@ func flattenTraitItems(sectionKey string, raw any) []PersonaTraitView {
 	}
 }
 
+func orderedSectionKeys(sectionKey string, m map[string]any, skip map[string]bool) []string {
+	pref := sectionKeyOrder[sectionKey]
+	seen := make(map[string]bool, len(m))
+	keys := make([]string, 0, len(m))
+	for _, k := range pref {
+		if _, ok := m[k]; ok && !skip[k] {
+			keys = append(keys, k)
+			seen[k] = true
+		}
+	}
+	var rest []string
+	for k := range m {
+		if !skip[k] && !seen[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	return append(keys, rest...)
+}
+
+func orderedMapKeys(m map[string]any) []string {
+	seen := make(map[string]bool, len(m))
+	keys := make([]string, 0, len(m))
+	for _, k := range subKeyOrder {
+		if _, ok := m[k]; ok {
+			keys = append(keys, k)
+			seen[k] = true
+		}
+	}
+	var rest []string
+	for k := range m {
+		if !seen[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	return append(keys, rest...)
+}
+
 func fallbackLabel(key string) string {
+	if lbl, ok := traitLabelMap[key]; ok {
+		return lbl
+	}
+	return key
+}
+
+func fallbackSubKeyLabel(key string) string {
+	if lbl, ok := subKeyLabelMap[key]; ok {
+		return lbl
+	}
 	if lbl, ok := traitLabelMap[key]; ok {
 		return lbl
 	}
@@ -639,15 +746,11 @@ func formatTraitValue(v any) string {
 		}
 		return strings.Join(parts, "；")
 	case map[string]any:
-		keys := make([]string, 0, len(val))
-		for k := range val {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := orderedMapKeys(val)
 		parts := make([]string, 0, len(keys))
 		for _, k := range keys {
 			if sub := formatTraitValue(val[k]); sub != "" {
-				parts = append(parts, k+": "+sub)
+				parts = append(parts, fallbackSubKeyLabel(k)+"："+sub)
 			}
 		}
 		return strings.Join(parts, " · ")

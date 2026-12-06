@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { DreamInspectResult, DreamProposalView } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -83,21 +83,25 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [err, setErr] = useState('');
+  const reqIdRef = useRef(0);
 
-  const load = async (targetRunId = runIdQuery) => {
+  const load = useCallback(async (targetRunId = runIdQuery) => {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setErr('');
     try {
       const res = await ctx.source.dream(targetRunId);
+      if (reqId !== reqIdRef.current) return;
       setDream(res ? structuredClone(res) : null);
       setExcluded(new Set());
       setConfirm(null);
     } catch (e) {
+      if (reqId !== reqIdRef.current) return;
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
-  };
+  }, [ctx.source, runIdQuery]);
 
   useEffect(() => {
     void load();

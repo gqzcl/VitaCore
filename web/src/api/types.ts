@@ -676,3 +676,14 @@ export interface McpToolCatalog {
   instructions_updated_at?: string;
   tools: McpToolDescriptor[];
 }
+
+export interface McpToolTestResult {
+  toolName: string;
+  mode: 'live' | 'specimen';
+  durationMs: number;
+  isError: boolean;
+  content: Array<{ type?: string; text?: string }>;
+  structuredContent?: unknown;
+  rawEnvelope: unknown;
+  errorMessage?: string;
+}

@@ -423,19 +423,88 @@ const SECTION_TITLE_MAP: Record<string, string> = {
 };
 
 const TRAIT_LABEL_MAP: Record<string, string> = {
-  surface_mask: '表层',
+  surface_mask: '表层人格',
   inner_core: '中层核心',
   hidden_contrast: '隐藏反差',
+  emotional_elasticity: '情绪弹性',
+  future_bias_and_warmth: '时间倾向与温度',
+  epistemic_stance: '认识论立场',
   primary_language: '主要语言',
   vocal_texture: '语感质地',
   code_switching: '中英切换',
+  pronoun_system: '称谓与人称',
+  opening_interjections: '起手语气词',
+  closing_particles_soft: '句尾软语气词',
+  rhetorical_devices: '修辞习惯',
+  situational_shifts: '情绪切档',
+  punctuation_limits: '标点约束',
   schedule: '作息倾向',
   hobbies: '兴趣偏好',
   aesthetics: '审美取向',
   dietary_boundary: '饮食边界',
+  social_preferences: '社交偏好',
+  core_temperament: '核心气质',
+  self_metaphors: '自我隐喻',
   tone: '沟通语气',
   formatting: '格式约定',
 };
+
+const SUB_KEY_LABEL_MAP: Record<string, string> = {
+  default_self: '默认自称',
+  playful_self_rare: '俏皮自称',
+  playful_self_variants: '俏皮变体',
+  default_user: '默认称呼',
+  playful_user_rare: '调侃称呼',
+  tilde_policy: '波浪号规范',
+  prefers: '偏好对象',
+  dislikes: '反感对象',
+  easy_or_new_company: '初识与轻松场景',
+  earnest_company: '正经与紧绷对象',
+  equal_rival_pushback: '同级反制与抓包',
+  overwhelming_authority_or_stakes: '高压与关键局',
+  trigger: '触发条件',
+  style: '风格表现',
+  rule: '执行规则',
+};
+
+const SECTION_KEY_ORDER: Record<string, string[]> = {
+  voice_dna: [
+    'primary_language',
+    'vocal_texture',
+    'code_switching',
+    'pronoun_system',
+    'opening_interjections',
+    'closing_particles_soft',
+    'rhetorical_devices',
+    'situational_shifts',
+    'punctuation_limits',
+  ],
+  lifestyle_tastes_desensitized: [
+    'schedule',
+    'hobbies',
+    'aesthetics',
+    'dietary_boundary',
+    'social_preferences',
+  ],
+};
+
+const SUB_KEY_ORDER = [
+  'default_self',
+  'playful_self_rare',
+  'playful_self_variants',
+  'default_user',
+  'playful_user_rare',
+  'easy_or_new_company',
+  'earnest_company',
+  'equal_rival_pushback',
+  'overwhelming_authority_or_stakes',
+  'prefers',
+  'dislikes',
+  'tilde_policy',
+  'trigger',
+  'style',
+  'rule',
+];
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
@@ -444,6 +513,23 @@ function str(v: unknown): string {
 function strArr(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.map((x) => String(x).trim()).filter(Boolean);
+}
+
+function orderedMapKeys(obj: Record<string, unknown>, preferred?: string[]): string[] {
+  const keys = Object.keys(obj);
+  const order = preferred ?? SUB_KEY_ORDER;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const k of order) {
+    if (k in obj) {
+      out.push(k);
+      seen.add(k);
+    }
+  }
+  for (const k of keys.filter((x) => !seen.has(x)).sort()) {
+    out.push(k);
+  }
+  return out;
 }
 
 function formatTraitVal(v: unknown): string {
@@ -464,10 +550,12 @@ function formatTraitVal(v: unknown): string {
       .join('；');
   }
   if (v && typeof v === 'object') {
-    return Object.entries(v as Record<string, unknown>)
-      .map(([k, val]) => {
-        const sub = formatTraitVal(val);
-        return sub ? `${k}: ${sub}` : '';
+    const obj = v as Record<string, unknown>;
+    return orderedMapKeys(obj)
+      .map((k) => {
+        const sub = formatTraitVal(obj[k]);
+        const lbl = SUB_KEY_LABEL_MAP[k] ?? TRAIT_LABEL_MAP[k] ?? k;
+        return sub ? `${lbl}：${sub}` : '';
       })
       .filter(Boolean)
       .join(' · ');
@@ -518,16 +606,22 @@ function extractSectionsFromIR(ir: Record<string, unknown>): PersonaSectionView[
           const text = str(three[sub]);
           if (text) items.push({ key: sub, label: TRAIT_LABEL_MAP[sub] ?? sub, text });
         }
+        for (const sub of ['emotional_elasticity', 'future_bias_and_warmth', 'epistemic_stance']) {
+          if (sub in obj) {
+            const text = formatTraitVal(obj[sub]);
+            if (text) items.push({ key: sub, label: TRAIT_LABEL_MAP[sub] ?? sub, text });
+          }
+        }
       } else {
-        for (const [subKey, subVal] of Object.entries(obj)) {
+        for (const subKey of orderedMapKeys(obj, SECTION_KEY_ORDER[key])) {
           if (subKey === 'banned_slop_lexicon') continue;
-          const text = formatTraitVal(subVal);
+          const text = formatTraitVal(obj[subKey]);
           if (text) items.push({ key: subKey, label: TRAIT_LABEL_MAP[subKey] ?? subKey, text });
         }
       }
     } else {
       const text = formatTraitVal(raw);
-      if (text) items.push({ key, label: key, text });
+      if (text) items.push({ key, label: TRAIT_LABEL_MAP[key] ?? key, text });
     }
     if (items.length > 0) {
       out.push({ key, title: SECTION_TITLE_MAP[key] ?? key, items });

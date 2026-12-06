@@ -275,7 +275,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
                 编辑人格与宪法 →
               </button>
               <button type="button" className="btn-link-pill" onClick={() => onOpenCanon('tools')}>
-                编辑 MCP 工具描述 →
+                MCP 工具管理 →
               </button>
             </div>
           )}

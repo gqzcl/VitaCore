@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { MemoryItem, PersonaMode, RecallPacket } from '../api/types';
 import { ForgettingCurve } from '../components/ForgettingCurve';
@@ -19,31 +19,36 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [asked, setAsked] = useState('');
+  const reqSeqRef = useRef(0);
 
   const run = async (query: string) => {
     if (!query.trim()) return;
+    const seq = ++reqSeqRef.current;
     setBusy(true);
     setErr('');
     setAsked(query);
     try {
-      setPacket(await ctx.source.recall(query.trim(), ctx.mode));
+      const res = await ctx.source.recall(query.trim(), ctx.mode);
+      if (seq !== reqSeqRef.current) return;
+      setPacket(res);
     } catch (e) {
+      if (seq !== reqSeqRef.current) return;
       setErr(e instanceof Error ? e.message : String(e));
       setPacket(null);
     } finally {
-      setBusy(false);
+      if (seq === reqSeqRef.current) setBusy(false);
     }
   };
 
   useEffect(() => {
     if (asked) {
       void run(asked);
-    } else if (ctx.source.kind === 'specimen' && !packet) {
+    } else if (ctx.source.kind === 'specimen') {
       setQ('PostgreSQL 存储');
       void run('PostgreSQL 存储');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.mode, ctx.source.kind]);
+  }, [ctx.mode, ctx.source]);
 
   const tail = packet ? Math.min(1800, packet.included_tokens) : 0;
 

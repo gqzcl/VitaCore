@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import { SPECIMEN_TIMELINE } from '../api/source';
 import type { GraphEdgeDetail, GraphNode, GraphQueryResult } from '../api/types';
@@ -23,53 +23,59 @@ function fmtDate(iso?: string) {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function daysAgoIso(daysAgo: number) {
-  return new Date(Date.now() - daysAgo * DAY_MS).toISOString();
-}
-
 export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   const [query, setQuery] = useState('我');
   const [submitted, setSubmitted] = useState('我');
   const [daysAgo, setDaysAgo] = useState(0);
+  const [anchorNow, setAnchorNow] = useState(() => Date.now());
   const [graph, setGraph] = useState<GraphQueryResult>({ seed_entities: [], edges: [] });
   const [selected, setSelected] = useState<GraphEdgeDetail | null>(null);
   const [sideTab, setSideTab] = useState<'evidence' | 'models' | 'gov'>('evidence');
   const [mmRaw, setMmRaw] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const reqSeqRef = useRef(0);
 
   const faces = modesFromOverview(ctx.personaOverview);
   const face = faces.find((f) => f.id === ctx.mode) ?? faces[0];
   const blocked = ctx.persona?.blocked_domains ?? face?.blocked ?? [];
-  const asOfMs = Date.now() - daysAgo * DAY_MS;
-  const asOfIso = useMemo(() => (daysAgo === 0 ? undefined : new Date(asOfMs).toISOString()), [daysAgo, asOfMs]);
+  const asOfMs = anchorNow - daysAgo * DAY_MS;
+  const asOfIso = useMemo(
+    () => (daysAgo === 0 ? undefined : new Date(anchorNow - daysAgo * DAY_MS).toISOString()),
+    [daysAgo, anchorNow]
+  );
+
+  const fetchGraph = useCallback(() => {
+    const seq = ++reqSeqRef.current;
+    setBusy(true);
+    setErr('');
+    ctx.source
+      .graph(submitted || '我', ctx.mode, asOfIso)
+      .then((res) => {
+        if (seq !== reqSeqRef.current) return;
+        setGraph(res);
+        const list = res.edges ?? [];
+        setSelected((prev) => (prev && list.some((e) => e.edge_id === prev.edge_id) ? prev : list[0] ?? null));
+      })
+      .catch((e) => {
+        if (seq !== reqSeqRef.current) return;
+        setErr(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (seq === reqSeqRef.current) setBusy(false);
+      });
+  }, [ctx.source, ctx.mode, submitted, asOfIso]);
 
   useEffect(() => {
-    let alive = true;
+    setAnchorNow(Date.now());
+  }, [ctx.source]);
+
+  useEffect(() => {
     const t = setTimeout(() => {
-      setBusy(true);
-      setErr('');
-      ctx.source
-        .graph(submitted || '我', ctx.mode, asOfIso)
-        .then((res) => {
-          if (!alive) return;
-          setGraph(res);
-          const list = res.edges ?? [];
-          setSelected((prev) => (prev && list.some((e) => e.edge_id === prev.edge_id) ? prev : list[0] ?? null));
-        })
-        .catch((e) => {
-          if (!alive) return;
-          setErr(e instanceof Error ? e.message : String(e));
-        })
-        .finally(() => {
-          if (alive) setBusy(false);
-        });
-    }, 120);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [ctx.source, ctx.mode, submitted, asOfIso]);
+      fetchGraph();
+    }, 100);
+    return () => clearTimeout(t);
+  }, [fetchGraph]);
 
   // 样本模式下显示完整双时态长条（包含已失效与未来节点），使时间游标能扫过演化历程；实时模式使用服务端切片。
   const timelineEdges = useMemo(() => {
@@ -93,7 +99,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
     });
   }, [timelineEdges, asOfMs]);
 
-  const nowMs = Date.now();
+  const nowMs = anchorNow;
   const minMs = nowMs - HORIZON_DAYS * DAY_MS;
   const pctAt = (ms: number) => Math.max(0, Math.min(100, ((ms - minMs) / (HORIZON_DAYS * DAY_MS)) * 100));
   const cursorPct = pctAt(asOfMs);
@@ -104,7 +110,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
     <div className="time-room">
       <header className="room-head">
         <div>
-          <div className="eyebrow">L1 · 双时态图谱 · 开放上界 = NULL（严禁 'infinity'）</div>
+          <div className="eyebrow">L1 双时态图谱 · 开放上界 = NULL（严禁 'infinity'）</div>
           <h1>事实会过时，但历史不会被擦掉</h1>
           <p className="lead">
             每条事实边同时记录 <code>valid_period</code>（业务何时为真）与 <code>system_period</code>（她何时学会），由 PostgreSQL 18{' '}
@@ -114,7 +120,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="scrubber-card">
           <div className="scrubber-top">
             <span>时间切片游标 <code>as_of</code></span>
-            <b>{daysAgo === 0 ? '今天 · 实时切片' : `${daysAgo} 天前 · ${fmtDate(daysAgoIso(daysAgo))}`}</b>
+            <b>{daysAgo === 0 ? '今天 · 实时切片' : `${daysAgo} 天前 · ${fmtDate(asOfIso)}`}</b>
           </div>
           <input
             type="range"
@@ -148,6 +154,18 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
         />
         <button type="submit" className="btn-ink" disabled={busy}>
           {busy ? '扩散中…' : '检索子图'}
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={busy}
+          onClick={() => {
+            setAnchorNow(Date.now());
+            fetchGraph();
+            ctx.reloadCore();
+          }}
+        >
+          刷新
         </button>
         <div className="seed-chips">
           {SEEDS.map((s) => (

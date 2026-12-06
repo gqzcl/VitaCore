@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { loadRememberedCredential, saveRememberedCredential } from './api/localCredential';
+import {
+  canRememberCredential,
+  loadRememberedCredential,
+  loadSessionCredential,
+  loadSourceModePref,
+  loadThemePref,
+  saveRememberedCredential,
+  saveSessionCredential,
+  saveSourceModePref,
+  saveThemePref,
+  type ThemePref,
+} from './api/localCredential';
 import { VitaCoreMcpClient } from './api/mcpClient';
 import { LiveSource, SpecimenSource, type CoreSnapshot, type VitaSource } from './api/source';
 import type { PersonaContext, PersonaMode, PersonaOverview } from './api/types';
@@ -17,6 +28,12 @@ import { TimeRoom } from './rooms/TimeRoom';
 
 export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
 export type CanonTab = 'overview' | 'persona' | 'tools';
+
+export interface PersonaEditTarget {
+  path: string;
+  sectionKey?: string;
+  nonce: number;
+}
 
 const ROOMS: { id: RoomId; n: string; zh: string; en: string }[] = [
   { id: 'core', n: '00', zh: '核', en: 'Core' },
@@ -45,17 +62,19 @@ export interface VitaCtx {
   health: { ok: boolean; latencyMs: number } | null;
   theme: 'day' | 'dream';
   capabilities: McpCapabilities;
+  refreshCapabilities: () => Promise<void>;
   tenantOverride: string;
   pendingArchiveIntent: ArchiveIntent | null;
   clearArchiveIntent: () => void;
   pendingCanonTab: CanonTab | null;
   clearCanonTab: () => void;
+  pendingPersonaTarget: PersonaEditTarget | null;
+  openPersonaEditor: (path: string, sectionKey?: string) => void;
+  clearPersonaTarget: () => void;
   openPalette: () => void;
   go: (r: RoomId) => void;
   reloadCore: () => void;
 }
-
-type ThemePref = 'auto' | 'day' | 'dream';
 
 const EMPTY_CAPS: McpCapabilities = {
   init: null,
@@ -70,10 +89,17 @@ function roomFromHash(): RoomId {
   return ROOMS.some((r) => r.id === h) ? h : 'core';
 }
 
+function shouldAttemptAutoConnect(): boolean {
+  if (loadRememberedCredential()) return true;
+  if (loadSessionCredential()) return true;
+  return canRememberCredential() && loadSourceModePref() !== 'specimen';
+}
+
 export default function App() {
   const client = useMemo(() => new VitaCoreMcpClient(), []);
   const specimen = useMemo(() => new SpecimenSource(), []);
   const [liveMode, setLiveMode] = useState(false);
+  const [bootstrapping, setBootstrapping] = useState(() => shouldAttemptAutoConnect());
   const [tenantOverride, setTenantOverride] = useState('');
   const source: VitaSource = useMemo(
     () => (liveMode ? new LiveSource(client, tenantOverride) : specimen),
@@ -87,12 +113,13 @@ export default function App() {
   const [core, setCore] = useState<CoreSnapshot | null>(null);
   const [health, setHealth] = useState<{ ok: boolean; latencyMs: number } | null>(null);
   const [capabilities, setCapabilities] = useState<McpCapabilities>(EMPTY_CAPS);
-  const [themePref, setThemePref] = useState<ThemePref>('auto');
+  const [themePref, setThemePref] = useState<ThemePref>(() => loadThemePref());
   const [clockDream, setClockDream] = useState(isDreamHour());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingArchiveIntent, setPendingArchiveIntent] = useState<ArchiveIntent | null>(null);
   const [pendingCanonTab, setPendingCanonTab] = useState<CanonTab | null>(null);
+  const [pendingPersonaTarget, setPendingPersonaTarget] = useState<PersonaEditTarget | null>(null);
   const [coreTick, setCoreTick] = useState(0);
 
   useEffect(() => {
@@ -113,14 +140,30 @@ export default function App() {
     };
   }, []);
 
+  const updateThemePref = useCallback((next: ThemePref) => {
+    setThemePref(next);
+    saveThemePref(next);
+  }, []);
+
   const theme: 'day' | 'dream' =
-    room === 'dream' ? 'dream' : themePref === 'auto' ? (clockDream ? 'dream' : 'day') : themePref;
+    themePref === 'day'
+      ? 'day'
+      : themePref === 'dream'
+        ? 'dream'
+        : room === 'dream' || clockDream
+          ? 'dream'
+          : 'day';
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dream' ? '#070b15' : '#eef3f9');
+    }
   }, [theme]);
 
   useEffect(() => {
+    if (bootstrapping) return;
     let alive = true;
     source
       .getPersonaOverview()
@@ -137,16 +180,17 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [source, coreTick]);
+  }, [source, coreTick, bootstrapping, mode]);
 
   useEffect(() => {
+    if (bootstrapping) return;
     let alive = true;
     source.persona(mode).then((p) => alive && setPersona(p)).catch(() => alive && setPersona(null));
     source.core(mode).then((c) => alive && setCore(c)).catch(() => alive && setCore(null));
     return () => {
       alive = false;
     };
-  }, [source, mode, coreTick]);
+  }, [source, mode, coreTick, bootstrapping]);
 
   const setServerDefaultMode = useCallback(
     async (modeId: string) => {
@@ -163,15 +207,16 @@ export default function App() {
   }, [source]);
 
   useEffect(() => {
+    if (bootstrapping) return;
     let alive = true;
-    const ping = () => source.health().then((h) => alive && setHealth(h));
+    const ping = () => source.health().then((h) => alive && setHealth(h)).catch(() => alive && setHealth({ ok: false, latencyMs: 0 }));
     ping();
     const t = setInterval(ping, 15_000);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [source]);
+  }, [source, bootstrapping]);
 
   const loadCapabilities = useCallback(async () => {
     const [initRes, toolsRes, resRes, tplRes] = await Promise.allSettled([
@@ -191,12 +236,19 @@ export default function App() {
     });
   }, [client]);
 
-  const connectLive = useCallback(async (key: string, remember?: boolean) => {
-    client.setApiKey(key);
+  const refreshCapabilities = useCallback(async () => {
+    if (!liveMode) return;
+    await loadCapabilities();
+  }, [liveMode, loadCapabilities]);
+
+  const connectLive = useCallback(async (key: string, remember?: boolean, timeoutMs = 4000) => {
+    const cleanKey = key.trim();
+    client.setApiKey(cleanKey);
     try {
-      const health = await client.checkHealth({ timeoutMs: 4000 });
-      if (!health.ok) throw new Error(`/healthz 不可达（${health.statusText}）`);
-      await client.callTool('get_persona_context', {});
+      const h = await client.checkHealth({ timeoutMs });
+      if (!h.ok) throw new Error(`/healthz 不可达（${h.statusText}）`);
+      await client.callTool('get_persona_context', {}, { timeoutMs });
+      setHealth({ ok: h.ok, latencyMs: h.latencyMs });
     } catch (err) {
       client.clearApiKey();
       setLiveMode(false);
@@ -204,26 +256,44 @@ export default function App() {
       throw err;
     }
     setLiveMode(true);
+    saveSessionCredential(cleanKey);
+    saveSourceModePref('live');
     await loadCapabilities();
     if (remember !== undefined) {
       try {
-        saveRememberedCredential(remember ? key : '');
+        saveRememberedCredential(remember ? cleanKey : '');
       } catch {
         throw new Error('已连接，但浏览器无法更新已保存的凭据。');
       }
     }
   }, [client, loadCapabilities]);
 
-  const triedRememberedCredential = useRef(false);
+  const triedAutoConnect = useRef(false);
   useEffect(() => {
-    if (triedRememberedCredential.current) return;
-    triedRememberedCredential.current = true;
-    const key = loadRememberedCredential();
-    if (key) void connectLive(key).catch(() => {});
+    if (triedAutoConnect.current) return;
+    triedAutoConnect.current = true;
+    if (!shouldAttemptAutoConnect()) {
+      setBootstrapping(false);
+      return;
+    }
+    const candidateKey = loadRememberedCredential() || loadSessionCredential() || '';
+    void connectLive(candidateKey, undefined, 2500)
+      .catch(() => {
+        // Fallback to specimen mode only after initial live handshake fails
+      })
+      .finally(() => {
+        setBootstrapping(false);
+      });
   }, [connectLive]);
 
   const go = useCallback((r: RoomId) => {
     window.location.hash = `/${r}`;
+  }, []);
+
+  const openPersonaEditor = useCallback((path: string, sectionKey?: string) => {
+    setPendingCanonTab('persona');
+    setPendingPersonaTarget({ path, sectionKey, nonce: Date.now() });
+    window.location.hash = '/canon';
   }, []);
 
   const ctx: VitaCtx = {
@@ -238,11 +308,15 @@ export default function App() {
     health,
     theme,
     capabilities,
+    refreshCapabilities,
     tenantOverride,
     pendingArchiveIntent,
     clearArchiveIntent: useCallback(() => setPendingArchiveIntent(null), []),
     pendingCanonTab,
     clearCanonTab: useCallback(() => setPendingCanonTab(null), []),
+    pendingPersonaTarget,
+    openPersonaEditor,
+    clearPersonaTarget: useCallback(() => setPendingPersonaTarget(null), []),
     openPalette: useCallback(() => setPaletteOpen(true), []),
     go,
     reloadCore: useCallback(() => setCoreTick((x) => x + 1), []),
@@ -251,59 +325,89 @@ export default function App() {
   return (
     <div className={`shell room-${room}`}>
       <header className="topbar">
-        <a className="brand" href="#/core" aria-label="Vita 首页">
-          <Mark />
-          <span className="brand-word">Vita</span>
-          <span className="brand-sub">Core · pavo</span>
-        </a>
-        <nav className="rooms" aria-label="房间">
-          {ROOMS.map((r) => (
-            <a key={r.id} href={`#/${r.id}`} className={room === r.id ? 'on' : ''} aria-current={room === r.id ? 'page' : undefined}>
-              <span className="rn">{r.n}</span>
-              <span className="rz">{r.zh}</span>
-            </a>
-          ))}
-        </nav>
-        <div className="top-right">
-          <button
-            type="button"
-            className="cmd-btn"
-            title="全局指令与档案检索 (Cmd/Ctrl+K)"
-            onClick={() => setPaletteOpen(true)}
-          >
-            ⌘K
-          </button>
-          <button className={`src-pill ${source.kind}`} onClick={() => setDrawerOpen(true)}>
-            <i className={health?.ok ? 'dot ok' : 'dot'} />
-            {source.kind === 'live'
-              ? `pavo${tenantOverride ? ` (${tenantOverride})` : ''} · ${health?.latencyMs ?? '—'}ms`
-              : '样本记忆'}
-          </button>
-          <button
-            className="theme-btn"
-            title="昼 / 夜 / 跟随时间"
-            onClick={() => setThemePref((p) => (p === 'auto' ? (theme === 'day' ? 'dream' : 'day') : p === 'day' ? 'dream' : 'auto'))}
-          >
-            {themePref === 'auto' ? '自动' : themePref === 'day' ? '昼' : '夜'}
-          </button>
+        <div className="topbar-inner">
+          <a className="brand" href="#/core" aria-label="Vita 首页">
+            <Mark />
+            <span className="brand-word">Vita</span>
+            <span className="brand-sub">孑遗千星 · pavo</span>
+          </a>
+          <nav className="rooms" aria-label="房间">
+            {ROOMS.map((r) => (
+              <a key={r.id} href={`#/${r.id}`} className={room === r.id ? 'on' : ''} aria-current={room === r.id ? 'page' : undefined}>
+                <span className="rn">{r.n}</span>
+                <span className="rz">{r.zh}</span>
+              </a>
+            ))}
+          </nav>
+          <div className="top-right">
+            <button
+              type="button"
+              className="cmd-btn"
+              title="全局指令与档案检索 (Cmd/Ctrl+K)"
+              onClick={() => setPaletteOpen(true)}
+            >
+              ⌘K
+            </button>
+            <button className={`src-pill ${source.kind}`} onClick={() => setDrawerOpen(true)}>
+              <i className={health?.ok ? 'dot ok' : 'dot'} />
+              {bootstrapping
+                ? '同步中…'
+                : source.kind === 'live'
+                  ? `pavo${tenantOverride ? ` (${tenantOverride})` : ''} · ${health?.latencyMs ?? '—'}ms`
+                  : '样本记忆'}
+            </button>
+            <div className="theme-seg" role="radiogroup" aria-label="主题切换">
+              {(
+                [
+                  ['day', '昼'],
+                  ['dream', '夜'],
+                  ['auto', '自动'],
+                ] as const
+              ).map(([pref, label]) => (
+                <button
+                  key={pref}
+                  type="button"
+                  role="radio"
+                  aria-checked={themePref === pref}
+                  className={themePref === pref ? 'on' : ''}
+                  onClick={() => updateThemePref(pref)}
+                  title={pref === 'auto' ? '跟随昼夜时辰自动切换' : `锁定为${label}主题`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </header>
 
-      {source.kind === 'specimen' && room !== 'canon' && (
+      {!bootstrapping && source.kind === 'specimen' && room !== 'canon' && (
         <div className="specimen-ribbon">
-          <span>样本</span>你看到的是一段虚构的记忆与知识档案，用来展示她如何记得、归档、遗忘与做梦。
+          <span>样本演示</span>当前展示为脱敏预制样本，用于预览记忆召回、图谱演化、做梦整理与档案库交互。
           <button onClick={() => setDrawerOpen(true)}>接入我的 pavo →</button>
         </div>
       )}
 
-      <main className="stage" key={room}>
-        {room === 'core' && <CoreRoom ctx={ctx} />}
-        {room === 'recall' && <RecallRoom ctx={ctx} />}
-        {room === 'time' && <TimeRoom ctx={ctx} />}
-        {room === 'dream' && <DreamRoom ctx={ctx} />}
-        {room === 'graveyard' && <GraveyardRoom ctx={ctx} />}
-        {room === 'canon' && <CanonRoom ctx={ctx} />}
-        {room === 'archive' && <ArchiveRoom ctx={ctx} />}
+      <main className="stage" key={`${room}-${source.kind}-${tenantOverride}`}>
+        {bootstrapping ? (
+          <div className="boot-stage panel">
+            <Mark size={44} />
+            <div>
+              <h2>正在同步本机 pavo 记忆核心…</h2>
+              <p className="small">验证 MCP 与管理员通道连接状态，避免预制样本覆盖你的真实记录。</p>
+            </div>
+          </div>
+        ) : (
+          <>
+            {room === 'core' && <CoreRoom ctx={ctx} />}
+            {room === 'recall' && <RecallRoom ctx={ctx} />}
+            {room === 'time' && <TimeRoom ctx={ctx} />}
+            {room === 'dream' && <DreamRoom ctx={ctx} />}
+            {room === 'graveyard' && <GraveyardRoom ctx={ctx} />}
+            {room === 'canon' && <CanonRoom ctx={ctx} />}
+            {room === 'archive' && <ArchiveRoom ctx={ctx} />}
+          </>
+        )}
       </main>
 
       <SystemDrawer
@@ -318,6 +422,8 @@ export default function App() {
         onConnectLive={connectLive}
         onSwitchSpecimen={() => {
           saveRememberedCredential('');
+          saveSessionCredential('');
+          saveSourceModePref('specimen');
           client.clearApiKey();
           setLiveMode(false);
           setTenantOverride('');

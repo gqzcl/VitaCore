@@ -8,6 +8,7 @@ import {
   McpResourceTemplateInfo,
   McpToolCatalog,
   McpToolInfo,
+  McpToolTestResult,
   PersonaOverview,
   PersonaRepoState,
   RuntimeModeState,
@@ -199,6 +200,33 @@ export class VitaCoreMcpClient {
       'invalid_response',
       `工具 ${name} 返回空响应`
     );
+  }
+
+  async callToolRaw(
+    name: string,
+    args: Record<string, unknown> = {},
+    options?: McpRequestOptions
+  ): Promise<McpToolTestResult> {
+    const started = performance.now();
+    const envelope = await this.rpc<CallToolEnvelope<unknown>>(
+      'tools/call',
+      { name, arguments: args },
+      options
+    );
+    const durationMs = Math.max(0, Math.round(performance.now() - started));
+    const content = Array.isArray(envelope.content) ? envelope.content : [];
+    const summaryText = extractFirstText(content);
+    const isError = Boolean(envelope.isError);
+    return {
+      toolName: name,
+      mode: 'live',
+      durationMs,
+      isError,
+      content,
+      structuredContent: envelope.structuredContent,
+      rawEnvelope: envelope,
+      errorMessage: isError ? summaryText || `工具 ${name} 返回错误` : undefined,
+    };
   }
 
   async readResource(uri: string, options?: McpRequestOptions): Promise<McpResourceContent> {

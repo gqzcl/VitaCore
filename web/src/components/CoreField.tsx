@@ -87,6 +87,8 @@ export function CoreField(props: Props) {
       orb: v('--orb'),
       orbShade: v('--orb-shade'),
       seal: v('--seal'),
+      accent: v('--accent') || v('--seal'),
+      gold: v('--gold') || v('--ink-2'),
       paper: v('--paper'),
       glow: v('--orb-glow'),
       scope: SCOPES.map((s) => v(s.hue.slice(4, -1))),
@@ -320,44 +322,69 @@ export function CoreField(props: Props) {
         ctx.restore();
       });
 
-      // --- L0 orb ----------------------------------------------------------
-      const r0 = R * 0.2;
+      // --- L0 orb (孑遗千星 · 纯白星核与羽翼星轨) -------------------------
+      const r0 = R * 0.205;
       const breathe = 1 + Math.sin(t * 0.9) * 0.008;
       ctx.save();
-      const halo = ctx.createRadialGradient(cx, cy, r0 * 0.8, cx, cy, r0 * 2.2);
+      const halo = ctx.createRadialGradient(cx, cy, r0 * 0.75, cx, cy, r0 * 2.45);
       halo.addColorStop(0, C.glow);
+      halo.addColorStop(0.6, 'rgba(56, 217, 232, 0.08)');
       halo.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(cx, cy, r0 * 2.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r0 * 2.45, 0, Math.PI * 2);
       ctx.fill();
+
+      // 对称羽翎星弧（随时间极缓慢旋转）
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-t * 0.04);
+      ctx.strokeStyle = C.accent;
+      ctx.globalAlpha = 0.34;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r0 * 1.44, -Math.PI * 0.82, -Math.PI * 0.18);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r0 * 1.44, Math.PI * 0.18, Math.PI * 0.82);
+      ctx.stroke();
+      ctx.strokeStyle = C.gold;
+      ctx.globalAlpha = 0.42;
+      ctx.setLineDash([2, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r0 * 1.58, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
       const g = ctx.createRadialGradient(cx - r0 * 0.35, cy - r0 * 0.45, r0 * 0.1, cx, cy, r0 * breathe);
       g.addColorStop(0, C.orb);
       g.addColorStop(0.72, C.orb);
       g.addColorStop(1, C.orbShade);
       ctx.fillStyle = g;
-      ctx.shadowColor = 'rgba(0,0,0,0.18)';
-      ctx.shadowBlur = 40;
-      ctx.shadowOffsetY = 14;
+      ctx.shadowColor = 'rgba(11, 131, 153, 0.22)';
+      ctx.shadowBlur = 42;
+      ctx.shadowOffsetY = 12;
       ctx.beginPath();
       ctx.arc(cx, cy, r0 * breathe, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       ctx.beginPath();
       ctx.arc(cx, cy, r0 * breathe, 0, Math.PI * 2);
-      ctx.strokeStyle = C.line;
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = C.accent;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
+      ctx.globalAlpha = 1;
 
       // seal text ring
       const sinceSwap = (now - swapRef.current.at) / 1000;
       const flash = swapRef.current.at > 0 && sinceSwap < 1.6 ? 1 - sinceSwap / 1.6 : 0;
       const text = sealText;
-      const tr = r0 * 1.2;
+      const tr = r0 * 1.21;
       ctx.save();
       ctx.font = '500 10px "JetBrains Mono", monospace';
-      ctx.fillStyle = flash > 0 ? C.seal : C.ink2;
-      ctx.globalAlpha = 0.65 + flash * 0.35;
+      ctx.fillStyle = flash > 0 ? C.accent : C.ink2;
+      ctx.globalAlpha = 0.7 + flash * 0.3;
       const step = (Math.PI * 2) / text.length;
       for (let i = 0; i < text.length; i++) {
         const a = i * step - t * 0.05;
@@ -370,20 +397,43 @@ export function CoreField(props: Props) {
       }
       ctx.restore();
 
-      // centre seal
+      // centre four-point star & peacock core
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle = C.accent;
+      ctx.globalAlpha = 0.85;
       ctx.beginPath();
-      ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = C.seal;
+      const sOut = 9.5;
+      const sIn = 2.6;
+      for (let i = 0; i < 8; i++) {
+        const rad = (i % 2 === 0 ? sOut : sIn);
+        const ang = (i * Math.PI) / 4 - Math.PI / 2;
+        if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+      }
+      ctx.closePath();
       ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = C.gold;
+      ctx.globalAlpha = 1;
+      ctx.fill();
+      ctx.restore();
 
       // swap wave: 引擎换了，核未动
       if (flash > 0) {
         const wr = R * (1.05 - (1 - flash) * 0.75);
         ctx.beginPath();
         ctx.arc(cx, cy, wr, 0, Math.PI * 2);
-        ctx.strokeStyle = C.seal;
-        ctx.globalAlpha = flash * 0.6;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = C.accent;
+        ctx.globalAlpha = flash * 0.65;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, wr * 0.86, 0, Math.PI * 2);
+        ctx.strokeStyle = C.gold;
+        ctx.globalAlpha = flash * 0.45;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
         ctx.globalAlpha = 1;
       }

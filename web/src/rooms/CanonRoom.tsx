@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CanonTab, VitaCtx } from '../App';
+import type { CanonTab, PersonaEditTarget, VitaCtx } from '../App';
 import { McpToolsEditor } from '../components/McpToolsEditor';
 import { PersonaEditor } from '../components/PersonaEditor';
 import {
@@ -18,6 +18,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   const p = ctx.persona;
   const ov = ctx.personaOverview;
   const [tab, setTab] = useState<CanonTab>('overview');
+  const [editorTarget, setEditorTarget] = useState<PersonaEditTarget | null>(null);
   const [modeBusy, setModeBusy] = useState('');
   const [modeMsg, setModeMsg] = useState('');
   const [modeErr, setModeErr] = useState('');
@@ -30,6 +31,19 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
       ctx.clearCanonTab();
     }
   }, [ctx.pendingCanonTab, ctx]);
+
+  useEffect(() => {
+    if (ctx.pendingPersonaTarget) {
+      setEditorTarget(ctx.pendingPersonaTarget);
+      setTab('persona');
+      ctx.clearPersonaTarget();
+    }
+  }, [ctx.pendingPersonaTarget, ctx]);
+
+  const jumpToEdit = (path: string, sectionKey?: string) => {
+    setEditorTarget({ path, sectionKey, nonce: Date.now() });
+    setTab('persona');
+  };
 
   const displayedRules = ov?.rules?.length ? ov.rules : IMMUTABLE_RULES;
   const activeIds = new Set(p?.immutable_rule_ids ?? displayedRules.map((r) => r.id));
@@ -96,18 +110,27 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
           className={`canon-tab${tab === 'tools' ? ' active' : ''}`}
           onClick={() => setTab('tools')}
         >
-          MCP 工具描述
+          MCP 工具管理
         </button>
       </nav>
 
-      {tab === 'persona' && <PersonaEditor ctx={ctx} />}
+      {tab === 'persona' && <PersonaEditor ctx={ctx} target={editorTarget} />}
       {tab === 'tools' && <McpToolsEditor ctx={ctx} />}
 
       {tab === 'overview' && (
         <>
           <section className="identity-card">
             <div className="id-main">
-              <div className="eyebrow">{ov?.description || 'L0 人格定义'}</div>
+              <div className="id-top-bar">
+                <span className="muted" style={{ fontSize: 13 }}>{ov?.description || 'L0 人格定义'}</span>
+                <button
+                  type="button"
+                  className="btn-link-pill"
+                  onClick={() => jumpToEdit('persona.ir.yaml', 'identity')}
+                >
+                  编辑身份与设定 →
+                </button>
+              </div>
               <h2>
                 {ov?.display_name ?? p?.display_name ?? 'Vita'}
                 {(ov?.playful_short_name || p?.playful_short_name) && (
@@ -144,7 +167,6 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
           <section className="panel runtime-mode-bar">
             <div className="runtime-mode-head">
               <div>
-                <div className="eyebrow">SERVER DEFAULT MODE & CLIENT BINDING</div>
                 <h3>服务端默认情境与客户端绑定（模型无需自判 mode）</h3>
                 <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
                   当外部模型不传 <code>mode</code> 参数时，后端优先按客户端连接绑定，其次使用下方服务端默认情境。
@@ -189,12 +211,20 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
             <section key={sec.key} className="canon-sec">
               <div className="sec-head">
                 <h3>{sec.title}</h3>
-                <span>persona.ir.yaml · {sec.key}</span>
+                <div className="sec-head-actions">
+                  <span>persona.ir.yaml · {sec.key}</span>
+                  <button
+                    type="button"
+                    className="btn-link-pill"
+                    onClick={() => jumpToEdit('persona.ir.yaml', sec.key)}
+                  >
+                    编辑此项 →
+                  </button>
+                </div>
               </div>
               <div className="psych-grid">
                 {sec.items.map((item) => (
                   <article key={`${sec.key}-${item.key}`} className="psych-card">
-                    <div className="eyebrow"><code>{item.key}</code></div>
                     <h4>{item.label}</h4>
                     <p>{item.text}</p>
                   </article>
@@ -206,7 +236,16 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
           <section className="canon-sec">
             <div className="sec-head">
               <h3>不可变宪法 ({displayedRules.length} 条)</h3>
-              <span>immutable_rules.yaml · owner_only: true</span>
+              <div className="sec-head-actions">
+                <span>immutable_rules.yaml · owner_only: true</span>
+                <button
+                  type="button"
+                  className="btn-link-pill"
+                  onClick={() => jumpToEdit('immutable_rules.yaml')}
+                >
+                  编辑宪法条款 →
+                </button>
+              </div>
             </div>
             <ol className="rule-list">
               {displayedRules.map((r) => (
@@ -227,7 +266,16 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
           <section className="canon-sec">
             <div className="sec-head">
               <h3>情境切档与 MemDrift 隔离矩阵 ({modes.length} 个情境)</h3>
-              <span>modes.yaml · 点选卡片以在各房间预览 · 按钮可设为服务端默认</span>
+              <div className="sec-head-actions">
+                <span>modes.yaml · 点选卡片以预览</span>
+                <button
+                  type="button"
+                  className="btn-link-pill"
+                  onClick={() => jumpToEdit('modes.yaml')}
+                >
+                  编辑情境矩阵 →
+                </button>
+              </div>
             </div>
             <div className="mode-matrix">
               {modes.map((f) => {
@@ -261,10 +309,20 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                         {isDef && <span className="pill ok">服务端默认</span>}
                       </div>
                     </div>
-                    {f.description && <p className="muted" style={{ fontSize: 12, margin: 0 }}>{f.description}</p>}
+                    {f.description && <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>{f.description}</p>}
                     <p className="mc-dir">{f.directive}</p>
                     <div className="mc-meta">
                       <span>温度上限 {f.warmth.toFixed(2)}</span>
+                      <button
+                        type="button"
+                        className="btn-link-pill"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          jumpToEdit('modes.yaml', f.id);
+                        }}
+                      >
+                        编辑情境
+                      </button>
                       {canSwitchRuntime && !isDef && (
                         <button
                           type="button"
@@ -297,7 +355,23 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
           <section className="canon-sec">
             <div className="sec-head">
               <h3>跨模型编译器{anchors.length > 0 ? '与语气锚点' : ''}</h3>
-              <span>patches/model_patches.yaml{anchors.length > 0 ? ' & style_anchors.yaml' : ''}</span>
+              <div className="sec-head-actions">
+                <span>patches/model_patches.yaml{anchors.length > 0 ? ' & style_anchors.yaml' : ''}</span>
+                <button
+                  type="button"
+                  className="btn-link-pill"
+                  onClick={() => jumpToEdit('patches/model_patches.yaml')}
+                >
+                  编辑模型补丁 →
+                </button>
+                <button
+                  type="button"
+                  className="btn-link-pill"
+                  onClick={() => jumpToEdit('style_anchors.yaml')}
+                >
+                  编辑语气锚点 →
+                </button>
+              </div>
             </div>
             {patches.length > 0 && (
               <div className="engine-strip">
@@ -333,6 +407,13 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                 {bannedSlop.map((w) => (
                   <del key={w}>{w}</del>
                 ))}
+                <button
+                  type="button"
+                  className="btn-link-pill ml-auto"
+                  onClick={() => jumpToEdit('persona.ir.yaml', 'banned_slop_lexicon')}
+                >
+                  编辑禁用词 →
+                </button>
               </div>
             )}
           </section>
