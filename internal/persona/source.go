@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,14 +41,25 @@ type immutableRule struct {
 	Statement string `json:"statement"`
 }
 
+const (
+	IsolationFull         = "full"
+	IsolationWorkIsolated = "work_isolated"
+	IsolationIncognito    = "incognito"
+)
+
 type modeConfig struct {
 	Label              string   `json:"label"`
+	Description        string   `json:"description,omitempty"`
+	IsolationPolicy    string   `json:"isolation_policy,omitempty"`
+	ReasoningProfile   string   `json:"reasoning_profile,omitempty"`
 	StyleDirective     string   `json:"style_directive"`
 	TildeAllowed       bool     `json:"tilde_allowed"`
 	PlayfulSelfAllowed bool     `json:"playful_self_allowed"`
 	MaxWarmth          float64  `json:"max_warmth"`
 	AllowedDomains     []string `json:"allowed_domains"`
 	BlockedDomains     []string `json:"blocked_domains"`
+	HasTildeField      bool     `json:"-"`
+	HasPlayfulField    bool     `json:"-"`
 }
 
 type styleAnchor struct {
@@ -74,16 +87,18 @@ type modelPatch struct {
 }
 
 type snapshot struct {
-	documents personaDocuments
-	commitSHA string
-	hash      string
-	personaID string
-	schema    string
-	identity  identity
-	rules     []immutableRule
-	modes     map[core.PersonaMode]modeConfig
-	anchors   []styleAnchor
-	patches   []modelPatch
+	documents   personaDocuments
+	commitSHA   string
+	hash        string
+	personaID   string
+	schema      string
+	identity    identity
+	rules       []immutableRule
+	modes       map[core.PersonaMode]modeConfig
+	defaultMode core.PersonaMode
+	modeOrder   []core.PersonaMode
+	anchors     []styleAnchor
+	patches     []modelPatch
 }
 
 func loadSnapshot(ctx context.Context, repoDir string) (*snapshot, error) {
@@ -167,7 +182,8 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 			Items []immutableRule `json:"rules"`
 		} `json:"immutable_rules"`
 		Modes struct {
-			Items map[core.PersonaMode]modeConfig `json:"modes"`
+			DefaultMode core.PersonaMode                `json:"default_mode"`
+			Items       map[core.PersonaMode]modeConfig `json:"modes"`
 		} `json:"modes"`
 		Anchors struct {
 			Items []styleAnchor `json:"anchors"`
@@ -182,14 +198,53 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 	if parsed.IR.PersonaID == "" || parsed.IR.Schema == "" || parsed.IR.Identity.DisplayName == "" {
 		return nil, fmt.Errorf("persona IR requires persona_id, schema_version and identity.display_name")
 	}
-	if len(parsed.Rules.Items) == 0 || parsed.Anchors.Items == nil || parsed.Patches.Items == nil {
-		return nil, fmt.Errorf("persona snapshot requires rules, anchors and patches lists")
+	if len(parsed.Rules.Items) == 0 {
+		return nil, fmt.Errorf("persona snapshot requires at least one rule in immutable_rules.yaml")
 	}
-	for _, mode := range []core.PersonaMode{core.ModeCasualChat, core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeIncognito} {
-		if parsed.Modes.Items[mode].StyleDirective == "" {
-			return nil, fmt.Errorf("missing style directive for persona mode %q", mode)
+	if len(parsed.Modes.Items) == 0 {
+		return nil, fmt.Errorf("persona snapshot requires at least one mode in modes.yaml")
+	}
+	if parsed.Anchors.Items == nil {
+		parsed.Anchors.Items = []styleAnchor{}
+	}
+	if parsed.Patches.Items == nil {
+		parsed.Patches.Items = []modelPatch{}
+	}
+
+	var rawModes struct {
+		Modes map[string]map[string]any `json:"modes"`
+	}
+	if modesRaw, err := json.Marshal(docs.Modes); err == nil {
+		_ = json.Unmarshal(modesRaw, &rawModes)
+	}
+
+	for id, cfg := range parsed.Modes.Items {
+		if strings.TrimSpace(string(id)) == "" {
+			return nil, fmt.Errorf("persona mode key must not be empty")
 		}
+		if strings.TrimSpace(cfg.StyleDirective) == "" {
+			return nil, fmt.Errorf("missing style_directive for persona mode %q", id)
+		}
+		if strings.TrimSpace(cfg.Label) == "" {
+			cfg.Label = string(id)
+		}
+		if rawFields, ok := rawModes.Modes[string(id)]; ok {
+			_, cfg.HasTildeField = rawFields["tilde_allowed"]
+			_, cfg.HasPlayfulField = rawFields["playful_self_allowed"]
+		}
+		policy, err := normalizeIsolationPolicy(id, cfg)
+		if err != nil {
+			return nil, err
+		}
+		cfg.IsolationPolicy = policy
+		parsed.Modes.Items[id] = cfg
 	}
+
+	defaultMode, modeOrder, err := resolveModeOrder(parsed.Modes.DefaultMode, parsed.Modes.Items)
+	if err != nil {
+		return nil, err
+	}
+
 	anchorIDs := make(map[string]bool, len(parsed.Anchors.Items))
 	for _, anchor := range parsed.Anchors.Items {
 		if anchor.ID == "" || anchorIDs[anchor.ID] {
@@ -208,6 +263,84 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 	return &snapshot{
 		documents: docs, commitSHA: commitSHA, hash: fmt.Sprintf("%x", sha256.Sum256(canonical)),
 		personaID: parsed.IR.PersonaID, schema: parsed.IR.Schema, identity: parsed.IR.Identity,
-		rules: parsed.Rules.Items, modes: parsed.Modes.Items, anchors: parsed.Anchors.Items, patches: parsed.Patches.Items,
+		rules: parsed.Rules.Items, modes: parsed.Modes.Items,
+		defaultMode: defaultMode, modeOrder: modeOrder,
+		anchors: parsed.Anchors.Items, patches: parsed.Patches.Items,
 	}, nil
+}
+
+func normalizeIsolationPolicy(mode core.PersonaMode, cfg modeConfig) (string, error) {
+	raw := strings.ToLower(strings.TrimSpace(cfg.IsolationPolicy))
+	if raw != "" {
+		switch raw {
+		case IsolationFull, IsolationWorkIsolated, IsolationIncognito:
+			return raw, nil
+		default:
+			return "", fmt.Errorf("invalid isolation_policy %q for persona mode %q (want full, work_isolated, or incognito)", cfg.IsolationPolicy, mode)
+		}
+	}
+	id := strings.ToLower(string(mode))
+	if id == string(core.ModeIncognito) || slices.Contains(cfg.BlockedDomains, "*") {
+		return IsolationIncognito, nil
+	}
+	if id == "work" || strings.HasPrefix(id, "work_") ||
+		slices.Contains(cfg.BlockedDomains, "personal_life") ||
+		slices.Contains(cfg.BlockedDomains, "diary") {
+		return IsolationWorkIsolated, nil
+	}
+	return IsolationFull, nil
+}
+
+func resolveModeOrder(explicitDefault core.PersonaMode, modes map[core.PersonaMode]modeConfig) (core.PersonaMode, []core.PersonaMode, error) {
+	def := core.PersonaMode(strings.TrimSpace(string(explicitDefault)))
+	if def != "" {
+		if _, ok := modes[def]; !ok {
+			return "", nil, fmt.Errorf("default_mode %q is not defined in modes.yaml", def)
+		}
+	}
+
+	preferred := []core.PersonaMode{
+		core.ModeCasualChat,
+		"default",
+		core.ModeWorkEngineering,
+		core.ModeWorkAnalysis,
+		core.ModeIncognito,
+	}
+	extra := make([]core.PersonaMode, 0, len(modes))
+	seen := make(map[core.PersonaMode]bool, len(modes))
+	for id := range modes {
+		extra = append(extra, id)
+	}
+	sort.Slice(extra, func(i, j int) bool { return extra[i] < extra[j] })
+
+	if def == "" {
+		for _, cand := range preferred {
+			if _, ok := modes[cand]; ok {
+				def = cand
+				break
+			}
+		}
+		if def == "" && len(extra) > 0 {
+			def = extra[0]
+		}
+	}
+
+	order := make([]core.PersonaMode, 0, len(modes))
+	add := func(m core.PersonaMode) {
+		if m == "" || seen[m] {
+			return
+		}
+		if _, ok := modes[m]; ok {
+			seen[m] = true
+			order = append(order, m)
+		}
+	}
+	add(def)
+	for _, cand := range []core.PersonaMode{core.ModeCasualChat, "default", core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeIncognito} {
+		add(cand)
+	}
+	for _, id := range extra {
+		add(id)
+	}
+	return def, order, nil
 }

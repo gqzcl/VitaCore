@@ -292,8 +292,40 @@ describe('VitaCoreMcpClient', () => {
     await client.probeLegacyEndpoint();
 
     expect(viteConfig.base).toBe('./');
-    expect(Object.keys(viteConfig.server?.proxy ?? {})).toEqual(['/healthz', '/mcp']);
+    expect(Object.keys(viteConfig.server?.proxy ?? {})).toEqual(['/healthz', '/mcp', '/admin/api']);
     expect(fetchImpl.mock.calls.map(([input]) => input)).toEqual(['/healthz', '/mcp', '/mcp/legacy']);
+  });
+
+  it('calls /admin/api/* with X-Admin-Api-Key in memory only', async () => {
+    const calls: Array<{ url: string; method?: string; headers?: Record<string, string> }> = [];
+    const client = new VitaCoreMcpClient({
+      fetchImpl: vi.fn(async (input, init) => {
+        calls.push({
+          url: String(input),
+          method: init?.method,
+          headers: init?.headers as Record<string, string>,
+        });
+        return jsonResponse({ writable: true, files: [], tools: [] });
+      }),
+    });
+    client.setApiKey('admin-key-xyz');
+    await client.getPersonaRepo();
+    await client.getPersonaOverview();
+    await client.getRuntimeMode();
+    await client.setRuntimeMode('work_engineering');
+    await client.setMcpToolOverride('recall_memory', '自定义描述');
+    await client.resetMcpToolOverride('recall_memory');
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET /admin/api/persona',
+      'GET /admin/api/persona/overview',
+      'GET /admin/api/runtime-mode',
+      'PUT /admin/api/runtime-mode',
+      'PUT /admin/api/mcp-tools',
+      'DELETE /admin/api/mcp-tools?target_key=recall_memory',
+    ]);
+    expect(calls[0].headers?.['X-Admin-Api-Key']).toBe('admin-key-xyz');
+    client.clearApiKey();
   });
 
   it('opts in to the human diary and excludes proposals only on partial_accept via LiveSource', async () => {

@@ -13,6 +13,10 @@ const proxy = {
     target: backendTarget,
     changeOrigin: false,
   },
+  '/admin/api': {
+    target: backendTarget,
+    changeOrigin: false,
+  },
 };
 
 export default defineConfig({

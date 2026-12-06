@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { canRememberCredential, loadRememberedCredential } from '../api/localCredential';
 import type { VitaCoreMcpClient } from '../api/mcpClient';
 import type { VitaSource } from '../api/source';
 import type {
@@ -26,9 +27,10 @@ interface SystemDrawerProps {
   tenantOverride: string;
   capabilities: McpCapabilities;
   onTenantChange: (t: string) => void;
-  onConnectLive: () => Promise<void>;
+  onConnectLive: (key: string, remember: boolean) => Promise<void>;
   onSwitchSpecimen: () => void;
   onRefreshHealth: () => void;
+  onOpenCanon?: (tab: 'overview' | 'persona' | 'tools') => void;
   onClose: () => void;
 }
 
@@ -45,10 +47,12 @@ export function SystemDrawer(props: SystemDrawerProps) {
     onConnectLive,
     onSwitchSpecimen,
     onRefreshHealth,
+    onOpenCanon,
     onClose,
   } = props;
 
   const [keyInput, setKeyInput] = useState('');
+  const [remember, setRemember] = useState(() => Boolean(loadRememberedCredential()));
   const [tenantDraft, setTenantDraft] = useState(tenantOverride);
   const [connBusy, setConnBusy] = useState(false);
   const [connErr, setConnErr] = useState('');
@@ -80,15 +84,10 @@ export function SystemDrawer(props: SystemDrawerProps) {
     e.preventDefault();
     setConnBusy(true);
     setConnErr('');
-    client.setApiKey(keyInput);
     setKeyInput('');
     try {
-      const h = await client.checkHealth({ timeoutMs: 4000 });
-      if (!h.ok) throw new Error(`/healthz 不可达（${h.statusText}）`);
-      await client.callTool('get_persona_context', {});
-      await onConnectLive();
+      await onConnectLive(keyInput, remember);
     } catch (err) {
-      client.clearApiKey();
       setConnErr(err instanceof Error ? err.message : String(err));
     } finally {
       setConnBusy(false);
@@ -152,7 +151,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
 
         <section className="drawer-sec">
           <div className="sec-mini-h">
-            <span>运行期凭据（纯 JS 堆内存）</span>
+            <span>管理台凭据</span>
             {source.kind === 'live' && (
               <span className={`badge ${capabilities.isAdmin ? 'ok' : ''}`}>
                 {capabilities.isAdmin
@@ -162,7 +161,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
             )}
           </div>
           <p className="small">
-            通过同源 <code>/healthz</code> 与 <code>/mcp</code> 通信。Key 仅驻留浏览器内存，刷新即清，绝不写入存储。
+            通过同源 <code>/healthz</code> 与 <code>/mcp</code> 通信。默认仅在本次页面会话中使用凭据。
           </p>
           <form className="drawer-form" onSubmit={connect}>
             <input
@@ -177,10 +176,23 @@ export function SystemDrawer(props: SystemDrawerProps) {
               {connBusy ? '握手中…' : source.kind === 'live' ? '更新 Key' : '连接 pavo'}
             </button>
           </form>
+          {canRememberCredential() && (
+            <label className="small">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              在此浏览器保留凭据，下次打开时自动连接
+            </label>
+          )}
           {connErr && <p className="err">{connErr}</p>}
           {source.kind === 'live' && (
             <div className="drawer-row-end">
-              <button type="button" className="link" onClick={onSwitchSpecimen}>
+              <button type="button" className="link" onClick={() => {
+                  try {
+                    onSwitchSpecimen();
+                    setRemember(false);
+                  } catch {
+                    setConnErr('浏览器无法移除已保存的凭据。');
+                  }
+                }}>
                 断开并切回样本记忆
               </button>
             </div>
@@ -254,6 +266,17 @@ export function SystemDrawer(props: SystemDrawerProps) {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {onOpenCanon && (
+            <div className="drawer-canon-links">
+              <button type="button" className="btn-link-pill" onClick={() => onOpenCanon('persona')}>
+                编辑人格与宪法 →
+              </button>
+              <button type="button" className="btn-link-pill" onClick={() => onOpenCanon('tools')}>
+                编辑 MCP 工具描述 →
+              </button>
             </div>
           )}
         </section>

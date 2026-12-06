@@ -45,8 +45,9 @@ export interface KBSearchReq {
 }
 
 function blockedForMode(mode?: PersonaMode): Set<string> {
+  if (!mode) return new Set();
   if (mode === 'incognito') return new Set(['*']);
-  if (mode === 'work_engineering' || mode === 'work_analysis') return new Set(['personal_life', 'diary']);
+  if (mode === 'work' || mode.startsWith('work_')) return new Set(['personal_life', 'diary']);
   return new Set();
 }
 
@@ -285,7 +286,7 @@ export class SpecimenKBStore {
         tenant_id: 'default',
         record_code: 'PERS-0001',
         category_slug: 'people',
-        title: '薇拉（Vita）人格搭档备忘',
+        title: '薇塔（Vita）人格搭档备忘',
         summary: '日常偏爱手冲埃塞俄比亚浅烘豆子，深夜排障时先给结论再轻提醒休息。',
         body_markdown:
           '# 交互偏好\n\n- 工作态保持冷峻掌局、结论先行。\n- 日常态属于 `personal_life` 域，受 MemDrift 隔离保护。',

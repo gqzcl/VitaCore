@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -106,7 +107,7 @@ func (s *Server) HTTPHandler() http.Handler {
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origins[0])
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, X-Pavo-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
 			w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
@@ -130,6 +131,9 @@ func (s *Server) HTTPHandler() http.Handler {
 		}
 		if req.Method == http.MethodPost && !checkRoutingHeaders(w, req, isLegacy && sessionID == "") {
 			return
+		}
+		if qMode := strings.TrimSpace(req.URL.Query().Get("mode")); qMode != "" {
+			req = req.WithContext(context.WithValue(req.Context(), clientModeContextKey{}, core.PersonaMode(qMode)))
 		}
 		response := &privateResponseWriter{ResponseWriter: w}
 		if !isLegacy {

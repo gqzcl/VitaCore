@@ -16,19 +16,19 @@ import (
 var errKBUnavailable = errors.New("knowledge base service is unavailable: check database availability and run pavo doctor to diagnose")
 
 func (s *Server) registerKBTools() {
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_list_categories",
 		Description: "List categories, code counters, record counts, and common tags before choosing archive filters. Use kb_search to find individual records.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.kbListCategories)
+	}), s.kbListCategories)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_upsert_category",
 		Description: "Set a category code prefix, metadata schema, or agent write policy as an administrator. Use kb_create_record to add an entry to an existing category.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}, s.kbUpsertCategory)
+	}), s.kbUpsertCategory)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_search",
 		Description: "Find project dossiers, runbooks, and technical notes by text, meaning, or archive code. Use kb_get_record when you already have a code and need full detail.",
 		InputSchema: enumSchema[kbSearchInput](map[string]enumProperty{
@@ -38,87 +38,87 @@ func (s *Server) registerKBTools() {
 		}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBSearchResult](&jsonschema.Schema{}),
-	}, s.kbSearch)
+	}), s.kbSearch)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_get_record",
 		Description:  "Read a full archive record by code or UUID, with links and optional version summaries. Use kb_search when you need to discover the record first.",
 		InputSchema:  enumSchema[kbGetRecordInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordDetail](&jsonschema.Schema{}),
-	}, s.kbGetRecord)
+	}), s.kbGetRecord)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_create_record",
 		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record and record_insight for a single preference.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbCreateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
-	}, s.kbCreateRecord)
+	}), s.kbCreateRecord)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_update_record",
 		Description:  "Revise an existing archive record and save a version snapshot. Supply the expected version when editing a known revision. Use kb_append_entry for timeline events.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbUpdateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
-	}, s.kbUpdateRecord)
+	}), s.kbUpdateRecord)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_record_history",
 		Description:  "Inspect saved record revisions and optionally compare two versions with a unified diff. Use kb_get_record to read only the current record.",
 		InputSchema:  enumSchema[kbHistoryInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordHistoryResult](&jsonschema.Schema{}),
-	}, s.kbRecordHistory)
+	}), s.kbRecordHistory)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_rollback_record",
 		Description:  "Restore the contents of a prior revision by creating a new version. Inspect kb_record_history first and use kb_restore_record for a trashed record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(true)},
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
-	}, s.kbRollbackRecord)
+	}), s.kbRollbackRecord)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_manage_links",
 		Description: "Add or remove a directed relationship between two archive records. Use kb_link_graph to inspect relationships without changing them.",
 		InputSchema: enumSchema[kbManageLinksInput](map[string]enumProperty{
 			"action": {description: "Add or remove the directed relation from src_code to dst_code.", values: []any{"add", "remove"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}, s.kbManageLinks)
+	}), s.kbManageLinks)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_append_entry",
 		Description: "Append a log, note, milestone, or incident to an existing record timeline. Use kb_update_record when the record body itself needs revision.",
 		InputSchema: enumSchema[kbAppendInput](map[string]enumProperty{
 			"entry_kind": {description: "Classify the timeline entry as a log (default), note, milestone, or incident.", values: []any{"log", "note", "milestone", "incident"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}, s.kbAppendEntry)
+	}), s.kbAppendEntry)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_delete_record",
 		Description: "Move an archive record to trash when removal is requested. Reserve hard_delete for authorized permanent erasure. Use kb_update_record for revisions.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}, s.kbDeleteRecord)
+	}), s.kbDeleteRecord)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_restore_record",
 		Description:  "Move a soft-deleted archive record out of trash. Use kb_rollback_record to restore an earlier version of an active record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecord](&jsonschema.Schema{}),
-	}, s.kbRestoreRecord)
+	}), s.kbRestoreRecord)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_list_proposals",
 		Description:  "List staged archive writes by review status when checking pending changes. Use kb_review_proposal to apply an administrator decision.",
 		InputSchema:  enumSchema[core.KBListProposalsRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBListProposalsResult](&jsonschema.Schema{}),
-	}, s.kbListProposals)
+	}), s.kbListProposals)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_review_proposal",
 		Description: "Approve or reject a staged archive write as an administrator after inspecting the proposal. Use kb_list_proposals for a read-only status check.",
 		InputSchema: enumSchema[core.KBReviewProposalInput](map[string]enumProperty{
@@ -126,35 +126,35 @@ func (s *Server) registerKBTools() {
 		}),
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBReviewProposalResult](&jsonschema.Schema{}),
-	}, s.kbReviewProposal)
+	}), s.kbReviewProposal)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_delete_category",
 		Description: "Remove a category as an administrator and optionally move its records to a replacement category. Use kb_delete_record for individual records.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}, s.kbDeleteCategory)
+	}), s.kbDeleteCategory)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_link_graph",
 		Description: "Explore linked archive records around a code or within a category. Use kb_get_record for a single record and its immediate links.",
 		InputSchema: enumSchema[core.KBGraphRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.kbLinkGraph)
+	}), s.kbLinkGraph)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_export_bundle",
 		Description:  "Export a scoped archive bundle with categories, records, timeline entries, and links for transfer. Use kb_get_record to read one record.",
 		InputSchema:  enumSchema[core.KBExportRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBExportBundle](&jsonschema.Schema{}),
-	}, s.kbExportBundle)
+	}), s.kbExportBundle)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_import_bundle",
 		Description: "Import an archive bundle as an administrator. Use a dry run to preview conflicts and kb_create_record for a single new dossier.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[kbImportInput](&jsonschema.Schema{}),
-	}, s.kbImportBundle)
+	}), s.kbImportBundle)
 }
 
 type kbListCategoriesInput struct {
@@ -213,7 +213,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBSearchResult{}, errKBUnavailable
 	}
-	mode := s.resolveMode(in.Mode)
+	mode := s.resolveMode(ctx, in.Mode)
 	res, err := s.deps.KnowledgeBase.Search(ctx, core.KBSearchRequest{
 		TenantID:        s.tenant(ctx, in.TenantID),
 		Query:           in.Query,
@@ -225,7 +225,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 		MetadataFilters: in.MetadataFilters,
 		DeletedMode:     in.DeletedMode,
 		IncludeBody:     in.IncludeBody,
-		ActiveMode:      mode,
+		ActiveMode:      s.effectivePolicyMode(mode),
 		HasWorkTools:    s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 		UpdatedAfter:    in.UpdatedAfter,
 		UpdatedBefore:   in.UpdatedBefore,
@@ -264,10 +264,10 @@ func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbG
 	if in.IncludeLinks != nil {
 		includeLinks = *in.IncludeLinks
 	}
-	mode := s.resolveMode(in.Mode)
+	mode := s.resolveMode(ctx, in.Mode)
 	res, err := s.deps.KnowledgeBase.GetRecord(ctx, core.KBGetRecordRequest{
 		TenantID: s.tenant(ctx, in.TenantID), Ref: ref, IncludeLinks: includeLinks,
-		IncludeVersions: in.IncludeVersions, ActiveMode: mode,
+		IncludeVersions: in.IncludeVersions, ActiveMode: s.effectivePolicyMode(mode),
 		HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 	if err != nil {
@@ -297,6 +297,7 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBRecordWriteResult{}, errKBUnavailable
 	}
+	mode := s.resolveMode(ctx, "")
 	res, err := s.deps.KnowledgeBase.CreateRecord(ctx, core.KBCreateRecordInput{
 		TenantID:     s.tenant(ctx, in.TenantID),
 		RecordCode:   in.RecordCode,
@@ -312,8 +313,8 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		ChangeNote:   in.ChangeNote,
 		EditorActor:  in.EditorActor,
 		TrustTier:    s.callerTier(ctx),
-		ActiveMode:   s.resolveMode(""),
-		HasWorkTools: s.effectiveHasWorkTools(ctx, false),
+		ActiveMode:   s.effectivePolicyMode(mode),
+		HasWorkTools: s.effectiveWorkForMode(ctx, false, mode),
 	})
 	if err != nil {
 		return nil, res, err
@@ -351,6 +352,7 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		m := in.Metadata
 		metaPtr = &m
 	}
+	mode := s.resolveMode(ctx, "")
 	res, err := s.deps.KnowledgeBase.UpdateRecord(ctx, core.KBUpdateRecordInput{
 		TenantID:        s.tenant(ctx, in.TenantID),
 		RecordID:        in.RecordID,
@@ -367,8 +369,8 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		EditorActor:     in.EditorActor,
 		ExpectedVersion: in.ExpectedVersion,
 		TrustTier:       s.callerTier(ctx),
-		ActiveMode:      s.resolveMode(""),
-		HasWorkTools:    s.effectiveHasWorkTools(ctx, false),
+		ActiveMode:      s.effectivePolicyMode(mode),
+		HasWorkTools:    s.effectiveWorkForMode(ctx, false, mode),
 	})
 	if err != nil {
 		return nil, res, err
@@ -393,14 +395,14 @@ func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBRecordHistoryResult{}, errKBUnavailable
 	}
-	mode := s.resolveMode(in.Mode)
+	mode := s.resolveMode(ctx, in.Mode)
 	res, err := s.deps.KnowledgeBase.RecordHistory(ctx, core.KBRecordHistoryRequest{
 		TenantID:           s.tenant(ctx, in.TenantID),
 		RecordID:           in.RecordID,
 		RecordCode:         in.RecordCode,
 		CompareFromVersion: in.CompareFromVersion,
 		CompareToVersion:   in.CompareToVersion,
-		ActiveMode:         mode, HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
+		ActiveMode:         s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 	if err != nil {
 		return nil, res, err
@@ -422,6 +424,7 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBRecordWriteResult{}, errKBUnavailable
 	}
+	mode := s.resolveMode(ctx, "")
 	res, err := s.deps.KnowledgeBase.RollbackRecord(ctx, core.KBRollbackInput{
 		TenantID:      s.tenant(ctx, in.TenantID),
 		RecordID:      in.RecordID,
@@ -430,8 +433,8 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 		Reason:        in.Reason,
 		EditorActor:   in.EditorActor,
 		TrustTier:     s.callerTier(ctx),
-		ActiveMode:    s.resolveMode(""),
-		HasWorkTools:  s.effectiveHasWorkTools(ctx, false),
+		ActiveMode:    s.effectivePolicyMode(mode),
+		HasWorkTools:  s.effectiveWorkForMode(ctx, false, mode),
 	})
 	if err != nil {
 		return nil, res, err
@@ -455,6 +458,7 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBLinkResult{}, errKBUnavailable
 	}
+	mode := s.resolveMode(ctx, "")
 	res, err := s.deps.KnowledgeBase.ManageLink(ctx, core.KBLinkInput{
 		TenantID:     s.tenant(ctx, in.TenantID),
 		Action:       in.Action,
@@ -463,8 +467,8 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 		RelationType: in.RelationType,
 		Note:         in.Note,
 		TrustTier:    s.callerTier(ctx),
-		ActiveMode:   s.resolveMode(""),
-		HasWorkTools: s.effectiveHasWorkTools(ctx, false),
+		ActiveMode:   s.effectivePolicyMode(mode),
+		HasWorkTools: s.effectiveWorkForMode(ctx, false, mode),
 	})
 	if err != nil {
 		return nil, res, err
@@ -486,8 +490,9 @@ func (s *Server) kbAppendEntry(ctx context.Context, _ *mcp.CallToolRequest, in k
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
-	in.ActiveMode = s.resolveMode("")
-	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
+	resolved := s.resolveMode(ctx, "")
+	in.ActiveMode = s.effectivePolicyMode(resolved)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, false, resolved)
 	res, err := s.deps.KnowledgeBase.AppendEntry(ctx, in.KBAppendEntryInput)
 	if err != nil {
 		return nil, res, err
@@ -509,8 +514,9 @@ func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
-	in.ActiveMode = s.resolveMode("")
-	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
+	resolved := s.resolveMode(ctx, "")
+	in.ActiveMode = s.effectivePolicyMode(resolved)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, false, resolved)
 	res, err := s.deps.KnowledgeBase.DeleteRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -530,8 +536,9 @@ func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
 	in.TrustTier = s.callerTier(ctx)
-	in.ActiveMode = s.resolveMode("")
-	in.HasWorkTools = s.effectiveHasWorkTools(ctx, false)
+	resolved := s.resolveMode(ctx, "")
+	in.ActiveMode = s.effectivePolicyMode(resolved)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, false, resolved)
 	res, err := s.deps.KnowledgeBase.RestoreRecord(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -544,8 +551,9 @@ func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in
 		return nil, core.KBListProposalsResult{}, errKBUnavailable
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
-	in.ActiveMode = s.resolveMode(in.ActiveMode)
-	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, in.ActiveMode)
+	resolved := s.resolveMode(ctx, in.ActiveMode)
+	in.ActiveMode = s.effectivePolicyMode(resolved)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved)
 	res, err := s.deps.KnowledgeBase.ListProposals(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -590,8 +598,9 @@ func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in cor
 		return nil, core.KBGraphResult{}, errKBUnavailable
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
-	in.ActiveMode = s.resolveMode(in.ActiveMode)
-	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, in.ActiveMode)
+	resolved := s.resolveMode(ctx, in.ActiveMode)
+	in.ActiveMode = s.effectivePolicyMode(resolved)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved)
 	res, err := s.deps.KnowledgeBase.GetLinkGraph(ctx, in)
 	if err != nil {
 		return nil, res, err
@@ -604,8 +613,9 @@ func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, core.KBExportBundle{}, errKBUnavailable
 	}
 	in.TenantID = s.tenant(ctx, in.TenantID)
-	in.ActiveMode = s.resolveMode(in.ActiveMode)
-	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, in.ActiveMode)
+	resolved := s.resolveMode(ctx, in.ActiveMode)
+	in.ActiveMode = s.effectivePolicyMode(resolved)
+	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved)
 	res, err := s.deps.KnowledgeBase.ExportBundle(ctx, in)
 	if err != nil {
 		return nil, res, err

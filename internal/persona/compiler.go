@@ -18,11 +18,13 @@ const dbStartupTimeout = 100 * time.Millisecond
 
 // Compiler turns a read-only Git persona snapshot into model-specific prompts.
 type Compiler struct {
-	pool     *pgxpool.Pool
-	tenantID string
-	active   atomic.Pointer[snapshot]
-	syncMu   sync.Mutex
-	loadErr  error
+	pool               *pgxpool.Pool
+	tenantID           string
+	active             atomic.Pointer[snapshot]
+	syncMu             sync.Mutex
+	runtimeModeMu      sync.RWMutex
+	runtimeDefaultMode core.PersonaMode
+	loadErr            error
 }
 
 var _ core.PersonaCompilerEx = (*Compiler)(nil)
@@ -115,7 +117,7 @@ func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.Comp
 		CompiledPrompt: core.CompiledPrompt{
 			TargetModelFamily: family, PersonaCommitSHA: s.commitSHA, ActiveMode: mode,
 			PrefixCacheKey: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), StaticSystemShell: shell,
-			EphemeralTailText: tail, WireOverrides: wireOverrides(family, mode, patch),
+			EphemeralTailText: tail, WireOverrides: wireOverrides(family, mode, config, patch),
 		},
 		Budget: budget,
 	}, nil
@@ -147,14 +149,81 @@ func (c *Compiler) resolveMode(mode core.PersonaMode) (*snapshot, core.PersonaMo
 	if s == nil {
 		return nil, "", modeConfig{}, fmt.Errorf("load persona snapshot: %w", c.loadErr)
 	}
-	if mode == "" {
-		mode = core.ModeCasualChat
+	if strings.TrimSpace(string(mode)) == "" {
+		mode = c.activeDefaultForSnapshot(s)
 	}
 	config, ok := s.modes[mode]
 	if !ok {
 		return nil, "", modeConfig{}, fmt.Errorf("unknown persona mode %q", mode)
 	}
 	return s, mode, config, nil
+}
+
+func (c *Compiler) activeDefaultForSnapshot(s *snapshot) core.PersonaMode {
+	if s == nil {
+		return core.ModeCasualChat
+	}
+	c.runtimeModeMu.RLock()
+	rt := c.runtimeDefaultMode
+	c.runtimeModeMu.RUnlock()
+	if rt != "" {
+		if _, ok := s.modes[rt]; ok {
+			return rt
+		}
+	}
+	if s.defaultMode != "" {
+		return s.defaultMode
+	}
+	return core.ModeCasualChat
+}
+
+// ResolveDefaultMode returns the server's active default mode (runtime override -> modes.yaml default -> fallback).
+func (c *Compiler) ResolveDefaultMode() core.PersonaMode {
+	return c.activeDefaultForSnapshot(c.active.Load())
+}
+
+// ActiveDefaultMode returns the configured runtime default mode if valid, else the YAML default.
+func (c *Compiler) ActiveDefaultMode() core.PersonaMode {
+	return c.ResolveDefaultMode()
+}
+
+// SetActiveDefaultMode validates and stores the server's active default mode override (empty clears override).
+func (c *Compiler) SetActiveDefaultMode(mode core.PersonaMode) error {
+	trimmed := core.PersonaMode(strings.TrimSpace(string(mode)))
+	if trimmed != "" {
+		s := c.active.Load()
+		if s == nil {
+			return fmt.Errorf("load persona snapshot: %w", c.loadErr)
+		}
+		if _, ok := s.modes[trimmed]; !ok {
+			return fmt.Errorf("unknown persona mode %q", trimmed)
+		}
+	}
+	c.runtimeModeMu.Lock()
+	c.runtimeDefaultMode = trimmed
+	c.runtimeModeMu.Unlock()
+	return nil
+}
+
+// ModeIsolation returns the effective isolation policy ("full" | "work_isolated" | "incognito") for mode.
+func (c *Compiler) ModeIsolation(mode core.PersonaMode) string {
+	s := c.active.Load()
+	if s == nil {
+		return ""
+	}
+	if strings.TrimSpace(string(mode)) == "" {
+		mode = c.activeDefaultForSnapshot(s)
+	}
+	if cfg, ok := s.modes[mode]; ok {
+		return cfg.IsolationPolicy
+	}
+	return ""
+}
+
+// Overview builds a structured, data-driven view of the active L0 snapshot for UI & inspection.
+func (c *Compiler) Overview() PersonaOverview {
+	s := c.active.Load()
+	return buildOverview(s, c.activeDefaultForSnapshot(s))
 }
 
 func (s *snapshot) patchFor(family string) modelPatch {

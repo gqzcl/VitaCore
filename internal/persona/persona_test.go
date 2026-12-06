@@ -272,6 +272,87 @@ func TestUnreachableDatabaseFallback(t *testing.T) {
 	}
 }
 
+func TestFlexibleGenericPersonaAndCustomModes(t *testing.T) {
+	s, err := newSnapshot(personaDocuments{
+		IR: document{
+			"schema_version": "1.0",
+			"persona_id":     "generic-partner",
+			"description":    "通用精简助手设定",
+			"identity": document{
+				"display_name": "Atlas",
+				"archetype":    "务实克制的工程协作伙伴",
+			},
+			"working_principles": []string{
+				"先验证事实，再下结论",
+				"改动保持最小可逆",
+			},
+		},
+		Rules: document{
+			"rules": []immutableRule{
+				{ID: "IR-001", Title: "事实优先", Statement: "未验证不宣称完成。"},
+			},
+		},
+		Modes: document{
+			"default_mode": "assistant",
+			"modes": document{
+				"assistant": document{
+					"label":            "日常助手",
+					"isolation_policy": "full",
+					"allowed_domains":  []string{"general", "work", "personal_life"},
+					"blocked_domains":  []string{},
+					"style_directive":  "自然简洁地配合讨论与检索。",
+				},
+				"focus": document{
+					"label":            "专注工作模式",
+					"isolation_policy": "work_isolated",
+					"allowed_domains":  []string{"work", "project"},
+					"blocked_domains":  []string{"personal_life"},
+					"style_directive":  "仅聚焦工作文档与代码结论。",
+				},
+			},
+		},
+		Anchors: document{"anchors": []styleAnchor{}},
+		Patches: document{"patches": []modelPatch{}},
+	}, "generic-rev-1")
+	if err != nil {
+		t.Fatalf("newSnapshot generic persona failed: %v", err)
+	}
+	c := &Compiler{}
+	c.active.Store(s)
+
+	if def := c.ResolveDefaultMode(); def != "assistant" {
+		t.Fatalf("ResolveDefaultMode() = %q, want assistant", def)
+	}
+	if iso := c.ModeIsolation("focus"); iso != IsolationWorkIsolated {
+		t.Fatalf("ModeIsolation(focus) = %q, want %q", iso, IsolationWorkIsolated)
+	}
+
+	compiled := compileForTest(t, c, "gpt-5", "", 0, false, core.RecallPacket{})
+	if compiled.ActiveMode != "assistant" {
+		t.Fatalf("default compile ActiveMode = %q, want assistant", compiled.ActiveMode)
+	}
+	if !strings.Contains(compiled.StaticSystemShell, "working_principles") {
+		t.Fatalf("expected custom IR section working_principles in static shell:\n%s", compiled.StaticSystemShell)
+	}
+	if strings.Contains(compiled.StaticSystemShell, "tilde_allowed") {
+		t.Fatalf("generic mode without tilde_allowed should omit Vita-only fields:\n%s", compiled.StaticSystemShell)
+	}
+
+	if err := c.SetActiveDefaultMode("focus"); err != nil {
+		t.Fatalf("SetActiveDefaultMode(focus) failed: %v", err)
+	}
+	if def := c.ResolveDefaultMode(); def != "focus" {
+		t.Fatalf("after runtime switch ResolveDefaultMode() = %q, want focus", def)
+	}
+	ov := c.Overview()
+	if ov.DisplayName != "Atlas" || ov.ActiveDefaultMode != "focus" || len(ov.Modes) != 2 || len(ov.Sections) != 1 {
+		t.Fatalf("unexpected overview: %+v", ov)
+	}
+	if err := c.SetActiveDefaultMode("nonexistent"); err == nil {
+		t.Fatal("expected error for unknown mode override")
+	}
+}
+
 func TestConcurrentOfflineSyncAndCompile(t *testing.T) {
 	c := NewCompiler(nil, fixtureRepo, "test_persona")
 	first := compileForTest(t, c, "gpt-5", "", 0, false, core.RecallPacket{})

@@ -6,7 +6,12 @@ import {
   McpResourceContent,
   McpResourceInfo,
   McpResourceTemplateInfo,
+  McpToolCatalog,
   McpToolInfo,
+  PersonaOverview,
+  PersonaRepoState,
+  RuntimeModeState,
+  SavePersonaResult,
 } from './types';
 
 interface JsonRpcErrorPayload {
@@ -274,6 +279,115 @@ export class VitaCoreMcpClient {
         detail: classified.message,
       };
     }
+  }
+
+  async getPersonaRepo(options?: McpRequestOptions): Promise<PersonaRepoState> {
+    return this.adminJson<PersonaRepoState>('/admin/api/persona', { method: 'GET' }, options);
+  }
+
+  async getPersonaOverview(options?: McpRequestOptions): Promise<PersonaOverview> {
+    return this.adminJson<PersonaOverview>('/admin/api/persona/overview', { method: 'GET' }, options);
+  }
+
+  async getRuntimeMode(options?: McpRequestOptions): Promise<RuntimeModeState> {
+    return this.adminJson<RuntimeModeState>('/admin/api/runtime-mode', { method: 'GET' }, options);
+  }
+
+  async setRuntimeMode(mode: string, options?: McpRequestOptions): Promise<RuntimeModeState> {
+    return this.adminJson<RuntimeModeState>(
+      '/admin/api/runtime-mode',
+      { method: 'PUT', body: JSON.stringify({ mode }) },
+      options
+    );
+  }
+
+  async savePersonaRepo(
+    payload: { files: Record<string, string>; git_commit: boolean; commit_message?: string },
+    options?: McpRequestOptions
+  ): Promise<SavePersonaResult> {
+    return this.adminJson<SavePersonaResult>(
+      '/admin/api/persona',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      options
+    );
+  }
+
+  async getMcpToolCatalog(options?: McpRequestOptions): Promise<McpToolCatalog> {
+    return this.adminJson<McpToolCatalog>('/admin/api/mcp-tools', { method: 'GET' }, options);
+  }
+
+  async setMcpToolOverride(
+    targetKey: string,
+    description: string,
+    options?: McpRequestOptions
+  ): Promise<McpToolCatalog> {
+    return this.adminJson<McpToolCatalog>(
+      '/admin/api/mcp-tools',
+      { method: 'PUT', body: JSON.stringify({ target_key: targetKey, description }) },
+      options
+    );
+  }
+
+  async resetMcpToolOverride(targetKey: string, options?: McpRequestOptions): Promise<McpToolCatalog> {
+    const qs = new URLSearchParams({ target_key: targetKey });
+    return this.adminJson<McpToolCatalog>(
+      `/admin/api/mcp-tools?${qs.toString()}`,
+      { method: 'DELETE' },
+      options
+    );
+  }
+
+  private async adminJson<T>(
+    path: string,
+    init: RequestInit,
+    options?: McpRequestOptions
+  ): Promise<T> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (this.apiKey) {
+      headers['X-Admin-Api-Key'] = this.apiKey;
+      headers['X-Memory-Api-Key'] = this.apiKey;
+    }
+    return this.request(
+      path,
+      { ...init, headers },
+      async (response) => {
+        const raw = await safeReadText(response);
+        let parsed: Record<string, unknown> | null = null;
+        try {
+          const val: unknown = raw ? JSON.parse(raw) : null;
+          if (val && typeof val === 'object' && !Array.isArray(val)) {
+            parsed = val as Record<string, unknown>;
+          }
+        } catch {
+          parsed = null;
+        }
+        const serverMsg = typeof parsed?.error === 'string' ? parsed.error : raw.trim();
+        if (response.status === 401) {
+          throw new McpClientError('unauthorized', serverMsg || '认证失败 (HTTP 401)：需要 PAVO_ADMIN_API_KEY。', {
+            httpStatus: 401,
+          });
+        }
+        if (response.status === 403) {
+          throw new McpClientError('forbidden', serverMsg || '权限不足 (HTTP 403)：仅限人类管理员 Key (PAVO_ADMIN_API_KEY)。', {
+            httpStatus: 403,
+          });
+        }
+        if (!response.ok) {
+          throw new McpClientError('tool_error', serverMsg || `管理接口返回 HTTP ${response.status}`, {
+            httpStatus: response.status,
+            detail: raw,
+          });
+        }
+        if (!parsed) {
+          throw new McpClientError('invalid_response', '管理接口未返回有效 JSON 对象', { detail: raw });
+        }
+        return parsed as unknown as T;
+      },
+      options
+    );
   }
 
   private buildHeaders(): Record<string, string> {

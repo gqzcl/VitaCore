@@ -137,6 +137,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 
 	mcpHTTP := mcp.NewServer(mcp.Dependencies{
 		Config:           cfg,
+		Pool:             pool,
 		Memory:           memSvc,
 		Persona:          compiler,
 		Governance:       memSvc,
@@ -155,6 +156,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	}
 	mcpStdio := mcp.NewServer(mcp.Dependencies{
 		Config:           cfg,
+		Pool:             pool,
 		Memory:           memSvc,
 		Persona:          compiler,
 		Governance:       memSvc,
@@ -162,6 +164,10 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		KnowledgeBase:    kbSvc,
 		DefaultTrustTier: stdioTier,
 	})
+	if rt := mcpHTTP.RuntimeDefaultMode(); rt != "" {
+		_ = compiler.SetActiveDefaultMode(rt)
+		mcpStdio.SyncRuntimeDefaultMode(rt)
+	}
 	internalHandler := internalapi.NewHandler(internalapi.Dependencies{
 		Config:           cfg,
 		Retriever:        memSvc,
@@ -212,6 +218,7 @@ func (a *App) HTTPHandler() http.Handler {
 		mux.Handle("/internal/recall", a.InternalAPI)
 		mux.Handle("/internal/ingest", a.InternalAPI)
 	}
+	mux.Handle("/admin/api/", a.adminAPIHandler())
 	mux.Handle("/admin/", http.StripPrefix("/admin", adminHandler(web.AdminHandler())))
 	return mux
 }

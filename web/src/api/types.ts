@@ -1,8 +1,4 @@
-export type PersonaMode =
-  | 'work_engineering'
-  | 'work_analysis'
-  | 'casual_chat'
-  | 'incognito';
+export type PersonaMode = string;
 
 export type ApiErrorKind =
   | 'unauthorized'
@@ -549,4 +545,134 @@ export interface KBLinkResult {
   affected: number;
   pending_review?: boolean;
   staged_proposal_id?: string;
+}
+
+export interface PersonaFileEntry {
+  path: string;
+  label: string;
+  description: string;
+  content: string;
+}
+
+export interface ImmutableRuleView {
+  id: string;
+  title: string;
+  statement: string;
+}
+
+export interface PersonaTraitView {
+  key: string;
+  label: string;
+  text: string;
+}
+
+export interface PersonaSectionView {
+  key: string;
+  title: string;
+  items: PersonaTraitView[];
+}
+
+export interface PersonaModeView {
+  id: string;
+  label: string;
+  description?: string;
+  isolation_policy: 'full' | 'work_isolated' | 'incognito' | string;
+  is_default: boolean;
+  allowed_domains: string[];
+  blocked_domains: string[];
+  max_warmth?: number;
+  tilde_allowed?: boolean;
+  playful_self_allowed?: boolean;
+  style_directive: string;
+}
+
+export interface PersonaAnchorView {
+  id: string;
+  mode_tag: string;
+  mode_label: string;
+  is_static_prefix: boolean;
+  is_a_anchor_pair: boolean;
+  user_utterance: string;
+  assistant_exemplar: string;
+  rationale?: string;
+}
+
+export interface PersonaPatchView {
+  model_family: string;
+  model_pattern: string;
+  api_wire_format: string;
+  prompt_syntax: string;
+  calibration_rules?: string[];
+}
+
+export interface PersonaOverview {
+  persona_id: string;
+  display_name: string;
+  playful_short_name?: string;
+  description?: string;
+  archetype?: string;
+  relationship_stance?: string;
+  git_commit_sha: string;
+  canonical_hash: string;
+  default_mode: string;
+  active_default_mode: string;
+  sections: PersonaSectionView[];
+  rules: ImmutableRuleView[];
+  modes: PersonaModeView[];
+  patches: PersonaPatchView[];
+  anchors: PersonaAnchorView[];
+  banned_slop: string[];
+}
+
+export interface RuntimeModeState {
+  configured_mode: string;
+  effective_mode: string;
+  modes: PersonaModeView[];
+  overview: PersonaOverview;
+}
+
+export interface PersonaRepoState {
+  repo_dir: string;
+  writable: boolean;
+  git_commit_sha: string;
+  canonical_hash: string;
+  persona_id: string;
+  display_name: string;
+  playful_short_name: string;
+  rules: ImmutableRuleView[];
+  overview?: PersonaOverview;
+  files: PersonaFileEntry[];
+}
+
+export interface SavePersonaResult {
+  git_commit_sha: string;
+  canonical_hash: string;
+  synced: boolean;
+  git_committed: boolean;
+  git_note?: string;
+  state: PersonaRepoState;
+}
+
+export interface McpToolDescriptor {
+  name: string;
+  title_zh?: string;
+  group?: string;
+  access_mode?: 'read' | 'write' | 'destructive' | string;
+  function_summary_zh?: string;
+  when_to_use_zh?: string;
+  params_summary_zh?: string;
+  default_description: string;
+  effective_description: string;
+  overridden: boolean;
+  admin_only: boolean;
+  updated_at?: string;
+}
+
+export interface McpToolCatalog {
+  default_instructions: string;
+  effective_instructions: string;
+  instructions_guide_zh?: string;
+  instructions_overridden: boolean;
+  instructions_updated_at?: string;
+  tools: McpToolDescriptor[];
 }

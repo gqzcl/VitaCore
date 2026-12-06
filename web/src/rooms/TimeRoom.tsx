@@ -3,7 +3,7 @@ import type { VitaCtx } from '../App';
 import { SPECIMEN_TIMELINE } from '../api/source';
 import type { GraphEdgeDetail, GraphNode, GraphQueryResult } from '../api/types';
 import { GovernancePanel } from '../components/GovernancePanel';
-import { MODE_FACES, SCOPES } from '../data/model';
+import { modesFromOverview, SCOPES } from '../data/model';
 
 const SEEDS = [
   { label: '我', q: '我' },
@@ -38,8 +38,9 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const face = MODE_FACES.find((f) => f.id === ctx.mode) ?? MODE_FACES[0];
-  const blocked = ctx.persona?.blocked_domains ?? face.blocked;
+  const faces = modesFromOverview(ctx.personaOverview);
+  const face = faces.find((f) => f.id === ctx.mode) ?? faces[0];
+  const blocked = ctx.persona?.blocked_domains ?? face?.blocked ?? [];
   const asOfMs = Date.now() - daysAgo * DAY_MS;
   const asOfIso = useMemo(() => (daysAgo === 0 ? undefined : new Date(asOfMs).toISOString()), [daysAgo, asOfMs]);
 

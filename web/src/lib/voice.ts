@@ -44,8 +44,15 @@ export function isDreamHour(d = new Date()) {
   return h >= 22 || h < 5;
 }
 
-export function greet(mode: PersonaMode, d = new Date()) {
-  const lines = LINES[mode][slotOf(d)];
+export function greet(mode: PersonaMode, d = new Date(), isolation?: string) {
+  const byMode = LINES[mode as keyof typeof LINES];
+  const fallbackKey =
+    isolation === 'incognito'
+      ? 'incognito'
+      : isolation === 'work_isolated'
+        ? 'work_engineering'
+        : 'casual_chat';
+  const lines = (byMode ?? LINES[fallbackKey])[slotOf(d)];
   return lines[d.getDate() % lines.length];
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { MemoryItem, PersonaMode, RecallPacket } from '../api/types';
 import { ForgettingCurve } from '../components/ForgettingCurve';
-import { MODE_FACES, SCOPES } from '../data/model';
+import { modesFromOverview, SCOPES } from '../data/model';
 
 const SUGGEST = ['PostgreSQL 存储', '热路径 LLM', '咖啡', '双时态 infinity', '周末徒步'];
 
@@ -75,7 +75,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
             </button>
           ))}
           <div className="mode-pills" role="radiogroup" aria-label="切换召回情境">
-            {MODE_FACES.map((f) => (
+            {modesFromOverview(ctx.personaOverview).map((f) => (
               <button
                 type="button"
                 key={f.id}

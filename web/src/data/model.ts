@@ -1,4 +1,4 @@
-import type { PersonaMode } from '../api/types';
+import type { PersonaMode, PersonaOverview } from '../api/types';
 
 export type Scope = 'work' | 'project' | 'knowledge' | 'general' | 'personal_life';
 
@@ -33,6 +33,9 @@ export interface ModeFace {
   id: PersonaMode;
   label: string;
   short: string;
+  description?: string;
+  isolation: 'full' | 'work_isolated' | 'incognito' | string;
+  isDefault?: boolean;
   glyph: string;
   warmth: number;
   allowed: string[];
@@ -40,12 +43,64 @@ export interface ModeFace {
   directive: string;
 }
 
-// 镜像自 persona-repo/modes.yaml（只读展示；实时模式以 get_persona_context 返回为准）。
+function glyphForMode(id: string, isolation: string): string {
+  if (id === 'casual_chat') return '〜';
+  if (id === 'work_analysis') return '◇';
+  if (isolation === 'incognito') return '○';
+  if (isolation === 'work_isolated') return '▍';
+  return '✦';
+}
+
+function shortForLabel(label: string, id: string): string {
+  const head = label.split(/[·|\-｜]/)[0]?.trim();
+  return head || id;
+}
+
+export function modesFromOverview(ov?: PersonaOverview | null): ModeFace[] {
+  if (!ov?.modes?.length) return MODE_FACES;
+  return ov.modes.map((m) => ({
+    id: m.id,
+    label: m.label || m.id,
+    short: shortForLabel(m.label || m.id, m.id),
+    description: m.description,
+    isolation: m.isolation_policy || 'full',
+    isDefault: m.is_default,
+    glyph: glyphForMode(m.id, m.isolation_policy),
+    warmth:
+      typeof m.max_warmth === 'number'
+        ? m.max_warmth
+        : m.isolation_policy === 'work_isolated'
+          ? 0.25
+          : m.isolation_policy === 'incognito'
+            ? 0.5
+            : 0.7,
+    allowed: m.allowed_domains ?? [],
+    blocked: m.blocked_domains ?? [],
+    directive: m.style_directive,
+  }));
+}
+
+export function enginesFromOverview(ov?: PersonaOverview | null): Engine[] {
+  if (!ov?.patches?.length) return ENGINES;
+  return ov.patches.map((p) => ({
+    id: p.model_family,
+    name:
+      p.model_family === 'openai'
+        ? 'GPT'
+        : p.model_family.charAt(0).toUpperCase() + p.model_family.slice(1),
+    wire: p.api_wire_format,
+    syntax: p.prompt_syntax,
+    note: p.calibration_rules?.slice(0, 2).join(' · ') || p.model_pattern,
+  }));
+}
+
+// 镜像自 persona-repo/modes.yaml（未拉取实时配置前的初始兜底，连接或编辑后由 PersonaOverview 动态覆盖）。
 export const MODE_FACES: ModeFace[] = [
   {
     id: 'casual_chat',
     label: '松弛损友 · 日常闲聊模式',
     short: '松弛损友',
+    isolation: 'full',
     glyph: '〜',
     warmth: 0.75,
     allowed: ['general', 'personal_life', 'knowledge'],
@@ -56,6 +111,7 @@ export const MODE_FACES: ModeFace[] = [
     id: 'work_engineering',
     label: '冷峻掌局 · 工程模式',
     short: '冷峻掌局',
+    isolation: 'work_isolated',
     glyph: '▍',
     warmth: 0.2,
     allowed: ['work', 'project', 'general'],
@@ -66,6 +122,7 @@ export const MODE_FACES: ModeFace[] = [
     id: 'work_analysis',
     label: '锐利向导 · 研判模式',
     short: '锐利向导',
+    isolation: 'work_isolated',
     glyph: '◇',
     warmth: 0.4,
     allowed: ['work', 'project', 'knowledge', 'general'],
@@ -76,6 +133,7 @@ export const MODE_FACES: ModeFace[] = [
     id: 'incognito',
     label: '无痕隐私模式',
     short: '无痕',
+    isolation: 'incognito',
     glyph: '○',
     warmth: 0.5,
     allowed: [],

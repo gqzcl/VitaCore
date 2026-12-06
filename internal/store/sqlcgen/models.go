@@ -540,6 +540,13 @@ type KgPredicateRegistry struct {
 	Description   pgtype.Text       `json:"description"`
 }
 
+type McpToolOverride struct {
+	TenantID          string             `json:"tenant_id"`
+	TargetKey         string             `json:"target_key"`
+	CustomDescription string             `json:"custom_description"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MemoryEditProposal struct {
 	ProposalID      uuid.UUID           `json:"proposal_id"`
 	TenantID        string              `json:"tenant_id"`
@@ -683,6 +690,13 @@ type RetrievalAuditLog struct {
 	CacheWriteTokens pgtype.Int4        `json:"cache_write_tokens"`
 	LatencyMs        int32              `json:"latency_ms"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+type RuntimeSetting struct {
+	TenantID     string             `json:"tenant_id"`
+	SettingKey   string             `json:"setting_key"`
+	SettingValue string             `json:"setting_value"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
 type StyleAnchor struct {

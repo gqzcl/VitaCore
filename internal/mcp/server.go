@@ -7,18 +7,23 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
 )
 
+type mcpTool = mcp.Tool
+
 // Dependencies supplies the services and server-owned trust tier for this transport.
 type Dependencies struct {
 	Config           config.Config
+	Pool             *pgxpool.Pool
 	Memory           core.MemoryService
 	Persona          core.PersonaInspector
 	DefaultTrustTier core.TrustTier
@@ -29,12 +34,22 @@ type Dependencies struct {
 
 // Server exposes VitaCore tools and read-only resources over HTTP or stdio.
 type Server struct {
-	deps      Dependencies
-	mcpServer *mcp.Server
+	deps                Dependencies
+	mcpServer           *mcp.Server
+	overrideMu          sync.RWMutex
+	defaultDescriptions map[string]string
+	overrides           map[string]overrideEntry
+	runtimeDefaultMode  core.PersonaMode
 }
 
 type callerTierContextKey struct{}
 type forceWorkModeContextKey struct{}
+type clientModeContextKey struct{}
+
+type personaModePolicy interface {
+	ResolveDefaultMode() core.PersonaMode
+	ModeIsolation(mode core.PersonaMode) string
+}
 
 const unauthorizedMessage = "unauthorized: supply a valid X-Memory-Api-Key or Authorization Bearer token matching PAVO_MEMORY_API_KEY / PAVO_ADMIN_API_KEY"
 
@@ -66,20 +81,66 @@ func forceWorkModeFromCtx(ctx context.Context) bool {
 	return value
 }
 
-func (s *Server) resolveMode(requested core.PersonaMode) core.PersonaMode {
-	if strings.TrimSpace(string(requested)) != "" {
-		return requested
+func clientModeFromCtx(ctx context.Context) core.PersonaMode {
+	if ctx == nil {
+		return ""
 	}
-	return core.PersonaMode(strings.TrimSpace(s.deps.Config.DefaultMode))
+	value, _ := ctx.Value(clientModeContextKey{}).(core.PersonaMode)
+	return core.PersonaMode(strings.TrimSpace(string(value)))
+}
+
+func (s *Server) modeIsolation(mode core.PersonaMode) string {
+	if policy, ok := s.deps.Persona.(personaModePolicy); ok {
+		if iso := policy.ModeIsolation(mode); iso != "" {
+			return iso
+		}
+	}
+	if mode == core.ModeIncognito {
+		return "incognito"
+	}
+	if strings.HasPrefix(string(mode), "work_") || string(mode) == "work" {
+		return "work_isolated"
+	}
+	return "full"
+}
+
+func (s *Server) effectivePolicyMode(mode core.PersonaMode) core.PersonaMode {
+	if s.modeIsolation(mode) == "incognito" {
+		return core.ModeIncognito
+	}
+	return mode
+}
+
+func (s *Server) resolveMode(ctx context.Context, requested core.PersonaMode) core.PersonaMode {
+	if trimmed := strings.TrimSpace(string(requested)); trimmed != "" {
+		return core.PersonaMode(trimmed)
+	}
+	if bound := clientModeFromCtx(ctx); bound != "" {
+		return bound
+	}
+	if rt := s.RuntimeDefaultMode(); rt != "" {
+		return rt
+	}
+	if cfgDef := strings.TrimSpace(s.deps.Config.DefaultMode); cfgDef != "" {
+		return core.PersonaMode(cfgDef)
+	}
+	if policy, ok := s.deps.Persona.(personaModePolicy); ok {
+		if def := policy.ResolveDefaultMode(); def != "" {
+			return def
+		}
+	}
+	return ""
 }
 
 func (s *Server) effectiveHasWorkTools(ctx context.Context, requested bool) bool {
-	return requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx) ||
-		strings.HasPrefix(strings.TrimSpace(s.deps.Config.DefaultMode), "work_")
+	if requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx) {
+		return true
+	}
+	return s.modeIsolation(s.resolveMode(ctx, "")) == "work_isolated"
 }
 
 func (s *Server) effectiveWorkForMode(ctx context.Context, requested bool, resolvedMode core.PersonaMode) bool {
-	return s.effectiveHasWorkTools(ctx, requested) || strings.HasPrefix(string(resolvedMode), "work_")
+	return s.effectiveHasWorkTools(ctx, requested) || s.modeIsolation(resolvedMode) == "work_isolated"
 }
 
 func NewServer(deps Dependencies) *Server {
@@ -106,15 +167,35 @@ func NewServer(deps Dependencies) *Server {
 					}
 					ctx = context.WithValue(ctx, callerTierContextKey{}, tier)
 					ctx = context.WithValue(ctx, forceWorkModeContextKey{}, forceWork)
+					if hdrMode := strings.TrimSpace(extra.Header.Get("X-Pavo-Mode")); hdrMode != "" {
+						ctx = context.WithValue(ctx, clientModeContextKey{}, core.PersonaMode(hdrMode))
+					}
 				}
 			}
 			res, err := next(ctx, method, req)
-			if err == nil && method == "tools/list" && !s.isAdmin(ctx) {
+			if err == nil && method == "initialize" {
+				if initRes, ok := res.(*mcp.InitializeResult); ok && initRes != nil {
+					if custom, overridden := s.effectiveInstructions(); overridden {
+						cloned := *initRes
+						cloned.Instructions = custom
+						return &cloned, nil
+					}
+				}
+			}
+			if err == nil && method == "tools/list" {
 				if list, ok := res.(*mcp.ListToolsResult); ok && list != nil {
+					admin := s.isAdmin(ctx)
 					filtered := *list
 					filtered.Tools = make([]*mcp.Tool, 0, len(list.Tools))
 					for _, tool := range list.Tools {
-						if !adminOnlyTools[tool.Name] {
+						if !admin && adminOnlyTools[tool.Name] {
+							continue
+						}
+						if custom, overridden := s.toolOverride(tool.Name); overridden {
+							tCopy := *tool
+							tCopy.Description = custom
+							filtered.Tools = append(filtered.Tools, &tCopy)
+						} else {
 							filtered.Tools = append(filtered.Tools, tool)
 						}
 					}
@@ -124,34 +205,35 @@ func NewServer(deps Dependencies) *Server {
 			return res, err
 		}
 	})
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "recall_memory",
 		Description: "Retrieve scoped facts, silent hints, and warnings before answering about preferences, decisions, or history. Use kb_search for project documents.",
 		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.recallMemory)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.recallMemory)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "record_insight",
 		Description: "Record one durable fact or preference with server-assigned provenance. Agent insights start as candidates. Use commit_memory for conversation turns.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}, s.recordInsight)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.recordInsight)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "memory_forget",
 		Description: "Erase a memory by recalled item ID, claim, or session lineage and block its re-ingestion. Use propose_memory_edit when the user wants a correction.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}, s.forgetMemory)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.forgetMemory)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "get_persona_context",
 		Description: "Read the compiled L0 persona for a mode when you need only persona context. Use bootstrap_session when you also need a scoped memory briefing.",
 		InputSchema: enumSchema[personaInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.getPersonaContext)
+	}), s.getPersonaContext)
 	s.registerExtendedTools()
 	s.registerKBTools()
 	s.registerResources()
+	s.loadOverrides(context.Background())
 	return s
 }
 
@@ -170,12 +252,12 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 		return nil, core.RecallPacket{}, errors.New("query must not be blank")
 	}
 	tenant := s.tenant(ctx, in.TenantID)
-	mode := s.resolveMode(core.PersonaMode(in.Mode))
+	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
 	packet, err := s.deps.Memory.Recall(ctx, core.RecallRequest{
 		TenantID:         tenant,
 		QueryText:        in.Query,
 		AllowedScopes:    in.Scopes,
-		ActiveMode:       mode,
+		ActiveMode:       s.effectivePolicyMode(mode),
 		HasWorkTools:     s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 		BudgetTokens:     in.BudgetTokens,
 		IncludeGraveyard: in.IncludeGraveyard,
@@ -292,7 +374,7 @@ type personaInput struct {
 }
 
 func (s *Server) getPersonaContext(ctx context.Context, _ *mcp.CallToolRequest, in personaInput) (*mcp.CallToolResult, core.PersonaContext, error) {
-	mode := s.resolveMode(core.PersonaMode(in.Mode))
+	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
 	if mode == "" {
 		mode = core.ModeCasualChat
 	}

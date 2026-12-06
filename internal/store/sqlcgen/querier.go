@@ -29,8 +29,10 @@ type Querier interface {
 	DeleteExperienceRuleByID(ctx context.Context, arg DeleteExperienceRuleByIDParams) error
 	DeleteKBCategory(ctx context.Context, arg DeleteKBCategoryParams) (int64, error)
 	DeleteKBRecordLink(ctx context.Context, arg DeleteKBRecordLinkParams) (int64, error)
+	DeleteMCPToolOverride(ctx context.Context, arg DeleteMCPToolOverrideParams) error
 	DeleteMentalModelByID(ctx context.Context, arg DeleteMentalModelByIDParams) error
 	DeleteProxyBypassFingerprint(ctx context.Context, arg DeleteProxyBypassFingerprintParams) error
+	DeleteRuntimeSetting(ctx context.Context, arg DeleteRuntimeSettingParams) error
 	EnqueueMemoryJob(ctx context.Context, arg EnqueueMemoryJobParams) (uuid.UUID, error)
 	EraseTurnsBySession(ctx context.Context, arg EraseTurnsBySessionParams) (int64, error)
 	FailJob(ctx context.Context, arg FailJobParams) (int64, error)
@@ -58,6 +60,7 @@ type Querier interface {
 	GetLatestDreamRun(ctx context.Context, tenantID string) (DreamRun, error)
 	GetMentalModelBySlug(ctx context.Context, arg GetMentalModelBySlugParams) (MentalModel, error)
 	GetPredicateInfo(ctx context.Context, predicate string) (KgPredicateRegistry, error)
+	GetRuntimeSetting(ctx context.Context, arg GetRuntimeSettingParams) (GetRuntimeSettingRow, error)
 	GetTurnsByIDs(ctx context.Context, arg GetTurnsByIDsParams) ([]ConversationTurn, error)
 	HardDeleteKBRecord(ctx context.Context, arg HardDeleteKBRecordParams) (int64, error)
 	HybridRecallBgeM3(ctx context.Context, arg HybridRecallBgeM3Params) ([]HybridRecallBgeM3Row, error)
@@ -106,6 +109,7 @@ type Querier interface {
 	ListKBRecordsNeedingEmbedding(ctx context.Context, arg ListKBRecordsNeedingEmbeddingParams) ([]ListKBRecordsNeedingEmbeddingRow, error)
 	ListKBTopTags(ctx context.Context, arg ListKBTopTagsParams) ([]ListKBTopTagsRow, error)
 	ListKBWriteProposals(ctx context.Context, arg ListKBWriteProposalsParams) ([]KbWriteProposal, error)
+	ListMCPToolOverrides(ctx context.Context, tenantID string) ([]ListMCPToolOverridesRow, error)
 	ListMentalModelsByScopes(ctx context.Context, arg ListMentalModelsByScopesParams) ([]MentalModel, error)
 	ListMentalModelsForDream(ctx context.Context, tenantID string) ([]MentalModel, error)
 	ListModelCalibrationPatches(ctx context.Context) ([]ModelCalibrationPatch, error)
@@ -167,9 +171,11 @@ type Querier interface {
 	UpsertKBCategory(ctx context.Context, arg UpsertKBCategoryParams) (KbCategory, error)
 	UpsertKBCodeAlias(ctx context.Context, arg UpsertKBCodeAliasParams) error
 	UpsertKBRecordLink(ctx context.Context, arg UpsertKBRecordLinkParams) (KbRecordLink, error)
+	UpsertMCPToolOverride(ctx context.Context, arg UpsertMCPToolOverrideParams) (UpsertMCPToolOverrideRow, error)
 	UpsertMentalModel(ctx context.Context, arg UpsertMentalModelParams) (MentalModel, error)
 	UpsertModelCalibrationPatch(ctx context.Context, arg UpsertModelCalibrationPatchParams) (ModelCalibrationPatch, error)
 	UpsertPersonaRevision(ctx context.Context, arg UpsertPersonaRevisionParams) (PersonaRevision, error)
+	UpsertRuntimeSetting(ctx context.Context, arg UpsertRuntimeSettingParams) (UpsertRuntimeSettingRow, error)
 	UpsertStyleAnchor(ctx context.Context, arg UpsertStyleAnchorParams) (StyleAnchor, error)
 }
 

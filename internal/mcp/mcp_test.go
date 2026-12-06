@@ -452,13 +452,13 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	t.Helper()
 	want := map[string][]string{}
-	modes := []string{"work_engineering", "work_analysis", "casual_chat", "incognito"}
+	modeFields := map[string]bool{}
 	switch tool.Name {
 	case "recall_memory", "get_persona_context", "bootstrap_session", "memory_briefing",
 		"query_graph", "reflect_synthesis", "kb_search", "kb_get_record", "kb_record_history":
-		want["mode"] = modes
+		modeFields["mode"] = true
 	case "kb_link_graph", "kb_list_proposals", "kb_export_bundle":
-		want["active_mode"] = modes
+		modeFields["active_mode"] = true
 	case "record_insight":
 		want["disclosure_channel"] = []string{"explicit", "subconscious"}
 	case "kb_append_entry":
@@ -474,7 +474,7 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		want["search_mode"] = []string{"hybrid", "lexical", "semantic", "exact_code"}
 		want["deleted_mode"] = []string{"active", "only_deleted", "all"}
 	}
-	if len(want) == 0 {
+	if len(want) == 0 && len(modeFields) == 0 {
 		return
 	}
 	data, err := json.Marshal(tool.InputSchema)
@@ -489,6 +489,12 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	}
 	if err := json.Unmarshal(data, &schema); err != nil {
 		t.Fatal(err)
+	}
+	for name := range modeFields {
+		property := schema.Properties[name]
+		if len(property.Enum) != 0 || property.Description == "" {
+			t.Errorf("%s.%s schema = %+v, want freeform optional mode (no enum) and description", tool.Name, name, property)
+		}
 	}
 	for name, values := range want {
 		property := schema.Properties[name]
@@ -657,4 +663,79 @@ type testPersona struct {
 func (p *testPersona) GetPersonaContext(_ context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
 	p.modes <- mode
 	return core.PersonaContext{ActiveMode: mode, DisplayName: "Test persona", StaticShell: "Static shell for " + string(mode)}, nil
+}
+
+type policyTestPersona struct {
+	*testPersona
+	def       core.PersonaMode
+	isolation map[core.PersonaMode]string
+}
+
+func (p *policyTestPersona) ResolveDefaultMode() core.PersonaMode { return p.def }
+func (p *policyTestPersona) ModeIsolation(mode core.PersonaMode) string {
+	return p.isolation[mode]
+}
+
+func TestAllToolsHaveRichDocs(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustUserExplicit)
+	srv := NewServer(deps)
+	catalog := srv.ListToolCatalog()
+	if len(catalog.Tools) != 32 {
+		t.Fatalf("catalog.Tools = %d, want 32", len(catalog.Tools))
+	}
+	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
+		t.Fatal("missing InstructionsGuideZH")
+	}
+	for _, tool := range catalog.Tools {
+		if tool.TitleZH == "" || tool.Group == "" || tool.AccessMode == "" ||
+			tool.FunctionSummaryZH == "" || tool.WhenToUseZH == "" || tool.ParamsSummaryZH == "" {
+			t.Errorf("tool %q has incomplete Chinese doc meta: %+v", tool.Name, tool)
+		}
+	}
+}
+
+func TestServerModeBindingAndCustomIsolation(t *testing.T) {
+	deps, mem, basePersona := testDependencies(core.TrustAssistantDerived)
+	deps.Persona = &policyTestPersona{
+		testPersona: basePersona,
+		def:         "assistant",
+		isolation: map[core.PersonaMode]string{
+			"assistant": "full",
+			"focus":     "work_isolated",
+			"vault":     "incognito",
+		},
+	}
+	srv := NewServer(deps)
+
+	// 1. Default mode from persona policy ("assistant") when model passes no mode.
+	ctx := t.Context()
+	if _, _, err := srv.recallMemory(ctx, nil, recallInput{Query: "deploy"}); err != nil {
+		t.Fatal(err)
+	}
+	req := <-mem.recalls
+	if req.ActiveMode != "assistant" || req.HasWorkTools {
+		t.Fatalf("default recall req = %+v, want mode assistant & HasWorkTools=false", req)
+	}
+
+	// 2. Server runtime default switched to "focus" -> work_isolated applies automatically.
+	if err := srv.SetRuntimeDefaultMode(ctx, "focus"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := srv.recallMemory(ctx, nil, recallInput{Query: "deploy"}); err != nil {
+		t.Fatal(err)
+	}
+	req = <-mem.recalls
+	if req.ActiveMode != "focus" || !req.HasWorkTools {
+		t.Fatalf("runtime-mode focus recall = %+v, want ActiveMode=focus & HasWorkTools=true", req)
+	}
+
+	// 3. Client connection binding via query/header ("vault") overrides server default & maps to incognito.
+	boundCtx := context.WithValue(ctx, clientModeContextKey{}, core.PersonaMode("vault"))
+	if _, _, err := srv.recallMemory(boundCtx, nil, recallInput{Query: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	req = <-mem.recalls
+	if req.ActiveMode != core.ModeIncognito {
+		t.Fatalf("bound vault recall = %+v, want ActiveMode=incognito", req)
+	}
 }

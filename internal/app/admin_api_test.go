@@ -1,0 +1,272 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/vitacore/vitacore/internal/config"
+	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/mcp"
+	"github.com/vitacore/vitacore/internal/persona"
+)
+
+func copyPersonaFixture(t *testing.T) string {
+	t.Helper()
+	dst := t.TempDir()
+	src := filepath.Join("..", "..", "persona-repo")
+	if err := os.MkdirAll(filepath.Join(dst, "patches"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range persona.AllowedPersonaFiles {
+		raw, err := os.ReadFile(filepath.Join(src, spec.Path))
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", spec.Path, err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, spec.Path), raw, 0o644); err != nil {
+			t.Fatalf("write fixture %s: %v", spec.Path, err)
+		}
+	}
+	return dst
+}
+
+func TestAdminAPIAuthAndPersonaHotReload(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	application, err := New(t.Context(), config.Config{
+		PersonaRepoDir: repoDir,
+		AdminAPIKey:    "admin-secret",
+		MemoryAPIKey:   "agent-secret",
+		AllowedOrigins: []string{"http://127.0.0.1:5173"},
+	}, Options{SkipDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	// Missing credentials -> 401
+	req401 := httptest.NewRequest(http.MethodGet, "/admin/api/persona", nil)
+	rec401 := httptest.NewRecorder()
+	h.ServeHTTP(rec401, req401)
+	if rec401.Code != http.StatusUnauthorized {
+		t.Fatalf("missing key status = %d, want 401", rec401.Code)
+	}
+
+	// Agent memory key -> 403
+	req403 := httptest.NewRequest(http.MethodGet, "/admin/api/persona", nil)
+	req403.Header.Set("X-Memory-Api-Key", "agent-secret")
+	rec403 := httptest.NewRecorder()
+	h.ServeHTTP(rec403, req403)
+	if rec403.Code != http.StatusForbidden {
+		t.Fatalf("agent key status = %d, want 403", rec403.Code)
+	}
+
+	// Untrusted Origin -> 403
+	reqBadOrigin := httptest.NewRequest(http.MethodGet, "/admin/api/persona", nil)
+	reqBadOrigin.Header.Set("Origin", "https://evil.example")
+	reqBadOrigin.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recBadOrigin := httptest.NewRecorder()
+	h.ServeHTTP(recBadOrigin, reqBadOrigin)
+	if recBadOrigin.Code != http.StatusForbidden {
+		t.Fatalf("bad origin status = %d, want 403", recBadOrigin.Code)
+	}
+
+	// Admin GET succeeds
+	reqGet := httptest.NewRequest(http.MethodGet, "/admin/api/persona", nil)
+	reqGet.Header.Set("Origin", "http://127.0.0.1:5173")
+	reqGet.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recGet := httptest.NewRecorder()
+	h.ServeHTTP(recGet, reqGet)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("admin GET status = %d (%s)", recGet.Code, recGet.Body.String())
+	}
+	var state persona.PersonaRepoState
+	if err := json.Unmarshal(recGet.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Writable || len(state.Files) != 5 {
+		t.Fatalf("unexpected state: writable=%v files=%d", state.Writable, len(state.Files))
+	}
+
+	// Invalid YAML -> 400 and does not clobber disk
+	badPayload, _ := json.Marshal(persona.SavePersonaRequest{
+		Files: map[string]string{"immutable_rules.yaml": "rules: []"},
+	})
+	reqBadPut := httptest.NewRequest(http.MethodPut, "/admin/api/persona", bytes.NewReader(badPayload))
+	reqBadPut.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recBadPut := httptest.NewRecorder()
+	h.ServeHTTP(recBadPut, reqBadPut)
+	if recBadPut.Code != http.StatusBadRequest {
+		t.Fatalf("invalid persona rules status = %d, want 400", recBadPut.Code)
+	}
+
+	// Valid edit to immutable_rules.yaml -> 200 and hot reloads Persona context
+	var rulesYAML string
+	for _, f := range state.Files {
+		if f.Path == "immutable_rules.yaml" {
+			rulesYAML = f.Content + "\n  - id: \"IR-099\"\n    title: \"测试新增条款\"\n    statement: \"管理页编辑应即时生效。\"\n"
+		}
+	}
+	goodPayload, _ := json.Marshal(persona.SavePersonaRequest{
+		Files: map[string]string{"immutable_rules.yaml": rulesYAML},
+	})
+	reqPut := httptest.NewRequest(http.MethodPut, "/admin/api/persona", bytes.NewReader(goodPayload))
+	reqPut.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recPut := httptest.NewRecorder()
+	h.ServeHTTP(recPut, reqPut)
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("valid persona PUT status = %d (%s)", recPut.Code, recPut.Body.String())
+	}
+
+	ctxAfter, err := application.Persona.GetPersonaContext(t.Context(), core.ModeCasualChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(ctxAfter.ImmutableRuleIDs, ","), "IR-099") {
+		t.Fatalf("hot reload did not include IR-099: %v", ctxAfter.ImmutableRuleIDs)
+	}
+}
+
+func TestAdminAPIMCPToolOverridesLiveInMCP(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	application, err := New(t.Context(), config.Config{
+		PersonaRepoDir: repoDir,
+		AdminAPIKey:    "admin-secret",
+		MemoryAPIKey:   "agent-secret",
+	}, Options{SkipDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	// Update recall_memory description and global server instructions
+	for _, body := range []string{
+		`{"target_key":"recall_memory","description":"自定义召回描述：先回忆再回答"}`,
+		`{"target_key":"` + mcp.ServerInstructionsKey + `","description":"自定义全局 MCP 触发指南"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/admin/api/mcp-tools", strings.NewReader(body))
+		req.Header.Set("X-Admin-Api-Key", "admin-secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT /admin/api/mcp-tools = %d (%s)", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Verify /mcp initialize reflects custom instructions
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`))
+	initReq.Header.Set("Content-Type", "application/json")
+	initReq.Header.Set("Accept", "application/json, text/event-stream")
+	initReq.Header.Set("X-Memory-Api-Key", "agent-secret")
+	initRec := httptest.NewRecorder()
+	h.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK || !strings.Contains(initRec.Body.String(), "自定义全局 MCP 触发指南") {
+		t.Fatalf("initialize did not reflect override: %d %s", initRec.Code, initRec.Body.String())
+	}
+
+	// Verify /mcp tools/list reflects custom recall_memory description
+	listReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	listReq.Header.Set("Content-Type", "application/json")
+	listReq.Header.Set("Accept", "application/json, text/event-stream")
+	listReq.Header.Set("X-Memory-Api-Key", "agent-secret")
+	listRec := httptest.NewRecorder()
+	h.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), "自定义召回描述：先回忆再回答") {
+		t.Fatalf("tools/list did not reflect override: %d %s", listRec.Code, listRec.Body.String())
+	}
+
+	// Reset recall_memory override via DELETE
+	delReq := httptest.NewRequest(http.MethodDelete, "/admin/api/mcp-tools?target_key=recall_memory", nil)
+	delReq.Header.Set("X-Admin-Api-Key", "admin-secret")
+	delRec := httptest.NewRecorder()
+	h.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /admin/api/mcp-tools = %d (%s)", delRec.Code, delRec.Body.String())
+	}
+	listRec2 := httptest.NewRecorder()
+	h.ServeHTTP(listRec2, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)))
+	_ = listRec2 // verify with valid headers below
+	listReq3 := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`))
+	listReq3.Header.Set("Content-Type", "application/json")
+	listReq3.Header.Set("Accept", "application/json, text/event-stream")
+	listReq3.Header.Set("X-Memory-Api-Key", "agent-secret")
+	listRec3 := httptest.NewRecorder()
+	h.ServeHTTP(listRec3, listReq3)
+	if strings.Contains(listRec3.Body.String(), "自定义召回描述") {
+		t.Fatalf("reset override still present in tools/list: %s", listRec3.Body.String())
+	}
+}
+
+func TestAdminRuntimeModeAndPersonaOverview(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	cfg := config.Config{
+		TenantID:       "test-tenant",
+		PersonaRepoDir: repoDir,
+		MemoryAPIKey:   "agent-secret",
+		AdminAPIKey:    "admin-secret",
+		AllowedOrigins: []string{"http://127.0.0.1:5173"},
+	}
+	application, err := New(t.Context(), cfg, Options{AllowDegradedDB: true})
+	if err != nil {
+		t.Fatalf("New app: %v", err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	// Memory key can read /admin/api/persona/overview, but cannot PUT /admin/api/runtime-mode.
+	ovReq := httptest.NewRequest(http.MethodGet, "/admin/api/persona/overview", nil)
+	ovReq.Header.Set("X-Memory-Api-Key", "agent-secret")
+	ovRec := httptest.NewRecorder()
+	h.ServeHTTP(ovRec, ovReq)
+	if ovRec.Code != http.StatusOK || !strings.Contains(ovRec.Body.String(), `"sections"`) {
+		t.Fatalf("GET /admin/api/persona/overview = %d (%s)", ovRec.Code, ovRec.Body.String())
+	}
+
+	denyPut := httptest.NewRequest(http.MethodPut, "/admin/api/runtime-mode", strings.NewReader(`{"mode":"work_engineering"}`))
+	denyPut.Header.Set("Content-Type", "application/json")
+	denyPut.Header.Set("X-Memory-Api-Key", "agent-secret")
+	denyRec := httptest.NewRecorder()
+	h.ServeHTTP(denyRec, denyPut)
+	if denyRec.Code != http.StatusForbidden {
+		t.Fatalf("agent key PUT /admin/api/runtime-mode = %d, want 403", denyRec.Code)
+	}
+
+	// Admin sets server default mode -> work_engineering.
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/runtime-mode", strings.NewReader(`{"mode":"work_engineering"}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set("X-Admin-Api-Key", "admin-secret")
+	putRec := httptest.NewRecorder()
+	h.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK || !strings.Contains(putRec.Body.String(), `"effective_mode":"work_engineering"`) {
+		t.Fatalf("admin PUT /admin/api/runtime-mode = %d (%s)", putRec.Code, putRec.Body.String())
+	}
+
+	// Model calls get_persona_context with NO mode -> receives server default work_engineering.
+	callReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_persona_context","arguments":{}}}`))
+	callReq.Header.Set("Content-Type", "application/json")
+	callReq.Header.Set("Accept", "application/json, text/event-stream")
+	callReq.Header.Set("X-Memory-Api-Key", "agent-secret")
+	callRec := httptest.NewRecorder()
+	h.ServeHTTP(callRec, callReq)
+	if callRec.Code != http.StatusOK || !strings.Contains(callRec.Body.String(), `"active_mode":"work_engineering"`) {
+		t.Fatalf("get_persona_context without mode = %d (%s)", callRec.Code, callRec.Body.String())
+	}
+
+	// Client explicitly pins mode via X-Pavo-Mode header -> overrides server default for that connection.
+	pinReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_persona_context","arguments":{}}}`))
+	pinReq.Header.Set("Content-Type", "application/json")
+	pinReq.Header.Set("Accept", "application/json, text/event-stream")
+	pinReq.Header.Set("X-Memory-Api-Key", "agent-secret")
+	pinReq.Header.Set("X-Pavo-Mode", "work_analysis")
+	pinRec := httptest.NewRecorder()
+	h.ServeHTTP(pinRec, pinReq)
+	if pinRec.Code != http.StatusOK || !strings.Contains(pinRec.Body.String(), `"active_mode":"work_analysis"`) {
+		t.Fatalf("get_persona_context with X-Pavo-Mode = %d (%s)", pinRec.Code, pinRec.Body.String())
+	}
+}

@@ -26,15 +26,20 @@ import type {
   KBTaxonomyResult,
   KBWritePolicy,
   McpResourceContent,
+  McpToolCatalog,
   MemoryBriefing,
   MemoryEditProposalResult,
   MemoryItem,
   PersonaContext,
   PersonaMode,
+  PersonaOverview,
+  PersonaRepoState,
   RecallPacket,
   ReflectSynthesisResult,
+  RuntimeModeState,
+  SavePersonaResult,
 } from './types';
-import { MODE_FACES, type Mote } from '../data/model';
+import type { Mote } from '../data/model';
 import {
   SPECIMEN_DREAM,
   SPECIMEN_EDGES,
@@ -43,6 +48,7 @@ import {
   SPECIMEN_MOTES,
   SPECIMEN_NODES,
 } from '../data/specimen';
+import { SpecimenAdminStore } from '../data/specimenAdmin';
 import { SpecimenKBStore, type KBSearchReq } from '../data/specimenKB';
 import { retention, strengthDays } from '../lib/forgetting';
 
@@ -173,6 +179,20 @@ export interface VitaSource {
     on_conflict?: 'skip' | 'update' | 'new_code';
     dry_run?: boolean;
   }): Promise<KBImportResult>;
+
+  // 人类管理员直连配置 (/admin/api/*，仅 PAVO_ADMIN_API_KEY)
+  getPersonaOverview(): Promise<PersonaOverview>;
+  getRuntimeMode(): Promise<RuntimeModeState>;
+  setRuntimeMode(mode: string): Promise<RuntimeModeState>;
+  getPersonaRepo(): Promise<PersonaRepoState>;
+  savePersonaRepo(payload: {
+    files: Record<string, string>;
+    git_commit: boolean;
+    commit_message?: string;
+  }): Promise<SavePersonaResult>;
+  getMcpToolCatalog(): Promise<McpToolCatalog>;
+  setMcpToolOverride(targetKey: string, description: string): Promise<McpToolCatalog>;
+  resetMcpToolOverride(targetKey: string): Promise<McpToolCatalog>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -556,6 +576,42 @@ export class LiveSource implements VitaSource {
     });
     return result;
   }
+
+  async getPersonaOverview() {
+    return this.client.getPersonaOverview();
+  }
+
+  async getRuntimeMode() {
+    return this.client.getRuntimeMode();
+  }
+
+  async setRuntimeMode(mode: string) {
+    return this.client.setRuntimeMode(mode);
+  }
+
+  async getPersonaRepo() {
+    return this.client.getPersonaRepo();
+  }
+
+  async savePersonaRepo(payload: {
+    files: Record<string, string>;
+    git_commit: boolean;
+    commit_message?: string;
+  }) {
+    return this.client.savePersonaRepo(payload);
+  }
+
+  async getMcpToolCatalog() {
+    return this.client.getMcpToolCatalog();
+  }
+
+  async setMcpToolOverride(targetKey: string, description: string) {
+    return this.client.setMcpToolOverride(targetKey, description);
+  }
+
+  async resetMcpToolOverride(targetKey: string) {
+    return this.client.resetMcpToolOverride(targetKey);
+  }
 }
 
 function itemToMote(f: MemoryItem, i: number): Mote {
@@ -578,15 +634,6 @@ function itemToMote(f: MemoryItem, i: number): Mote {
 
 /* ------------------------------------------------------------ specimen -- */
 
-function allowedFor(mode: PersonaMode) {
-  const face = MODE_FACES.find((f) => f.id === mode) ?? MODE_FACES[0];
-  return (scope: string) => {
-    if (face.blocked.includes('*')) return false;
-    if (face.blocked.includes(scope)) return false;
-    return true;
-  };
-}
-
 function tokenize(s: string) {
   const lower = s.toLowerCase();
   const words = lower.match(/[a-z0-9_.]+/g) ?? [];
@@ -608,6 +655,20 @@ export class SpecimenSource implements VitaSource {
   kind: SourceKind = 'specimen';
   readonly tenantId = 'default';
   private kb = new SpecimenKBStore();
+  private admin = new SpecimenAdminStore();
+
+  private allowedFor(mode: PersonaMode) {
+    const ov = this.admin.getPersonaOverview();
+    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
+    const blocked = m?.blocked_domains ?? [];
+    const iso = m?.isolation_policy;
+    return (scope: string) => {
+      if (iso === 'incognito' || blocked.includes('*')) return false;
+      if (iso === 'work_isolated' && (scope === 'personal_life' || scope === 'diary')) return false;
+      if (blocked.includes(scope)) return false;
+      return true;
+    };
+  }
 
   async health() {
     await sleep(60);
@@ -615,36 +676,39 @@ export class SpecimenSource implements VitaSource {
   }
 
   async persona(mode: PersonaMode): Promise<PersonaContext> {
-    const face = MODE_FACES.find((f) => f.id === mode) ?? MODE_FACES[0];
+    const ov = this.admin.getPersonaOverview();
+    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
     return {
-      persona_id: 'vitacore-vita-desensitized',
-      display_name: '薇拉',
-      playful_short_name: '小薇',
-      git_commit_sha: '8b12bda2c288a5acdeb12f2bde8e15d127458447',
-      canonical_hash: 'baf517518a890435e8167242cff78f6cba8485faa4e81e9efc229e5677d34920',
-      active_mode: mode,
-      mode_label: face.label,
-      style_directive: face.directive,
-      allowed_domains: face.allowed,
-      blocked_domains: face.blocked,
-      tilde_allowed: mode !== 'work_engineering',
-      playful_self_allowed: mode === 'casual_chat',
+      persona_id: ov.persona_id,
+      display_name: ov.display_name,
+      playful_short_name: ov.playful_short_name ?? '',
+      git_commit_sha: ov.git_commit_sha,
+      canonical_hash: ov.canonical_hash,
+      active_mode: m?.id ?? mode,
+      mode_label: m?.label ?? mode,
+      style_directive: m?.style_directive ?? '',
+      allowed_domains: m?.allowed_domains ?? [],
+      blocked_domains: m?.blocked_domains ?? [],
+      tilde_allowed: m?.tilde_allowed ?? false,
+      playful_self_allowed: m?.playful_self_allowed ?? false,
       static_shell: '## L0 人格\n（样本模式：连接 pavo 后显示真实编译壳）',
-      immutable_rule_ids: ['IR-001', 'IR-002', 'IR-003', 'IR-004', 'IR-005'],
+      immutable_rule_ids: ov.rules.map((r) => r.id),
       read_only_l0: true,
     };
   }
 
   async core(mode: PersonaMode): Promise<CoreSnapshot> {
     await sleep(120);
-    const ok = allowedFor(mode);
+    const ov = this.admin.getPersonaOverview();
+    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
+    const ok = this.allowedFor(mode);
     return {
       motes: SPECIMEN_MOTES,
       graph: { seed_entities: SPECIMEN_NODES, edges: SPECIMEN_EDGES.filter((e) => ok(e.scope_domain)) },
       graveyard: SPECIMEN_GRAVEYARD,
       briefing: {
         tenant_id: 'default',
-        active_scopes: MODE_FACES.find((f) => f.id === mode)?.allowed ?? [],
+        active_scopes: m?.allowed_domains ?? [],
         key_facts: [],
         mental_models: SPECIMEN_MENTAL_MODELS.filter((x) => ok(x.scope_domain)),
         dead_ends: SPECIMEN_GRAVEYARD,
@@ -655,8 +719,11 @@ export class SpecimenSource implements VitaSource {
   async recall(query: string, mode: PersonaMode): Promise<RecallPacket> {
     const started = performance.now();
     await sleep(25 + Math.random() * 50);
+    const ov = this.admin.getPersonaOverview();
+    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
+    const isIncognito = m?.isolation_policy === 'incognito' || mode === 'incognito';
     const q = tokenize(query);
-    const ok = allowedFor(mode);
+    const ok = this.allowedFor(mode);
     const omitted: Record<string, number> = {};
     const scored = SPECIMEN_MOTES.filter((x) => x.kind !== 'graveyard')
       .map((x) => {
@@ -711,9 +778,9 @@ export class SpecimenSource implements VitaSource {
     return {
       explicit_facts: mode === 'incognito' ? [] : explicit,
       subconscious_hints: mode === 'incognito' ? [] : sub,
-      graveyard_warnings: mode === 'incognito' ? [] : graveyard,
+      graveyard_warnings: isIncognito ? [] : graveyard,
       pinned_mental_models: SPECIMEN_MENTAL_MODELS.filter((x) => ok(x.scope_domain)).map((x) => x.title),
-      included_tokens: mode === 'incognito' ? 0 : included,
+      included_tokens: isIncognito ? 0 : included,
       omitted_diagnostics: omitted,
       latency_ms: Math.round(performance.now() - started),
       degraded: false,
@@ -722,7 +789,7 @@ export class SpecimenSource implements VitaSource {
 
   async graph(query: string, mode: PersonaMode, asOf?: string): Promise<GraphQueryResult> {
     await sleep(80);
-    const ok = allowedFor(mode);
+    const ok = this.allowedFor(mode);
     const t = asOf ? Date.parse(asOf) : Date.now();
     const q = query.trim();
     const edges = SPECIMEN_EDGES.filter((e) => ok(e.scope_domain))
@@ -908,6 +975,46 @@ export class SpecimenSource implements VitaSource {
   async kbImportBundle(req: Parameters<VitaSource['kbImportBundle']>[0]) {
     await sleep(80);
     return this.kb.importBundle(req);
+  }
+
+  async getPersonaOverview() {
+    await sleep(40);
+    return this.admin.getPersonaOverview();
+  }
+
+  async getRuntimeMode() {
+    await sleep(40);
+    return this.admin.getRuntimeMode();
+  }
+
+  async setRuntimeMode(mode: string) {
+    await sleep(60);
+    return this.admin.setRuntimeMode(mode);
+  }
+
+  async getPersonaRepo() {
+    await sleep(60);
+    return this.admin.getPersonaRepo();
+  }
+
+  async savePersonaRepo(payload: Parameters<VitaSource['savePersonaRepo']>[0]) {
+    await sleep(100);
+    return this.admin.savePersonaRepo(payload);
+  }
+
+  async getMcpToolCatalog() {
+    await sleep(60);
+    return this.admin.getMcpToolCatalog();
+  }
+
+  async setMcpToolOverride(targetKey: string, description: string) {
+    await sleep(80);
+    return this.admin.setMcpToolOverride(targetKey, description);
+  }
+
+  async resetMcpToolOverride(targetKey: string) {
+    await sleep(80);
+    return this.admin.resetMcpToolOverride(targetKey);
   }
 }
 

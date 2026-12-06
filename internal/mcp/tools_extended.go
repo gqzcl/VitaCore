@@ -22,65 +22,65 @@ var (
 )
 
 func (s *Server) registerExtendedTools() {
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "bootstrap_session",
 		Description: "Read persona context and scoped memory once when opening a session. Request the compiled shell only if your client has not already loaded static rules.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.bootstrapSession)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.bootstrapSession)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "commit_memory",
 		Description: "Queue conversation turns or a session summary for asynchronous extraction. Reuse the session ID on retry. Use record_insight for a single durable fact.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
-	}, s.commitMemory)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.commitMemory)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "memory_briefing",
 		Description: "Read pinned mental models, verified facts, and active dead ends for orientation on a topic. Use recall_memory for a specific remembered detail.",
 		InputSchema: enumSchema[briefingInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.memoryBriefing)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.memoryBriefing)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "query_graph",
 		Description: "Query relationships and facts in the scoped memory graph, optionally as of a past date. Use recall_memory for general context without graph traversal.",
 		InputSchema: enumSchema[graphInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.queryGraph)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.queryGraph)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "check_dead_ends",
 		Description: "Look up active dead ends before retrying a failed approach. Use recall_memory for ordinary history and kb_search for operational runbooks.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}, s.checkDeadEnds)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.checkDeadEnds)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "dream_inspect",
 		Description:  "Inspect a consolidation run and its staged proposals before review. Request the human diary only for human review and keep it out of model context.",
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.DreamInspectResult](&jsonschema.Schema{}),
-	}, s.dreamInspect)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.dreamInspect)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "propose_memory_edit",
 		Description: "Stage a correction to an existing memory for review using its source table and ID. Use memory_forget when the user requests erasure.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[memoryEditInput](&jsonschema.Schema{Types: []string{"object", "string"}}),
-	}, s.proposeMemoryEdit)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.proposeMemoryEdit)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "dream_trigger",
 		Description: "Queue an offline consolidation run for a chosen time window. Use dream_inspect to view an existing run and commit_memory to submit new turns.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}, s.dreamTrigger)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.dreamTrigger)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "dream_decide",
 		Description: "Apply an administrator review decision to a consolidation run after inspecting its proposals. Use dream_inspect for read-only review.",
 		InputSchema: enumSchema[dreamDecisionInput](map[string]enumProperty{
 			"action": {description: "Accept all proposals, partially accept by excluding proposal IDs, or reject the run.", values: []any{"accept", "partial_accept", "reject"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}, s.dreamDecide)
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	}), s.dreamDecide)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "reflect_synthesis",
 		Description: "Synthesize evidence on a topic and stage any resulting proposal. Use recall_memory for a simple lookup that needs no synthesis or writes.",
 		InputSchema: enumSchema[synthesisInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}, s.reflectSynthesis)
+	}), s.reflectSynthesis)
 }
 
 // RawMessage encodes embedded JSON, although reflection sees a byte slice.
@@ -100,8 +100,7 @@ type enumProperty struct {
 }
 
 var modeProperty = enumProperty{
-	description: "Session mode for memory scoping. Omit to use the server default. Work modes restrict personal memory.",
-	values:      []any{"work_engineering", "work_analysis", "casual_chat", "incognito"},
+	description: "Optional mode override. Omit this field so the server applies the active configured mode and isolation policy automatically.",
 }
 
 func enumSchema[T any](properties map[string]enumProperty) *jsonschema.Schema {
@@ -110,7 +109,9 @@ func enumSchema[T any](properties map[string]enumProperty) *jsonschema.Schema {
 		panic(err)
 	}
 	for name, enum := range properties {
-		schema.Properties[name].Enum = enum.values
+		if len(enum.values) > 0 {
+			schema.Properties[name].Enum = enum.values
+		}
 		schema.Properties[name].Description = enum.description
 	}
 	return schema
@@ -146,7 +147,7 @@ type bootstrapInput struct {
 
 func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
 	var result core.BootstrapSessionResult
-	in.Mode = s.resolveMode(in.Mode)
+	in.Mode = s.resolveMode(ctx, in.Mode)
 	if in.Mode == "" {
 		in.Mode = core.ModeCasualChat
 	}
@@ -186,7 +187,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		result.DeadEnds = brief.DeadEnds
 	}
 	result.StatelessMode = true
-	result.RecommendedNext = "Pass the mode explicitly on subsequent memory reads. Use recall_memory for details or commit_memory to submit turns for extraction."
+	result.RecommendedNext = "Omit mode unless switching explicitly; the server applies the active configured mode. Use recall_memory or kb_search for details, or commit_memory to submit turns."
 	return structuredResult(fmt.Sprintf("Prepared read-only session context for %s.", in.Mode), result), result, nil
 }
 
@@ -269,10 +270,10 @@ func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (s *Server) loadBriefing(ctx context.Context, in briefingInput) (core.MemoryBriefing, error) {
-	mode := s.resolveMode(in.Mode)
+	mode := s.resolveMode(ctx, in.Mode)
 	return s.deps.Governance.Briefing(ctx, core.MemoryBriefingRequest{
 		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
-		ActiveMode: mode, HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
+		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 }
 
@@ -291,10 +292,10 @@ func (s *Server) queryGraph(ctx context.Context, _ *mcp.CallToolRequest, in grap
 	if strings.TrimSpace(in.QueryText) == "" {
 		return nil, core.GraphQueryResult{}, errors.New("query_text must not be blank")
 	}
-	mode := s.resolveMode(in.Mode)
+	mode := s.resolveMode(ctx, in.Mode)
 	result, err := s.deps.Governance.QueryGraph(ctx, core.GraphQueryRequest{
 		TenantID: s.tenant(ctx, in.TenantID), QueryText: in.QueryText, AllowedScopes: in.Scopes,
-		ActiveMode: mode, HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode), AsOfTime: in.AsOf,
+		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode), AsOfTime: in.AsOf,
 		MaxDepth: in.MaxDepth, MaxResults: in.MaxResults,
 	})
 	return nil, result, err
@@ -312,7 +313,8 @@ type deadEndsResult struct {
 }
 
 func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in deadEndsInput) (*mcp.CallToolResult, deadEndsResult, error) {
-	scopes := core.ResolveEffectiveScopes(in.Scopes, s.resolveMode(""), s.effectiveHasWorkTools(ctx, false))
+	mode := s.resolveMode(ctx, "")
+	scopes := core.ResolveEffectiveScopes(in.Scopes, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
 	if len(scopes) == 0 {
 		return nil, deadEndsResult{Entries: []core.GraveyardEntry{}}, nil
 	}
@@ -442,10 +444,10 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 	if strings.TrimSpace(in.Topic) == "" {
 		return nil, core.ReflectSynthesisResult{}, errors.New("topic must not be blank")
 	}
-	mode := s.resolveMode(in.Mode)
+	mode := s.resolveMode(ctx, in.Mode)
 	result, err := s.deps.Governance.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{
 		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
-		ActiveMode: mode, HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
+		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 	return nil, result, err
 }

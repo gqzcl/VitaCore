@@ -233,7 +233,7 @@ func TestCORSPreflight(t *testing.T) {
 					"Vary":                          "Origin",
 					"Access-Control-Allow-Origin":   allowed,
 					"Access-Control-Allow-Methods":  "GET, POST, DELETE, OPTIONS",
-					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
+					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, X-Pavo-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
 					"Access-Control-Expose-Headers": "Mcp-Session-Id",
 					"Access-Control-Max-Age":        "600",
 				} {

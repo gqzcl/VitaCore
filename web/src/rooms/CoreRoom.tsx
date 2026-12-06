@@ -4,21 +4,23 @@ import type { PersonaMode } from '../api/types';
 import { CoreField } from '../components/CoreField';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { FuseGauge } from '../components/FuseGauge';
-import { ENGINES, MODE_FACES, SCOPES, type Mote } from '../data/model';
+import { enginesFromOverview, modesFromOverview, SCOPES, type Mote } from '../data/model';
 import { LIFE_LABEL, lifeState, retention, strengthDays, type LifeState } from '../lib/forgetting';
 import { greet, SLOT_TITLE, slotOf } from '../lib/voice';
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
 export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
-  const { core, persona, mode, setMode, health, source } = ctx;
+  const { core, persona, personaOverview, mode, setMode, health, source } = ctx;
   const [selected, setSelected] = useState<Mote | null>(null);
-  const [engine, setEngine] = useState('claude');
+  const faces = modesFromOverview(personaOverview);
+  const engines = enginesFromOverview(personaOverview);
+  const [engine, setEngine] = useState(() => engines[0]?.id ?? 'claude');
   const [swapTick, setSwapTick] = useState(0);
   const now = new Date();
-  const face = MODE_FACES.find((f) => f.id === mode)!;
-  const blocked = persona?.blocked_domains ?? face.blocked;
-  const allowed = persona?.allowed_domains ?? face.allowed;
+  const face = faces.find((f) => f.id === mode) ?? faces[0];
+  const blocked = persona?.blocked_domains ?? face?.blocked ?? [];
+  const allowed = persona?.allowed_domains ?? face?.allowed ?? [];
   const motes = core?.motes ?? [];
 
   const census = useMemo(() => {
@@ -30,8 +32,8 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
     return c;
   }, [motes]);
   const total = Object.values(census).reduce((a, b) => a + b, 0) || 1;
-  const sealText = ` L0 · ${persona?.persona_id ?? 'persona'} @ ${(persona?.git_commit_sha ?? '').slice(0, 7)} · READ-ONLY · 仅人类 Git PR 可改 ·`;
-  const eng = ENGINES.find((e) => e.id === engine)!;
+  const sealText = ` L0 · ${persona?.persona_id ?? 'persona'} @ ${(persona?.git_commit_sha ?? '').slice(0, 7)} · READ-ONLY · 仅人类可改 ·`;
+  const eng = engines.find((e) => e.id === engine) ?? engines[0];
   const ruleCount = motes.filter((m) => m.kind === 'rule').length;
 
   return (
@@ -40,11 +42,11 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="eyebrow">
           {now.getFullYear()}.{String(now.getMonth() + 1).padStart(2, '0')}.{String(now.getDate()).padStart(2, '0')} · 周{WEEK[now.getDay()]} · {SLOT_TITLE[slotOf(now)]}
         </div>
-        <h1 className="greeting">{greet(mode, now)}</h1>
-        <div className="byline">— {persona?.display_name ?? '薇塔'} · {face.short}</div>
+        <h1 className="greeting">{greet(mode, now, face?.isolation)}</h1>
+        <div className="byline">— {personaOverview?.display_name ?? persona?.display_name ?? 'Vita'} · {face?.short ?? mode}</div>
 
         <div className="faces" role="radiogroup" aria-label="情境切档">
-          {MODE_FACES.map((f) => (
+          {faces.map((f) => (
             <button
               key={f.id}
               role="radio"
@@ -68,11 +70,11 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             {blocked.length ? blocked.map((d) => <span key={d} className="chip red">{d}</span>) : <span className="chip mute">无</span>}
           </div>
           <p className="domains-note">
-            {blocked.includes('personal_life')
-              ? '工作态下，生活域在代码层被硬性屏蔽，调用方无法降级——防 MemDrift。'
-              : blocked.includes('*')
-                ? '零召回、零落盘。她此刻是一张白纸。'
-                : '闲聊态允许生活线索进入潜意识通道，只用于静默校准语气。'}
+            {face?.isolation === 'work_isolated' || blocked.includes('personal_life')
+              ? '工作隔离态下，个人生活域在代码层被硬性屏蔽，调用方无法降级——防 MemDrift。'
+              : face?.isolation === 'incognito' || blocked.includes('*')
+                ? '零召回、零落盘。无痕隐私会话。'
+                : '全量记忆态允许生活与工作线索按规则协同召回。'}
           </p>
         </div>
 
@@ -108,7 +110,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="engines">
           <div className="engines-label">推理引擎 · 无状态 · 可热插拔</div>
           <div className="engine-row">
-            {ENGINES.map((e) => (
+            {engines.map((e) => (
               <button
                 key={e.id}
                 className={engine === e.id ? 'engine on' : 'engine'}
@@ -123,7 +125,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             ))}
           </div>
           <div className="engine-note" key={swapTick}>
-            {swapTick === 0 ? (
+            {swapTick === 0 || !eng ? (
               <>模型会换，她不会。点一个引擎试试。</>
             ) : (
               <>

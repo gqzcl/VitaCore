@@ -15,7 +15,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - 存储底座：PostgreSQL 18（`pgvector 0.8+` `halfvec` + `btree_gist` + `pg_trgm` + 可插拔中文检索后端 `fts_simple_trgm` / `pgroonga` / `pg_search`）
 
 ## 不可违背的工程铁律
-1. **L0 物理只读边界**：`persona-repo/` 仅允许人类通过 Git Commit/PR 修改，运行时容器只读挂载（`:ro`）。严禁编写任何允许 Agent、MCP 工具或 Worker 修改/删除 L0 的代码。
+1. **L0 人格边界与人工管理通道**：严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/` 或覆盖 MCP 工具描述的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0 与工具描述。
 2. **PG18 与双时态语法约束**：
    - 全文 `tsvector` 生成列必须显式写 `STORED`（PG18 默认 `VIRTUAL` 不可建索引）。
    - 主键统一使用 PG18 原生 `uuidv7()`。

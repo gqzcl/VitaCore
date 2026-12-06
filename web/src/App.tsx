@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { loadRememberedCredential, saveRememberedCredential } from './api/localCredential';
 import { VitaCoreMcpClient } from './api/mcpClient';
 import { LiveSource, SpecimenSource, type CoreSnapshot, type VitaSource } from './api/source';
-import type { PersonaContext, PersonaMode } from './api/types';
+import type { PersonaContext, PersonaMode, PersonaOverview } from './api/types';
 import { CommandPalette } from './components/CommandPalette';
 import { Mark } from './components/Mark';
 import { SystemDrawer, type McpCapabilities } from './components/SystemDrawer';
@@ -15,6 +16,7 @@ import { RecallRoom } from './rooms/RecallRoom';
 import { TimeRoom } from './rooms/TimeRoom';
 
 export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
+export type CanonTab = 'overview' | 'persona' | 'tools';
 
 const ROOMS: { id: RoomId; n: string; zh: string; en: string }[] = [
   { id: 'core', n: '00', zh: '核', en: 'Core' },
@@ -37,6 +39,8 @@ export interface VitaCtx {
   mode: PersonaMode;
   setMode: (m: PersonaMode) => void;
   persona: PersonaContext | null;
+  personaOverview: PersonaOverview | null;
+  setServerDefaultMode: (modeId: string) => Promise<void>;
   core: CoreSnapshot | null;
   health: { ok: boolean; latencyMs: number } | null;
   theme: 'day' | 'dream';
@@ -44,6 +48,8 @@ export interface VitaCtx {
   tenantOverride: string;
   pendingArchiveIntent: ArchiveIntent | null;
   clearArchiveIntent: () => void;
+  pendingCanonTab: CanonTab | null;
+  clearCanonTab: () => void;
   openPalette: () => void;
   go: (r: RoomId) => void;
   reloadCore: () => void;
@@ -65,7 +71,6 @@ function roomFromHash(): RoomId {
 }
 
 export default function App() {
-  // 运行期 Key 只活在这个 client 实例的内存字段里，刷新即清空。
   const client = useMemo(() => new VitaCoreMcpClient(), []);
   const specimen = useMemo(() => new SpecimenSource(), []);
   const [liveMode, setLiveMode] = useState(false);
@@ -78,6 +83,7 @@ export default function App() {
   const [room, setRoom] = useState<RoomId>(roomFromHash);
   const [mode, setMode] = useState<PersonaMode>('casual_chat');
   const [persona, setPersona] = useState<PersonaContext | null>(null);
+  const [personaOverview, setPersonaOverview] = useState<PersonaOverview | null>(null);
   const [core, setCore] = useState<CoreSnapshot | null>(null);
   const [health, setHealth] = useState<{ ok: boolean; latencyMs: number } | null>(null);
   const [capabilities, setCapabilities] = useState<McpCapabilities>(EMPTY_CAPS);
@@ -86,6 +92,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingArchiveIntent, setPendingArchiveIntent] = useState<ArchiveIntent | null>(null);
+  const [pendingCanonTab, setPendingCanonTab] = useState<CanonTab | null>(null);
   const [coreTick, setCoreTick] = useState(0);
 
   useEffect(() => {
@@ -115,12 +122,41 @@ export default function App() {
 
   useEffect(() => {
     let alive = true;
+    source
+      .getPersonaOverview()
+      .then((ov) => {
+        if (!alive) return;
+        setPersonaOverview(ov);
+        if (ov.modes.length > 0 && !ov.modes.some((m) => m.id === mode)) {
+          setMode(ov.active_default_mode || ov.default_mode || ov.modes[0].id);
+        }
+      })
+      .catch(() => {
+        if (alive) setPersonaOverview(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [source, coreTick]);
+
+  useEffect(() => {
+    let alive = true;
     source.persona(mode).then((p) => alive && setPersona(p)).catch(() => alive && setPersona(null));
     source.core(mode).then((c) => alive && setCore(c)).catch(() => alive && setCore(null));
     return () => {
       alive = false;
     };
   }, [source, mode, coreTick]);
+
+  const setServerDefaultMode = useCallback(
+    async (modeId: string) => {
+      const res = await source.setRuntimeMode(modeId);
+      setPersonaOverview(res.overview);
+      setMode(res.effective_mode || modeId);
+      setCoreTick((x) => x + 1);
+    },
+    [source]
+  );
 
   const refreshHealth = useCallback(() => {
     source.health().then(setHealth).catch(() => setHealth({ ok: false, latencyMs: 0 }));
@@ -155,6 +191,37 @@ export default function App() {
     });
   }, [client]);
 
+  const connectLive = useCallback(async (key: string, remember?: boolean) => {
+    client.setApiKey(key);
+    try {
+      const health = await client.checkHealth({ timeoutMs: 4000 });
+      if (!health.ok) throw new Error(`/healthz 不可达（${health.statusText}）`);
+      await client.callTool('get_persona_context', {});
+    } catch (err) {
+      client.clearApiKey();
+      setLiveMode(false);
+      setCapabilities(EMPTY_CAPS);
+      throw err;
+    }
+    setLiveMode(true);
+    await loadCapabilities();
+    if (remember !== undefined) {
+      try {
+        saveRememberedCredential(remember ? key : '');
+      } catch {
+        throw new Error('已连接，但浏览器无法更新已保存的凭据。');
+      }
+    }
+  }, [client, loadCapabilities]);
+
+  const triedRememberedCredential = useRef(false);
+  useEffect(() => {
+    if (triedRememberedCredential.current) return;
+    triedRememberedCredential.current = true;
+    const key = loadRememberedCredential();
+    if (key) void connectLive(key).catch(() => {});
+  }, [connectLive]);
+
   const go = useCallback((r: RoomId) => {
     window.location.hash = `/${r}`;
   }, []);
@@ -165,6 +232,8 @@ export default function App() {
     mode,
     setMode,
     persona,
+    personaOverview,
+    setServerDefaultMode,
     core,
     health,
     theme,
@@ -172,6 +241,8 @@ export default function App() {
     tenantOverride,
     pendingArchiveIntent,
     clearArchiveIntent: useCallback(() => setPendingArchiveIntent(null), []),
+    pendingCanonTab,
+    clearCanonTab: useCallback(() => setPendingCanonTab(null), []),
     openPalette: useCallback(() => setPaletteOpen(true), []),
     go,
     reloadCore: useCallback(() => setCoreTick((x) => x + 1), []),
@@ -244,11 +315,9 @@ export default function App() {
         tenantOverride={tenantOverride}
         capabilities={capabilities}
         onTenantChange={(t) => setTenantOverride(t)}
-        onConnectLive={async () => {
-          setLiveMode(true);
-          await loadCapabilities();
-        }}
+        onConnectLive={connectLive}
         onSwitchSpecimen={() => {
+          saveRememberedCredential('');
           client.clearApiKey();
           setLiveMode(false);
           setTenantOverride('');
@@ -256,6 +325,11 @@ export default function App() {
           setDrawerOpen(false);
         }}
         onRefreshHealth={refreshHealth}
+        onOpenCanon={(tab) => {
+          setPendingCanonTab(tab);
+          setDrawerOpen(false);
+          go('canon');
+        }}
         onClose={() => setDrawerOpen(false)}
       />
 
