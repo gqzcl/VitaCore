@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -268,5 +269,79 @@ func TestAdminRuntimeModeAndPersonaOverview(t *testing.T) {
 	h.ServeHTTP(pinRec, pinReq)
 	if pinRec.Code != http.StatusOK || !strings.Contains(pinRec.Body.String(), `"active_mode":"work_analysis"`) {
 		t.Fatalf("get_persona_context with X-Pavo-Mode = %d (%s)", pinRec.Code, pinRec.Body.String())
+	}
+}
+
+func TestAdminAPIPersonaDiskReloadAndHotSync(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	application, err := New(t.Context(), config.Config{
+		PersonaRepoDir: repoDir,
+		AdminAPIKey:    "admin-secret",
+		MemoryAPIKey:   "agent-secret",
+	}, Options{SkipDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	// Modify immutable_rules.yaml directly on disk.
+	rulesPath := filepath.Join(repoDir, "immutable_rules.yaml")
+	raw, err := os.ReadFile(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := string(raw) + "\n  - id: \"IR-100\"\n    title: \"磁盘直接编辑\"\n    statement: \"重新读取磁盘后可直接热同步到 L0。\"\n"
+	if err := os.WriteFile(rulesPath, []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /admin/api/persona reports disk_out_of_sync and disk_changed_files.
+	reqGet := httptest.NewRequest(http.MethodGet, "/admin/api/persona", nil)
+	reqGet.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recGet := httptest.NewRecorder()
+	h.ServeHTTP(recGet, reqGet)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET /admin/api/persona = %d (%s)", recGet.Code, recGet.Body.String())
+	}
+	var state persona.PersonaRepoState
+	if err := json.Unmarshal(recGet.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if !state.DiskOutOfSync || !slices.Contains(state.DiskChangedFiles, "immutable_rules.yaml") {
+		t.Fatalf("expected disk_out_of_sync with immutable_rules.yaml, got out_of_sync=%v files=%v", state.DiskOutOfSync, state.DiskChangedFiles)
+	}
+
+	// Empty files without sync_from_disk=true must still return 400.
+	badReq := httptest.NewRequest(http.MethodPut, "/admin/api/persona", strings.NewReader(`{"files":{},"sync_from_disk":false}`))
+	badReq.Header.Set("X-Admin-Api-Key", "admin-secret")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT empty without sync_from_disk = %d, want 400", badRec.Code)
+	}
+
+	// PUT with sync_from_disk=true hot-syncs disk edits into active L0.
+	syncReq := httptest.NewRequest(http.MethodPut, "/admin/api/persona", strings.NewReader(`{"files":{},"sync_from_disk":true,"git_commit":false}`))
+	syncReq.Header.Set("X-Admin-Api-Key", "admin-secret")
+	syncRec := httptest.NewRecorder()
+	h.ServeHTTP(syncRec, syncReq)
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("PUT sync_from_disk = %d (%s)", syncRec.Code, syncRec.Body.String())
+	}
+	var syncRes persona.SavePersonaResult
+	if err := json.Unmarshal(syncRec.Body.Bytes(), &syncRes); err != nil {
+		t.Fatal(err)
+	}
+	if !syncRes.Synced || syncRes.State.DiskOutOfSync || len(syncRes.State.DiskChangedFiles) != 0 {
+		t.Fatalf("unexpected sync result: synced=%v out_of_sync=%v changed=%v", syncRes.Synced, syncRes.State.DiskOutOfSync, syncRes.State.DiskChangedFiles)
+	}
+
+	ctxAfter, err := application.Persona.GetPersonaContext(t.Context(), core.ModeCasualChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(ctxAfter.ImmutableRuleIDs, "IR-100") {
+		t.Fatalf("expected IR-100 in active persona context, got %v", ctxAfter.ImmutableRuleIDs)
 	}
 }

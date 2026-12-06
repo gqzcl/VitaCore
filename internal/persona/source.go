@@ -88,6 +88,7 @@ type modelPatch struct {
 
 type snapshot struct {
 	documents   personaDocuments
+	rawHashes   map[string]string
 	commitSHA   string
 	hash        string
 	personaID   string
@@ -123,6 +124,7 @@ func loadSnapshot(ctx context.Context, repoDir string) (*snapshot, error) {
 		{"patches/model_patches.yaml", &docs.Patches},
 	}
 	rawHash := sha256.New()
+	rawHashes := make(map[string]string, len(files))
 	for _, file := range files {
 		info, err := root.Lstat(file.path)
 		if err != nil {
@@ -138,6 +140,7 @@ func loadSnapshot(ctx context.Context, repoDir string) (*snapshot, error) {
 		if err := decodeYAML(raw, file.dst); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", file.path, err)
 		}
+		rawHashes[file.path] = fmt.Sprintf("%x", sha256.Sum256(raw))
 		fmt.Fprintf(rawHash, "%s:%d:", file.path, len(raw))
 		rawHash.Write(raw)
 	}
@@ -149,7 +152,12 @@ func loadSnapshot(ctx context.Context, repoDir string) (*snapshot, error) {
 	if err != nil || commitSHA == "" {
 		commitSHA = fmt.Sprintf("%x", rawHash.Sum(nil)[:20])
 	}
-	return newSnapshot(docs, commitSHA)
+	s, err := newSnapshot(docs, commitSHA)
+	if err != nil {
+		return nil, err
+	}
+	s.rawHashes = rawHashes
+	return s, nil
 }
 
 func decodeYAML(raw []byte, dst *document) error {

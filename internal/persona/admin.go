@@ -1,7 +1,10 @@
 package persona
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -44,6 +47,7 @@ type PersonaFileEntry struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
 	Content     string `json:"content"`
+	DiskChanged bool   `json:"disk_changed,omitempty"`
 }
 
 // ImmutableRuleView exposes one constitutional rule for structured editing/viewing.
@@ -125,21 +129,26 @@ type PersonaOverview struct {
 
 // PersonaRepoState returns the current active snapshot metadata and all five L0 YAML files.
 type PersonaRepoState struct {
-	RepoDir          string              `json:"repo_dir"`
-	Writable         bool                `json:"writable"`
-	GitCommitSHA     string              `json:"git_commit_sha"`
-	CanonicalHash    string              `json:"canonical_hash"`
-	PersonaID        string              `json:"persona_id"`
-	DisplayName      string              `json:"display_name"`
-	PlayfulShortName string              `json:"playful_short_name"`
-	Rules            []ImmutableRuleView `json:"rules"`
-	Overview         PersonaOverview     `json:"overview"`
-	Files            []PersonaFileEntry  `json:"files"`
+	RepoDir             string              `json:"repo_dir"`
+	Writable            bool                `json:"writable"`
+	GitCommitSHA        string              `json:"git_commit_sha"`
+	CanonicalHash       string              `json:"canonical_hash"`
+	DiskCanonicalHash   string              `json:"disk_canonical_hash,omitempty"`
+	DiskOutOfSync       bool                `json:"disk_out_of_sync"`
+	DiskChangedFiles    []string            `json:"disk_changed_files"`
+	DiskValidationError string              `json:"disk_validation_error,omitempty"`
+	PersonaID           string              `json:"persona_id"`
+	DisplayName         string              `json:"display_name"`
+	PlayfulShortName    string              `json:"playful_short_name"`
+	Rules               []ImmutableRuleView `json:"rules"`
+	Overview            PersonaOverview     `json:"overview"`
+	Files               []PersonaFileEntry  `json:"files"`
 }
 
 // SavePersonaRequest carries human-submitted L0 YAML file edits and optional git commit settings.
 type SavePersonaRequest struct {
 	Files         map[string]string `json:"files"`
+	SyncFromDisk  bool              `json:"sync_from_disk,omitempty"`
 	GitCommit     bool              `json:"git_commit"`
 	CommitMessage string            `json:"commit_message"`
 }
@@ -182,12 +191,19 @@ func (c *Compiler) ReadRepoState(_ context.Context, repoDir string) (PersonaRepo
 		})
 	}
 
+	snap := c.active.Load()
+	diskChanged, diskHash, diskErr, outOfSync := detectDiskDiff(snap, files)
+
 	state := PersonaRepoState{
-		RepoDir:  repoDir,
-		Writable: probeWritable(root),
-		Files:    files,
+		RepoDir:             repoDir,
+		Writable:            probeWritable(root),
+		DiskCanonicalHash:   diskHash,
+		DiskOutOfSync:       outOfSync,
+		DiskChangedFiles:    diskChanged,
+		DiskValidationError: diskErr,
+		Files:               files,
 	}
-	if snap := c.active.Load(); snap != nil {
+	if snap != nil {
 		state.GitCommitSHA = snap.commitSHA
 		state.CanonicalHash = snap.hash
 		state.PersonaID = snap.personaID
@@ -202,10 +218,87 @@ func (c *Compiler) ReadRepoState(_ context.Context, repoDir string) (PersonaRepo
 	return state, nil
 }
 
+func personaDocTargets(docs *personaDocuments) map[string]*document {
+	return map[string]*document{
+		"persona.ir.yaml":            &docs.IR,
+		"immutable_rules.yaml":       &docs.Rules,
+		"modes.yaml":                 &docs.Modes,
+		"style_anchors.yaml":         &docs.Anchors,
+		"patches/model_patches.yaml": &docs.Patches,
+	}
+}
+
+func canonicalDocEqual(a, b document) bool {
+	aj, errA := json.Marshal(a)
+	bj, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return bytes.Equal(aj, bj)
+}
+
+func detectDiskDiff(snap *snapshot, files []PersonaFileEntry) (changed []string, diskCanonicalHash string, diskValidationErr string, outOfSync bool) {
+	changed = []string{}
+	var diskDocs personaDocuments
+	dstByPath := personaDocTargets(&diskDocs)
+	var activeByPath map[string]document
+	if snap != nil {
+		activeByPath = map[string]document{
+			"persona.ir.yaml":            snap.documents.IR,
+			"immutable_rules.yaml":       snap.documents.Rules,
+			"modes.yaml":                 snap.documents.Modes,
+			"style_anchors.yaml":         snap.documents.Anchors,
+			"patches/model_patches.yaml": snap.documents.Patches,
+		}
+	}
+
+	for i := range files {
+		f := &files[i]
+		dst := dstByPath[f.Path]
+		fileChanged := false
+		if err := decodeYAML([]byte(f.Content), dst); err != nil {
+			if diskValidationErr == "" {
+				diskValidationErr = fmt.Sprintf("YAML 校验失败 (%s): %v", f.Path, err)
+			}
+			fileChanged = true
+		} else if snap == nil {
+			fileChanged = true
+		} else if !canonicalDocEqual(*dst, activeByPath[f.Path]) {
+			fileChanged = true
+		} else if snap.rawHashes != nil {
+			if expected, ok := snap.rawHashes[f.Path]; ok {
+				sum := fmt.Sprintf("%x", sha256.Sum256([]byte(f.Content)))
+				if expected != sum {
+					fileChanged = true
+				}
+			}
+		}
+		if fileChanged {
+			f.DiskChanged = true
+			changed = append(changed, f.Path)
+		}
+	}
+
+	if diskValidationErr == "" {
+		diskSnap, err := newSnapshot(diskDocs, "pending")
+		if err != nil {
+			diskValidationErr = fmt.Sprintf("人格结构校验失败: %v", err)
+			outOfSync = true
+		} else {
+			diskCanonicalHash = diskSnap.hash
+			if snap == nil || diskSnap.hash != snap.hash {
+				outOfSync = true
+			}
+		}
+	}
+	outOfSync = outOfSync || len(changed) > 0 || diskValidationErr != ""
+	return changed, diskCanonicalHash, diskValidationErr, outOfSync
+}
+
 // SaveRepoFiles validates edits against the L0 YAML schema, writes files safely, optionally
 // creates a local git commit for the changed files, and hot-syncs the compiler snapshot.
 func (c *Compiler) SaveRepoFiles(ctx context.Context, repoDir string, req SavePersonaRequest) (SavePersonaResult, error) {
-	if len(req.Files) == 0 {
+	if len(req.Files) == 0 && !req.SyncFromDisk {
 		return SavePersonaResult{}, fmt.Errorf("files must not be empty")
 	}
 	for path, content := range req.Files {
@@ -225,13 +318,7 @@ func (c *Compiler) SaveRepoFiles(ctx context.Context, repoDir string, req SavePe
 	}
 
 	var docs personaDocuments
-	dstByPath := map[string]*document{
-		"persona.ir.yaml":            &docs.IR,
-		"immutable_rules.yaml":       &docs.Rules,
-		"modes.yaml":                 &docs.Modes,
-		"style_anchors.yaml":         &docs.Anchors,
-		"patches/model_patches.yaml": &docs.Patches,
-	}
+	dstByPath := personaDocTargets(&docs)
 	changedPaths := make([]string, 0, len(req.Files))
 	for _, spec := range AllowedPersonaFiles {
 		var raw []byte
@@ -273,7 +360,14 @@ func (c *Compiler) SaveRepoFiles(ctx context.Context, repoDir string, req SavePe
 
 	gitCommitted, gitNote := false, ""
 	if req.GitCommit {
-		gitCommitted, gitNote = tryGitCommitPersona(ctx, repoDir, changedPaths, req.CommitMessage)
+		gitFiles := changedPaths
+		if req.SyncFromDisk {
+			gitFiles = make([]string, 0, len(AllowedPersonaFiles))
+			for _, spec := range AllowedPersonaFiles {
+				gitFiles = append(gitFiles, spec.Path)
+			}
+		}
+		gitCommitted, gitNote = tryGitCommitPersona(ctx, repoDir, gitFiles, req.CommitMessage)
 	}
 	c.syncMu.Unlock()
 

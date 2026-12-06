@@ -552,6 +552,7 @@ export interface PersonaFileEntry {
   label: string;
   description: string;
   content: string;
+  disk_changed?: boolean;
 }
 
 export interface ImmutableRuleView {
@@ -636,6 +637,10 @@ export interface PersonaRepoState {
   writable: boolean;
   git_commit_sha: string;
   canonical_hash: string;
+  disk_canonical_hash?: string;
+  disk_out_of_sync?: boolean;
+  disk_changed_files?: string[];
+  disk_validation_error?: string;
   persona_id: string;
   display_name: string;
   playful_short_name: string;

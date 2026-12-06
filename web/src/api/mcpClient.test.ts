@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import viteConfig from '../../vite.config';
+import { SpecimenAdminStore } from '../data/specimenAdmin';
 import { VitaCoreMcpClient } from './mcpClient';
 import { LiveSource } from './source';
 import { McpClientError, RecallPacket } from './types';
@@ -386,5 +387,31 @@ describe('VitaCoreMcpClient', () => {
     expect(res.errorMessage).toBe('invalid query');
     expect(res.content).toEqual([{ type: 'text', text: 'invalid query' }]);
     expect(res.structuredContent).toEqual({ detail: 'query_text required' });
+  });
+
+  it('supports sync_from_disk in savePersonaRepo for client and specimen store', async () => {
+    let capturedBody: unknown = null;
+    const client = new VitaCoreMcpClient({
+      fetchImpl: vi.fn(async (_input, init) => {
+        capturedBody = JSON.parse(String(init?.body));
+        return jsonResponse({
+          git_commit_sha: 'abc1234567',
+          canonical_hash: 'deadbeef',
+          synced: true,
+          git_committed: false,
+          state: { writable: true, disk_out_of_sync: false, disk_changed_files: [], files: [] },
+        });
+      }),
+    });
+    client.setApiKey('admin-key');
+    const res = await client.savePersonaRepo({ files: {}, sync_from_disk: true, git_commit: false });
+    expect(res.synced).toBe(true);
+    expect(capturedBody).toEqual({ files: {}, sync_from_disk: true, git_commit: false });
+    client.clearApiKey();
+
+    const specimen = new SpecimenAdminStore();
+    const specRes = specimen.savePersonaRepo({ files: {}, sync_from_disk: true, git_commit: false });
+    expect(specRes.synced).toBe(true);
+    expect(specRes.state.disk_out_of_sync).toBe(false);
   });
 });

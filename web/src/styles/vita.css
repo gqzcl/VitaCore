@@ -4611,6 +4611,10 @@ p {
   flex-shrink: 0;
 }
 
+.dirty-dot.disk-dot {
+  background: var(--gold);
+}
+
 .persona-file-pane {
   padding: 18px;
   display: flex;

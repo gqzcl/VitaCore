@@ -303,29 +303,48 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
   const [err, setErr] = useState('');
   const [toast, setToast] = useState('');
 
-  const loadRepo = useCallback(async () => {
-    setLoading(true);
-    setErr('');
-    try {
-      const state = await ctx.source.getPersonaRepo();
-      setRepo(state);
-      const nextDrafts: Record<string, string> = {};
-      for (const f of state.files) nextDrafts[f.path] = f.content;
-      setDrafts(nextDrafts);
-      setActivePath((cur) =>
-        state.files.length > 0 && !state.files.some((f) => f.path === cur)
-          ? state.files[0].path
-          : cur
-      );
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [ctx.source]);
+  const loadRepo = useCallback(
+    async (manual = false) => {
+      setLoading(true);
+      setErr('');
+      try {
+        const state = await ctx.source.getPersonaRepo();
+        setRepo(state);
+        const nextDrafts: Record<string, string> = {};
+        for (const f of state.files) nextDrafts[f.path] = f.content;
+        setDrafts(nextDrafts);
+        setActivePath((cur) =>
+          state.files.length > 0 && !state.files.some((f) => f.path === cur)
+            ? state.files[0].path
+            : cur
+        );
+        if (manual) {
+          const diskChangedCount =
+            state.disk_changed_files?.length ?? state.files.filter((f) => f.disk_changed).length;
+          if (state.disk_validation_error) {
+            setToast('');
+            setErr(`重新读取磁盘完成，但本地配置校验异常：${state.disk_validation_error}`);
+          } else if (state.disk_out_of_sync || diskChangedCount > 0) {
+            setToast(
+              diskChangedCount > 0
+                ? `已重新读取磁盘：检测到 ${diskChangedCount} 个本地文件有未热同步变更，可直接点击「保存并热同步 L0」生效。`
+                : '已重新读取磁盘：本地磁盘与当前生效 L0 不一致，可点击「保存并热同步 L0」生效。'
+            );
+          } else {
+            setToast('已重新读取磁盘，本地文件与当前生效 L0 一致。');
+          }
+        }
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [ctx.source]
+  );
 
   useEffect(() => {
-    void loadRepo();
+    void loadRepo(false);
   }, [loadRepo]);
 
   useEffect(() => {
@@ -357,6 +376,23 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
     if (!repo) return [];
     return repo.files.filter((f) => (drafts[f.path] ?? f.content) !== f.content).map((f) => f.path);
   }, [repo, drafts]);
+
+  const diskChangedPaths = useMemo(() => {
+    if (!repo) return [];
+    if (Array.isArray(repo.disk_changed_files)) return repo.disk_changed_files;
+    return repo.files.filter((f) => f.disk_changed).map((f) => f.path);
+  }, [repo]);
+
+  const diskChangedSet = useMemo(() => new Set(diskChangedPaths), [diskChangedPaths]);
+  const hasDiskPendingSync = Boolean(repo?.disk_out_of_sync) || diskChangedPaths.length > 0;
+
+  const pendingSyncPaths = useMemo(() => {
+    if (!repo) return [];
+    const dirtySet = new Set(dirtyPaths);
+    return repo.files
+      .filter((f) => dirtySet.has(f.path) || diskChangedSet.has(f.path))
+      .map((f) => f.path);
+  }, [repo, dirtyPaths, diskChangedSet]);
 
   const activeFile = repo?.files.find((f) => f.path === activePath) ?? repo?.files[0];
   const activeContent = activeFile ? (drafts[activeFile.path] ?? activeFile.content) : '';
@@ -446,7 +482,10 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
   };
 
   const handleSaveConfirmed = async () => {
-    if (!repo || dirtyPaths.length === 0) return;
+    if (!repo || (dirtyPaths.length === 0 && !hasDiskPendingSync)) return;
+    const syncedCount = pendingSyncPaths.length;
+    const hadDraftEdits = dirtyPaths.length > 0;
+    const effectiveGitCommit = repo.writable && gitCommit;
     setSaving(true);
     setErr('');
     setToast('');
@@ -457,7 +496,8 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
       }
       const res = await ctx.source.savePersonaRepo({
         files,
-        git_commit: gitCommit,
+        sync_from_disk: hasDiskPendingSync,
+        git_commit: effectiveGitCommit,
         commit_message: commitMsg.trim() || undefined,
       });
       setRepo(res.state);
@@ -472,9 +512,12 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
         ? '已创建 Git Commit'
         : res.git_note
           ? `未提交 Git（${res.git_note}）`
-          : '已写入磁盘';
+          : hadDraftEdits
+            ? '已写入磁盘'
+            : '已从磁盘热同步';
+      const countText = syncedCount > 0 ? `${syncedCount} 个文件 · ` : '';
       setToast(
-        `已保存并热同步 L0（${dirtyPaths.length} 个文件 · commit ${shaText} · hash ${res.canonical_hash.slice(0, 10)} · ${commitInfo}）。`
+        `已${hadDraftEdits ? '保存并' : ''}热同步 L0（${countText}commit ${shaText} · hash ${res.canonical_hash.slice(0, 10)} · ${commitInfo}）。`
       );
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -484,6 +527,11 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
   };
 
   const needsAdminKey = ctx.source.kind === 'live' && !ctx.capabilities.isAdmin;
+  const canSync =
+    Boolean(repo) &&
+    !saving &&
+    !needsAdminKey &&
+    ((dirtyPaths.length > 0 && Boolean(repo?.writable)) || (dirtyPaths.length === 0 && hasDiskPendingSync));
 
   if (loading && !repo) {
     return (
@@ -510,9 +558,16 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
             ) : (
               <span className="pill warn">只读挂载 (:ro) — 当前不可写入磁盘</span>
             )}
+            {hasDiskPendingSync && (
+              <span className="pill warn">
+                {diskChangedPaths.length > 0
+                  ? `磁盘有 ${diskChangedPaths.length} 个文件待热同步`
+                  : '磁盘与生效 L0 不一致 · 待热同步'}
+              </span>
+            )}
           </div>
         </div>
-        <button className="btn-ghost" onClick={() => void loadRepo()} disabled={loading || saving}>
+        <button className="btn-ghost" onClick={() => void loadRepo(true)} disabled={loading || saving}>
           {loading ? '刷新中…' : '重新读取磁盘'}
         </button>
       </div>
@@ -551,6 +606,11 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
       )}
 
       {err && <div className="editor-alert err">{err}</div>}
+      {repo?.disk_validation_error && !err && dirtyPaths.length === 0 && (
+        <div className="editor-alert err">
+          本地磁盘配置校验异常：{repo.disk_validation_error}（修正后点击「保存并热同步 L0」）
+        </div>
+      )}
       {toast && <div className="editor-alert ok">{toast}</div>}
 
       {repo && (
@@ -563,6 +623,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
             <div className="file-list-items">
               {repo.files.map((f) => {
                 const isDirty = (drafts[f.path] ?? f.content) !== f.content;
+                const isDiskChanged = Boolean(f.disk_changed) || diskChangedSet.has(f.path);
                 const active = activeFile?.path === f.path;
                 return (
                   <button
@@ -573,7 +634,11 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                   >
                     <div className="file-item-top">
                       <span className="file-item-title">{f.label}</span>
-                      {isDirty && <span className="dirty-dot" title="未保存修改" />}
+                      {isDirty ? (
+                        <span className="dirty-dot" title="未保存修改" />
+                      ) : (
+                        isDiskChanged && <span className="dirty-dot disk-dot" title="磁盘有未热同步变更" />
+                      )}
                     </div>
                     <span className="file-item-path mono">{f.path}</span>
                     <span className="file-item-desc">{f.description}</span>
@@ -593,6 +658,9 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                       <code className="mono muted">{activeFile.path}</code>
                       {(drafts[activeFile.path] ?? activeFile.content) !== activeFile.content && (
                         <span className="pill warn">已修改</span>
+                      )}
+                      {(Boolean(activeFile.disk_changed) || diskChangedSet.has(activeFile.path)) && (
+                        <span className="pill warn">磁盘待同步</span>
                       )}
                     </div>
                     <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
@@ -1528,12 +1596,13 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                 <label className="check-label">
                   <input
                     type="checkbox"
-                    checked={gitCommit}
+                    checked={repo.writable ? gitCommit : false}
+                    disabled={!repo.writable}
                     onChange={(e) => setGitCommit(e.target.checked)}
                   />
                   <span>同步创建本地 Git Commit</span>
                 </label>
-                {gitCommit && (
+                {repo.writable && gitCommit && (
                   <input
                     type="text"
                     className="commit-msg-input"
@@ -1555,13 +1624,13 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                 <button
                   type="button"
                   className="btn-ink"
-                  disabled={dirtyPaths.length === 0 || saving || !repo.writable || needsAdminKey}
+                  disabled={!canSync}
                   onClick={() => setConfirmOpen(true)}
                 >
                   {saving
                     ? '校验并热同步中…'
-                    : dirtyPaths.length > 0
-                      ? `保存并热同步 L0 (${dirtyPaths.length})`
+                    : pendingSyncPaths.length > 0
+                      ? `保存并热同步 L0 (${pendingSyncPaths.length})`
                       : '保存并热同步 L0'}
                 </button>
               </div>
@@ -1572,19 +1641,28 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
 
       <ConfirmDialog
         open={confirmOpen}
-        title="确认写入 L0 人格 / 宪法并热同步"
+        title={
+          dirtyPaths.length === 0 && hasDiskPendingSync
+            ? '确认将磁盘变更热同步到 L0'
+            : '确认写入 L0 人格 / 宪法并热同步'
+        }
         summary={
           ctx.source.kind === 'live'
-            ? `将把以下 ${dirtyPaths.length} 个文件写入 persona-repo 磁盘，经 Go 后端编译校验后立即热重载到 PG18 与全页面。`
-            : `样本模式演示：将更新内存中的 ${dirtyPaths.length} 个 L0 源文件并实时同步到总览与所有房间。`
+            ? dirtyPaths.length === 0 && hasDiskPendingSync
+              ? `将校验当前 persona-repo 磁盘上的 ${pendingSyncPaths.length || '全部'} 个最新文件，并立即热重载到 PG18 与全页面。`
+              : `将把以下 ${dirtyPaths.length} 个草稿文件写入 persona-repo 磁盘${diskChangedPaths.some((p) => !dirtyPaths.includes(p)) ? '（同时包含磁盘上的未同步变更）' : ''}，经 Go 后端编译校验后立即热重载到 PG18 与全页面。`
+            : `样本模式演示：将更新内存中的 ${pendingSyncPaths.length || dirtyPaths.length} 个 L0 源文件并实时同步到总览与所有房间。`
         }
         details={[
           ...dirtyPaths.map((p) => `修改文件：${p}`),
-          gitCommit
+          ...diskChangedPaths.filter((p) => !dirtyPaths.includes(p)).map((p) => `磁盘变更文件：${p}`),
+          repo?.writable && gitCommit
             ? `Git 提交：是（${commitMsg.trim() || 'persona: update L0 via web admin'}）`
-            : 'Git 提交：否（仅写入工作区并热同步）',
+            : dirtyPaths.length === 0 && hasDiskPendingSync
+              ? 'Git 提交：否（仅热同步当前磁盘状态）'
+              : 'Git 提交：否（仅写入工作区并热同步）',
         ]}
-        confirmLabel="确认写入并热同步"
+        confirmLabel={dirtyPaths.length === 0 && hasDiskPendingSync ? '确认热同步' : '确认写入并热同步'}
         busy={saving}
         onConfirm={() => void handleSaveConfirmed()}
         onCancel={() => setConfirmOpen(false)}

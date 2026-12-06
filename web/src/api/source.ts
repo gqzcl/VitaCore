@@ -188,6 +188,7 @@ export interface VitaSource {
   getPersonaRepo(): Promise<PersonaRepoState>;
   savePersonaRepo(payload: {
     files: Record<string, string>;
+    sync_from_disk?: boolean;
     git_commit: boolean;
     commit_message?: string;
   }): Promise<SavePersonaResult>;
@@ -597,6 +598,7 @@ export class LiveSource implements VitaSource {
 
   async savePersonaRepo(payload: {
     files: Record<string, string>;
+    sync_from_disk?: boolean;
     git_commit: boolean;
     commit_message?: string;
   }) {

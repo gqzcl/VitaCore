@@ -773,6 +773,8 @@ export class SpecimenAdminStore {
       writable: true,
       git_commit_sha: ov.git_commit_sha,
       canonical_hash: ov.canonical_hash,
+      disk_out_of_sync: false,
+      disk_changed_files: [],
       persona_id: ov.persona_id,
       display_name: ov.display_name,
       playful_short_name: ov.playful_short_name ?? '',
@@ -815,11 +817,16 @@ export class SpecimenAdminStore {
 
   savePersonaRepo(payload: {
     files: Record<string, string>;
+    sync_from_disk?: boolean;
     git_commit: boolean;
     commit_message?: string;
   }): SavePersonaResult {
+    const entries = Object.entries(payload.files);
+    if (entries.length === 0 && !payload.sync_from_disk) {
+      throw new Error('files 不能为空');
+    }
     const prev = { ...this.fileMap };
-    for (const [path, content] of Object.entries(payload.files)) {
+    for (const [path, content] of entries) {
       if (!(path in this.fileMap)) throw new Error(`不支持的文件 ${path}`);
       if (!content.trim()) throw new Error(`${path} 不能为空`);
       this.fileMap[path] = content;

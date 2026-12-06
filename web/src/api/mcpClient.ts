@@ -330,7 +330,7 @@ export class VitaCoreMcpClient {
   }
 
   async savePersonaRepo(
-    payload: { files: Record<string, string>; git_commit: boolean; commit_message?: string },
+    payload: { files: Record<string, string>; sync_from_disk?: boolean; git_commit: boolean; commit_message?: string },
     options?: McpRequestOptions
   ): Promise<SavePersonaResult> {
     return this.adminJson<SavePersonaResult>(
