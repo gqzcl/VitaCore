@@ -1,0 +1,62 @@
+package memory
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/store/sqlcgen"
+)
+
+func reciprocalRank(rank int32, weight float64) float64 {
+	if rank <= 0 {
+		return 0
+	}
+	return weight / (60 + float64(rank))
+}
+
+func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic bool) []core.MemoryItem {
+	episodeLex, factLex, graph := 0.45, 0.25, 0.30
+	if semantic {
+		episodeLex, factLex, graph = 0.20, 0.20, 0.25
+	}
+	items := make([]core.MemoryItem, 0, len(rows))
+	for _, row := range rows {
+		if row.TemporalRank > 0 {
+			row.Modulation = 1
+		}
+		lexical, vector := episodeLex, 0.35
+		if row.ItemKind == "fact" {
+			lexical, vector = factLex, 0.20
+		}
+		rrf := reciprocalRank(row.LexicalRank, lexical) + reciprocalRank(row.SemanticRank, vector) +
+			reciprocalRank(row.GraphRank, graph) + reciprocalRank(row.TemporalRank, 1)
+		item := core.MemoryItem{ID: row.ItemID.String(), Kind: row.ItemKind, Content: row.Content, ScopeDomain: row.ScopeDomain,
+			DisclosureChannel: core.DisclosureChannel(row.DisclosureChannel), MentionPolicy: string(row.MentionPolicy), Score: rrf * row.Modulation}
+		if req.Trace {
+			item.Trace = &core.RecallTrace{LexicalRank: row.LexicalRank, SemanticRank: row.SemanticRank,
+				GraphRank: row.GraphRank, TemporalRank: row.TemporalRank, RRF: rrf, Modulation: row.Modulation}
+		}
+		if window := req.TimeWindow; window != nil {
+			local := func(value pgtype.Timestamptz) *time.Time {
+				if !value.Valid {
+					return nil
+				}
+				stamp := value.Time.In(window.Start.Location())
+				return &stamp
+			}
+			if item.Kind == "episode" {
+				item.OccurredAt = local(row.TimeStart)
+			} else {
+				item.ValidFrom, item.ValidTo = local(row.TimeStart), local(row.TimeEnd)
+			}
+		}
+		items = append(items, item)
+	}
+	slices.SortFunc(items, func(left, right core.MemoryItem) int {
+		return cmp.Or(cmp.Compare(right.Score, left.Score), cmp.Compare(left.ID, right.ID))
+	})
+	return items[:min(len(items), 60)]
+}

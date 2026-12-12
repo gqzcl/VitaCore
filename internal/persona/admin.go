@@ -95,6 +95,7 @@ type PersonaAnchorView struct {
 	IsAAnchor         bool   `json:"is_a_anchor_pair"`
 	UserUtterance     string `json:"user_utterance"`
 	AssistantExemplar string `json:"assistant_exemplar"`
+	Reminder          string `json:"reminder,omitempty"`
 	Rationale         string `json:"rationale,omitempty"`
 }
 
@@ -491,6 +492,7 @@ var subKeyLabelMap = map[string]string{
 }
 
 var sectionKeyOrder = map[string][]string{
+	"core_psychology": {"three_layer_structure", "inner_core", "hidden_contrast", "future_bias_and_warmth"},
 	"voice_dna": {
 		"primary_language",
 		"vocal_texture",
@@ -614,6 +616,7 @@ func buildOverview(s *snapshot, activeDefault core.PersonaMode) PersonaOverview 
 			IsAAnchor:         a.AAnchor,
 			UserUtterance:     a.UserUtterance,
 			AssistantExemplar: a.AssistantExemplar,
+			Reminder:          a.Reminder,
 			Rationale:         a.Rationale,
 		})
 	}
@@ -629,7 +632,7 @@ func nonNilSlice(in []string) []string {
 	return out
 }
 
-func extractIRSections(ir document) []PersonaSectionView {
+func orderedIRKeys(ir document) []string {
 	preferred := []string{
 		"core_psychology",
 		"working_principles",
@@ -663,6 +666,11 @@ func extractIRSections(ir document) []PersonaSectionView {
 	sort.Strings(rest)
 	ordered = append(ordered, rest...)
 
+	return ordered
+}
+
+func extractIRSections(ir document) []PersonaSectionView {
+	ordered := orderedIRKeys(ir)
 	sections := make([]PersonaSectionView, 0, len(ordered))
 	for _, key := range ordered {
 		val := ir[key]

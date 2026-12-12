@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecallTab, VitaCtx } from '../App';
-import type { AdminMemoryCounts, MemoryItem, PersonaMode, RecallPacket } from '../api/types';
+import type { AdminMemoriesSnapshot, AdminMemoryCounts, MemoryItem, PersonaMode, RecallPacket } from '../api/types';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { MemoryLedger } from '../components/MemoryLedger';
 import { modesFromOverview, SCOPES } from '../data/model';
@@ -24,12 +24,17 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   const [asked, setAsked] = useState('');
   const reqSeqRef = useRef(0);
 
+  const { pendingRecallTab, clearRecallTab } = ctx;
   useEffect(() => {
-    if (ctx.pendingRecallTab) {
-      setTab(ctx.pendingRecallTab);
-      ctx.clearRecallTab();
+    if (pendingRecallTab) {
+      setTab(pendingRecallTab);
+      clearRecallTab();
     }
-  }, [ctx]);
+  }, [pendingRecallTab, clearRecallTab]);
+
+  const handleLedgerSnapshot = useCallback((snap: AdminMemoriesSnapshot) => {
+    setCounts(snap.counts);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -111,7 +116,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       </div>
 
       {tab !== 'recall' ? (
-        <MemoryLedger ctx={ctx} view={tab} onSnapshot={(snap) => setCounts(snap.counts)} />
+        <MemoryLedger ctx={ctx} view={tab} onSnapshot={handleLedgerSnapshot} />
       ) : (
         <>
       <form

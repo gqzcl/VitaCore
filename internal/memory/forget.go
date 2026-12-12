@@ -92,6 +92,9 @@ func (s *Service) forget(ctx context.Context, expectedKind string, req core.Forg
 		if err != nil {
 			return err
 		}
+		if err := invalidateReflections(ctx, tx, tenant, nil); err != nil {
+			return err
+		}
 		tombstoneID, err := q.InsertTombstone(ctx, tombstone)
 		if err == nil {
 			result.TombstoneID = tombstoneID.String()
@@ -185,6 +188,9 @@ func forgetSessionDerivations(ctx context.Context, tx pgx.Tx, tenant, session st
 		return fmt.Errorf("collect deleted mental model IDs: %w", err)
 	}
 	result.ModelsDeleted = int64(len(modelIDs))
+	if err := invalidateReflections(ctx, tx, tenant, append(episodeIDs, edgeIDs...)); err != nil {
+		return err
+	}
 
 	rows, err = tx.Query(ctx, `UPDATE dream_proposals p
 		SET evidence_quotes = '[]'::jsonb, before_state = NULL,

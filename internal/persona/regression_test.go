@@ -67,9 +67,9 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 					t.Fatal(err)
 				}
 				if strings.HasPrefix(string(mode), "work_") {
-					for _, flag := range []string{"tilde_allowed: false", "playful_self_allowed: false"} {
-						if !strings.Contains(shell, flag) {
-							t.Errorf("missing %q", flag)
+					for _, flag := range []string{"tilde_allowed:", "playful_self_allowed:", "max_warmth:", "style_directive:"} {
+						if strings.Contains(shell, flag) {
+							t.Errorf("internal control leaked: %q", flag)
 						}
 					}
 					voice := c.active.Load().documents.IR["voice_dna"].(map[string]any)
@@ -107,13 +107,14 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 						t.Error("Qwen thinking or sampling guardrail failed")
 					}
 				case "gemini":
-					if n := len(examples.FindAllString(shell, -1)); n < 3 {
-						t.Errorf("got %d isomorphic static anchors, want at least 3", n)
+					want := map[core.PersonaMode]int{core.ModeWorkEngineering: 2, core.ModeCasualChat: 1}[mode]
+					if n := len(examples.FindAllString(shell, -1)); n != want {
+						t.Errorf("got %d isomorphic static anchors, want %d for this mode", n, want)
 					}
 				}
 				b := compact.Budget
 				if !strings.Contains(compact.EphemeralTailText, "<a_anchor") || !b.ReanchoredByCompact ||
-					b.Bucket1ToolsTokens != 75 || b.Bucket2ShellTokens <= 0 || b.Bucket3AnchorsTokens <= 0 ||
+					b.Bucket1ToolsTokens != 75 || b.Bucket2ShellTokens <= 0 || (b.Bucket3AnchorsTokens > 0) != (mode == core.ModeWorkEngineering || mode == core.ModeCasualChat) ||
 					b.Bucket4HistoryTokens != 225 || b.Bucket5TailTokens != core.EstimateTokens(compact.EphemeralTailText) ||
 					b.Bucket5TailTokens > 1800 || b.Bucket6OutputReserve < 4096 {
 					t.Errorf("invalid compaction or bucket report: %+v", b)
@@ -130,7 +131,7 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 			})
 		}
 	}
-	for mode, wantLexicon := range map[core.PersonaMode]bool{core.ModeCasualChat: true, core.ModeWorkAnalysis: false} {
+	for mode, wantLexicon := range map[core.PersonaMode]bool{core.ModeCasualChat: false, core.ModeWorkAnalysis: false} {
 		context, err := c.GetPersonaContext(t.Context(), mode)
 		if err != nil {
 			t.Fatal(err)

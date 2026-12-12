@@ -99,7 +99,7 @@ func TestLegacySessionLifecycle(t *testing.T) {
 func TestKnowledgeWritingGuidanceInToolList(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustAssistantDerived)
 	handler := NewServer(deps).HTTPHandler()
-	response := requestMCP(t, handler, http.MethodPost, "/mcp", "", "",
+	response := requestMCP(t, handler, http.MethodPost, "/mcp?profile=full", "", "",
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, http.StatusOK)
 	var result struct {
 		Result struct {
@@ -296,7 +296,7 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 		var listed struct {
 			Result mcp.ListToolsResult
 		}
-		wantCount := 27
+		wantCount := 12
 		if key == "admin-key" {
 			wantCount = 32
 		}
@@ -313,8 +313,8 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 				t.Errorf("%s visibility with %s = %t", name, key, visible[name])
 			}
 		}
-		if !visible["kb_delete_record"] {
-			t.Errorf("kb_delete_record missing with %s", key)
+		if visible["kb_delete_record"] != (key == "admin-key") || visible["vitacore_manage"] != (key == "agent-key") {
+			t.Errorf("wrong archive management tool with %s", key)
 		}
 	}
 	unauthenticated := requestMCP(t, handler, http.MethodPost, "/mcp", "", "", list, http.StatusUnauthorized)

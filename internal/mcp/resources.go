@@ -49,10 +49,24 @@ func (s *Server) registerResources() {
 }
 
 func (s *Server) readPersonaContext(ctx context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
+	return s.readModelPersona(ctx, mode, "")
+}
+
+type modelPersonaInspector interface {
+	GetPersonaContextForModel(context.Context, core.PersonaMode, string) (core.PersonaContext, error)
+}
+
+func (s *Server) readModelPersona(ctx context.Context, mode core.PersonaMode, modelID string) (core.PersonaContext, error) {
 	if s.deps.Persona == nil {
 		return core.PersonaContext{}, errors.New("persona service is unavailable")
 	}
-	result, err := s.deps.Persona.GetPersonaContext(ctx, mode)
+	var result core.PersonaContext
+	var err error
+	if inspector, ok := s.deps.Persona.(modelPersonaInspector); ok && modelID != "" {
+		result, err = inspector.GetPersonaContextForModel(ctx, mode, modelID)
+	} else {
+		result, err = s.deps.Persona.GetPersonaContext(ctx, mode)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -106,6 +120,9 @@ func (s *Server) latestDiaryResource(ctx context.Context, _ *mcp.ReadResourceReq
 	}
 	if s.deps.Dream == nil {
 		return nil, errDreamUnavailable
+	}
+	if err := s.requireAdmin(ctx); err != nil {
+		return nil, err
 	}
 	diary, err := s.deps.Dream.LatestDiary(ctx, s.tenant(ctx, ""))
 	if err != nil {

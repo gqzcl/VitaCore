@@ -36,7 +36,7 @@ func TestDefaultLexicalBackendNeedsNoDatabase(t *testing.T) {
 }
 
 func TestPackRecallMentionPolicies(t *testing.T) {
-	rows := []sqlcgen.HybridRecallLexicalRow{
+	rows := []sqlcgen.HybridRecallRow{
 		{ItemID: uuid.New(), ItemKind: "fact", ScopeDomain: "work", Content: "blocked PostgreSQL detail", DisclosureChannel: "explicit", MentionPolicy: "do_not_mention"},
 		{ItemID: uuid.New(), ItemKind: "fact", ScopeDomain: "work", Content: "implicit PostgreSQL hint", DisclosureChannel: "explicit", MentionPolicy: "implicit_only"},
 		{ItemID: uuid.New(), ItemKind: "fact", ScopeDomain: "work", Content: "The PostgreSQL version is 18", DisclosureChannel: "explicit", MentionPolicy: "explicit_ask_only"},
@@ -50,7 +50,8 @@ func TestPackRecallMentionPolicies(t *testing.T) {
 		{"which PostgreSQL release?", []string{rows[2].ItemID.String()}},
 		{"枫丹引擎如何运行？", []string{rows[3].ItemID.String()}},
 	} {
-		packet, _ := packRecall(core.RecallRequest{QueryText: tc.query}, []string{"work"}, rows, nil, nil, nil, nil)
+		req := core.RecallRequest{QueryText: tc.query}
+		packet, _ := packRecall(req, []string{"work"}, rankRecall(rows, req, false), nil, nil, nil, nil)
 		var explicit []string
 		for _, item := range packet.ExplicitFacts {
 			explicit = append(explicit, item.ID)

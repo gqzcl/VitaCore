@@ -22,12 +22,14 @@ import { RecordEditorModal } from '../components/kb/RecordEditorModal';
 import { SCOPES } from '../data/model';
 import { KBMarkdown } from '../lib/kbMarkdown';
 import { parseKBQuery } from '../lib/kbQueryParser';
+import { batchPurgeRecords } from '../lib/kbTrashBatch';
 
 type ViewTab = 'list' | 'graph' | 'proposals' | 'trash';
 type DetailTab = 'body' | 'entries' | 'history';
 
 type PendingConfirm =
   | { kind: 'purge'; code: string; title: string }
+  | { kind: 'batch-purge'; items: Array<{ code: string; title: string }> }
   | { kind: 'proposal'; proposal: KBWriteProposal; action: 'approve' | 'reject'; note: string }
   | { kind: 'rollback'; code: string; version: number; reason: string };
 
@@ -102,13 +104,19 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
 
   // 图谱 / 提案 / 回收站
   const [graphData, setGraphData] = useState<KBGraphResult | null>(null);
+  const [graphError, setGraphError] = useState('');
   const [graphCenter, setGraphCenter] = useState('');
+  const [centerInput, setCenterInput] = useState('');
+  const graphSeq = useRef(0);
   const [pendingCount, setPendingCount] = useState(0);
   const proposalSeq = useRef(0);
   const [proposals, setProposals] = useState<KBWriteProposal[]>([]);
   const [propStatus, setPropStatus] = useState<KBProposalStatus | ''>('pending');
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [trashHits, setTrashHits] = useState<KBSearchHit[]>([]);
+  const [trashTotal, setTrashTotal] = useState(0);
+  const [selectedTrashCodes, setSelectedTrashCodes] = useState<string[]>([]);
+  const selectAllTrashRef = useRef<HTMLInputElement>(null);
 
   // 档案详情抽屉
   const [detail, setDetail] = useState<KBRecordDetail | null>(null);
@@ -316,29 +324,37 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
 
   const loadTrash = useCallback(async () => {
     try {
-      const res = await source.kbSearch({ deleted_mode: 'only_deleted', sort_by: 'updated_desc', limit: 50, mode });
+      const res = await source.kbSearch({ deleted_mode: 'only_deleted', sort_by: 'updated_desc', limit: 100, mode });
       setTrashHits(res.items);
+      setTrashTotal(res.total_count);
+      const validCodes = new Set(res.items.map((h) => h.record.record_code));
+      setSelectedTrashCodes((prev) => prev.filter((code) => validCodes.has(code)));
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
   }, [source, mode]);
 
   const loadGraph = useCallback(async () => {
+    const seq = ++graphSeq.current;
+    setGraphError('');
     try {
       const res = await source.kbLinkGraph({
         center_code: graphCenter || undefined,
         category_slug: catFilter || undefined,
         mode,
       });
-      setGraphData(res);
+      if (seq === graphSeq.current) setGraphData(res);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (seq !== graphSeq.current) return;
+      setGraphData(null);
+      setGraphError(e instanceof Error ? e.message : String(e));
     }
   }, [source, graphCenter, catFilter, mode]);
 
   useEffect(() => {
     closeDetail();
     setPage(1);
+    setSelectedTrashCodes([]);
   }, [source, mode, closeDetail]);
 
   useEffect(() => {
@@ -507,6 +523,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
     setErr('');
     try {
       const rec = await source.kbRestoreRecord(code);
+      setSelectedTrashCodes((prev) => prev.filter((c) => c !== rec.record_code));
       setNotice(`已从回收站恢复 ${rec.record_code}。`);
       await refreshAll(rec.record_code);
     } catch (e2) {
@@ -523,8 +540,34 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
     try {
       if (confirm.kind === 'purge') {
         const res = await source.kbDeleteRecord(confirm.code, true);
+        setSelectedTrashCodes((prev) => prev.filter((c) => c !== res.record_code));
         setNotice(`已永久清除档案 ${res.record_code}。`);
         setConfirm(null);
+        await refreshAll();
+      } else if (confirm.kind === 'batch-purge') {
+        setNotice('');
+        const res = await batchPurgeRecords(
+          confirm.items.map((it) => it.code),
+          (code) => source.kbDeleteRecord(code, true)
+        );
+        setConfirm(null);
+        if (res.succeeded.length > 0) {
+          const removed = new Set(res.succeeded);
+          setSelectedTrashCodes((prev) => prev.filter((c) => !removed.has(c)));
+        }
+        if (res.failed.length === 0) {
+          setNotice(`已批量永久清除 ${res.succeeded.length} 条档案（${res.succeeded.join('、')}）。`);
+        } else {
+          if (res.succeeded.length > 0) {
+            setNotice(`已清除 ${res.succeeded.length} 条档案（${res.succeeded.join('、')}），另有 ${res.failed.length} 条未清除。`);
+          }
+          const detailMsg = res.failed.map((f) => `${f.code}: ${f.message}`).join('；');
+          setErr(
+            res.abortedByAuth
+              ? `批量清除因缺少管理员凭据中止：${detailMsg}`
+              : `部分档案清除失败：${detailMsg}`
+          );
+        }
         await refreshAll();
       } else if (confirm.kind === 'proposal') {
         const res = await source.kbReviewProposal(confirm.proposal.proposal_id, confirm.action, confirm.note);
@@ -551,6 +594,35 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   };
 
   const activeCategory = categories.find((c) => c.slug === catFilter);
+
+  const trashCodeSet = useMemo(() => new Set(selectedTrashCodes), [selectedTrashCodes]);
+  const visibleTrashCodes = useMemo(() => trashHits.map((h) => h.record.record_code), [trashHits]);
+  const selectedTrashItems = useMemo(
+    () => trashHits.filter((h) => trashCodeSet.has(h.record.record_code)),
+    [trashHits, trashCodeSet]
+  );
+  const allTrashSelected = visibleTrashCodes.length > 0 && selectedTrashItems.length === visibleTrashCodes.length;
+  const someTrashSelected = selectedTrashItems.length > 0 && !allTrashSelected;
+
+  useEffect(() => {
+    if (selectAllTrashRef.current) {
+      selectAllTrashRef.current.indeterminate = someTrashSelected;
+    }
+  }, [someTrashSelected]);
+
+  const toggleTrashSelect = (code: string) => {
+    setSelectedTrashCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
+  const toggleSelectAllTrash = () => {
+    if (allTrashSelected) {
+      setSelectedTrashCodes([]);
+    } else {
+      setSelectedTrashCodes(visibleTrashCodes);
+    }
+  };
 
   const totalArchives = categories.reduce((s, c) => s + c.record_count, 0);
   const hasActiveAttrs = Object.values(attrFilters).some((v) => v.trim());
@@ -924,31 +996,39 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
           )}
 
           {view === 'graph' && (
-            <div className="panel">
+            <div className="panel kb-graph-panel">
               <div className="panel-h">
-                <span>知识关联网络（1–2 跳有界子图）</span>
-                <div className="graph-center-bar">
+                <strong>知识关联网络</strong>
+                <form className="graph-center-bar" onSubmit={event => {
+                  event.preventDefault();
+                  const code = centerInput.trim();
+                  if (code === graphCenter) void loadGraph();
+                  else setGraphCenter(code);
+                }}>
                   <input
-                    value={graphCenter}
-                    onChange={(e) => setGraphCenter(e.target.value.toUpperCase())}
+                    value={centerInput}
+                    onChange={event => setCenterInput(event.target.value.toUpperCase())}
+                    aria-label="中心档案编号，查看两跳内的关联"
                     placeholder="中心编号，如 TECH-0001"
                   />
-                  <button type="button" className="btn-ghost" onClick={() => void loadGraph()}>
-                    刷新子图
+                  <button type="submit" className="btn-ghost">
+                    {centerInput.trim() ? '查看关联' : '刷新图谱'}
                   </button>
                   {graphCenter && (
-                    <button type="button" className="link" onClick={() => setGraphCenter('')}>
+                    <button type="button" className="link" onClick={() => { setCenterInput(''); setGraphCenter(''); }}>
                       全部
                     </button>
                   )}
-                </div>
+                </form>
               </div>
-              <KBGraphSVG
-                nodes={graphData?.nodes ?? []}
-                edges={graphData?.edges ?? []}
-                selectedCode={detail?.record.record_code}
-                onSelectCode={(code) => void openRecord(code)}
-              />
+              {graphError ? <div className="err-box">{graphError}</div> : graphData ? (
+                <KBGraphSVG
+                  nodes={graphData.nodes ?? []}
+                  edges={graphData.edges ?? []}
+                  selectedCode={graphCenter}
+                  onSelectCode={(code) => void openRecord(code)}
+                />
+              ) : <p className="empty-note">正在加载图谱…</p>}
             </div>
           )}
 
@@ -1028,35 +1108,99 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
           {view === 'trash' && (
             <div className="panel">
               <div className="panel-h">
-                <span>软删除回收站（deleted_at IS NOT NULL）</span>
+                <span>
+                  {trashTotal > 0
+                    ? trashTotal > trashHits.length
+                      ? `软删除回收站（共 ${trashTotal} 条，当前显示前 ${trashHits.length} 条 · deleted_at IS NOT NULL）`
+                      : `软删除回收站（共 ${trashTotal} 条 · deleted_at IS NOT NULL）`
+                    : '软删除回收站（deleted_at IS NOT NULL）'}
+                </span>
                 <button type="button" className="link" onClick={() => void loadTrash()}>刷新</button>
               </div>
               {trashHits.length === 0 ? (
                 <p className="empty-note">回收站是空的。</p>
               ) : (
-                <div className="kb-hit-list">
-                  {trashHits.map((h) => (
-                    <div key={h.record.record_id} className="trash-row">
-                      <div>
-                        <code className="kb-code-pill">{h.record.record_code}</code> <b>{h.record.title}</b>
-                        <p className="small">删除于 {fmtTime(h.record.deleted_at)} · {h.record.summary}</p>
-                      </div>
-                      <div className="trash-btns">
-                        <button type="button" className="btn-ghost" disabled={actionBusy} onClick={() => void restoreRecord(h.record.record_code)}>
-                          恢复
-                        </button>
+                <>
+                  <div className="trash-batch-bar">
+                    <div className="trash-batch-left">
+                      <label className="chk-inline">
+                        <input
+                          ref={selectAllTrashRef}
+                          type="checkbox"
+                          checked={allTrashSelected}
+                          disabled={actionBusy}
+                          onChange={toggleSelectAllTrash}
+                        />
+                        <span>全选当前列表（已选 {selectedTrashItems.length} / {trashHits.length}）</span>
+                      </label>
+                      {selectedTrashItems.length > 0 && (
                         <button
                           type="button"
-                          className="btn-seal"
+                          className="link"
                           disabled={actionBusy}
-                          onClick={() => setConfirm({ kind: 'purge', code: h.record.record_code, title: h.record.title })}
+                          onClick={() => setSelectedTrashCodes([])}
                         >
-                          彻底清除
+                          取消选择
                         </button>
-                      </div>
+                      )}
                     </div>
-                  ))}
-                </div>
+                    <div className="trash-batch-right">
+                      <button
+                        type="button"
+                        className="btn-seal"
+                        disabled={actionBusy || selectedTrashItems.length === 0}
+                        onClick={() =>
+                          setConfirm({
+                            kind: 'batch-purge',
+                            items: selectedTrashItems.map((h) => ({
+                              code: h.record.record_code,
+                              title: h.record.title,
+                            })),
+                          })
+                        }
+                      >
+                        批量彻底清除 ({selectedTrashItems.length})
+                      </button>
+                    </div>
+                  </div>
+                  <div className="kb-hit-list">
+                    {trashHits.map((h) => {
+                      const checked = trashCodeSet.has(h.record.record_code);
+                      return (
+                        <div key={h.record.record_id} className={`trash-row ${checked ? 'selected' : ''}`}>
+                          <div className="trash-row-main">
+                            <label className="trash-check">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={actionBusy}
+                                aria-label={`选择 ${h.record.record_code}`}
+                                onChange={() => toggleTrashSelect(h.record.record_code)}
+                              />
+                            </label>
+                            <div>
+                              <code className="kb-code-pill">{h.record.record_code}</code> <b>{h.record.title}</b>
+                              <p className="small">删除于 {fmtTime(h.record.deleted_at)} · {h.record.summary}</p>
+                            </div>
+                          </div>
+                          <div className="trash-btns">
+                            <button type="button" className="btn-ghost" disabled={actionBusy} onClick={() => void restoreRecord(h.record.record_code)}>
+                              恢复
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-seal"
+                              disabled={actionBusy}
+                              onClick={() => setConfirm({ kind: 'purge', code: h.record.record_code, title: h.record.title })}
+                            >
+                              彻底清除
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -1404,27 +1548,50 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
 
       <ConfirmDialog
         open={Boolean(confirm)}
-        danger={confirm?.kind === 'purge' || confirm?.kind === 'rollback' || (confirm?.kind === 'proposal' && confirm.action === 'reject')}
+        danger={
+          confirm?.kind === 'purge' ||
+          confirm?.kind === 'batch-purge' ||
+          confirm?.kind === 'rollback' ||
+          (confirm?.kind === 'proposal' && confirm.action === 'reject')
+        }
         busy={actionBusy}
         title={
           confirm?.kind === 'purge'
             ? `彻底清除 ${confirm.code}`
-            : confirm?.kind === 'rollback'
-              ? `回滚 ${confirm.code} 至 v${confirm.version}`
-              : confirm?.kind === 'proposal'
-                ? `${confirm.action === 'approve' ? '批准' : '驳回'}提案`
-                : ''
+            : confirm?.kind === 'batch-purge'
+              ? `批量彻底清除 ${confirm.items.length} 条档案`
+              : confirm?.kind === 'rollback'
+                ? `回滚 ${confirm.code} 至 v${confirm.version}`
+                : confirm?.kind === 'proposal'
+                  ? `${confirm.action === 'approve' ? '批准' : '驳回'}提案`
+                  : ''
         }
         summary={
           confirm?.kind === 'purge'
             ? `将从 PostgreSQL 永久物理删除「${confirm.title}」(${confirm.code})，不可恢复，且需管理员凭据。`
-            : confirm?.kind === 'rollback'
-              ? `将以非破坏性方式生成新版本 v(N+1) 恢复 v${confirm.version} 的完整快照。受保护分类在非管理员身份下将暂存为待审提案。`
-              : confirm?.kind === 'proposal'
-                ? `目标：${confirm.proposal.target_record_code || confirm.proposal.category_slug}（${confirm.proposal.action_type}）。批准后将以管理员权限单事务落地生效。`
-                : ''
+            : confirm?.kind === 'batch-purge'
+              ? `将从 PostgreSQL 永久物理删除选中的 ${confirm.items.length} 条回收站档案，操作不可恢复，且需管理员凭据。`
+              : confirm?.kind === 'rollback'
+                ? `将以非破坏性方式生成新版本 v(N+1) 恢复 v${confirm.version} 的完整快照。受保护分类在非管理员身份下将暂存为待审提案。`
+                : confirm?.kind === 'proposal'
+                  ? `目标：${confirm.proposal.target_record_code || confirm.proposal.category_slug}（${confirm.proposal.action_type}）。批准后将以管理员权限单事务落地生效。`
+                  : ''
         }
-        confirmLabel={confirm?.kind === 'purge' ? '永久删除' : '确认执行'}
+        details={
+          confirm?.kind === 'batch-purge'
+            ? [
+                ...confirm.items.slice(0, 10).map((it) => `${it.code} · ${it.title}`),
+                ...(confirm.items.length > 10 ? [`… 以及其余 ${confirm.items.length - 10} 条档案`] : []),
+              ]
+            : undefined
+        }
+        confirmLabel={
+          confirm?.kind === 'purge'
+            ? '永久删除'
+            : confirm?.kind === 'batch-purge'
+              ? `确认永久删除 (${confirm.items.length})`
+              : '确认执行'
+        }
         onConfirm={() => void runConfirmed()}
         onCancel={() => setConfirm(null)}
       />

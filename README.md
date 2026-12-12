@@ -24,10 +24,11 @@
 
 - **PostgreSQL 18 单库全栈引擎（零多库同步）**
   - 全面利用 PG18 原生特性：`uuidv7()` 时间递增主键、显式 `STORED` `fts_tsv` 生成列、`halfvec` 按模型空间建部分表达式 HNSW 索引、`SET LOCAL hnsw.iterative_scan = relaxed_order`、`btree_gist` 排他事实防冲突，以及 `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` 原生事务队列。
-  - **四路混合 RRF 召回 + 200ms 硬熔断**：语义向量（0.35）+ 可插拔中文词法（`fts_simple_trgm` / `PGroonga` / `pg_search`）（0.20）+ 2 跳双时态有界递归图扩散（0.25）+ L1 事实向量（0.20），叠加**加权艾宾浩斯遗忘调制**；超过 200ms 自动熔断降级透传静态 L0 壳，绝不阻塞主对话。
+  - **混合 RRF 召回 + 时间回溯**：事件和事实都检索向量与词法，图谱最多扩散两跳。同一记忆跨路径累加排名，每路只计一次。可查「昨天发生了什么」「上周 部署」并用 `trace` 核对命中来源。保留双通道、日常遗忘衰减与 200ms 静态 L0 熔断。
+  - **跨会话归纳与只读复盘**：自动标出多次出现的做法或结果。用 `pavo recall --reflect` 沿同一会话、图谱和明确因果陈述查找前后证据，区分先后、变化和矛盾。详情见[复盘示例](docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
 - **双轨统一接入（MCP + 透明网关 + Hooks）**
-  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，提供 **32 个标准化工具与 6 类只读资源/模板**。
+  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **12 个入口使用 27 项操作**，另有 5 项管理员操作和 6 类只读资源/模板。
   - **轨道 B（透明反向代理）**：原生转发 OpenAI `/v1/chat/completions`、`/v1/responses`（支持 `store: false` 与 `previous_response_id`）及 Anthropic `/anthropic/v1/messages`，SSE 全程 `X-Accel-Buffering: no` 零缓冲逐包 Flush，并按历史哈希树去重分支回放。
   - **轨道 C（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
 
@@ -57,9 +58,9 @@ flowchart TB
     Clients["Chat Clients / IDE / Coding Agents<br/>Claude Code · Codex · Antigravity · Web UI"]
     subgraph Gateway["VitaCore Single Binary: pavo"]
         Proxy["Transparent Proxy & /internal/*<br/>OpenAI · Responses · Anthropic · SSE Tee"]
-        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>32 Tools · 6 Resources"]
+        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>12 Agent Tools · 6 Resources"]
         Compiler["Cross-Model Compiler<br/>Split-Prefix KV · A-Anchor · Sanitizer"]
-        Memory["Memory & KB & Dream Core<br/>A-MAC · 4-Way RRF · 8-Path KB Valve · Light/REM/Deep"]
+        Memory["Memory & KB & Dream Core<br/>A-MAC · Hybrid RRF · 8-Path KB Valve · Light/REM/Deep"]
         AdminWeb["Embedded Web Admin UI (/admin/)"]
     end
     GitL0[("Git L0 Persona Repo (:ro)<br/>persona-repo/")]
@@ -172,7 +173,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 
 ### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
 
-VitaCore 内置 **31 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动隐藏 5 个纯管理员工具，仅暴露 26 个工具）与 **6 个只读资源/模板**，提供模型可读的工具文本、`structuredContent`、会话引导与中文功能目录，开箱兼容各类大模型 MCP 客户端：
+普通 Agent 默认看到 **12 个工具**，覆盖原有 27 项操作。先用 `bootstrap_session({})` 启动，再用 `vitacore_guide({})` 选操作。完整参数、预检与兼容接入示例见 [Agent 接入与写入指南](docs/MCP_AGENT.md)。
 
 - **服务端默认情境与客户端绑定（模型免猜 `mode`）**：`mode` / `active_mode` 参数对模型均为可选项。未传时，服务端自动按「客户端连接绑定（`X-Pavo-Mode` 请求头、`/mcp?mode=<id>` 查询参数或 `pavo mcp-stdio --mode`） → 管理员持久化服务端默认情境（`PUT /admin/api/runtime-mode` / Web `#/canon`） → `modes.yaml` `default_mode`」顺序解析，并在 `work_isolated` 或工作工具下强制隔离私域数据。
 - **在线微调 MCP 文案**：人类管理员可在 Web `#/canon` →「MCP 工具描述」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
@@ -185,12 +186,9 @@ VitaCore 内置 **31 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动�
   ```
   > `pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行；仅本人人工管理会话且确有需要时，才可显式传 `--trust admin` 或设置 `PAVO_STDIO_TRUST=admin`。
 
-核心工具组速览：
-新会话首次回复前主动调用 `bootstrap_session({})`，由服务端选择当前情境并返回人格与有权访问的记忆简报。仅查看人格时传入 `include_memory: false`。
-
-- **记忆与人格**：`bootstrap_session`、`recall_memory`、`memory_briefing`、`query_graph`、`check_dead_ends`、`commit_memory`、`record_insight`、`memory_forget`、`propose_memory_edit`、`reflect_synthesis`
-- **离线做梦审阅**：`dream_trigger`、`dream_inspect`、`dream_decide`
-- **知识档案库 (`kb`)**：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
+- **直接调用** · `bootstrap_session`、`recall_memory`、`record_insight`、`update_memory`、`commit_memory`、`memory_forget`、`kb_search`、`kb_get_record`。
+- **按需调用** · `vitacore_guide` 查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
+- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 27 个完整定义。管理员保留 32 个工具。人类日记限管理员在非工作情境读取。
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
 
 ### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台
@@ -208,7 +206,8 @@ VitaCore 内置 **31 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动�
 | `pavo hook` | 将内嵌 Hook 脚本安装到全局或项目目录并打印合并配置片段 | `./bin/pavo hook install --agent claude --global` |
 | `pavo sync` | 从只读 Git `persona-repo/` 同步编译 L0 | `./bin/pavo sync` |
 | `pavo export-persona` | 导出多客户端规则文件（支持 marker 安全合并） | `./bin/pavo export-persona --replace-markers` |
-| `pavo recall` | CLI 混合召回（支持 `<vitacore_ephemeral>` 输出与 200ms 限制） | `./bin/pavo recall --format ephemeral --timeout-ms 200 "PG18"` |
+| `pavo recall` | 混合召回、时间回溯（`--from` 与 `--to` 配对）、排名解释；`--format ephemeral` 不注入诊断 | `./bin/pavo recall --scope work --trace "上周 部署"` |
+| `pavo recall --reflect` | 按主题做只读复盘（支持 `--json`、显式时间窗口），不创建提案 | `./bin/pavo recall --scope work --reflect "连接失败"` |
 | `pavo ingest` | 手动写入单轮对话进入异步抽取队列 | `./bin/pavo ingest --session s1 --scope work ...` |
 | `pavo reembed` | 按模型空间增量补算/切换向量维度索引 | `./bin/pavo reembed --dry-run` |
 | `pavo facts` | 审阅候选事实、设置实体别名与图谱查询 | `./bin/pavo facts pending` / `approve <id>` / `alias` |

@@ -22,21 +22,21 @@ Distinguish confirmed facts, historical observations, design proposals, inferenc
 Choose the structure to fit the category: projects — purpose, architecture or capabilities, decisions, current status and verification, open work; tech — context, concepts or diagnosis, confirmed findings, applicable conditions and evidence; sop — goal, prerequisites, concrete steps, verification and relevant recovery; events — time, participants, what happened, decisions, outcomes and follow-up; people — identity and relationship, relevant background, confirmed preferences or interactions and source; notes — the idea, context, evidence and open questions. Include only supported, relevant sections. Update the main body when the current understanding changes; use timeline entries for meaningful dated developments. Use record_insight for an individual durable preference and commit_memory for conversation extraction.`
 
 func (s *Server) registerKBTools() {
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_list_categories",
 		Description: "List categories, code counters, record counts, and common tags before choosing archive filters. Use kb_search to find individual records.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.kbListCategories)
+	}, s.kbListCategories)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_upsert_category",
 		Description: "Set a category code prefix, metadata schema, or agent write policy as an administrator. Use kb_create_record to add an entry to an existing category.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.kbUpsertCategory)
+	}, s.kbUpsertCategory)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_search",
-		Description: "Find project dossiers, runbooks, and technical notes by text, meaning, or archive code. Use kb_get_record when you already have a code and need full detail.",
+		Description: "Find dossiers and technical notes. Omit query to browse. Copy category_slug from bootstrap or kb_list_categories. Keep the returned search_mode for paging. Use kb_get_record for the full text.",
 		InputSchema: enumSchema[kbSearchInput](map[string]enumProperty{
 			"mode":         modeProperty,
 			"search_mode":  {description: "Choose combined, text-only, meaning-based, or exact archive-code lookup.", values: []any{"hybrid", "lexical", "semantic", "exact_code"}},
@@ -44,87 +44,87 @@ func (s *Server) registerKBTools() {
 		}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBSearchResult](&jsonschema.Schema{}),
-	}), s.kbSearch)
+	}, s.kbSearch)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_get_record",
 		Description:  "Read a full archive record by code or UUID, with links and optional version summaries. Use kb_search when you need to discover the record first.",
 		InputSchema:  enumSchema[kbGetRecordInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordDetail](&jsonschema.Schema{}),
-	}), s.kbGetRecord)
+	}, s.kbGetRecord)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_create_record",
 		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record.\n\n" + kbWritingGuidance,
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbCreateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
-	}), s.kbCreateRecord)
+	}, s.kbCreateRecord)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_update_record",
 		Description:  "Revise an existing archive record and save a version snapshot. Read the current record first and supply expected_version to avoid overwriting concurrent changes. Use kb_append_entry for timeline events.\n\n" + kbWritingGuidance,
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbUpdateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
-	}), s.kbUpdateRecord)
+	}, s.kbUpdateRecord)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_record_history",
 		Description:  "Inspect saved record revisions and optionally compare two versions with a unified diff. Use kb_get_record to read only the current record.",
 		InputSchema:  enumSchema[kbHistoryInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordHistoryResult](&jsonschema.Schema{}),
-	}), s.kbRecordHistory)
+	}, s.kbRecordHistory)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_rollback_record",
 		Description:  "Restore the contents of a prior revision by creating a new version. Inspect kb_record_history first and use kb_restore_record for a trashed record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(true)},
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
-	}), s.kbRollbackRecord)
+	}, s.kbRollbackRecord)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_manage_links",
 		Description: "Add or remove a directed relationship between two archive records. Use kb_link_graph to inspect relationships without changing them.",
 		InputSchema: enumSchema[kbManageLinksInput](map[string]enumProperty{
 			"action": {description: "Add or remove the directed relation from src_code to dst_code.", values: []any{"add", "remove"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.kbManageLinks)
+	}, s.kbManageLinks)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_append_entry",
 		Description: "Append a meaningful dated log, note, milestone, or incident to an existing record timeline. Include the relevant context, outcome, evidence and verification status when known. Use kb_update_record to keep the main body current when the understanding or status changes; avoid duplicating whole conversations or creating routine activity logs without lasting value.",
 		InputSchema: enumSchema[kbAppendInput](map[string]enumProperty{
 			"entry_kind": {description: "Classify the timeline entry as a log (default), note, milestone, or incident.", values: []any{"log", "note", "milestone", "incident"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.kbAppendEntry)
+	}, s.kbAppendEntry)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_delete_record",
 		Description: "Move an archive record to trash when removal is requested. Reserve hard_delete for authorized permanent erasure. Use kb_update_record for revisions.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}), s.kbDeleteRecord)
+	}, s.kbDeleteRecord)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_restore_record",
 		Description:  "Move a soft-deleted archive record out of trash. Use kb_rollback_record to restore an earlier version of an active record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecord](&jsonschema.Schema{}),
-	}), s.kbRestoreRecord)
+	}, s.kbRestoreRecord)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_list_proposals",
 		Description:  "List staged archive writes by review status when checking pending changes. Use kb_review_proposal to apply an administrator decision.",
 		InputSchema:  enumSchema[core.KBListProposalsRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBListProposalsResult](&jsonschema.Schema{}),
-	}), s.kbListProposals)
+	}, s.kbListProposals)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_review_proposal",
 		Description: "Approve or reject a staged archive write as an administrator after inspecting the proposal. Use kb_list_proposals for a read-only status check.",
 		InputSchema: enumSchema[core.KBReviewProposalInput](map[string]enumProperty{
@@ -132,35 +132,35 @@ func (s *Server) registerKBTools() {
 		}),
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBReviewProposalResult](&jsonschema.Schema{}),
-	}), s.kbReviewProposal)
+	}, s.kbReviewProposal)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_delete_category",
 		Description: "Remove a category as an administrator and optionally move its records to a replacement category. Use kb_delete_record for individual records.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}), s.kbDeleteCategory)
+	}, s.kbDeleteCategory)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_link_graph",
 		Description: "Explore linked archive records around a code or within a category. Use kb_get_record for a single record and its immediate links.",
 		InputSchema: enumSchema[core.KBGraphRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.kbLinkGraph)
+	}, s.kbLinkGraph)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:         "kb_export_bundle",
 		Description:  "Export a scoped archive bundle with categories, records, timeline entries, and links for transfer. Use kb_get_record to read one record.",
 		InputSchema:  enumSchema[core.KBExportRequest](map[string]enumProperty{"active_mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBExportBundle](&jsonschema.Schema{}),
-	}), s.kbExportBundle)
+	}, s.kbExportBundle)
 
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "kb_import_bundle",
 		Description: "Import an archive bundle as an administrator. Use a dry run to preview conflicts and kb_create_record for a single new dossier.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[kbImportInput](&jsonschema.Schema{}),
-	}), s.kbImportBundle)
+	}, s.kbImportBundle)
 }
 
 type kbListCategoriesInput struct {
@@ -242,7 +242,15 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 	if err != nil {
 		return nil, res, err
 	}
-	return textResult(formatKBSearchText(res, in.Offset)), res, nil
+	text := formatKBSearchText(res, in.Offset)
+	if len(res.Items) == 0 && in.CategorySlug != "" && in.Offset == 0 {
+		if s.compactCatalog(ctx) {
+			text += "\n\n" + `核对 category_slug，调用 vitacore_read({"action":"kb_list_categories","params":{}})。`
+		} else {
+			text += "\n\n用 kb_list_categories 核对 category_slug。"
+		}
+	}
+	return textResult(text), res, nil
 }
 
 type kbGetRecordInput struct {

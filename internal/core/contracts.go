@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -45,6 +46,58 @@ type MemoryItem struct {
 	MentionPolicy     string            `json:"mention_policy"`
 	Score             float64           `json:"score"`
 	TokenEstimate     int               `json:"token_estimate"`
+	OccurredAt        *time.Time        `json:"occurred_at,omitempty"`
+	ValidFrom         *time.Time        `json:"valid_from,omitempty"`
+	ValidTo           *time.Time        `json:"valid_to,omitempty"`
+	Trace             *RecallTrace      `json:"trace,omitempty"`
+}
+
+type RecallTrace struct {
+	LexicalRank  int32   `json:"lexical_rank,omitempty"`
+	SemanticRank int32   `json:"semantic_rank,omitempty"`
+	GraphRank    int32   `json:"graph_rank,omitempty"`
+	TemporalRank int32   `json:"temporal_rank,omitempty"`
+	RRF          float64 `json:"rrf"`
+	Modulation   float64 `json:"modulation"`
+}
+
+func (trace RecallTrace) String() string {
+	var ranks string
+	for _, hit := range []struct {
+		name string
+		rank int32
+	}{{"词法", trace.LexicalRank}, {"语义", trace.SemanticRank}, {"图谱", trace.GraphRank}, {"时间", trace.TemporalRank}} {
+		if hit.rank > 0 {
+			ranks += fmt.Sprintf("%s #%d · ", hit.name, hit.rank)
+		}
+	}
+	return fmt.Sprintf("%sRRF %.6f × %.4f", ranks, trace.RRF, trace.Modulation)
+}
+
+type RecallWindow struct {
+	Start time.Time `json:"start" jsonschema:"Inclusive RFC3339 timestamp"`
+	End   time.Time `json:"end" jsonschema:"Exclusive RFC3339 timestamp"`
+}
+
+func (window *RecallWindow) Valid() bool {
+	return window == nil || (!window.Start.IsZero() && !window.End.IsZero() && window.Start.Before(window.End))
+}
+
+func (item MemoryItem) DatedContent() string {
+	if item.OccurredAt != nil {
+		return "[发生于 " + item.OccurredAt.Format(time.RFC3339) + "] " + item.Content
+	}
+	if item.ValidFrom != nil || item.ValidTo != nil {
+		start, end := "不限", "未定"
+		if item.ValidFrom != nil {
+			start = item.ValidFrom.Format(time.RFC3339)
+		}
+		if item.ValidTo != nil {
+			end = item.ValidTo.Format(time.RFC3339)
+		}
+		return "[有效期 " + start + " 至 " + end + "，不含终点] " + item.Content
+	}
+	return item.Content
 }
 
 // RecallRequest 约束 Scope Before Ranking 检索入参。
@@ -55,6 +108,9 @@ type RecallRequest struct {
 	ActiveMode       PersonaMode
 	HasWorkTools     bool // true 时代码层强制剥离 personal_life 域，防 MemDrift
 	AsOfTime         *time.Time
+	TimeWindow       *RecallWindow
+	QueryTimestamp   *time.Time
+	Trace            bool
 	BudgetTokens     int
 	IncludeGraveyard bool
 	RequestID        string
@@ -66,6 +122,8 @@ type RecallRequest struct {
 
 // RecallPacket 包含双通道预算打包后的记忆结果与省略诊断。
 type RecallPacket struct {
+	Observations       []Observation  `json:"observations,omitempty"`
+	TimeWindow         *RecallWindow  `json:"time_window,omitempty"`
 	ExplicitFacts      []MemoryItem   `json:"explicit_facts"`
 	SubconsciousHints  []MemoryItem   `json:"subconscious_hints"`
 	GraveyardWarnings  []MemoryItem   `json:"graveyard_warnings"`

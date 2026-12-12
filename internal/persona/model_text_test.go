@@ -21,14 +21,16 @@ func TestPersonaContextModelText(t *testing.T) {
 	casual.PlayfulSelfAllowed = true
 	casual.MaxWarmth = 0.75
 	snapshot.modes[core.ModeCasualChat] = casual
+	snapshot.fullProfile = profileText(snapshot, false)
+	snapshot.compactProfile = profileText(snapshot, true)
 	got, err := compiler.GetPersonaContext(t.Context(), core.ModeCasualChat)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"### 身份与关系", "**名字**：测试人格", "独立的协作者", "简体中文",
-		strings.Repeat("附加说明", 250), "核对依据", "自然聊天。",
-		"## 当前情境的语气示例", "**用户**\n\n现在有空吗？", "**助手**\n\n有空，慢慢说。",
+		"你是测试人格", "独立的协作者", "简体中文",
+		strings.Repeat("附加说明", 250), "verify the evidence.", "自然聊天。",
+		"## 当前情境的语气示例", "用户：现在有空吗？", "助手：有空，慢慢说。",
 	} {
 		if !strings.Contains(got.ModelText, want) {
 			t.Errorf("model text is missing content (%d bytes)", len(want))
@@ -42,9 +44,12 @@ func TestPersonaContextModelText(t *testing.T) {
 				t.Errorf("unexpected model text fragment %q", unwanted)
 			}
 		}
-		if !strings.Contains(text, "自然聊天。") || !strings.Contains(text, "有空，慢慢说。") {
+		if !strings.Contains(text, "自然聊天。") || !strings.Contains(text, "verify the evidence.") {
 			t.Error("missing current mode directive or example")
 		}
+	}
+	if strings.Contains(got.CompactModelText, "有空，慢慢说。") || strings.Contains(got.CompactModelText, "附加说明") {
+		t.Error("compact repeated examples or long-form notes")
 	}
 	work, err := compiler.GetPersonaContext(t.Context(), core.ModeWorkEngineering)
 	if err != nil {
@@ -63,7 +68,7 @@ func TestPersonaContextModelText(t *testing.T) {
 		t.Fatal(err)
 	}
 	if restored.ModelText != "" || restored.CompactModelText != "" || restored.StaticShell != got.StaticShell ||
-		!strings.Contains(restored.StaticShell, "identity: {") {
+		strings.Contains(restored.StaticShell, "identity: {") || !strings.Contains(restored.StaticShell, "你是测试人格") {
 		t.Fatal("MCP presentation changed the serialized persona context")
 	}
 }

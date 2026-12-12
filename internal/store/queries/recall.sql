@@ -1,348 +1,89 @@
--- name: HybridRecallBgeM3 :many
+-- name: HybridRecall :many
 WITH RECURSIVE
-params AS (
-    SELECT
-        sqlc.arg(tenant_id)::TEXT             AS tenant_id,
-        sqlc.arg(allowed_scopes)::TEXT[]      AS allowed_scopes,
-        sqlc.arg(q_text)::TEXT                AS q_text,
-        sqlc.arg(seed_entity_ids)::UUID[]     AS seed_entity_ids,
-        COALESCE(sqlc.narg(as_of_ts)::TIMESTAMPTZ, now()) AS as_of_ts
+eligible_episodes AS NOT MATERIALIZED (
+    SELECT e.* FROM memory_episodes e
+    WHERE e.tenant_id = sqlc.arg(tenant_id) AND e.scope_domain = ANY(sqlc.arg(allowed_scopes)::TEXT[])
+      AND e.trust_state IN ('verified', 'corroborated') AND e.lifecycle_state = 'active'
+      AND (sqlc.narg(window_start)::TIMESTAMPTZ IS NULL OR
+           (e.occurred_at >= sqlc.narg(window_start) AND e.occurred_at < sqlc.narg(window_end)::TIMESTAMPTZ))
 ),
-arm_vec AS (
-    SELECT
-        e.episode_id AS item_id,
-        'episode'::TEXT AS item_kind,
-        e.scope_domain,
-        e.summary_text AS content,
-        e.importance_score,
-        e.arousal_score,
-        e.recall_count,
-        e.contradiction_cnt,
-        e.last_accessed_at,
-        e.disclosure_channel,
-        e.mention_policy,
-        ROW_NUMBER() OVER (ORDER BY (e.embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)) AS rnk
-    FROM memory_episodes e, params p
-    WHERE e.tenant_id = p.tenant_id
-      AND e.scope_domain = ANY(p.allowed_scopes)
-      AND e.trust_state IN ('verified', 'corroborated')
-      AND e.lifecycle_state = 'active'
-      AND e.embedding IS NOT NULL
-      AND e.embedding_model = sqlc.arg(embedding_model)::TEXT AND e.embedding_dim = 1024
-    ORDER BY (e.embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)
-    LIMIT 30
-),
-arm_lex AS (
-    SELECT
-        e.episode_id AS item_id,
-        'episode'::TEXT AS item_kind,
-        e.scope_domain,
-        e.summary_text AS content,
-        e.importance_score,
-        e.arousal_score,
-        e.recall_count,
-        e.contradiction_cnt,
-        e.last_accessed_at,
-        e.disclosure_channel,
-        e.mention_policy,
-        ROW_NUMBER() OVER (
-            ORDER BY GREATEST(
-                ts_rank_cd(e.fts_tsv, plainto_tsquery('simple', p.q_text)),
-                similarity(e.summary_text, p.q_text),
-                word_similarity(p.q_text, e.summary_text)
-            ) DESC, e.occurred_at DESC
-        ) AS rnk
-    FROM memory_episodes e, params p
-    WHERE e.tenant_id = p.tenant_id
-      AND e.scope_domain = ANY(p.allowed_scopes)
-      AND e.trust_state IN ('verified', 'corroborated')
-      AND e.lifecycle_state = 'active'
-      AND (
-          e.fts_tsv @@ plainto_tsquery('simple', p.q_text)
-          OR e.summary_text % p.q_text
-          OR word_similarity(p.q_text, e.summary_text) >= 0.25
-          OR (length(p.q_text) >= 2 AND e.summary_text ILIKE ('%' || p.q_text || '%'))
-      )
-    LIMIT 30
+eligible_facts AS NOT MATERIALIZED (
+    SELECT g.* FROM kg_edges g
+    WHERE g.tenant_id = sqlc.arg(tenant_id) AND g.scope_domain = ANY(sqlc.arg(allowed_scopes)::TEXT[])
+      AND g.trust_state IN ('verified', 'corroborated') AND upper_inf(g.system_period)
+      AND CASE WHEN sqlc.narg(window_start)::TIMESTAMPTZ IS NULL THEN g.valid_period @> sqlc.arg(as_of_ts)::TIMESTAMPTZ
+               ELSE g.valid_period && tstzrange(sqlc.narg(window_start), sqlc.narg(window_end), '[)') END
 ),
 hops AS (
-    SELECT
-        g.edge_id, g.src_entity_id AS src_id, g.dst_entity_id AS dst_id, g.scope_domain, g.fact_sentence, g.confidence,
-        g.disclosure_channel, g.mention_policy, 1 AS depth, ARRAY[g.src_entity_id] AS visited
-    FROM kg_edges g, params p
-    WHERE g.tenant_id = p.tenant_id
-      AND g.scope_domain = ANY(p.allowed_scopes)
-      AND g.src_entity_id = ANY(p.seed_entity_ids)
-      AND g.trust_state IN ('verified', 'corroborated')
-      AND g.valid_period @> p.as_of_ts
-      AND upper_inf(g.system_period)
+    SELECT g.edge_id, g.src_entity_id AS origin, g.dst_entity_id, g.confidence, 1 AS depth
+    FROM eligible_facts g WHERE g.src_entity_id = ANY(sqlc.arg(seed_entity_ids)::UUID[])
+    UNION
+    SELECT g.edge_id, h.origin, g.dst_entity_id, g.confidence, h.depth + 1
+    FROM hops h JOIN eligible_facts g ON g.src_entity_id = h.dst_entity_id
+    WHERE h.depth < 2 AND g.dst_entity_id IS DISTINCT FROM h.origin
+),
+graph_arm AS (
+    SELECT edge_id, row_number() OVER (ORDER BY min(depth), confidence DESC, edge_id) AS rnk
+    FROM hops GROUP BY edge_id, confidence
+    ORDER BY min(depth), confidence DESC, edge_id LIMIT 20
+),
+episode_neighbors AS (
+    SELECT e.episode_id, e.embedding::halfvec(1024) <=> sqlc.narg(q_vec)::halfvec(1024) AS distance
+    FROM eligible_episodes e
+    WHERE sqlc.narg(q_vec)::halfvec IS NOT NULL AND e.embedding IS NOT NULL
+      AND e.embedding_model = sqlc.arg(embedding_model) AND e.embedding_dim = 1024
+    ORDER BY distance LIMIT 30
+),
+fact_neighbors AS (
+    SELECT g.edge_id, g.embedding::halfvec(1024) <=> sqlc.narg(q_vec)::halfvec(1024) AS distance
+    FROM eligible_facts g
+    WHERE sqlc.narg(q_vec)::halfvec IS NOT NULL AND g.embedding IS NOT NULL
+      AND g.embedding_model = sqlc.arg(embedding_model) AND g.embedding_dim = 1024
+    ORDER BY distance LIMIT 20
+),
+timeline AS (
+    SELECT e.episode_id, row_number() OVER (ORDER BY e.occurred_at DESC, e.episode_id) AS rnk
+    FROM eligible_episodes e WHERE sqlc.arg(overview)::BOOLEAN
+    ORDER BY e.occurred_at DESC, e.episode_id LIMIT 30
+),
+arm_hits AS (
+    SELECT 'episode'::TEXT AS kind, items.id, 'lexical'::TEXT AS arm, items.rnk
+    FROM unnest(sqlc.arg(lex_episodes)::UUID[]) WITH ORDINALITY AS items(id, rnk)
     UNION ALL
-    SELECT
-        g.edge_id, g.src_entity_id AS src_id, g.dst_entity_id AS dst_id, g.scope_domain, g.fact_sentence, (g.confidence * 0.8)::REAL AS confidence,
-        g.disclosure_channel, g.mention_policy, h.depth + 1, h.visited || g.src_entity_id
-    FROM hops h
-    JOIN kg_edges g ON g.src_entity_id = h.dst_id
-    CROSS JOIN params p
-    WHERE h.depth < 2
-      AND g.tenant_id = p.tenant_id
-      AND g.scope_domain = ANY(p.allowed_scopes)
-      AND g.trust_state IN ('verified', 'corroborated')
-      AND g.valid_period @> p.as_of_ts
-      AND upper_inf(g.system_period)
-      AND NOT (g.dst_entity_id = ANY(h.visited))
-),
-graph_walk AS (
-    SELECT
-        edge_id AS item_id,
-        'fact'::TEXT AS item_kind,
-        scope_domain,
-        fact_sentence AS content,
-        confidence AS importance_score,
-        0.0::REAL AS arousal_score,
-        1 AS recall_count,
-        0 AS contradiction_cnt,
-        now() AS last_accessed_at,
-        disclosure_channel,
-        mention_policy,
-        ROW_NUMBER() OVER (ORDER BY depth ASC, confidence DESC) AS rnk
-    FROM hops
-    LIMIT 20
-),
-arm_fact_vec AS (
-    SELECT
-        g.edge_id AS item_id,
-        'fact'::TEXT AS item_kind,
-        g.scope_domain,
-        g.fact_sentence AS content,
-        g.confidence AS importance_score,
-        0.0::REAL AS arousal_score,
-        g.proof_count AS recall_count,
-        0 AS contradiction_cnt,
-        now() AS last_accessed_at,
-        g.disclosure_channel,
-        g.mention_policy,
-        ROW_NUMBER() OVER (ORDER BY (g.embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)) AS rnk
-    FROM kg_edges g, params p
-    WHERE g.tenant_id = p.tenant_id
-      AND g.scope_domain = ANY(p.allowed_scopes)
-      AND g.trust_state IN ('verified', 'corroborated')
-      AND g.valid_period @> p.as_of_ts
-      AND upper_inf(g.system_period)
-      AND g.embedding IS NOT NULL
-      AND g.embedding_model = sqlc.arg(embedding_model)::TEXT AND g.embedding_dim = 1024
-    ORDER BY (g.embedding::halfvec(1024)) <=> sqlc.arg(q_vec)::halfvec(1024)
-    LIMIT 20
-),
-fused AS (
-    SELECT
-        item_id, item_kind, scope_domain, content, importance_score, arousal_score,
-        recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-        SUM(rrf_part) AS rrf_score
-    FROM (
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.35 / (60.0 + rnk) AS rrf_part FROM arm_vec
-        UNION ALL
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.20 / (60.0 + rnk) AS rrf_part FROM arm_lex
-        UNION ALL
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.25 / (60.0 + rnk) AS rrf_part FROM graph_walk
-        UNION ALL
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.20 / (60.0 + rnk) AS rrf_part FROM arm_fact_vec
-    ) s
-    GROUP BY item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy
-)
-SELECT
-    item_id,
-    item_kind,
-    scope_domain,
-    content,
-    disclosure_channel,
-    mention_policy,
-    (
-        rrf_score
-        * CASE
-            WHEN item_kind = 'fact' THEN 1.0
-            ELSE EXP(
-                -GREATEST(EXTRACT(EPOCH FROM (now() - last_accessed_at)) / 86400.0, 0.0)
-                / GREATEST(
-                    7.0 * (1.0 + 1.5 * LN(1.0 + recall_count) + 2.5 * importance_score + 1.0 * arousal_score)
-                    * POWER(0.5, contradiction_cnt),
-                    1.0
-                )
-            )
-          END
-        * (1.0 + 0.35 * importance_score)
-    )::DOUBLE PRECISION AS final_score
-FROM fused
-ORDER BY final_score DESC
-LIMIT sqlc.arg(max_results)::INT;
-
--- name: HybridRecallLexical :many
-WITH RECURSIVE
-params AS (
-    SELECT
-        sqlc.arg(tenant_id)::TEXT             AS tenant_id,
-        sqlc.arg(allowed_scopes)::TEXT[]      AS allowed_scopes,
-        sqlc.arg(q_text)::TEXT                AS q_text,
-        sqlc.arg(seed_entity_ids)::UUID[]     AS seed_entity_ids,
-        COALESCE(sqlc.narg(as_of_ts)::TIMESTAMPTZ, now()) AS as_of_ts
-),
-arm_lex AS (
-    SELECT
-        e.episode_id AS item_id,
-        'episode'::TEXT AS item_kind,
-        e.scope_domain,
-        e.summary_text AS content,
-        e.importance_score,
-        e.arousal_score,
-        e.recall_count,
-        e.contradiction_cnt,
-        e.last_accessed_at,
-        e.disclosure_channel,
-        e.mention_policy,
-        ROW_NUMBER() OVER (
-            ORDER BY GREATEST(
-                ts_rank_cd(e.fts_tsv, plainto_tsquery('simple', p.q_text)),
-                similarity(e.summary_text, p.q_text),
-                word_similarity(p.q_text, e.summary_text)
-            ) DESC, e.importance_score DESC, e.occurred_at DESC
-        ) AS rnk
-    FROM memory_episodes e, params p
-    WHERE e.tenant_id = p.tenant_id
-      AND e.scope_domain = ANY(p.allowed_scopes)
-      AND e.trust_state IN ('verified', 'corroborated')
-      AND e.lifecycle_state = 'active'
-      AND (
-          p.q_text = ''
-          OR e.fts_tsv @@ plainto_tsquery('simple', p.q_text)
-          OR e.summary_text % p.q_text
-          OR word_similarity(p.q_text, e.summary_text) >= 0.2
-          OR (length(p.q_text) >= 2 AND e.summary_text ILIKE ('%' || p.q_text || '%'))
-      )
-    LIMIT 30
-),
-hops AS (
-    SELECT
-        g.edge_id, g.src_entity_id AS src_id, g.dst_entity_id AS dst_id, g.scope_domain, g.fact_sentence, g.confidence,
-        g.disclosure_channel, g.mention_policy, 1 AS depth, ARRAY[g.src_entity_id] AS visited
-    FROM kg_edges g, params p
-    WHERE g.tenant_id = p.tenant_id
-      AND g.scope_domain = ANY(p.allowed_scopes)
-      AND g.src_entity_id = ANY(p.seed_entity_ids)
-      AND g.trust_state IN ('verified', 'corroborated')
-      AND g.valid_period @> p.as_of_ts
-      AND upper_inf(g.system_period)
+    SELECT 'fact', items.id, 'lexical', items.rnk
+    FROM unnest(sqlc.arg(lex_facts)::UUID[]) WITH ORDINALITY AS items(id, rnk)
     UNION ALL
-    SELECT
-        g.edge_id, g.src_entity_id AS src_id, g.dst_entity_id AS dst_id, g.scope_domain, g.fact_sentence, (g.confidence * 0.8)::REAL AS confidence,
-        g.disclosure_channel, g.mention_policy, h.depth + 1, h.visited || g.src_entity_id
-    FROM hops h
-    JOIN kg_edges g ON g.src_entity_id = h.dst_id
-    CROSS JOIN params p
-    WHERE h.depth < 2
-      AND g.tenant_id = p.tenant_id
-      AND g.scope_domain = ANY(p.allowed_scopes)
-      AND g.trust_state IN ('verified', 'corroborated')
-      AND g.valid_period @> p.as_of_ts
-      AND upper_inf(g.system_period)
-      AND NOT (g.dst_entity_id = ANY(h.visited))
+    SELECT 'episode', episode_id, 'semantic', row_number() OVER (ORDER BY distance, episode_id) FROM episode_neighbors
+    UNION ALL
+    SELECT 'fact', edge_id, 'semantic', row_number() OVER (ORDER BY distance, edge_id) FROM fact_neighbors
+    UNION ALL
+    SELECT 'fact', edge_id, 'graph', rnk FROM graph_arm
+    UNION ALL
+    SELECT 'episode', episode_id, 'temporal', rnk FROM timeline
 ),
-graph_walk AS (
-    SELECT
-        edge_id AS item_id,
-        'fact'::TEXT AS item_kind,
-        scope_domain,
-        fact_sentence AS content,
-        confidence AS importance_score,
-        0.0::REAL AS arousal_score,
-        1 AS recall_count,
-        0 AS contradiction_cnt,
-        now() AS last_accessed_at,
-        disclosure_channel,
-        mention_policy,
-        ROW_NUMBER() OVER (ORDER BY depth ASC, confidence DESC) AS rnk
-    FROM hops
-    LIMIT 20
-),
-arm_fact_lex AS (
-    SELECT
-        g.edge_id AS item_id,
-        'fact'::TEXT AS item_kind,
-        g.scope_domain,
-        g.fact_sentence AS content,
-        g.confidence AS importance_score,
-        0.0::REAL AS arousal_score,
-        g.proof_count AS recall_count,
-        0 AS contradiction_cnt,
-        now() AS last_accessed_at,
-        g.disclosure_channel,
-        g.mention_policy,
-        ROW_NUMBER() OVER (
-            ORDER BY GREATEST(
-                ts_rank_cd(g.fts_tsv, plainto_tsquery('simple', p.q_text)),
-                similarity(g.fact_sentence, p.q_text),
-                word_similarity(p.q_text, g.fact_sentence)
-            ) DESC, g.confidence DESC
-        ) AS rnk
-    FROM kg_edges g, params p
-    WHERE g.tenant_id = p.tenant_id
-      AND g.scope_domain = ANY(p.allowed_scopes)
-      AND g.trust_state IN ('verified', 'corroborated')
-      AND g.valid_period @> p.as_of_ts
-      AND upper_inf(g.system_period)
-      AND (
-          p.q_text = ''
-          OR g.fts_tsv @@ plainto_tsquery('simple', p.q_text)
-          OR g.fact_sentence % p.q_text
-          OR word_similarity(p.q_text, g.fact_sentence) >= 0.2
-          OR (length(p.q_text) >= 2 AND g.fact_sentence ILIKE ('%' || p.q_text || '%'))
-      )
-    LIMIT 20
-),
-fused AS (
-    SELECT
-        item_id, item_kind, scope_domain, content, importance_score, arousal_score,
-        recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-        SUM(rrf_part) AS rrf_score
-    FROM (
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.45 / (60.0 + rnk) AS rrf_part FROM arm_lex
-        UNION ALL
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.30 / (60.0 + rnk) AS rrf_part FROM graph_walk
-        UNION ALL
-        SELECT item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy,
-               0.25 / (60.0 + rnk) AS rrf_part FROM arm_fact_lex
-    ) s
-    GROUP BY item_id, item_kind, scope_domain, content, importance_score, arousal_score, recall_count, contradiction_cnt, last_accessed_at, disclosure_channel, mention_policy
+ranks AS (
+    SELECT kind, id,
+        COALESCE(min(rnk) FILTER (WHERE arm = 'lexical'), 0)::INT AS lexical_rank,
+        COALESCE(min(rnk) FILTER (WHERE arm = 'semantic'), 0)::INT AS semantic_rank,
+        COALESCE(min(rnk) FILTER (WHERE arm = 'graph'), 0)::INT AS graph_rank,
+        COALESCE(min(rnk) FILTER (WHERE arm = 'temporal'), 0)::INT AS temporal_rank
+    FROM arm_hits GROUP BY kind, id
 )
-SELECT
-    item_id,
-    item_kind,
-    scope_domain,
-    content,
-    disclosure_channel,
-    mention_policy,
-    (
-        rrf_score
-        * CASE
-            WHEN item_kind = 'fact' THEN 1.0
-            ELSE EXP(
-                -GREATEST(EXTRACT(EPOCH FROM (now() - last_accessed_at)) / 86400.0, 0.0)
-                / GREATEST(
-                    7.0 * (1.0 + 1.5 * LN(1.0 + recall_count) + 2.5 * importance_score + 1.0 * arousal_score)
-                    * POWER(0.5, contradiction_cnt),
-                    1.0
-                )
-            )
-          END
-        * (1.0 + 0.35 * importance_score)
-    )::DOUBLE PRECISION AS final_score
-FROM fused
-ORDER BY final_score DESC
-LIMIT sqlc.arg(max_results)::INT;
+SELECT e.episode_id AS item_id, 'episode'::TEXT AS item_kind, e.scope_domain, e.summary_text AS content,
+       e.disclosure_channel, e.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
+       e.occurred_at AS time_start, NULL::TIMESTAMPTZ AS time_end,
+       e.source_session_id, e.source_trust_tier,
+       ((1.0 + 0.35 * e.importance_score) * CASE WHEN sqlc.narg(window_start)::TIMESTAMPTZ IS NOT NULL THEN 1.0
+        ELSE EXP(-GREATEST(EXTRACT(EPOCH FROM (sqlc.arg(as_of_ts)::TIMESTAMPTZ - e.last_accessed_at)) / 86400.0, 0.0)
+            / GREATEST(7.0 * (1.0 + 1.5 * LN(1.0 + e.recall_count) + 2.5 * e.importance_score + e.arousal_score)
+            * POWER(0.5, e.contradiction_cnt), 1.0)) END)::DOUBLE PRECISION AS modulation
+FROM ranks r JOIN eligible_episodes e ON r.kind = 'episode' AND r.id = e.episode_id
+UNION ALL
+SELECT g.edge_id, 'fact'::TEXT, g.scope_domain, g.fact_sentence,
+       g.disclosure_channel, g.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
+       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier,
+       (1.0 + 0.35 * g.confidence)::DOUBLE PRECISION
+FROM ranks r JOIN eligible_facts g ON r.kind = 'fact' AND r.id = g.edge_id;
 
 -- name: FindSeedEntitiesByText :many
 SELECT entity_id

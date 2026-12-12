@@ -500,7 +500,7 @@ func TestP23_MCPFullToolsResourcesAndStatefulLegacy(t *testing.T) {
 		t.Fatalf("expected legacy delete success, got %d", delResp.StatusCode)
 	}
 
-	// 2. Stateless /mcp via official StreamableClientTransport: verify all 12 tools & 4 resources.
+	// 2. Stateless /mcp via official StreamableClientTransport: verify compact discovery and resources.
 	client := mcp.NewClient(&mcp.Implementation{Name: "p23-mcp-client", Version: "1.0"}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: httpSrv.URL + "/mcp"}, nil)
 	if err != nil {
@@ -509,8 +509,8 @@ func TestP23_MCPFullToolsResourcesAndStatefulLegacy(t *testing.T) {
 	defer session.Close()
 
 	toolsRes, err := session.ListTools(ctx, nil)
-	if err != nil || len(toolsRes.Tools) != 27 {
-		t.Fatalf("expected 27 non-admin MCP tools on /mcp without admin key, got %d (err=%v)", len(toolsRes.Tools), err)
+	if err != nil || len(toolsRes.Tools) != 12 {
+		t.Fatalf("expected 12 non-admin MCP tools on /mcp without admin key, got %d (err=%v)", len(toolsRes.Tools), err)
 	}
 
 	// Read 3 ready resources (persona://l0/work_engineering, memory://mental-models/pg18-architecture, memory://graveyard/active)
@@ -558,6 +558,8 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 
 	tenantID := "test_p23_dream_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg.AdminAPIKey = "test-dream-admin"
+	cfg.MemoryAPIKey = "test-dream-agent"
 	application, err := app.New(ctx, cfg, app.Options{})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
@@ -650,12 +652,11 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	// Verify MCP `memory://dreams/latest-diary` resource also serves the diary!
 	mcpSrv := httptest.NewServer(application.HTTPHandler())
 	defer mcpSrv.Close()
-	client := mcp.NewClient(&mcp.Implementation{Name: "dream-mcp-client", Version: "1.0"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: mcpSrv.URL + "/mcp"}, nil)
-	if err != nil {
-		t.Fatalf("mcp connect: %v", err)
+	agent := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp", cfg.MemoryAPIKey)
+	if _, err := agent.ReadResource(ctx, &mcp.ReadResourceParams{URI: "memory://dreams/latest-diary"}); err == nil || !strings.Contains(err.Error(), "administrator authorization required") {
+		t.Fatalf("expected agent diary denial: %v", err)
 	}
-	defer session.Close()
+	session := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp", cfg.AdminAPIKey)
 	diaryRes, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "memory://dreams/latest-diary"})
 	if err != nil || len(diaryRes.Contents) == 0 || diaryRes.Contents[0].Text == "" {
 		t.Fatalf("ReadResource(latest-diary) failed: err=%v res=%+v", err, diaryRes)

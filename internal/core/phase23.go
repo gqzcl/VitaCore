@@ -176,19 +176,74 @@ type MemoryEditProposalResult struct {
 
 // ReflectSynthesisRequest triggers a low-quota explicit slow reflection synthesis.
 type ReflectSynthesisRequest struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	Topic         string      `json:"topic"`
-	AllowedScopes []string    `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools  bool        `json:"has_work_tools,omitempty"`
+	ReadOnly      bool          `json:"read_only,omitempty"`
+	TimeWindow    *RecallWindow `json:"time_window,omitempty"`
+	TenantID      string        `json:"tenant_id,omitempty"`
+	Topic         string        `json:"topic"`
+	AllowedScopes []string      `json:"allowed_scopes,omitempty"`
+	ActiveMode    PersonaMode   `json:"active_mode,omitempty"`
+	HasWorkTools  bool          `json:"has_work_tools,omitempty"`
 }
 
 // ReflectSynthesisResult summarizes synthesized insights and staged candidate proposals.
 type ReflectSynthesisResult struct {
-	Topic          string   `json:"topic"`
-	Synthesized    string   `json:"synthesized"`
-	EvidenceIDs    []string `json:"evidence_ids,omitempty"`
-	StagedProposal string   `json:"staged_proposal_id,omitempty"`
+	Rounds         []ReflectionRound    `json:"rounds,omitempty"`
+	Evidence       []ReflectionEvidence `json:"evidence,omitempty"`
+	Observations   []Observation        `json:"observations,omitempty"`
+	Relations      []EvidenceRelation   `json:"relations,omitempty"`
+	Conflicts      []EvidenceRelation   `json:"conflicts,omitempty"`
+	TimeWindow     *RecallWindow        `json:"time_window,omitempty"`
+	Topic          string               `json:"topic"`
+	Synthesized    string               `json:"synthesized"`
+	EvidenceIDs    []string             `json:"evidence_ids,omitempty"`
+	StagedProposal string               `json:"staged_proposal_id,omitempty"`
+}
+
+type ReflectionRound struct {
+	Strategy string `json:"strategy"`
+	Added    int    `json:"added"`
+}
+
+type ReflectionEvidence struct {
+	ID         string     `json:"id"`
+	Kind       string     `json:"kind"`
+	Scope      string     `json:"scope_domain"`
+	Content    string     `json:"content"`
+	Source     string     `json:"source_trust_tier"`
+	OccurredAt *time.Time `json:"occurred_at,omitempty"`
+	ValidFrom  *time.Time `json:"valid_from,omitempty"`
+	ValidTo    *time.Time `json:"valid_to,omitempty"`
+}
+
+type Observation struct {
+	Scope       string   `json:"scope_domain"`
+	Summary     string   `json:"summary"`
+	EvidenceIDs []string `json:"evidence_ids"`
+}
+
+func (observation Observation) SupportedBy(items []MemoryItem) bool {
+	seen := make(map[string]bool)
+	for _, item := range items {
+		if item.Kind == "episode" && item.ScopeDomain == observation.Scope && item.ID != "" {
+			seen[item.ID] = true
+		}
+	}
+	for _, id := range observation.EvidenceIDs {
+		if !seen[id] {
+			return false
+		}
+		delete(seen, id)
+	}
+	return len(observation.EvidenceIDs) >= 2
+}
+
+type EvidenceRelation struct {
+	Via         string   `json:"via,omitempty"`
+	Kind        string   `json:"kind"`
+	Scope       string   `json:"scope_domain"`
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	EvidenceIDs []string `json:"evidence_ids"`
 }
 
 // GovernanceService exposes Phase 2 vector maintenance, L1 governance, and briefing operations.
@@ -222,16 +277,16 @@ type CompileOptions struct {
 
 // BucketBudgetReport records token allocation across the 6 Split-Prefix + Ephemeral-Tail buckets.
 type BucketBudgetReport struct {
-	Bucket1ToolsTokens    int  `json:"bucket1_tools_tokens"`
-	Bucket2ShellTokens    int  `json:"bucket2_shell_tokens"`
-	Bucket3AnchorsTokens  int  `json:"bucket3_anchors_tokens"`
-	Bucket4HistoryTokens  int  `json:"bucket4_history_tokens"`
-	Bucket5TailTokens     int  `json:"bucket5_tail_tokens"`
-	Bucket6OutputReserve  int  `json:"bucket6_output_reserve"`
-	TailCapTokens         int  `json:"tail_cap_tokens"`
-	TailTruncated         bool `json:"tail_truncated"`
-	ReanchoredByCompact   bool `json:"reanchored_by_compaction"`
-	DynamicFewShotCount   int  `json:"dynamic_few_shot_count"`
+	Bucket1ToolsTokens   int  `json:"bucket1_tools_tokens"`
+	Bucket2ShellTokens   int  `json:"bucket2_shell_tokens"`
+	Bucket3AnchorsTokens int  `json:"bucket3_anchors_tokens"`
+	Bucket4HistoryTokens int  `json:"bucket4_history_tokens"`
+	Bucket5TailTokens    int  `json:"bucket5_tail_tokens"`
+	Bucket6OutputReserve int  `json:"bucket6_output_reserve"`
+	TailCapTokens        int  `json:"tail_cap_tokens"`
+	TailTruncated        bool `json:"tail_truncated"`
+	ReanchoredByCompact  bool `json:"reanchored_by_compaction"`
+	DynamicFewShotCount  int  `json:"dynamic_few_shot_count"`
 }
 
 // CompiledPromptEx pairs CompiledPrompt with 6-bucket token accounting.
@@ -346,15 +401,17 @@ type PersonaExporter interface {
 
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
-	Persona         PersonaContext    `json:"persona"`
-	CompiledShell   string            `json:"compiled_shell"` // Persona text scoped to the active mode.
-	ActiveScopes    []string          `json:"active_scopes"`
-	MentalModels    []MentalModelPage `json:"mental_models"`
-	KeyFacts        []MemoryItem      `json:"key_facts"`
-	DeadEnds        []GraveyardEntry  `json:"dead_ends"`
-	TokenEstimate   int               `json:"token_estimate"`
-	StatelessMode   bool              `json:"stateless_mode"`
-	RecommendedNext string            `json:"recommended_next,omitempty"`
+	Persona          PersonaContext    `json:"persona"`
+	CompiledShell    string            `json:"compiled_shell"` // Persona text scoped to the active mode.
+	ActiveScopes     []string          `json:"active_scopes"`
+	MentalModels     []MentalModelPage `json:"mental_models"`
+	KeyFacts         []MemoryItem      `json:"key_facts"`
+	DeadEnds         []GraveyardEntry  `json:"dead_ends"`
+	TokenEstimate    int               `json:"token_estimate"`
+	StatelessMode    bool              `json:"stateless_mode"`
+	BriefingDegraded bool              `json:"briefing_degraded,omitempty"`
+	ArchiveDegraded  bool              `json:"archive_degraded,omitempty"`
+	RecommendedNext  string            `json:"recommended_next,omitempty"`
 }
 
 // CommitMemoryResult summarizes asynchronous turn ingestion triggered via MCP commit_memory or internal ingest.

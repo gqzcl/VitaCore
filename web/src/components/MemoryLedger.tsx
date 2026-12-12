@@ -67,10 +67,14 @@ export function MemoryLedger({
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision((value) => value + 1);
   const seq = useRef(0);
+  const onSnapshotRef = useRef(onSnapshot);
+  useEffect(() => {
+    onSnapshotRef.current = onSnapshot;
+  }, [onSnapshot]);
+
   const load = useCallback(async () => {
     const request = ++seq.current;
     setBusy(true);
-    setSnap(null);
     setErr('');
     setAuthBlocked(false);
     try {
@@ -83,9 +87,10 @@ export function MemoryLedger({
       });
       if (request !== seq.current) return;
       setSnap(res);
-      onSnapshot?.(res);
+      onSnapshotRef.current?.(res);
     } catch (e) {
       if (request !== seq.current) return;
+      setSnap(null);
       if (e instanceof McpClientError && (e.kind === 'forbidden' || e.kind === 'unauthorized')) {
         setAuthBlocked(true);
       }
@@ -93,7 +98,7 @@ export function MemoryLedger({
     } finally {
       if (request === seq.current) setBusy(false);
     }
-  }, [ctx.source, scope, trust, submittedQ, includeQuarantined, view, onSnapshot]);
+  }, [ctx.source, scope, trust, submittedQ, includeQuarantined, view]);
 
   useEffect(() => {
     void load();

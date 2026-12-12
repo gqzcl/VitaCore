@@ -1,0 +1,188 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/core"
+)
+
+func TestAgentCatalogCoverageAndExamples(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	s := NewServer(deps)
+	ctx, session := connectStatelessMCP(t, deps)
+	listing, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(listing.Tools)
+	t.Logf("%d tools, %d bytes", len(listing.Tools), len(raw))
+	if len(raw) > 15000 {
+		t.Fatalf("compact catalog exceeds discovery budget: %d bytes", len(raw))
+	}
+	for _, secret := range []string{"tenant_id", "source_trust_tier", "outputSchema", "hard_delete", "include_human_diary"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("unexpected field %s", secret)
+		}
+	}
+	for _, tool := range s.ListToolCatalog().Tools {
+		if tool.AdminOnly {
+			if tool.AgentEntry != "" || strings.Contains(string(raw), tool.Name) {
+				t.Errorf("exposed %s", tool.Name)
+			}
+			expectToolError(t, ctx, session, guideTool, map[string]any{"action": tool.Name}, "unknown agent action")
+			continue
+		}
+		if tool.AgentEntry == "" || tool.AgentInputSchema == nil {
+			t.Errorf("missing agent route for %s", tool.Name)
+		}
+		if strings.HasPrefix(tool.Name, "vitacore_") {
+			continue
+		}
+		spec, ok := agentActions[tool.Name]
+		if !ok {
+			t.Fatalf("unreachable action %s", tool.Name)
+		}
+		if spec.route == readTool && tool.AccessMode != "read" || spec.route == writeTool && tool.AccessMode != "write" {
+			t.Errorf("unsafe route %s", tool.Name)
+		}
+		out := callTool[struct {
+			Tool    string
+			Checked bool
+			Example json.RawMessage
+		}](t, ctx, session, guideTool, map[string]any{"action": tool.Name, "params": json.RawMessage(spec.example)})
+		if out.Tool != tool.AgentEntry || !out.Checked || !json.Valid(out.Example) {
+			t.Errorf("wrong guide for %s: %+v", tool.Name, out)
+		}
+	}
+}
+
+func TestAgentGroupedCalls(t *testing.T) {
+	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.ForceWorkMode = true
+	kb := newTestKB()
+	deps.KnowledgeBase = kb
+	ctx, session := connectStatelessMCP(t, deps)
+	for _, tc := range []struct{ tool, action, params, want string }{
+		{readTool, "kb_delete_record", `{"record_code":"TECH-0001"}`, "unavailable"},
+		{writeTool, "dream_decide", `{}`, "unavailable"},
+		{manageTool, "kb_delete_category", `{}`, "unavailable"},
+		{manageTool, "kb_delete_record", `{"record_code":"TECH-0001","hard_delete":true}`, "hard_delete"},
+		{writeTool, "kb_create_record", `{"category_slug":"tech","title":"a","body_markdown":"b","source_trust_tier":"user_explicit"}`, "source_trust_tier"},
+		{readTool, "dream_inspect", `{"include_human_diary":true}`, "include_human_diary"},
+		{readTool, "dream_inspect", `{}`, "work mode"},
+		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","summary":"new"}`, "expected_version"},
+		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","expected_version":1}`, "no changes"},
+		{writeTool, "kb_append_entry", `{"entry_text":"x","entry_kind":"bad"}`, "entry_kind"},
+		{writeTool, "kb_create_record", `{"title":"x","body_markdown":"y"}`, "category_slug"},
+		{guideTool, "record_insight", `{"summary":"x","predicate":"likes"}`, "subject_entity"},
+		{guideTool, "kb_update_record", `{"record_code":"x","summary":"new"}`, "expected_version"},
+	} {
+		expectToolError(t, ctx, session, tc.tool, map[string]any{"action": tc.action, "params": json.RawMessage(tc.params)}, tc.want)
+	}
+	expectToolError(t, ctx, session, readTool, map[string]any{"action": "kb_list_categories", "extra": true, "params": map[string]any{}}, "expected")
+	expectToolError(t, ctx, session, "commit_memory", map[string]any{"scope_domain": "personal_life", "summary": "private"}, "boundaries")
+	expectToolError(t, ctx, session, "record_insight", map[string]any{"summary": "x", "predicate": "likes"}, "object_value")
+	expectToolError(t, ctx, session, "memory_forget", map[string]any{"session_id": "a", "memory_id": "b"}, "exactly one")
+	args := map[string]any{"action": "kb_create_record", "params": json.RawMessage(`{"category_slug":"tech","title":"A","body_markdown":"B","metadata":{"n":9007199254740993}}`)}
+	callTool[map[string]any](t, ctx, session, guideTool, args)
+	if len(kb.creates)+len(kb.updates)+len(kb.deletes)+len(memory.forgets)+len(memory.insights) != 0 {
+		t.Fatal("invalid request or draft reached storage")
+	}
+	created := callTool[core.KBRecordWriteResult](t, ctx, session, writeTool, args)
+	in := received(t, kb.creates)
+	if !in.HasWorkTools || in.TrustTier != core.TrustAssistantDerived || in.TenantID != deps.Config.TenantID || string(in.Metadata) != `{"n":9007199254740993}` || created.Record.RecordCode != "TECH-0001" {
+		t.Errorf("bad grouped write: %+v", in)
+	}
+	callTool[core.KBRecordHistoryResult](t, ctx, session, readTool, map[string]any{"action": "kb_record_history", "params": map[string]any{"record_code": "TECH-0001", "mode": "casual_chat"}})
+	if !received(t, kb.histories).HasWorkTools {
+		t.Fatal("grouped read lowered isolation")
+	}
+}
+
+func TestDiscoveryProfilesAndOverrides(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	s := NewServer(deps)
+	h := s.HTTPHandler()
+	const list = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	requestMCP(t, h, http.MethodPost, "/mcp?profile=bad", "", "", list, 400)
+	for _, q := range []string{"", "?profile=full", "?profile=agent"} {
+		resp := requestMCP(t, h, http.MethodPost, "/mcp"+q, "", "", list, 200)
+		var out struct{ Result mcp.ListToolsResult }
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		want := 12
+		if q == "?profile=full" {
+			want = 27
+		}
+		if len(out.Result.Tools) != want {
+			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))
+		}
+	}
+	const discover = `{"jsonrpc":"2.0","id":3,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	const init = `{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}`
+	for _, body := range []string{init, discover} {
+		for _, custom := range []bool{false, true} {
+			s.SyncOverrideMemory(ServerInstructionsKey, "custom instructions", !custom)
+			want := agentInstructions
+			if custom {
+				want = "custom instructions"
+			}
+			var reply struct{ Result struct{ Instructions string } }
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			if body == discover {
+				req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+				req.Header.Set("Mcp-Method", "server/discover")
+			}
+			resp := httptest.NewRecorder()
+			h.ServeHTTP(resp, req)
+			if err := json.Unmarshal(resp.Body.Bytes(), &reply); err != nil || reply.Result.Instructions != want {
+				t.Fatalf("instructions: %s", resp.Body.String())
+			}
+		}
+	}
+	s.SyncOverrideMemory("kb_update_record", "human change policy", false)
+	resp := requestMCP(t, h, http.MethodPost, "/mcp", "", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vitacore_guide","arguments":{"action":"kb_update_record"}}}`, 200)
+	if !strings.Contains(resp.Body.String(), "human change policy") {
+		t.Fatal("guide ignored override")
+	}
+}
+
+type failedBriefing struct{ core.GovernanceService }
+
+func (failedBriefing) Briefing(ctx context.Context, _ core.MemoryBriefingRequest) (core.MemoryBriefing, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > 200*time.Millisecond {
+		panic("missing bootstrap deadline")
+	}
+	return core.MemoryBriefing{}, errors.New("database down")
+}
+func TestBootstrapDegradedChannels(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Governance = failedBriefing{}
+	deps.KnowledgeBase = newTestKB()
+	ctx, session := connectStatelessMCP(t, deps)
+	out, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "bootstrap_session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := modelText(t, "bootstrap_session", out)
+	for _, part := range []string{"人格正文", "记忆简报暂不可用", "tech, TECH", "vitacore_guide"} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("missing %s: %s", part, text)
+		}
+	}
+	if strings.Contains(text, "暂无已确认") || strings.Contains(text, "database down") {
+		t.Fatal(text)
+	}
+}

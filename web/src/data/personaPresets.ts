@@ -312,8 +312,8 @@ export const PERSONA_PRESETS: PersonaPreset[] = [
   },
   {
     id: 'vita_desensitized',
-    label: '薇塔完整模板（示例设定）',
-    summary: '三层心理架构 + 四大情境 + Voice-DNA 锚点示例设定',
+    label: '薇塔旧版模板（示例设定）',
+    summary: '保留旧版风格示例。套用将替换编辑器中的当前人格。',
     files: {
       'persona.ir.yaml': VITA_IR_YAML,
       'immutable_rules.yaml': VITA_RULES_YAML,

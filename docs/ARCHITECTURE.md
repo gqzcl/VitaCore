@@ -41,9 +41,10 @@
 1. **核心内核特性**：原生 `uuidv7()` 时间递增主键；`STORED` 生成列全文索引；`btree_gist` 二维部分排他约束杜绝并发写入冲突事实；`RETURNING OLD, NEW` 简化审计；`io_method = worker/io_uring`。
 2. **向量与迭代扫描**：全部采用无固定维度的 `halfvec` 列（FP16 内存减半），按 `(embedding_model, embedding_dim)` 建部分表达式 HNSW 索引（默认推荐本地 `bge-m3` 1024 维，支持无停机 `reembed` 双写切换）。所有带过滤条件的检索事务内强制启用 `SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000;`。
 3. **可插拔中文词法后端**：默认基线采用原生 `tsvector('simple')` + `pg_trgm`（零外部扩展、x86_64/ARM64 全兼容）；生产中文深度检索推荐切换 `PGroonga` Profile；若强需严格 Okapi BM25 且接受 AGPL-3.0 可选 ParadeDB `pg_search` Profile（严禁同库混装 `pg_search` 与 `vchord_bm25`）。
-4. **原生有界递归 CTE 图扩散**：统一用 `WITH RECURSIVE`（`depth <= 2`，数组判环）在 `valid_period @> $as_of AND upper_inf(system_period)` 活跃切片上执行 1–2 跳子图扩散，避开 Apache AGE 的无界环路阶乘爆炸与跨大版本维护债。
-5. **四路融合排序**：语义向量（0.35）+ 词法/BM25（0.20）+ 2 跳双时态图扩散（0.25）+ L1 事实向量（0.20）在单条 SQL 内执行 RRF（`K0 = 60`）并叠加加权艾宾浩斯衰减调制。
+4. **有界图扩散**：记忆召回只读 `upper_inf(system_period)` 切片。递归 CTE 最多两跳，`UNION` 去重，第二跳不返回原点，按边 ID 取最短距离后排名。默认检索当下有效的事实；回溯时两跳都必须与指定窗口重叠。
+5. **多路融合排序**：借鉴 [Hindsight 的分路排名与信号合并](https://github.com/hindsightai/hindsight/blob/fe2a6ddba4b05af7a0acced50cc207bcc97ec001/hindsight-api-slim/hindsight_api/engine/search/fusion.py)，在同一个 PG 只读可重复读快照内分路取候选，按 `(kind, id)` 合并，每路只取最佳名次。事件词法、事件向量各取 30，事实词法、事实向量、图谱各取 20。Go 计算 `Σ weight/(60+rank)`，再调制、取前 60、按披露策略和预算打包。向量可用时上述各路权重依次为 0.20、0.35、0.20、0.20、0.25；无向量时事件词法、事实词法、图谱为 0.45、0.25、0.30。分数用于排序，不是事实可信度。
 6. **原生事务队列**：`memory_jobs` 采用 `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` 唤醒 + `fencing_token` 租约围栏 + 独立 Reaper 超时回收，确保 `conversation_turns` 落盘与入队在同一 ACID 事务内原子完成。
+7. **按时间回溯**：参考 [Hindsight 的显式窗口优先与相对时间锚点](https://github.com/hindsightai/hindsight/blob/fe2a6ddba4b05af7a0acced50cc207bcc97ec001/hindsight-api-slim/hindsight_api/engine/search/retrieval.py)。先按租户、域、信任、生命周期与时间过滤，再做各路排名。L2 用 `occurred_at`（对话源轮时间或手动写入时间），L1 用 `valid_period` 相交，不把写入时间当事实有效期。主题回溯保留重要性调制，取消以当前访问时间计算的遗忘衰减；无主题时间线只取最近 30 条事件，按发生时间倒序。两者都不混入无日期的规则与心智模型；主题查询可另取当前死胡同警告。不是数据库历史快照，已遗忘、失信或被系统修正撤销的内容不会因时间回溯而恢复。
 
 ---
 
@@ -52,11 +53,12 @@
 ### 4.1 轨道 A：MCP Server（无状态 2026-07-28 + 向下兼容）
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
 - **Agent 易用性、模式绑定与安全**：
-  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`/`tools/list` 热生效），`tool_docs.go` 为全部 32 个工具提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
+  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 32 个原工具及 4 个新入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
   - **服务端主导默认情境 + 客户端绑定**：工具 Schema 中 `mode`/`active_mode` 为可选自由字段（不锁死 4 值枚举），模型默认无需传参；未传 `mode` 时服务端按「`X-Pavo-Mode` 请求头 / `/mcp?mode=<id>` 参数 → `runtime_settings` 持久化服务端默认情境（`PUT /admin/api/runtime-mode`） → CLI `--mode` → `modes.yaml` `default_mode`」解析，同时若情境为 `work_isolated` 则强制触发 `HasWorkTools` 防 MemDrift 隔离。
-  - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格指令、同情境的示例与作用域内的记忆简报。原始编译壳可通过 `persona://l0/{mode}` 查看。`tools/list` 按调用身份向非管理员隐藏 `adminOnlyTools`（27 vs 32），同时保留后端 `requireAdmin` 二道防线。
+  - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格正文与作用域内的记忆简报，传入可选 `model_id` 时按家族校准。原始编译壳可通过 `persona://l0/{mode}` 查看。简报和档案索引在 200 ms 共享预算内独立标记降级。
+  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 8 个直接工具加指南和 3 个分组，完整目录 27 项，管理员 32 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
-- **工具与资源集（零 L0 写权限，共 32 工具 + 6 资源/模板）**：
+- **工具与资源集（零 L0 写权限，完整目录 32 工具 + 6 资源/模板）**：
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`dream_inspect`（强工作模式下屏蔽）
   - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
   - 知识档案库工具（18 个）：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
@@ -76,8 +78,10 @@
 1. **6 桶硬性 Token 预算与 Split-Prefix 拓扑**：
    - Bucket 1（Tools，按名称 ASCII 排序不增删）→ Bucket 2（静态 L0 壳 + 纠偏补丁，日期粒度到日）→ Bucket 3（可选静态基底锚点 + 锁定心智模型）→ **Cache Boundary** → Bucket 4（净化历史）→ Bucket 5（本轮瞬态记忆 `<explicit_facts>` / `<subconscious_context>` + 动态 Few-shot + A-Anchor，上限 1,200–1,800 Token）→ Bucket 6（输出预留 ≥ 4,096 Token）。
 2. **滞回锁定切档**：显式控制立即切档；自动切档要求新模态置信度连续 2 轮 > 0.78 或强工具边界，防止频繁击穿前缀缓存。
-3. **跨模型历史净化器**：切换模型家族时，保留全部 user 消息与最近 1–2 轮 assistant 回复，将更早异构模型长回复替换为 `one_sentence_sum` 中立单句摘要，彻底剥离 `reasoning_content`，并在尾部注入 ~100 Token A-Anchor。
-4. **周期性 A-Anchor 防漂移**：每 12–15 轮、每次上下文压缩后首轮、或跨模型切换时单发重锚定。
+3. **跨模型历史净化器**：切换模型家族时，保留全部 user 消息与最近 1–2 轮 assistant 回复，将更早异构模型长回复替换为 `one_sentence_sum` 中立单句摘要，彻底剥离 `reasoning_content`，并在尾部附一条同情境提醒。
+4. **周期性 A-Anchor 防漂移**：每 12 轮、每次上下文压缩后首轮或跨模型切换时，用当前情境的 `reminder` 提醒一次。旧版没有提醒字段时回退到本情境的 `style_directive`。无痕情境仅在压缩后允许提醒，始终排除记忆。
+5. **同一份人格正文** · 快照加载时生成完整、精简两份正文。MCP、代理和导出共用渲染函数。精简版保留身份、性格底色、关系、语感、本情境和全部规则，不插入对话示例。模型补丁按家族和大小写不敏感的模型名匹配，支持尾部 `%` 或 `*`。优先级数值越小越优先，同级优先精确名称，再选更长前缀。模型别名未命中时回退到该家族最宽的通配补丁。
+6. **示例选择** · `style_anchors.yaml` 的 `static_limits` 可按模型家族指定 0 至 4 条静态示例。随附配置为 `{default: 0, gemini: 3}`。只选本情境示例，缺少时不借用其他情境。旧配置未指定时普通模型最多 1 条，Gemini 最多 3 条。另有非静态示例时，按主题选首条预算内的匹配项。
 
 ---
 
@@ -95,6 +99,13 @@
    - 防跨模型割裂（Persona IR + 五大家族补丁 + 历史净化器 + 风格指纹回归）
 
 ---
+
+### 6.1 跨会话观察、时间关系与显式反思
+
+- `internal/insight` 是本地确定性分析器，不向推理服务发送原文。在线观察只用打包后的显式事件，按域和会话分组，识别重复句、不同情境下的相同做法和相同结果。最多四条，每条最多引用六个会话，计入剩余预算，动态尾部只保留证据仍可见的观察。没有额外的在线数据库读取。REM 对同主题且逐字核验的用户原话做相同归纳，提案中记录源轮 ID；仍须人类审批，支持原有回滚。
+- `reflect_synthesis` 是独立的慢路径，限时两秒、最多三轮，每轮最多新增八条、原文共约 3000 估算 token。先找主题字面匹配，再以证据为锚点，沿同域图谱、同会话 24 小时邻域与因果短语扩展，最后找反例和同一主体谓词的历史版本。每轮只接纳显式、已验证或已佐证、符合提及策略的记录。候选冲突仅作待裁决提示，候选正文不进证据包。
+- `before` 表示事件先后，`value_changed` 表示排他事实在不相交有效期内取值不同。`reported_cause` 与 `denied_cause` 是记录中的陈述，并非独立证实。中英文显式句式如「因为…，所以…」「…导致…」「… caused …」可形成按需关系；匹配中间节点得到的两段路径仅标为 `possible_chain`。不从共现推因果，不把推测链写进 L1。规则不覆盖任意改写，未检出冲突不等于证据完整。
+- 只读反思使用可重复读快照，不增加召回计数。可写模式在租户写锁下执行，返回 `staged_proposal_id` 仅表示暂存。更新或遗忘所引用的事件、事实、会话时，同事务撤销并脱敏关联反思草稿。在线观察和因果关系随来源重新计算，不另外维护副本。
 
 ## 7. 个人与 Agent 共享知识档案库 (`kb`)
 
@@ -118,9 +129,9 @@
 | `internal/store/` | Goose 迁移（`0001–0010`，28 张 PG18 核心表）、`sqlc` 类型安全查询、事务与 `uuidv7()` 双时态约束 |
 | `internal/persona/` | Git IR 同步（`os.OpenRoot`）、数据驱动自定义章节与 1..N 情境、人类编辑器写入+本地 Commit+热同步、`PersonaOverview` 动态摘要与 6 桶编译器 |
 | `internal/proxy/` | OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、历史净化、`bypassTracker` 与有界采集 |
-| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、32 个工具（含 `update_memory`、中文文档目录与热覆写）、6 个资源/模板、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
+| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、12 个默认入口、32 个完整工具（含 5 个管理员工具）、6 个资源/模板、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
-| `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、四路混合 RRF 召回、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |
+| `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、混合 RRF 召回与时间回溯、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |
 | `internal/kb/` | 个人与 Agent 共享知识档案库：分类动态 Schema、发号器与重定向、渐进式检索、时间线日志、8 路径安全阀、图谱、diff/回滚与导入导出 |
 | `internal/dream/` | Light → REM → Deep 三阶段离线做梦引擎、nil-pool 降级防护、结构性污点/OpenClaw 门控、单事务快照回滚与 `evidence_*` 血缘追踪 |
 | `integrations/` & `web/` | Antigravity / Claude Code / Codex Hooks 与归档冷同步脚本；Vite + React 19 + TypeScript 7 房间个人管理台 |

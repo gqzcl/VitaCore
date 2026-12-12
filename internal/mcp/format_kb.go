@@ -74,6 +74,9 @@ func formatKBSearchText(result core.KBSearchResult, offset int) string {
 	} else {
 		fmt.Fprintf(&b, "返回 %d 条，已找到至少 %d 条。", len(result.Items), result.TotalCount)
 	}
+	if result.SearchModeUsed != "" {
+		fmt.Fprintf(&b, " 检索方式 %s。", result.SearchModeUsed)
+	}
 	if result.DegradedSemantic {
 		b.WriteString(" 语义检索不可用，结果已降级。")
 	}
@@ -84,14 +87,25 @@ func formatKBSearchText(result core.KBSearchResult, offset int) string {
 			writeNamedValues(&b, "命中片段", hit.Snippet)
 		}
 	}
-	if result.HasMore && len(result.Items) > 0 {
-		fmt.Fprintf(&b, "\n\n还有更多结果。保留当前筛选条件，使用 offset=%d 查看下一页。", max(offset, 0)+len(result.Items))
+	if result.DegradedSemantic && offset > 0 {
+		b.WriteString("\n\n本页排序可能与前页不同。保留筛选条件，固定 search_mode=lexical，从 offset=0 重新查询。")
+	} else if result.HasMore && len(result.Items) > 0 {
+		fmt.Fprintf(&b, "\n\n保留当前筛选条件，用 offset=%d", max(offset, 0)+len(result.Items))
+		if result.SearchModeUsed != "" && result.SearchModeUsed != "browse" {
+			fmt.Fprintf(&b, "、search_mode=%s", result.SearchModeUsed)
+		}
+		b.WriteString(" 查看下一页。")
+	} else if !result.TotalIsExact && len(result.Items) == 0 {
+		b.WriteString("\n\n当前页无可用结果。可缩小检索范围并从 offset=0 重新查询。")
 	}
 	return b.String()
 }
 
 func formatKBRecordText(detail core.KBRecordDetail) string {
 	var b strings.Builder
+	if detail.Record.CurrentVersion > 0 {
+		fmt.Fprintf(&b, "更新时传 expected_version=%d。若版本冲突，请重读后合并。\n\n", detail.Record.CurrentVersion)
+	}
 	writeArchiveCard(&b, detail.Record)
 	writeNamedValues(&b, "原查询编号", detail.RedirectedFrom, "别名", strings.Join(detail.CodeAliases, "、"))
 	if len(detail.Entries) > 0 {

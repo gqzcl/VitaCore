@@ -32,6 +32,7 @@ type identity struct {
 	DisplayName        string `json:"display_name"`
 	PlayfulShortName   string `json:"playful_short_name"`
 	Archetype          string `json:"archetype"`
+	CoreTemperament    string `json:"core_temperament"`
 	RelationshipStance string `json:"relationship_stance"`
 }
 
@@ -70,6 +71,7 @@ type styleAnchor struct {
 	AAnchor           bool             `json:"is_a_anchor_pair"`
 	UserUtterance     string           `json:"user_utterance"`
 	AssistantExemplar string           `json:"assistant_exemplar"`
+	Reminder          string           `json:"reminder,omitempty"`
 	Rationale         string           `json:"rationale"`
 	QualityScore      *float32         `json:"quality_score"`
 }
@@ -87,19 +89,21 @@ type modelPatch struct {
 }
 
 type snapshot struct {
-	documents   personaDocuments
-	rawHashes   map[string]string
-	commitSHA   string
-	hash        string
-	personaID   string
-	schema      string
-	identity    identity
-	rules       []immutableRule
-	modes       map[core.PersonaMode]modeConfig
-	defaultMode core.PersonaMode
-	modeOrder   []core.PersonaMode
-	anchors     []styleAnchor
-	patches     []modelPatch
+	documents                   personaDocuments
+	rawHashes                   map[string]string
+	commitSHA                   string
+	hash                        string
+	personaID                   string
+	schema                      string
+	identity                    identity
+	rules                       []immutableRule
+	modes                       map[core.PersonaMode]modeConfig
+	defaultMode                 core.PersonaMode
+	modeOrder                   []core.PersonaMode
+	fullProfile, compactProfile string
+	staticLimits                map[string]int
+	anchors                     []styleAnchor
+	patches                     []modelPatch
 }
 
 func loadSnapshot(ctx context.Context, repoDir string) (*snapshot, error) {
@@ -194,7 +198,8 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 			Items       map[core.PersonaMode]modeConfig `json:"modes"`
 		} `json:"modes"`
 		Anchors struct {
-			Items []styleAnchor `json:"anchors"`
+			Limits map[string]int `json:"static_limits"`
+			Items  []styleAnchor  `json:"anchors"`
 		} `json:"style_anchors"`
 		Patches struct {
 			Items []modelPatch `json:"patches"`
@@ -253,6 +258,11 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 		return nil, err
 	}
 
+	for family, n := range parsed.Anchors.Limits {
+		if n < 0 || n > 4 {
+			return nil, fmt.Errorf("static_limits.%s must be between 0 and 4", family)
+		}
+	}
 	anchorIDs := make(map[string]bool, len(parsed.Anchors.Items))
 	for _, anchor := range parsed.Anchors.Items {
 		if anchor.ID == "" || anchorIDs[anchor.ID] {
@@ -268,13 +278,16 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 		}
 		patchIDs[id] = true
 	}
-	return &snapshot{
+	s := &snapshot{
 		documents: docs, commitSHA: commitSHA, hash: fmt.Sprintf("%x", sha256.Sum256(canonical)),
 		personaID: parsed.IR.PersonaID, schema: parsed.IR.Schema, identity: parsed.IR.Identity,
 		rules: parsed.Rules.Items, modes: parsed.Modes.Items,
 		defaultMode: defaultMode, modeOrder: modeOrder,
-		anchors: parsed.Anchors.Items, patches: parsed.Patches.Items,
-	}, nil
+		staticLimits: parsed.Anchors.Limits, anchors: parsed.Anchors.Items, patches: parsed.Patches.Items,
+	}
+	s.fullProfile = profileText(s, false)
+	s.compactProfile = profileText(s, true)
+	return s, nil
 }
 
 func normalizeIsolationPolicy(mode core.PersonaMode, cfg modeConfig) (string, error) {

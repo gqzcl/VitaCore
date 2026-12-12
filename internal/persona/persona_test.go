@@ -137,7 +137,7 @@ func TestEphemeralTail(t *testing.T) {
 		switched bool
 		want     bool
 	}{
-		{"switch", 1, true, true}, {"turn_12", 12, false, true}, {"turn_15", 15, false, true},
+		{"switch", 1, true, true}, {"turn_12", 12, false, true}, {"turn_15", 15, false, false}, {"turn_24", 24, false, true},
 		{"turn_zero", 0, false, false}, {"turn_13", 13, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,15 +182,15 @@ func TestModelFamilies(t *testing.T) {
 		forbidden []string
 		wire      string
 	}{
-		{"claude", "claude-sonnet", []string{"<persona>", "<rules>", "<mode>", "禁止预填助手回复"},
-			[]string{"CRITICAL", "MUST", "<thinking>"}, `{"effort":"low","forbid_assistant_prefill":true}`},
+		{"claude", "claude-sonnet", []string{"<persona>", "<rules>", "<mode>", "保持成熟优雅"},
+			[]string{"CRITICAL", "MUST", "<thinking>"}, `{"effort":"low"}`},
 		{"openai", "gpt-5", []string{"## L0 人格", "<style_anchors>", "反阿谀奉承"},
-			[]string{"Think step by step"}, `{"reasoning_effort":"low","resend_instructions_with_prev_id":true,"store":false}`},
+			[]string{"Think step by step"}, `{"reasoning_effort":"low","store":false}`},
 		{"gemini", "gemini-pro", []string{"<style_anchors>"}, nil,
-			`{"omit_ignored_sampling_params":true,"thinking_level":"low"}`},
-		{"deepseek", "deepseek-chat", []string{"## 模型校准", "reasoning_content", "短句"}, nil,
-			`{"enable_thinking":false,"reasoning_effort":"high"}`},
-		{"qwen", "qwen3", []string{"语言纪律", "工具参数", "必填项"}, nil,
+			`{"thinking_level":"low"}`},
+		{"deepseek", "deepseek-chat", []string{"## 表达", "短句"}, nil,
+			`{"enable_thinking":false}`},
+		{"qwen", "qwen3", []string{"独立语言规则段", "必填项"}, nil,
 			`{"enable_thinking":false,"preserve_thinking":false,"temperature":0.7,"top_k":20,"top_p":0.8}`},
 	} {
 		t.Run(tc.family, func(t *testing.T) {
@@ -212,7 +212,7 @@ func TestModelFamilies(t *testing.T) {
 			}
 			if tc.family == "gemini" {
 				examples := regexp.MustCompile(`(?s)<example [^>]+>\n<user>.*?</user>\n<assistant>.*?</assistant>\n</example>`)
-				if n := len(examples.FindAllString(got.StaticSystemShell, -1)); n < 3 {
+				if n := len(examples.FindAllString(got.StaticSystemShell, -1)); n != 1 {
 					t.Errorf("got %d isomorphic examples, want a static anchor", n)
 				}
 			}
@@ -334,7 +334,7 @@ func TestFlexibleGenericPersonaAndCustomModes(t *testing.T) {
 	if compiled.ActiveMode != "assistant" {
 		t.Fatalf("default compile ActiveMode = %q, want assistant", compiled.ActiveMode)
 	}
-	if !strings.Contains(compiled.StaticSystemShell, "working_principles") {
+	if !strings.Contains(compiled.StaticSystemShell, "先验证事实，再下结论") {
 		t.Fatalf("expected custom IR section working_principles in static shell:\n%s", compiled.StaticSystemShell)
 	}
 	if strings.Contains(compiled.StaticSystemShell, "tilde_allowed") {

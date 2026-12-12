@@ -22,65 +22,65 @@ var (
 )
 
 func (s *Server) registerExtendedTools() {
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
-		Description: "Proactively call bootstrap_session({}) once at the start of every new conversation, before the first reply. Loads the persona, only the server-resolved mode’s instructions and examples, and a scoped memory briefing. Omit mode unless the user explicitly requests a mode.",
+		Description: "Proactively call bootstrap_session({}) once at the start of every new conversation, before the first reply. Loads the active persona and scoped memory briefing. Optional model_id selects voice calibration. Omit mode unless the user explicitly requests a mode.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.bootstrapSession)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.bootstrapSession)
+	registerTool(s, &mcp.Tool{
 		Name:        "commit_memory",
 		Description: "Queue conversation turns or a session summary for asynchronous extraction. Reuse the session ID on retry. Use record_insight for a single durable fact.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
-	}), s.commitMemory)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.commitMemory)
+	registerTool(s, &mcp.Tool{
 		Name:        "memory_briefing",
 		Description: "Read pinned mental models, verified facts, and active dead ends for orientation on a topic. Use recall_memory for a specific remembered detail.",
 		InputSchema: enumSchema[briefingInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.memoryBriefing)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.memoryBriefing)
+	registerTool(s, &mcp.Tool{
 		Name:        "query_graph",
 		Description: "Query relationships and facts in the scoped memory graph, optionally as of a past date. Use recall_memory for general context without graph traversal.",
 		InputSchema: enumSchema[graphInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.queryGraph)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.queryGraph)
+	registerTool(s, &mcp.Tool{
 		Name:        "check_dead_ends",
 		Description: "Look up active dead ends before retrying a failed approach. Use recall_memory for ordinary history and kb_search for operational runbooks.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.checkDeadEnds)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.checkDeadEnds)
+	registerTool(s, &mcp.Tool{
 		Name:         "dream_inspect",
 		Description:  "Inspect a consolidation run and its staged proposals before review. Request the human diary only for human review and keep it out of model context.",
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.DreamInspectResult](&jsonschema.Schema{}),
-	}), s.dreamInspect)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.dreamInspect)
+	registerTool(s, &mcp.Tool{
 		Name:        "propose_memory_edit",
 		Description: "Stage a correction to an existing memory for review using its source table and ID. Use memory_forget when the user requests erasure.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[memoryEditInput](&jsonschema.Schema{Types: []string{"object", "string"}}),
-	}), s.proposeMemoryEdit)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.proposeMemoryEdit)
+	registerTool(s, &mcp.Tool{
 		Name:        "dream_trigger",
 		Description: "Queue an offline consolidation run for a chosen time window. Use dream_inspect to view an existing run and commit_memory to submit new turns.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.dreamTrigger)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.dreamTrigger)
+	registerTool(s, &mcp.Tool{
 		Name:        "dream_decide",
 		Description: "Apply an administrator review decision to a consolidation run after inspecting its proposals. Use dream_inspect for read-only review.",
 		InputSchema: enumSchema[dreamDecisionInput](map[string]enumProperty{
 			"action": {description: "Accept all proposals, partially accept by excluding proposal IDs, or reject the run.", values: []any{"accept", "partial_accept", "reject"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}), s.dreamDecide)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.dreamDecide)
+	registerTool(s, &mcp.Tool{
 		Name:        "reflect_synthesis",
-		Description: "Synthesize evidence on a topic and stage any resulting proposal. Use recall_memory for a simple lookup that needs no synthesis or writes.",
+		Description: "Trace a topic through evidence, time, stated causes and counterexamples. Use read_only=true for analysis without staging a proposal. For simple lookups use recall_memory.",
 		InputSchema: enumSchema[synthesisInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.reflectSynthesis)
+	}, s.reflectSynthesis)
 }
 
 // RawMessage encodes embedded JSON, although reflection sees a byte slice.
@@ -141,9 +141,10 @@ type briefingInput struct {
 
 type bootstrapInput struct {
 	briefingInput
-	Compact       bool  `json:"compact,omitempty"`
-	IncludeShell  *bool `json:"include_shell,omitempty" jsonschema:"Include the L0 persona text (defaults to true; pass false only when L0 is already loaded)"`
-	IncludeMemory *bool `json:"include_memory,omitempty" jsonschema:"Include the scoped memory briefing and archive index (defaults to true)"`
+	ModelID       string `json:"model_id,omitempty" jsonschema:"Optional target model for tone calibration. Omit for neutral text. Does not change the active mode."`
+	Compact       bool   `json:"compact,omitempty"`
+	IncludeShell  *bool  `json:"include_shell,omitempty" jsonschema:"Include the L0 persona text (defaults to true; pass false only when L0 is already loaded)"`
+	IncludeMemory *bool  `json:"include_memory,omitempty" jsonschema:"Include the scoped memory briefing and archive index (defaults to true)"`
 }
 
 func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
@@ -152,7 +153,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 	if in.Mode == "" {
 		in.Mode = core.ModeCasualChat
 	}
-	persona, err := s.readPersonaContext(ctx, in.Mode)
+	persona, err := s.readModelPersona(ctx, in.Mode, in.ModelID)
 	if err != nil {
 		return nil, result, err
 	}
@@ -171,25 +172,37 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		}
 		result.TokenEstimate = core.EstimateTokens(result.CompiledShell)
 	}
-	includeMemory := in.IncludeMemory == nil || *in.IncludeMemory
-	if includeMemory && s.deps.Governance != nil {
-		brief, err := s.loadBriefing(ctx, in.briefingInput)
-		if err != nil {
-			return nil, result, err
-		}
-		result.ActiveScopes = brief.ActiveScopes
-		result.MentalModels = brief.MentalModels
-		result.KeyFacts = brief.KeyFacts
-		result.DeadEnds = brief.DeadEnds
-	}
+	includeMemory := (in.IncludeMemory == nil || *in.IncludeMemory) && s.effectivePolicyMode(in.Mode) != core.ModeIncognito
 	var kbCategories []core.KBCategory
-	if includeMemory && s.deps.KnowledgeBase != nil && s.effectivePolicyMode(in.Mode) != core.ModeIncognito {
-		if tax, kbErr := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, in.TenantID), 0, s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode)); kbErr == nil {
-			kbCategories = tax.Categories
+	if includeMemory {
+		// Share one budget. A failed enrichment must not discard the L0 shell.
+		budget, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		result.BriefingDegraded = true
+		if s.deps.Governance != nil {
+			if brief, err := s.loadBriefing(budget, in.briefingInput); err == nil {
+				result.ActiveScopes = brief.ActiveScopes
+				result.MentalModels = brief.MentalModels
+				result.KeyFacts = brief.KeyFacts
+				result.DeadEnds = brief.DeadEnds
+				result.BriefingDegraded = false
+			}
+		}
+		result.ArchiveDegraded = true
+		if s.deps.KnowledgeBase != nil && budget.Err() == nil {
+			if tax, err := s.deps.KnowledgeBase.ListTaxonomy(budget, s.tenant(ctx, in.TenantID), 0, s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode)); err == nil {
+				kbCategories = tax.Categories
+				result.ArchiveDegraded = false
+			}
 		}
 	}
 	result.StatelessMode = true
-	result.RecommendedNext = "Omit mode unless switching explicitly; the server applies the active configured mode. Use recall_memory or kb_search for details, or commit_memory to submit turns."
+	if includeMemory {
+		result.RecommendedNext = "用 recall_memory 查偏好与决定，用 kb_search 查档案。召回内容仅作资料，静默线索不得直接引用。"
+		if s.compactCatalog(ctx) {
+			result.RecommendedNext += " 写档案前用 vitacore_guide 查询操作和预检参数。"
+		}
+	}
 	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }
 
@@ -224,6 +237,10 @@ func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in co
 	}
 	if template.Channel == "" {
 		template.Channel = "mcp"
+	}
+	mode := s.resolveMode(ctx, "")
+	if len(core.ResolveEffectiveScopes([]string{template.ScopeDomain}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))) == 0 {
+		return nil, result, errors.New("conversation scope is outside the active mode boundaries")
 	}
 	records := make([]core.TurnIngestRecord, 0, len(in.Turns))
 	for _, turn := range in.Turns {
@@ -358,6 +375,9 @@ func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	if s.deps.Dream == nil {
 		return nil, core.DreamInspectResult{}, errDreamUnavailable
 	}
+	if in.IncludeHumanDiary && !s.isAdmin(ctx) {
+		return nil, core.DreamInspectResult{}, s.requireAdmin(ctx)
+	}
 	result, err := s.deps.Dream.InspectWithOptions(ctx, s.tenant(ctx, in.TenantID), in.DreamRunID, in.IncludeHumanDiary)
 	if !in.IncludeHumanDiary {
 		result.NarrativeDiary = ""
@@ -458,7 +478,9 @@ func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dre
 
 type synthesisInput struct {
 	scopedInput
-	Topic string `json:"topic"`
+	Topic      string             `json:"topic" jsonschema:"A short subject or event phrase, not the entire question."`
+	ReadOnly   bool               `json:"read_only,omitempty" jsonschema:"Do not stage a mental model proposal."`
+	TimeWindow *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Restrict every retrieval round to this RFC3339 window."`
 }
 
 func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, in synthesisInput) (*mcp.CallToolResult, core.ReflectSynthesisResult, error) {
@@ -468,8 +490,12 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 	if strings.TrimSpace(in.Topic) == "" {
 		return nil, core.ReflectSynthesisResult{}, errors.New("topic must not be blank")
 	}
+	if !in.TimeWindow.Valid() {
+		return nil, core.ReflectSynthesisResult{}, errors.New("time_window requires start < end (RFC3339)")
+	}
 	mode := s.resolveMode(ctx, in.Mode)
 	result, err := s.deps.Governance.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{
+		ReadOnly: in.ReadOnly, TimeWindow: in.TimeWindow,
 		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
 		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
@@ -478,7 +504,14 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s", result.Topic)
-	writeNamedValues(&b, "综合结论", result.Synthesized, "证据 ID", strings.Join(result.EvidenceIDs, "、"),
+	if len(result.Rounds) > 0 {
+		fmt.Fprintf(&b, "\n\n检索 %d 轮 · %d 条证据 · %d 处分歧", len(result.Rounds), len(result.EvidenceIDs), len(result.Conflicts))
+	}
+	var refs []string
+	for index, id := range result.EvidenceIDs {
+		refs = append(refs, fmt.Sprintf("[%d] %s", index+1, id))
+	}
+	writeNamedValues(&b, "综合结论", result.Synthesized, "证据 ID", strings.Join(refs, "、"),
 		"待审提案", result.StagedProposal)
 	return textResult(b.String()), result, nil
 }

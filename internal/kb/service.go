@@ -550,7 +550,7 @@ func (s *Service) updateRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 		return core.KBRecordWriteResult{}, err
 	}
 	if in.ExpectedVersion != nil && cur.CurrentVersion != *in.ExpectedVersion {
-		return core.KBRecordWriteResult{}, fmt.Errorf("version conflict: expected v%d, current is v%d", *in.ExpectedVersion, cur.CurrentVersion)
+		return core.KBRecordWriteResult{}, fmt.Errorf("version conflict: expected v%d, current is v%d. Read the latest record and merge your changes before retrying", *in.ExpectedVersion, cur.CurrentVersion)
 	}
 	merged, redactions, err := s.mergeUpdateFields(cur, in)
 	if err != nil {

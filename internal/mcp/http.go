@@ -132,6 +132,14 @@ func (s *Server) HTTPHandler() http.Handler {
 		if req.Method == http.MethodPost && !checkRoutingHeaders(w, req, isLegacy && sessionID == "") {
 			return
 		}
+		profile := req.URL.Query().Get("profile")
+		if profile != "" && profile != "full" && profile != "agent" {
+			http.Error(w, "profile must be agent or full", http.StatusBadRequest)
+			return
+		}
+		if profile == "full" || (isLegacy && profile == "") {
+			req = req.WithContext(context.WithValue(req.Context(), fullCatalogKey{}, true))
+		}
 		if qMode := strings.TrimSpace(req.URL.Query().Get("mode")); qMode != "" {
 			req = req.WithContext(context.WithValue(req.Context(), clientModeContextKey{}, core.PersonaMode(qMode)))
 		}

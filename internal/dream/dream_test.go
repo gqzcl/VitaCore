@@ -411,6 +411,21 @@ func TestDreamPG18StageApplyRollback(t *testing.T) {
 	if got := db.liveRows(t); !reflect.DeepEqual(got, before) {
 		t.Fatal("staging mutated live rows")
 	}
+	var draft modelChange
+	for _, proposal := range result.Proposals {
+		if proposal.ActionType == "upsert_mental_model" {
+			var candidate modelChange
+			if err := json.Unmarshal(proposal.AfterState, &candidate); err != nil {
+				t.Fatal(err)
+			}
+			if candidate.TopicSlug == "write-locks" {
+				draft = candidate
+			}
+		}
+	}
+	if len(draft.Patterns) != 1 || len(draft.Patterns[0].EvidenceIDs) != 3 || !strings.Contains(draft.Markdown, "跨会话观察（非规则）") {
+		t.Fatalf("missing grounded pattern: %+v", draft)
+	}
 	counts := make(map[string]int)
 	excluded := ""
 	for _, p := range result.Proposals {

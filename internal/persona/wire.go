@@ -14,22 +14,22 @@ func wireOverrides(family string, mode core.PersonaMode, config modeConfig, patc
 	case "openai":
 		return snapshotJSON(document{
 			"store": false, "reasoning_effort": effort(perMode, "reasoning_effort", level),
-			"resend_instructions_with_prev_id": true,
 		})
 	case "claude":
 		return snapshotJSON(document{
-			"effort": effort(perMode, "effort", level), "forbid_assistant_prefill": true,
+			"effort": effort(perMode, "effort", level),
 		})
 	case "gemini":
 		return snapshotJSON(document{
-			"thinking_level": effort(perMode, "thinking_level", level), "omit_ignored_sampling_params": true,
+			"thinking_level": effort(perMode, "thinking_level", level),
 		})
 	case "deepseek":
-		work, _ := patch.Thinking[string(core.ModeWorkEngineering)].(map[string]any)
-		return snapshotJSON(document{
-			"reasoning_effort": effort(perMode, "reasoning_effort", effort(work, "reasoning_effort", "high")),
-			"enable_thinking":  thinkingEnabled(perMode, mode, config),
-		})
+		enabled := thinkingEnabled(perMode, mode, config)
+		out := document{"enable_thinking": enabled}
+		if enabled {
+			out["reasoning_effort"] = effort(perMode, "reasoning_effort", level)
+		}
+		return snapshotJSON(out)
 	case "qwen":
 		enabled := thinkingEnabled(perMode, mode, config)
 		profile, temperature, topP := "non_thinking_mode", 0.7, 0.8

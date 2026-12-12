@@ -36,6 +36,7 @@ type Server struct {
 	mcpServer           *mcp.Server
 	overrideMu          sync.RWMutex
 	defaultDescriptions map[string]string
+	agent               agentCatalog
 	overrides           map[string]overrideEntry
 	runtimeDefaultMode  core.PersonaMode
 }
@@ -150,75 +151,29 @@ func NewServer(deps Dependencies) *Server {
 		}, &mcp.ServerOptions{
 			Instructions: serverInstructions,
 			SetCacheable: func(_ context.Context, req mcp.Request, cache *mcp.Cacheable) {
-				if _, ok := req.(*mcp.ListToolsRequest); ok {
+				switch req.(type) {
+				case *mcp.ListToolsRequest, *mcp.ServerRequest[*mcp.DiscoverParams]:
 					cache.CacheScope = "private"
 				}
 			},
 		}),
 	}
-	s.mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if req != nil {
-				if extra := req.GetExtra(); extra != nil && extra.Header != nil {
-					tier, forceWork, _, ok := s.resolveHTTPAuth(extra.Header)
-					if !ok {
-						return nil, errors.New(unauthorizedMessage)
-					}
-					ctx = context.WithValue(ctx, callerTierContextKey{}, tier)
-					ctx = context.WithValue(ctx, forceWorkModeContextKey{}, forceWork)
-					if hdrMode := strings.TrimSpace(extra.Header.Get("X-Pavo-Mode")); hdrMode != "" {
-						ctx = context.WithValue(ctx, clientModeContextKey{}, core.PersonaMode(hdrMode))
-					}
-				}
-			}
-			res, err := next(ctx, method, req)
-			if err == nil && method == "initialize" {
-				if initRes, ok := res.(*mcp.InitializeResult); ok && initRes != nil {
-					if custom, overridden := s.effectiveInstructions(); overridden {
-						cloned := *initRes
-						cloned.Instructions = custom
-						return &cloned, nil
-					}
-				}
-			}
-			if err == nil && method == "tools/list" {
-				if list, ok := res.(*mcp.ListToolsResult); ok && list != nil {
-					admin := s.isAdmin(ctx)
-					filtered := *list
-					filtered.Tools = make([]*mcp.Tool, 0, len(list.Tools))
-					for _, tool := range list.Tools {
-						if !admin && adminOnlyTools[tool.Name] {
-							continue
-						}
-						if custom, overridden := s.toolOverride(tool.Name); overridden {
-							tCopy := *tool
-							tCopy.Description = custom
-							filtered.Tools = append(filtered.Tools, &tCopy)
-						} else {
-							filtered.Tools = append(filtered.Tools, tool)
-						}
-					}
-					return &filtered, nil
-				}
-			}
-			return res, err
-		}
-	})
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	s.mcpServer.AddReceivingMiddleware(s.receive)
+	registerTool(s, &mcp.Tool{
 		Name:        "recall_memory",
-		Description: "Retrieve scoped explicit facts, silent subconscious hints, and graveyard warnings before answering about the user, preferences, past decisions, or history. Omit mode unless switching; use kb_search for structured project documents.",
+		Description: "Retrieve scoped facts, silent hints and graveyard warnings. For history use '上周 部署', 'last week deployment', or a time_window with a topic or 'timeline'. Omit mode unless switching; use kb_search for project documents.",
 		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.recallMemory)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.recallMemory)
+	registerTool(s, &mcp.Tool{
 		Name:        "record_insight",
 		Description: "Record one durable fact or preference. Non-conflicting insights take effect immediately as verified; exclusive fact conflicts stage as candidates for update_memory or review. Use commit_memory for conversation turns.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.recordInsight)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.recordInsight)
+	registerTool(s, &mcp.Tool{
 		Name:        "update_memory",
 		Description: "Directly update or supersede an existing recalled memory (episode or fact edge) by memory_id when the user changes preferences, updates status, or corrects an outdated detail—without creating a blocking tombstone.",
 		InputSchema: enumSchema[updateMemoryInput](map[string]enumProperty{
@@ -226,38 +181,48 @@ func NewServer(deps Dependencies) *Server {
 			"mode":               modeProperty,
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-	}), s.updateMemory)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+	}, s.updateMemory)
+	registerTool(s, &mcp.Tool{
 		Name:        "memory_forget",
-		Description: "Erase a memory by recalled item ID, claim, or session lineage and block its re-ingestion. Use update_memory when correcting or updating a preference/fact so the new value is not blocked by a tombstone.",
+		Description: "Only on explicit erasure requests. Choose exactly one memory_id, claim or session_id. Blocks re-ingestion. Use update_memory when correcting or updating a preference/fact so the new value is not blocked by a tombstone.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
-	}), s.forgetMemory)
+	}, s.forgetMemory)
 	s.registerExtendedTools()
 	s.registerKBTools()
+	s.registerAgentCatalog()
 	s.registerResources()
 	s.loadOverrides(context.Background())
 	return s
 }
 
 type recallInput struct {
-	Query            string   `json:"query"`
-	Scopes           []string `json:"scopes,omitempty"`
-	Mode             string   `json:"mode,omitempty"`
-	HasWorkTools     bool     `json:"has_work_tools,omitempty"`
-	BudgetTokens     int      `json:"budget_tokens,omitempty"`
-	IncludeGraveyard bool     `json:"include_graveyard,omitempty"`
-	TenantID         string   `json:"tenant_id,omitempty"`
+	Query            string             `json:"query"`
+	TimeWindow       *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Filter episodes by occurrence and facts by validity overlap. Overrides date inference."`
+	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates including timezone offset."`
+	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain retrieval ranks of returned explicit episodes and facts only."`
+	Scopes           []string           `json:"scopes,omitempty"`
+	Mode             string             `json:"mode,omitempty"`
+	HasWorkTools     bool               `json:"has_work_tools,omitempty"`
+	BudgetTokens     int                `json:"budget_tokens,omitempty"`
+	IncludeGraveyard bool               `json:"include_graveyard,omitempty"`
+	TenantID         string             `json:"tenant_id,omitempty"`
 }
 
 func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in recallInput) (*mcp.CallToolResult, core.RecallPacket, error) {
 	if strings.TrimSpace(in.Query) == "" {
 		return nil, core.RecallPacket{}, errors.New("query must not be blank")
 	}
+	if !in.TimeWindow.Valid() {
+		return nil, core.RecallPacket{}, errors.New("time_window requires start < end (RFC3339)")
+	}
 	tenant := s.tenant(ctx, in.TenantID)
 	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
 	packet, err := s.deps.Memory.Recall(ctx, core.RecallRequest{
 		TenantID:         tenant,
 		QueryText:        in.Query,
+		TimeWindow:       in.TimeWindow,
+		QueryTimestamp:   in.QueryTimestamp,
+		Trace:            in.Trace,
 		AllowedScopes:    in.Scopes,
 		ActiveMode:       s.effectivePolicyMode(mode),
 		HasWorkTools:     s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
@@ -277,7 +242,7 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 }
 
 type insightInput struct {
-	Summary           string     `json:"summary"`
+	Summary           string     `json:"summary" jsonschema:"One self-contained durable fact. For a graph fact supply subject_entity, predicate and object_value together."`
 	ScopeDomain       string     `json:"scope_domain,omitempty"`
 	ThematicScope     string     `json:"thematic_scope,omitempty"`
 	SessionID         string     `json:"session_id,omitempty"`
@@ -301,6 +266,9 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 	// Reject protected targets on the write path. L0 inspection uses a separate tool.
 	if mentionsL0(in.ScopeDomain, in.ThematicScope, in.SessionID, in.MentionPolicy, in.SubjectEntity, in.Predicate) {
 		return nil, core.InsightResult{}, errors.New("L0 persona and immutable rules are read-only")
+	}
+	if err := checkFact(in.SubjectEntity, in.Predicate, in.ObjectValue, in.IsObjectEntity, in.ValidFrom, in.ValidTo); err != nil {
+		return nil, core.InsightResult{}, err
 	}
 	channel := core.DisclosureChannel(in.DisclosureChannel)
 	switch channel {
@@ -354,7 +322,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 }
 
 type updateMemoryInput struct {
-	MemoryID          string     `json:"memory_id"`
+	MemoryID          string     `json:"memory_id" jsonschema:"Copy the ID from recall_memory or query_graph."`
 	NewContent        string     `json:"new_content"`
 	Reason            string     `json:"reason,omitempty"`
 	ScopeDomain       string     `json:"scope_domain,omitempty"`
@@ -373,6 +341,9 @@ type updateMemoryInput struct {
 func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in updateMemoryInput) (*mcp.CallToolResult, core.MemoryUpdateResult, error) {
 	if strings.TrimSpace(in.MemoryID) == "" || strings.TrimSpace(in.NewContent) == "" {
 		return nil, core.MemoryUpdateResult{}, errors.New("memory_id and new_content must not be blank")
+	}
+	if err := checkInterval(in.ValidFrom, in.ValidTo); err != nil {
+		return nil, core.MemoryUpdateResult{}, err
 	}
 	if mentionsL0(in.MemoryID, in.ScopeDomain, in.ObjectValue) {
 		return nil, core.MemoryUpdateResult{}, errors.New("L0 persona and immutable rules are read-only")
@@ -432,8 +403,9 @@ type forgetInput struct {
 }
 
 func (s *Server) forgetMemory(ctx context.Context, _ *mcp.CallToolRequest, in forgetInput) (*mcp.CallToolResult, core.ForgetResult, error) {
-	if strings.TrimSpace(in.MemoryID) == "" && strings.TrimSpace(in.Claim) == "" && strings.TrimSpace(in.SessionID) == "" {
-		return nil, core.ForgetResult{}, errors.New("memory_id, claim, or session_id is required")
+	in.MemoryID, in.Claim, in.SessionID = strings.TrimSpace(in.MemoryID), strings.TrimSpace(in.Claim), strings.TrimSpace(in.SessionID)
+	if err := checkForgetTarget(in.MemoryID, in.Claim, in.SessionID); err != nil {
+		return nil, core.ForgetResult{}, err
 	}
 	if mentionsL0(in.MemoryID, in.Claim, in.SessionID, in.ScopeDomain) {
 		return nil, core.ForgetResult{}, errors.New("L0 persona and immutable rules are read-only")

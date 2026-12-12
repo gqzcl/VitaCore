@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CanonTab, PersonaEditTarget, VitaCtx } from '../App';
 import { McpToolsEditor } from '../components/McpToolsEditor';
+import { PersonaPreview } from '../components/PersonaPreview';
 import { PersonaEditor } from '../components/PersonaEditor';
 import {
   enginesFromOverview,
@@ -134,7 +135,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
               <h2>
                 {ov?.display_name ?? p?.display_name ?? 'Vita'}
                 {(ov?.playful_short_name || p?.playful_short_name) && (
-                  <span className="aka">（偶用自称：{ov?.playful_short_name ?? p?.playful_short_name}）</span>
+                  <span className="aka">（昵称：{ov?.playful_short_name ?? p?.playful_short_name}）</span>
                 )}
               </h2>
               {ov?.archetype && <p className="id-archetype">{ov.archetype}</p>}
@@ -312,7 +313,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                     {f.description && <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>{f.description}</p>}
                     <p className="mc-dir">{f.directive}</p>
                     <div className="mc-meta">
-                      <span>温度上限 {f.warmth.toFixed(2)}</span>
+                      <span>{on ? '正在预览' : '点击预览'}</span>
                       <button
                         type="button"
                         className="btn-link-pill"
@@ -351,6 +352,8 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
               })}
             </div>
           </section>
+
+          {ctx.source.kind === 'live' && <PersonaPreview ctx={ctx} />}
 
           <section className="canon-sec">
             <div className="sec-head">
@@ -395,6 +398,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                     </div>
                     <div className="ac-user"><span>你</span><p>{a.user_utterance}</p></div>
                     <div className="ac-vita"><span>{ov?.display_name ?? p?.display_name ?? '助手'}</span><p>{a.assistant_exemplar}</p></div>
+                    {a.reminder && <p className="ac-why">接续提醒 · {a.reminder}</p>}
                     {a.rationale && <p className="ac-why">{a.rationale}</p>}
                   </article>
                 ))}

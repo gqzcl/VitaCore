@@ -382,7 +382,7 @@ func checkedEvidenceTurns(ctx context.Context, tx pgx.Tx, tenant string, ev evid
 	if len(ev.Episodes) > 0 {
 		rows, err := tx.Query(ctx, `SELECT episode_id FROM memory_episodes e
 			WHERE tenant_id = $1 AND scope_domain = $2 AND episode_id = ANY($3::uuid[])
-			AND lifecycle_state <> 'forgotten' AND trust_state NOT IN ('rejected','quarantined')
+			AND lifecycle_state <> 'forgotten' AND trust_state IN ('verified','corroborated')
 			AND source_trust_tier IN ('user_explicit','user_implicit','assistant_derived')
 			AND disclosure_channel = 'explicit' AND mention_policy = 'proactive_ok'
 			AND cardinality(source_turn_ids) > 0 AND source_turn_ids <@ $4::uuid[]

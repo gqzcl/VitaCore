@@ -1,6 +1,6 @@
 # VitaCore (`pavo`) 个人与 Agent 共享知识档案库 (`kb`) 规格与使用指南
 
-## 1. 定位与与 L0–L3 记忆层的边界
+## 1. 定位与 L0–L3 记忆层的边界
 
 **知识档案库 (`kb`)** 是 VitaCore 在既有 L0–L3 自动记忆体系之外提供的**显式分类档案子系统**。它面向“人与 Agent 共同维护、长期复用、按分类检索与版本追溯”的结构化/长文知识，采用“人机同源、单一底座”设计：Web 管理台、CLI 与外部 Agent 共用同一套 PostgreSQL 18 表结构、安全防线与 MCP 接口。
 
@@ -109,7 +109,7 @@
 
 ## 5. Agent 接入：18 个 MCP 工具与 2 个只读资源
 
-所有工具与资源均同时暴露在 `POST /mcp`、`POST /mcp/legacy` 与 `pavo mcp-stdio`（全站共 31 个工具、6 个资源/模板，其中知识档案库占 18 工具 + 2 资源）。
+下表列出完整目录中的 18 个档案操作。普通 Agent 默认直接使用 `kb_search`、`kb_get_record`，其余授权操作经 `vitacore_read`、`vitacore_write`、`vitacore_manage` 调用。用 `vitacore_guide` 获取参数与预检示例。分组创建要求 `category_slug`，分组更新要求 `expected_version`。详见 [Agent 接入指南](MCP_AGENT.md)。
 
 ### 5.1 MCP 工具清单 ([kb_tools.go](../internal/mcp/kb_tools.go))
 

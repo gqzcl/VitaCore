@@ -606,6 +606,7 @@ export interface PersonaAnchorView {
   mode_label: string;
   is_static_prefix: boolean;
   is_a_anchor_pair: boolean;
+  reminder?: string;
   user_utterance: string;
   assistant_exemplar: string;
   rationale?: string;
@@ -672,6 +673,8 @@ export interface SavePersonaResult {
 }
 
 export interface McpToolDescriptor {
+  agent_entry?: string;
+  agent_input_schema?: Record<string, unknown>;
   name: string;
   title_zh?: string;
   group?: string;
@@ -687,6 +690,7 @@ export interface McpToolDescriptor {
 }
 
 export interface McpToolCatalog {
+  agent_instructions?: string;
   default_instructions: string;
   effective_instructions: string;
   instructions_guide_zh?: string;

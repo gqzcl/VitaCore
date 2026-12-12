@@ -208,6 +208,29 @@ func TestRoutingAndBodyLimits(t *testing.T) {
 	}
 }
 
+func TestWindowedRecallTraceIsNotInjected(t *testing.T) {
+	h := NewHandler(Dependencies{Retriever: retrieveFunc(func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+		if req.TimeWindow == nil || req.QueryTimestamp == nil || !req.Trace {
+			t.Error("missing temporal request or trace")
+			return core.RecallPacket{}, nil
+		}
+		item := core.MemoryItem{Content: "部署", ScopeDomain: "work", OccurredAt: &req.TimeWindow.Start, Trace: &core.RecallTrace{LexicalRank: 1}}
+		return core.RecallPacket{TimeWindow: req.TimeWindow, ExplicitFacts: []core.MemoryItem{item}, SubconsciousHints: []core.MemoryItem{item}}, nil
+	})})
+	resp := request(t, h, http.MethodPost, "/internal/recall", `{"query":"部署","scopes":["work"],"trace":true,
+		"query_timestamp":"2026-12-12T00:00:00Z","time_window":{"start":"2026-12-11T00:00:00Z","end":"2026-12-12T00:00:00Z"}}`, nil)
+	out := decodeOK[recallResponse](t, resp)
+	if out.Packet.TimeWindow == nil || out.Packet.ExplicitFacts[0].Trace == nil || out.Packet.SubconsciousHints[0].Trace != nil ||
+		out.Packet.SubconsciousHints[0].OccurredAt != nil || strings.Count(out.EphemeralText, "2026-12-11") != 1 ||
+		strings.Contains(out.EphemeralText, "RRF") || strings.Contains(out.EphemeralText, "lexical_rank") {
+		t.Fatalf("unexpected trace boundary: %+v", out)
+	}
+	bad := request(t, h, http.MethodPost, "/internal/recall", `{"query":"部署","time_window":{"start":"2026-12-11T00:00:00Z"}}`, nil)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatal("accepted incomplete time window")
+	}
+}
+
 func TestRecallScopeAndRendering(t *testing.T) {
 	requests := make(chan core.RecallRequest, 1)
 	h := NewHandler(Dependencies{Config: config.Config{TenantID: "local-tenant"}, Retriever: retrieveFunc(
@@ -450,7 +473,7 @@ func TestRecallCompactPersonaOnly(t *testing.T) {
 	}
 	select {
 	case req := <-exports:
-		if req.Target != "compact" || req.Format != "compact" || req.Mode != core.ModeWorkAnalysis || req.IncludeMCPProtocol {
+		if req.Target != "compact" || req.Format != "compact" || req.Mode != core.ModeWorkAnalysis || !req.IncludeMCPProtocol {
 			t.Errorf("unexpected export request: %+v", req)
 		}
 	default:

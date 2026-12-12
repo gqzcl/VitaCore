@@ -93,7 +93,7 @@ func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.Comp
 	}
 	opts.Mode = mode
 	family := core.DetectModelFamily(opts.ModelID)
-	patch := s.patchFor(family)
+	patch := s.patchForModel(family, opts.ModelID)
 	date := now.UTC().Format(time.DateOnly)
 	l0, anchors := renderPrefix(s, family, mode, config, patch, date, opts.Packet.PinnedMentalModels)
 	shell := l0 + anchors
@@ -124,7 +124,15 @@ func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.Comp
 }
 
 // GetPersonaContext describes the active L0 snapshot and requested mode.
-func (c *Compiler) GetPersonaContext(_ context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
+func (c *Compiler) GetPersonaContext(ctx context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
+	return c.GetPersonaContextForModel(ctx, mode, "")
+}
+
+// GetPersonaContextForModel lets MCP clients select presentation without changing isolation.
+func (c *Compiler) GetPersonaContextForModel(ctx context.Context, mode core.PersonaMode, modelID string) (core.PersonaContext, error) {
+	if err := ctx.Err(); err != nil {
+		return core.PersonaContext{}, err
+	}
 	s, mode, config, err := c.resolveMode(mode)
 	if err != nil {
 		return core.PersonaContext{}, err
@@ -133,16 +141,27 @@ func (c *Compiler) GetPersonaContext(_ context.Context, mode core.PersonaMode) (
 	for _, rule := range s.rules {
 		ruleIDs = append(ruleIDs, rule.ID)
 	}
-	modelText, compactModelText := renderPersonaModelText(s, mode, config)
+	family := "mcp"
+	if strings.TrimSpace(modelID) != "" {
+		family = core.DetectModelFamily(modelID)
+	}
+	patch := s.patchForModel(family, modelID)
+	full, examples := renderPrefix(s, family, mode, config, patch, "", nil)
+	short := renderInstructions(s, family, config, patch, "", true)
+	shellFamily, shellPatch := family, patch
+	if family == "mcp" {
+		shellFamily, shellPatch = "openai", s.patchFor("openai")
+	}
+	shell, staticExamples := renderPrefix(s, shellFamily, mode, config, shellPatch, time.Now().UTC().Format(time.DateOnly), nil)
 	return core.PersonaContext{
 		PersonaID: s.personaID, DisplayName: s.identity.DisplayName, PlayfulShortName: s.identity.PlayfulShortName,
 		GitCommitSHA: s.commitSHA, CanonicalHash: s.hash, ActiveMode: mode,
 		ModeLabel: config.Label, StyleDirective: config.StyleDirective,
 		AllowedDomains: slices.Clone(config.AllowedDomains), BlockedDomains: slices.Clone(config.BlockedDomains),
 		TildeAllowed: config.TildeAllowed, PlayfulAllowed: config.PlayfulSelfAllowed,
-		StaticShell:      renderShell(s, "openai", mode, config, s.patchFor("openai"), time.Now().UTC().Format(time.DateOnly), nil),
-		ModelText:        modelText,
-		CompactModelText: compactModelText,
+		StaticShell:      shell + staticExamples,
+		ModelText:        strings.TrimSpace(full + examples),
+		CompactModelText: strings.TrimSpace(short),
 		ImmutableRuleIDs: ruleIDs, ReadOnlyL0: true,
 	}, nil
 }
@@ -230,10 +249,41 @@ func (c *Compiler) Overview() PersonaOverview {
 }
 
 func (s *snapshot) patchFor(family string) modelPatch {
-	for _, patch := range s.patches {
-		if patch.Family == family {
-			return patch
+	return s.patchForModel(family, "")
+}
+
+// Lower priorities sort first, as in ListModelCalibrationPatches. Resolve
+// ties by specificity. An unmatched model alias uses the broad family preset.
+func (s *snapshot) patchForModel(family, id string) modelPatch {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	var best, fallback modelPatch
+	var priority int32
+	for _, p := range s.patches {
+		if p.Family != family {
+			continue
+		}
+		pattern := strings.ToLower(p.Pattern)
+		prefix := strings.TrimRight(pattern, "%*")
+		wildcard := prefix != pattern
+		if wildcard && (fallback.Family == "" || len(pattern) < len(fallback.Pattern)) {
+			fallback = p
+		}
+		if id == "" || !(id == pattern || wildcard && strings.HasPrefix(id, prefix)) {
+			continue
+		}
+		rank := int32(100)
+		if p.Priority != nil {
+			rank = *p.Priority
+		}
+		if best.Family == "" || rank < priority || rank == priority && (id == pattern || strings.ToLower(best.Pattern) != id && len(pattern) > len(best.Pattern)) {
+			best, priority = p, rank
 		}
 	}
-	return modelPatch{}
+	if best.Family != "" {
+		return best
+	}
+	return fallback
 }

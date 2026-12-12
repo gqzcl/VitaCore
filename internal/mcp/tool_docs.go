@@ -1,6 +1,6 @@
 package mcp
 
-const serverInstructionsGuideZH = "全局指令会在每次 MCP 客户端建立连接（initialize）时最先下发给模型，决定模型何时主动读取记忆、何时写入偏好或知识档案，以及何时保持静默与边界隔离。若只想微调引导策略，建议保留「不要随意猜测 mode、L0 只读、区分记忆与 KB 档案」三条约束。"
+const serverInstructionsGuideZH = "全局指令通过 initialize 和 server/discover 下发。自定义指令会替换精简和完整目录的默认指令。建议保留服务端决定 mode、L0 只读、记忆与档案分工，并提示精简目录客户端使用 vitacore_guide。"
 
 // ToolDocMeta holds human-readable Chinese guidance explaining a tool's actual role, scope, and key arguments.
 type ToolDocMeta struct {
@@ -13,21 +13,26 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
+	guideTool:  {TitleZH: "操作指南与参数预检", Group: "session", AccessMode: "read", FunctionSummaryZH: "按操作返回真实输入结构、调用示例与写入规范，预检不执行操作。", WhenToUseZH: "首次使用某项操作或检查草稿时调用。", ParamsSummaryZH: "留空列出操作，action 查询用法，另传 params 检查输入。"},
+	readTool:   {TitleZH: "扩展查询", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "查询图谱、避坑记录、档案分类、版本与提案。", WhenToUseZH: "常规召回与档案搜索不足时调用。", ParamsSummaryZH: "action 选择只读操作，params 为参数对象。"},
+	writeTool:  {TitleZH: "档案写入与记忆整理", Group: "kb_write", AccessMode: "write", FunctionSummaryZH: "创建或更新档案、追加时间线、提交记忆提案与整理任务。", WhenToUseZH: "先搜索和阅读相关档案，按主题整理后写入。", ParamsSummaryZH: "action 和 params。创建指定 category_slug，更新提供 expected_version。"},
+	manageTool: {TitleZH: "档案关系与生命周期", Group: "kb_write", AccessMode: "destructive", FunctionSummaryZH: "维护链接、移入回收站、恢复或回滚档案。", WhenToUseZH: "明确需要管理档案时调用，回滚前先查历史版本。", ParamsSummaryZH: "action 和 params。仅支持软删除。"},
+
 	"bootstrap_session": {
 		TitleZH:           "加载会话人格与记忆",
 		Group:             "session",
 		AccessMode:        "read",
-		FunctionSummaryZH: "读取只读 L0 人格、当前情境的表达指令与示例，并按有效范围返回记忆简报和档案索引。",
+		FunctionSummaryZH: "读取只读 L0 人格、当前情境的表达指令及按模型选用的示例，并按有效范围返回记忆简报和档案索引。",
 		WhenToUseZH:       "每次新会话都在首次回复前主动用 {} 调用一次。仅查看人格时传 include_memory: false。",
-		ParamsSummaryZH:   "mode（默认由服务端决定）、include_shell（默认 true）、include_memory（默认 true）、compact（精简人格文本）、topic（焦点主题）",
+		ParamsSummaryZH:   "mode（默认由服务端决定）、include_shell（默认 true）、include_memory（默认 true）、model_id（可选目标模型）、compact（精简人格文本，不带示例）、topic（焦点主题）",
 	},
 	"recall_memory": {
-		TitleZH:           "四路混合记忆召回",
+		TitleZH:           "混合记忆召回与时间回溯",
 		Group:             "memory_read",
 		AccessMode:        "read",
 		FunctionSummaryZH: "结合语义向量、词法全文、图谱关系与时间衰减（Ebbinghaus），返回双通道结果：可引用事实（explicit_facts）、静默校准线索（subconscious_hints）与死胡同警告。",
 		WhenToUseZH:       "回答用户偏好、既往技术决策、个人习惯或历史上下文前调用；检索结构化项目文档/手册请改用 kb_search。",
-		ParamsSummaryZH:   "query（必填检索词）、scopes（限定域列表）、budget_tokens（预算）、include_graveyard（是否含死胡同）",
+		ParamsSummaryZH:   "query（如「上周 部署」「昨天发生了什么」）、time_window（RFC3339 start 含、end 不含）、query_timestamp（相对日期基准）、trace（显式结果命中排名）、scopes、budget_tokens、include_graveyard",
 	},
 	"memory_briefing": {
 		TitleZH:           "主题记忆简报",
@@ -97,9 +102,9 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		TitleZH:           "主题归纳并生成合并提案",
 		Group:             "memory_write",
 		AccessMode:        "write",
-		FunctionSummaryZH: "汇总指定主题下分散的事实与片段，提炼较高层次模式后在待审队列中生成一个暂存提案（不会直接覆盖现存长期心智模型）。",
+		FunctionSummaryZH: "多轮检索主题、关联事件和历史反证；分开标注时间顺序、因果陈述、跨会话观察与矛盾。存在分歧不写提案。",
 		WhenToUseZH:       "用户要求复盘、综合某一主题的多条历史经验并沉淀规律时使用；单纯读取请用 recall_memory。",
-		ParamsSummaryZH:   "topic（必填主题）、scopes（可选作用域）、mode（可选）",
+		ParamsSummaryZH:   "topic（主题短语）、scopes、mode、time_window（可选）、read_only（为 true 时只分析，不暂存）",
 	},
 	"dream_inspect": {
 		TitleZH:           "查看离线做梦巩固报告",

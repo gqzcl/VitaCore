@@ -188,7 +188,7 @@ func newWorkerCmd(loadCfg func() config.Config) *cobra.Command {
 }
 
 func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
-	var trust, mode string
+	var trust, mode, profile string
 	var forceWorkMode bool
 	cmd := &cobra.Command{
 		Use:   "mcp-stdio",
@@ -227,13 +227,14 @@ func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
 			fmt.Fprintf(os.Stderr, "pavo mcp-stdio ready (config=%s, tenant=%s, trust=%s, default_mode=%q, force_work_mode=%t)\n",
 				configSource(cfg), cfg.TenantID, trust, cfg.DefaultMode, cfg.ForceWorkMode)
 			warnDegradedDB(application)
-			err = application.MCPStdio.RunStdio(ctx)
+			err = application.MCPStdio.RunStdioProfile(ctx, profile)
 			if errors.Is(err, context.Canceled) {
 				return nil
 			}
 			return err
 		},
 	}
+	cmd.Flags().StringVar(&profile, "profile", "agent", "MCP 工具目录（agent 精简、full 兼容完整目录）")
 	cmd.Flags().StringVar(&trust, "trust", "", "stdio 信任级别（agent|admin，默认读取 PAVO_STDIO_TRUST）")
 	cmd.Flags().StringVar(&mode, "mode", "", "默认人格模态（work_engineering|work_analysis|casual_chat|incognito，默认读取 PAVO_DEFAULT_MODE）")
 	cmd.Flags().BoolVar(&forceWorkMode, "force-work-mode", false, "强制工程域隔离（也可通过 PAVO_FORCE_WORK_MODE 启用）")
@@ -306,18 +307,21 @@ func newSyncCmd(loadCfg func() config.Config) *cobra.Command {
 
 func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 	var (
-		modeStr   string
-		scopes    []string
-		workTools bool
-		budget    int
-		graveyard bool
-		asJSON    bool
-		format    string
-		timeoutMS int
+		fromStr, toStr, referenceStr string
+		reflectOnly                  bool
+		trace                        bool
+		modeStr                      string
+		scopes                       []string
+		workTools                    bool
+		budget                       int
+		graveyard                    bool
+		asJSON                       bool
+		format                       string
+		timeoutMS                    int
 	)
 	cmd := &cobra.Command{
 		Use:   "recall [query]",
-		Short: "在终端测试四路混合召回与双通道预算打包诊断",
+		Short: "检索记忆、按时间回溯并诊断双通道召回",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := loadCfg()
@@ -333,6 +337,26 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				return fmt.Errorf("unsupported format %q (expected text, json, or ephemeral)", format)
 			}
 
+			var window *core.RecallWindow
+			if reflectOnly && (outFormat == "ephemeral" || trace || graveyard || referenceStr != "" || cmd.Flags().Changed("budget")) {
+				return errors.New("--reflect supports text or json, scopes, mode and an explicit --from/--to window only")
+			}
+			if fromStr != "" || toStr != "" {
+				start, startErr := time.Parse(time.RFC3339, fromStr)
+				end, endErr := time.Parse(time.RFC3339, toStr)
+				window = &core.RecallWindow{Start: start, End: end}
+				if startErr != nil || endErr != nil || !window.Valid() {
+					return errors.New("recall requires --from < --to (RFC3339)")
+				}
+			}
+			var reference *time.Time
+			if referenceStr != "" {
+				stamp, err := time.Parse(time.RFC3339, referenceStr)
+				if err != nil {
+					return fmt.Errorf("parse --query-timestamp: %w", err)
+				}
+				reference = &stamp
+			}
 			effectiveMode := core.PersonaMode(strings.ToLower(strings.TrimSpace(modeStr)))
 			hasWorkTools := workTools || cfg.ForceWorkMode
 			workScope := hasWorkTools || strings.HasPrefix(string(effectiveMode), "work_")
@@ -373,7 +397,21 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				return errors.New("memory service unavailable")
 			}
 
+			if reflectOnly {
+				result, err := application.Memory.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{Topic: args[0], TenantID: cfg.TenantID, AllowedScopes: scopes, ActiveMode: effectiveMode, HasWorkTools: hasWorkTools, TimeWindow: window, ReadOnly: true})
+				if err != nil {
+					return err
+				}
+				if outFormat == "json" {
+					return printJSON(result)
+				}
+				fmt.Printf("检索 %d 轮 · %d 条证据 · %d 处分歧（只读）\n%s\n", len(result.Rounds), len(result.Evidence), len(result.Conflicts), result.Synthesized)
+				return nil
+			}
 			packet, err := application.Memory.Recall(ctx, core.RecallRequest{
+				TimeWindow:       window,
+				QueryTimestamp:   reference,
+				Trace:            trace,
 				TenantID:         cfg.TenantID,
 				QueryText:        args[0],
 				AllowedScopes:    effectiveScopes,
@@ -400,9 +438,18 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 			}
 			fmt.Printf("Recall (tenant=%s mode=%s degraded=%v latency=%dms tokens=%d)\n",
 				cfg.TenantID, modeStr, packet.Degraded, packet.LatencyMS, packet.IncludedTokens)
+			if window := packet.TimeWindow; window != nil {
+				fmt.Printf("Window: [%s, %s)\n", window.Start.Format(time.RFC3339), window.End.Format(time.RFC3339))
+			}
 			fmt.Printf("ExplicitFacts (%d):\n", len(packet.ExplicitFacts))
 			for _, item := range packet.ExplicitFacts {
-				fmt.Printf("  - [%s] %s (score=%.4f)\n", item.ScopeDomain, item.Content, item.Score)
+				fmt.Printf("  - [%s] %s (score=%.4f)\n", item.ScopeDomain, item.DatedContent(), item.Score)
+				if item.Trace != nil {
+					fmt.Printf("    %s\n", item.Trace)
+				}
+			}
+			for _, pattern := range packet.Observations {
+				fmt.Printf("  观察（非规则）：%s [%s]\n", pattern.Summary, strings.Join(pattern.EvidenceIDs, ", "))
 			}
 			fmt.Printf("SubconsciousHints (%d):\n", len(packet.SubconsciousHints))
 			for _, item := range packet.SubconsciousHints {
@@ -422,6 +469,11 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().BoolVar(&workTools, "work-tools", false, "模拟携带工程/运维工具（强隔离 personal_life）")
 	cmd.Flags().IntVar(&budget, "budget", 1500, "记忆打包 Token 预算上限")
 	cmd.Flags().BoolVar(&graveyard, "graveyard", false, "同时检索 L3 死胡同墓地")
+	cmd.Flags().StringVar(&fromStr, "from", "", "回溯起点（含，RFC3339，与 --to 配对）")
+	cmd.Flags().StringVar(&toStr, "to", "", "回溯终点（不含，RFC3339）")
+	cmd.Flags().StringVar(&referenceStr, "query-timestamp", "", "解析相对日期的参考时间（RFC3339）")
+	cmd.Flags().BoolVar(&trace, "trace", false, "显示显式事实与事件的检索排名和融合分数")
+	cmd.Flags().BoolVar(&reflectOnly, "reflect", false, "只读复盘：按主题追溯事件、因果陈述及反例，不创建提案")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出结果")
 	cmd.Flags().StringVar(&format, "format", "text", "输出格式（text|json|ephemeral）")
 	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "召回超时上限（毫秒；ephemeral 模式默认 200ms 失败静默降级）")

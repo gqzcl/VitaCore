@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/core"
@@ -140,10 +141,18 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 	if !includeMemory {
 		return b.String()
 	}
-	if !writeBriefingSections(&b, result.MentalModels, result.KeyFacts, result.DeadEnds) {
+	if len(result.ActiveScopes) > 0 {
+		b.WriteString("\n\n当前记忆范围 · " + strings.Join(result.ActiveScopes, ", "))
+	}
+	if result.BriefingDegraded {
+		b.WriteString("\n\n记忆简报暂不可用，不能据此判断没有记忆。")
+	} else if !writeBriefingSections(&b, result.MentalModels, result.KeyFacts, result.DeadEnds) {
 		b.WriteString("\n\n## 记忆简报\n\n暂无已确认长期记忆。")
 	}
 
+	if result.ArchiveDegraded {
+		b.WriteString("\n\n档案索引暂不可用，可稍后用 kb_search 查询。")
+	}
 	var nonEmpty []string
 	for _, cat := range kbCategories {
 		if cat.RecordCount <= 0 {
@@ -157,25 +166,40 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 		if name == "" {
 			name = strings.TrimSpace(cat.Slug)
 		}
-		nonEmpty = append(nonEmpty, fmt.Sprintf("%s(%s, %d条)", name, code, cat.RecordCount))
+		nonEmpty = append(nonEmpty, fmt.Sprintf("%s(%s, %s, %d条)", name, cat.Slug, code, cat.RecordCount))
 	}
 	if len(nonEmpty) > 0 {
 		b.WriteString("\n\n## 知识档案索引\n\n")
 		b.WriteString(strings.Join(nonEmpty, "、"))
-		b.WriteString("（按需用 kb_search 检索详情）。")
+		b.WriteString("（依次为 category_slug、编号前缀、数量。用 kb_search 检索，kb_get_record 读全文）。")
 	}
 
+	if result.RecommendedNext != "" {
+		b.WriteString("\n\n" + result.RecommendedNext)
+	}
 	return b.String()
 }
 
 func formatRecallText(packet core.RecallPacket) string {
 	var b strings.Builder
+	if window := packet.TimeWindow; window != nil {
+		fmt.Fprintf(&b, "检索时段：[%s, %s)\n\n", window.Start.Format(time.RFC3339), window.End.Format(time.RFC3339))
+	}
 	wroteAny := false
 	if len(packet.ExplicitFacts) > 0 {
 		wroteAny = true
 		b.WriteString("## 可提及事实\n\n")
 		for _, item := range packet.ExplicitFacts {
-			writeLabeledItem(&b, item.ID, item.ScopeDomain, item.Content)
+			writeLabeledItem(&b, item.ID, item.ScopeDomain, item.DatedContent())
+			if item.Trace != nil {
+				fmt.Fprintf(&b, "  - %s\n", item.Trace)
+			}
+		}
+	}
+	if len(packet.Observations) > 0 {
+		b.WriteString("\n## 跨会话观察（非规则）\n\n")
+		for _, pattern := range packet.Observations {
+			writeMarkdownBullet(&b, pattern.Summary+" · 证据："+strings.Join(pattern.EvidenceIDs, "、"))
 		}
 	}
 	if len(packet.SubconsciousHints) > 0 {

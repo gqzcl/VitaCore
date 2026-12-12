@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
@@ -22,15 +24,16 @@ type observation struct {
 }
 
 type modelChange struct {
-	TopicSlug          string      `json:"topic_slug"`
-	Title              string      `json:"title"`
-	Markdown           string      `json:"markdown_content"`
-	EdgeIDs            []uuid.UUID `json:"source_edge_ids"`
-	EvidenceCount      int32       `json:"evidence_count"`
-	Pinned             bool        `json:"is_pinned_briefing"`
-	Evidence           evidence    `json:"evidence"`
-	EvidenceSessionIDs []string    `json:"evidence_session_ids,omitempty"`
-	EvidenceTurnIDs    []uuid.UUID `json:"evidence_turn_ids,omitempty"`
+	Patterns           []core.Observation `json:"patterns,omitempty"`
+	TopicSlug          string             `json:"topic_slug"`
+	Title              string             `json:"title"`
+	Markdown           string             `json:"markdown_content"`
+	EdgeIDs            []uuid.UUID        `json:"source_edge_ids"`
+	EvidenceCount      int32              `json:"evidence_count"`
+	Pinned             bool               `json:"is_pinned_briefing"`
+	Evidence           evidence           `json:"evidence"`
+	EvidenceSessionIDs []string           `json:"evidence_session_ids,omitempty"`
+	EvidenceTurnIDs    []uuid.UUID        `json:"evidence_turn_ids,omitempty"`
 }
 
 type ruleChange struct {
@@ -86,7 +89,7 @@ func (d stageData) observations() (map[topicKey][]observation, int) {
 			associated[id] = true
 		}
 		if !cleanTier(ep.SourceTrustTier) || !d.cleanLineage(ep.SourceTurnIds, ep.SourceSessionID, ep.ScopeDomain) ||
-			ep.TrustState == "rejected" || ep.TrustState == "quarantined" ||
+			ep.TrustState == "rejected" || ep.TrustState == "quarantined" || ep.TrustState == "candidate" ||
 			ep.DisclosureChannel != "explicit" || ep.MentionPolicy != "proactive_ok" {
 			dropped++
 			continue
@@ -299,7 +302,18 @@ func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev ev
 	slug := strings.ReplaceAll(key.theme, " ", "-")
 	change := modelChange{TopicSlug: slug, Title: key.theme, EdgeIDs: []uuid.UUID{}, Evidence: ev}
 	var draft strings.Builder
+	var sources []insight.Source
+	for _, ref := range ev.Quotes {
+		turn := d.byTurn[ref.TurnID]
+		if turn.Role == "user" {
+			sources = append(sources, insight.Source{ID: ref.TurnID.String(), Session: turn.SessionID, Scope: key.scope, Text: ref.Text})
+		}
+	}
+	change.Patterns = insight.Observe(sources)
 	fmt.Fprintf(&draft, "# %s\n\n## Observations\n", change.Title)
+	for _, pattern := range change.Patterns {
+		fmt.Fprintf(&draft, "- 跨会话观察（非规则）：%q\n", pattern.Summary)
+	}
 	seen := make(map[string]bool)
 	for _, ref := range ev.Quotes {
 		if seen[ref.Text] {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgvector/pgvector-go"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -72,6 +72,11 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	}
 
 	query, _ := (Defense{}).clean(req.QueryText)
+	if !req.TimeWindow.Valid() || (req.TimeWindow != nil && req.AsOfTime != nil) {
+		return core.RecallPacket{}, errors.New("invalid recall time window")
+	}
+	query, req.TimeWindow = resolveRecallTime(query, req, start)
+	req.QueryText = query
 	configured := string(LexicalFTSSimpleTrgm)
 	if backend := r.lexicalBackend.Load(); backend != nil {
 		configured = string(*backend)
@@ -83,74 +88,49 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		return packet, nil
 	}
 	vector, embedReason := r.recallVector(ctx, query)
-	var rows []sqlcgen.HybridRecallLexicalRow
+	var rows []sqlcgen.HybridRecallRow
 	var warnings []sqlcgen.SearchGraveyardLexicalRow
 	var pinned []sqlcgen.ListPinnedMentalModelsRow
 	var relevant []sqlcgen.SearchRelevantMentalModelsRow
 	var rules []sqlcgen.SearchActiveRulesLexicalRow
 	run := func(q *sqlcgen.Queries, tx pgx.Tx) error {
 		rows, warnings, pinned, relevant, rules = nil, nil, nil, nil, nil
-		seeds, err := q.FindSeedEntitiesByText(ctx, sqlcgen.FindSeedEntitiesByTextParams{
-			TenantID: req.TenantID, Column2: scopes, Column3: query,
-		})
-		if err != nil {
-			return err
+		params := sqlcgen.HybridRecallParams{
+			TenantID: req.TenantID, AllowedScopes: scopes, AsOfTs: timestamp(start),
+			QVec: vector, EmbeddingModel: embeddingSpace(r.embedder),
 		}
-		asOf := timestamp(time.Now())
 		if req.AsOfTime != nil {
-			asOf = timestamp(*req.AsOfTime)
+			params.AsOfTs = timestamp(*req.AsOfTime)
 		}
-		const limit = 60
-		lexicalQuery := query
-		if tx != nil {
-			lexicalQuery = ""
+		if req.TimeWindow != nil {
+			params.WindowStart = timestamp(req.TimeWindow.Start)
+			params.WindowEnd = timestamp(req.TimeWindow.End)
+			params.Overview = query == ""
 		}
-		if vector == nil && tx != nil {
-			if len(seeds) > 0 {
-				graph, graphErr := q.QueryGraphNeighborhood(ctx, sqlcgen.QueryGraphNeighborhoodParams{
-					TenantID: req.TenantID, AllowedScopes: scopes, SeedEntityIds: seeds, AsOfTs: asOf, MaxDepth: 2, MaxResults: limit,
-				})
-				if graphErr != nil {
-					return graphErr
-				}
-				sort.SliceStable(graph, func(i, j int) bool {
-					if graph[i].Depth != graph[j].Depth {
-						return graph[i].Depth < graph[j].Depth
-					}
-					return graph[i].Confidence > graph[j].Confidence
-				})
-				rows, graphErr = lexicalGraphRows(ctx, tx, req.TenantID, graph[:min(len(graph), 20)])
-				if graphErr != nil {
-					return graphErr
-				}
-			}
-		} else if vector == nil {
-			rows, err = q.HybridRecallLexical(ctx, sqlcgen.HybridRecallLexicalParams{
-				MaxResults: limit, TenantID: req.TenantID, AllowedScopes: scopes, QText: lexicalQuery, SeedEntityIds: seeds, AsOfTs: asOf,
+		var err error
+		if !params.Overview {
+			params.SeedEntityIds, err = q.FindSeedEntitiesByText(ctx, sqlcgen.FindSeedEntitiesByTextParams{
+				TenantID: req.TenantID, Column2: scopes, Column3: query,
 			})
-		} else {
-			var hybrid []sqlcgen.HybridRecallBgeM3Row
-			hybrid, err = q.HybridRecallBgeM3(ctx, sqlcgen.HybridRecallBgeM3Params{
-				MaxResults: limit, TenantID: req.TenantID, AllowedScopes: scopes, QText: lexicalQuery, EmbeddingModel: embeddingSpace(r.embedder), QVec: *vector, SeedEntityIds: seeds, AsOfTs: asOf,
-			})
-			for _, row := range hybrid {
-				rows = append(rows, sqlcgen.HybridRecallLexicalRow(row))
-			}
-		}
-		if err != nil {
-			return err
-		}
-		if tx != nil {
-			rows, err = extensionRecall(ctx, tx, backend, req.TenantID, scopes, query, asOf, vector != nil, rows)
 			if err != nil {
 				return err
 			}
+			if err := lexicalIDs(ctx, tx, backend, query, &params); err != nil {
+				return err
+			}
+		}
+		rows, err = q.HybridRecall(ctx, params)
+		if err != nil || params.Overview {
+			return err
 		}
 		if req.IncludeGraveyard {
 			warnings, err = searchGraveyard(ctx, q, req.TenantID, scopes, query, 10, embeddingSpace(r.embedder), vector)
 			if err != nil {
 				return err
 			}
+		}
+		if req.TimeWindow != nil {
+			return nil
 		}
 		if query != "" {
 			rules, err = searchActiveRules(ctx, q, req.TenantID, scopes, query, 10, embeddingSpace(r.embedder), vector)
@@ -168,15 +148,14 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		pinned, err = q.ListPinnedMentalModels(ctx, sqlcgen.ListPinnedMentalModelsParams{TenantID: req.TenantID, Column2: scopes})
 		return err
 	}
-	baseline := func(q *sqlcgen.Queries) error { return run(q, nil) }
-	if backend != string(LexicalFTSSimpleTrgm) && query != "" {
+	if query == "" {
+		backend = LexicalFTSSimpleTrgm
+	}
+	err = r.withLexicalTx(ctx, run)
+	if err != nil && backend != LexicalFTSSimpleTrgm && ctx.Err() == nil {
+		warning = "lexical backend unavailable"
+		backend = LexicalFTSSimpleTrgm
 		err = r.withLexicalTx(ctx, run)
-		if err != nil && ctx.Err() == nil {
-			warning = "lexical backend unavailable"
-			err = store.WithReadOnlyIterativeScanTx(ctx, r.pool, baseline)
-		}
-	} else {
-		err = store.WithReadOnlyIterativeScanTx(ctx, r.pool, baseline)
 	}
 	if err != nil || ctx.Err() != nil {
 		packet, _ := degraded()
@@ -186,7 +165,9 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		return packet, nil
 	}
 
-	packet, included := packRecall(req, scopes, rows, warnings, pinned, rules, relevant)
+	items := rankRecall(rows, req, vector != nil)
+	packet, included := packRecall(req, scopes, items, warnings, pinned, rules, relevant)
+	observeRecall(&packet, rows, req.BudgetTokens)
 	if ctx.Err() != nil {
 		return degraded()
 	}
@@ -201,8 +182,38 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	return packet, nil
 }
 
+func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, budget int) {
+	if len(packet.ExplicitFacts) < 2 {
+		return
+	}
+	if budget <= 0 {
+		budget = 1500
+	}
+	sessions := make(map[string]string)
+	for _, row := range rows {
+		if row.ItemKind == "episode" && cleanProofTier(row.SourceTrustTier) {
+			sessions[row.ItemID.String()] = row.SourceSessionID
+		}
+	}
+	var sources []insight.Source
+	for _, item := range packet.ExplicitFacts {
+		if session := sessions[item.ID]; session != "" && item.Kind == "episode" {
+			sources = append(sources, insight.Source{ID: item.ID, Session: session, Scope: item.ScopeDomain, Text: item.Content})
+		}
+	}
+	for _, pattern := range insight.Observe(sources) {
+		cost := core.EstimateTokens(pattern.Summary)
+		if packet.IncludedTokens+cost > min(budget, 1800) {
+			packet.OmittedDiagnostics["observations"]++
+			continue
+		}
+		packet.Observations = append(packet.Observations, pattern)
+		packet.IncludedTokens += cost
+	}
+}
+
 func (r *PGTRetriever) withLexicalTx(ctx context.Context, run func(*sqlcgen.Queries, pgx.Tx) error) error {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return err
 	}
@@ -303,7 +314,7 @@ func mergeRules[L, V any](lexical []L, semantic []V, limit int, id func(L) uuid.
 	return out
 }
 
-func packRecall(req core.RecallRequest, scopes []string, rows []sqlcgen.HybridRecallLexicalRow,
+func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem,
 	warnings []sqlcgen.SearchGraveyardLexicalRow, pinned []sqlcgen.ListPinnedMentalModelsRow,
 	rules []sqlcgen.SearchActiveRulesLexicalRow, models []sqlcgen.SearchRelevantMentalModelsRow) (core.RecallPacket, []uuid.UUID) {
 	budget := req.BudgetTokens
@@ -311,10 +322,10 @@ func packRecall(req core.RecallRequest, scopes []string, rows []sqlcgen.HybridRe
 		budget = 1500
 	}
 	budget = min(budget, 1800)
-	packet := core.RecallPacket{OmittedDiagnostics: make(map[string]int)}
+	packet := core.RecallPacket{TimeWindow: req.TimeWindow, OmittedDiagnostics: make(map[string]int)}
 	var touched []uuid.UUID
 	appendItem := func(item core.MemoryItem, dst *[]core.MemoryItem, remaining *int) bool {
-		item.TokenEstimate = core.EstimateTokens(item.Content)
+		item.TokenEstimate = core.EstimateTokens(item.DatedContent())
 		if item.TokenEstimate > *remaining {
 			return false
 		}
@@ -370,6 +381,9 @@ func packRecall(req core.RecallRequest, scopes []string, rows []sqlcgen.HybridRe
 				item.DisclosureChannel = core.ChannelSubconscious
 			}
 		}
+		if item.DisclosureChannel != core.ChannelExplicit {
+			item.Trace, item.OccurredAt, item.ValidFrom, item.ValidTo = nil, nil, nil, nil
+		}
 		dst, remaining, _ := channel(item)
 		if !appendItem(item, dst, remaining) {
 			overflow = append(overflow, item)
@@ -388,9 +402,8 @@ func packRecall(req core.RecallRequest, scopes []string, rows []sqlcgen.HybridRe
 		pack(core.MemoryItem{ID: model.ModelPageID.String(), Kind: "mental_model", ScopeDomain: model.ScopeDomain,
 			Content: strings.TrimSpace(model.Title + "\n" + string(summary)), DisclosureChannel: core.ChannelExplicit})
 	}
-	for _, row := range rows {
-		pack(core.MemoryItem{ID: row.ItemID.String(), Kind: row.ItemKind, Content: row.Content, ScopeDomain: row.ScopeDomain,
-			DisclosureChannel: core.DisclosureChannel(row.DisclosureChannel), MentionPolicy: string(row.MentionPolicy), Score: row.FinalScore})
+	for _, item := range items {
+		pack(item)
 	}
 	budget = explicitBudget + subconsciousBudget
 	for _, item := range overflow {

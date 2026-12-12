@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { KBGraphEdge, KBGraphNode } from '../../api/types';
 import { SCOPES } from '../../data/model';
+import { fitKBGroup, layoutKBGraph } from '../../lib/kbGraphLayout';
 
 interface KBGraphSVGProps {
   nodes: KBGraphNode[];
@@ -9,85 +10,112 @@ interface KBGraphSVGProps {
   onSelectCode: (code: string) => void;
 }
 
+const relations: Record<string, string> = {
+  related: '关联', references: '引用', depends_on: '依赖', supersedes: '取代', part_of: '属于',
+};
+
+function scopeColor(node: KBGraphNode) {
+  return SCOPES.find(scope => scope.id === node.scope_domain)?.hue ?? 'var(--ink-2)';
+}
+
 export function KBGraphSVG({ nodes, edges, selectedCode, onSelectCode }: KBGraphSVGProps) {
-  const W = 720;
-  const H = 380;
-  const cx = W / 2;
-  const cy = H / 2;
+  const layout = useMemo(() => layoutKBGraph(nodes, edges), [nodes, edges]);
+  const { isolated, byCode, links } = layout;
+  const field = useRef<HTMLDivElement>(null);
+  const [availableWidth, setAvailableWidth] = useState(0);
+  useLayoutEffect(() => {
+    const container = field.current;
+    if (!container) return;
+    const measure = () => setAvailableWidth(container.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [layout]);
+  const groups = useMemo(() => layout.groups.map(group => fitKBGroup(group, availableWidth)), [layout, availableWidth]);
+  const [hovered, setHovered] = useState('');
+  const [focused, setFocused] = useState('');
+  const activeCode = hovered || focused;
+  const active = byCode.get(activeCode);
+  const secondary = groups.slice(1);
+  const stackSmallerGroups = secondary.length > 1 &&
+    secondary.reduce((sum, group) => sum + group.height, 0) <= groups[0].height * 1.25;
 
-  const layout = useMemo(() => {
-    const map = new Map<string, { x: number; y: number; node: KBGraphNode }>();
-    const total = nodes.length;
-    if (total === 0) return { map, list: [] as Array<{ x: number; y: number; node: KBGraphNode }> };
+  if (!nodes.length) {
+    return <p className="empty-note">没有找到档案，请检查中心编号或切换分类。</p>;
+  }
 
-    const centerNode = (selectedCode && nodes.find((n) => n.record_code === selectedCode)) || nodes[0];
-    const rest = nodes.filter((n) => n.record_code !== centerNode.record_code);
-    map.set(centerNode.record_code, { x: cx, y: cy, node: centerNode });
-
-    const rx = 240;
-    const ry = 135;
-    rest.forEach((node, i) => {
-      const a = (i / Math.max(1, rest.length)) * Math.PI * 2 - Math.PI / 2;
-      map.set(node.record_code, {
-        x: cx + Math.cos(a) * rx,
-        y: cy + Math.sin(a) * ry,
-        node,
-      });
-    });
-
-    return { map, list: Array.from(map.values()) };
-  }, [nodes, selectedCode, cx, cy]);
-
-  if (nodes.length === 0) {
-    return <p className="empty-note">当前过滤条件下没有可绘制的知识关联图谱节点。</p>;
+  function renderGroup(group: (typeof groups)[number]) {
+    const { width, height, points } = group;
+    return (
+      <div className="kb-star-group" key={points[0].node.record_code} style={{ flexBasis: width, minWidth: width, minHeight: height }}>
+        <svg className="kb-graph-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-label="档案关联" role="img">
+          {group.paths.map(({ edge, source, target, path }) => {
+            const lit = activeCode === edge.src_code || activeCode === edge.dst_code;
+            return (
+              <g key={edge.link_id} className={`kb-connection ${lit ? 'lit' : active ? 'dimmed' : ''}`}>
+                <title>{source.node.title} → {target.node.title} · {relations[edge.relation_type] ?? edge.relation_type}</title>
+                <path d={path} />
+                <path className="kb-edge-hit" d={path} />
+              </g>
+            );
+          })}
+        </svg>
+        {points.map(point => {
+          const { node, neighbors } = point;
+          const code = node.record_code;
+          const dimmed = active && activeCode !== code && !active.neighbors.has(code);
+          return (
+            <button
+              type="button" key={code}
+              className={`kb-gnode ${dimmed ? 'dimmed' : ''} ${code === selectedCode ? 'center' : ''}`}
+              style={{ left: `${point.x / width * 100}%`, top: `${point.y / height * 100}%`, '--scope': scopeColor(node), '--size': `${Math.min(28, 12 + neighbors.size * 4)}px` } as CSSProperties}
+              onMouseEnter={() => setHovered(code)} onMouseLeave={() => setHovered('')}
+              onFocus={() => setFocused(code)} onBlur={() => setFocused('')}
+              onClick={() => onSelectCode(code)}
+              aria-label={`${node.title}，${code}，关联 ${neighbors.size} 份档案`}
+            >
+              <i className="kb-star" />
+              <span className="kb-star-title">{node.title}</span>
+              <span className="kb-star-code" aria-hidden="true">{code}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
   }
 
   return (
-    <svg className="kb-graph-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="知识档案库关联网络图谱">
-      {edges.map((e, i) => {
-        const p0 = layout.map.get(e.src_code);
-        const p1 = layout.map.get(e.dst_code);
-        if (!p0 || !p1) return null;
-        const dx = p1.x - p0.x;
-        const dy = p1.y - p0.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const bow = (i % 2 === 0 ? -1 : 1) * 20;
-        const mx = (p0.x + p1.x) / 2 + (-dy / len) * bow;
-        const my = (p0.y + p1.y) / 2 + (dx / len) * bow;
-        const lx = 0.25 * p0.x + 0.5 * mx + 0.25 * p1.x;
-        const ly = 0.25 * p0.y + 0.5 * my + 0.25 * p1.y;
-        const active = selectedCode && (e.src_code === selectedCode || e.dst_code === selectedCode);
-        const d = `M ${p0.x} ${p0.y} Q ${mx} ${my} ${p1.x} ${p1.y}`;
-        return (
-          <g key={e.link_id} className={`c-edge ${active ? 'sel' : ''}`}>
-            <path d={d} className="c-hit" />
-            <path d={d} />
-            <text x={lx} y={ly} dy={-4} textAnchor="middle">
-              {e.relation_type}
-            </text>
-          </g>
-        );
-      })}
-
-      {layout.list.map(({ x, y, node }) => {
-        const isSel = node.record_code === selectedCode;
-        const hue = SCOPES.find((s) => s.id === node.scope_domain)?.hue ?? 'var(--ink)';
-        return (
-          <g
-            key={node.record_code}
-            className={`kb-gnode ${isSel ? 'on' : ''}`}
-            onClick={() => onSelectCode(node.record_code)}
-          >
-            <circle cx={x} cy={y} r={isSel ? 11 : 8} fill={hue} />
-            <text x={x} y={y - (isSel ? 16 : 13)} textAnchor="middle" className="kb-gcode">
-              {node.record_code}
-            </text>
-            <text x={x} y={y + (isSel ? 23 : 20)} textAnchor="middle" className="kb-gtitle">
-              {node.title.length > 16 ? `${node.title.slice(0, 15)}…` : node.title}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
+    <>
+      <div className="kb-graph-key">
+        <span>{nodes.length} 份档案 · {links.length} 条关联</span>
+        {SCOPES.filter(scope => nodes.some(node => node.scope_domain === scope.id)).map(scope => (
+          <span key={scope.id}><i style={{ background: scope.hue }} />{scope.label}</span>
+        ))}
+      </div>
+      {groups.length > 0 && (
+        <div className="kb-star-field" ref={field} role="region" aria-label="知识档案关联网络">
+          {stackSmallerGroups ? (
+            <>
+              {renderGroup(groups[0])}
+              <div className="kb-star-clusters">{secondary.map(renderGroup)}</div>
+            </>
+          ) : groups.map(renderGroup)}
+        </div>
+      )}
+      {isolated.length > 0 && (
+        <details className="kb-isolated" open>
+          <summary>当前图中未关联的档案（{isolated.length}）</summary>
+          <div>
+            {isolated.map(node => (
+              <button key={node.record_code} type="button" title={`${node.title} · ${node.record_code}`} onClick={() => onSelectCode(node.record_code)}>
+                <i style={{ background: scopeColor(node) }} />
+                <span>{node.title}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+    </>
   );
 }

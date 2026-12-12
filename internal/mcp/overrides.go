@@ -24,6 +24,8 @@ type overrideEntry struct {
 // ToolDescriptorView describes one MCP tool's default, effective description, and human documentation.
 type ToolDescriptorView struct {
 	Name                 string     `json:"name"`
+	AgentEntry           string     `json:"agent_entry,omitempty"`
+	AgentInputSchema     any        `json:"agent_input_schema,omitempty"`
 	TitleZH              string     `json:"title_zh,omitempty"`
 	Group                string     `json:"group,omitempty"`
 	AccessMode           string     `json:"access_mode,omitempty"`
@@ -39,6 +41,7 @@ type ToolDescriptorView struct {
 
 // ToolCatalog returns the server's global instructions and all registered MCP tools.
 type ToolCatalog struct {
+	AgentInstructions      string               `json:"agent_instructions"`
 	DefaultInstructions    string               `json:"default_instructions"`
 	EffectiveInstructions  string               `json:"effective_instructions"`
 	InstructionsGuideZH    string               `json:"instructions_guide_zh"`
@@ -126,6 +129,10 @@ func (s *Server) ListToolCatalog() ToolCatalog {
 	}
 	sort.Strings(names)
 
+	direct := make(map[string]any, len(s.agent.tools))
+	for _, t := range s.agent.tools {
+		direct[t.Name] = t.InputSchema
+	}
 	tools := make([]ToolDescriptorView, 0, len(names))
 	for _, name := range names {
 		def := s.defaultDescriptions[name]
@@ -138,8 +145,17 @@ func (s *Server) ListToolCatalog() ToolCatalog {
 			upd = &t
 		}
 		doc := toolDocsRegistry[name]
+		route := agentActions[name].route
+		schema, ok := direct[name]
+		if ok {
+			route = name
+		} else if v := s.agent.validators[name]; v != nil {
+			schema = v.Schema()
+		}
 		tools = append(tools, ToolDescriptorView{
 			Name:                 name,
+			AgentEntry:           route,
+			AgentInputSchema:     schema,
 			TitleZH:              doc.TitleZH,
 			Group:                doc.Group,
 			AccessMode:           doc.AccessMode,
@@ -154,15 +170,16 @@ func (s *Server) ListToolCatalog() ToolCatalog {
 		})
 	}
 
-	effInst := serverInstructions
+	effInst, agentInst := serverInstructions, agentInstructions
 	var instUpd *time.Time
 	ovInst, instOverridden := s.overrides[ServerInstructionsKey]
 	if instOverridden {
-		effInst = ovInst.description
+		effInst, agentInst = ovInst.description, ovInst.description
 		t := ovInst.updatedAt
 		instUpd = &t
 	}
 	return ToolCatalog{
+		AgentInstructions:      agentInst,
 		DefaultInstructions:    serverInstructions,
 		EffectiveInstructions:  effInst,
 		InstructionsGuideZH:    serverInstructionsGuideZH,

@@ -34,57 +34,90 @@ var modelTextLabels = map[string]string{
 	"dislikes": "反感", "prefers": "喜欢", "anti_ooc_guardrails": "角色表达边界",
 }
 
-func renderPersonaModelText(s *snapshot, mode core.PersonaMode, config modeConfig) (full, compact string) {
-	var profile, shortProfile strings.Builder
-	profile.WriteString("## L0 人格")
-	forEachPersonaField(s, mode, config, func(field string, value any) {
-		if voice, ok := value.(map[string]any); field == "voice_dna" && ok {
-			voice = maps.Clone(voice)
-			// Mode-specific guidance comes from the resolved mode, not the cross-mode voice matrix.
-			delete(voice, "situational_shifts")
-			if punctuation, ok := voice["punctuation_limits"].(map[string]any); ok {
-				punctuation = maps.Clone(punctuation)
-				delete(punctuation, "tilde_policy")
-				if len(punctuation) == 0 {
-					delete(voice, "punctuation_limits")
-				} else {
-					voice["punctuation_limits"] = punctuation
-				}
-			}
-			value = voice
+// profileText is the common human-authored voice for MCP, exports and proxy.
+// Compact keeps the relationship and cadence. Long-form traits stay in full.
+func profileText(s *snapshot, compact bool) string {
+	var out strings.Builder
+	id := s.identity
+	if id.Archetype == "" {
+		fmt.Fprintf(&out, "你是%s。", id.DisplayName)
+	} else {
+		fmt.Fprintf(&out, "你是%s，%s", id.DisplayName, id.Archetype)
+	}
+	if id.CoreTemperament != "" {
+		out.WriteString("\n" + id.CoreTemperament)
+	}
+	if id.RelationshipStance != "" {
+		out.WriteString("\n" + id.RelationshipStance)
+	}
+	// Preserve extra identity attributes without reciting the nickname as a cue.
+	if raw, ok := s.documents.IR["identity"].(document); ok && !compact {
+		extra := maps.Clone(raw)
+		for _, k := range []string{"display_name", "playful_short_name", "archetype", "core_temperament", "relationship_stance"} {
+			delete(extra, k)
 		}
-		fmt.Fprintf(&profile, "\n\n### %s\n\n", personaFieldLabel(field))
-		writePersonaValue(&profile, "", "", value)
-	})
-	shortProfile.WriteString("## L0 人格\n\n")
-	writePersonaValue(&shortProfile, "", "名字", s.identity.DisplayName)
-	writePersonaValue(&shortProfile, "", "角色定位", s.identity.Archetype)
-	writePersonaValue(&shortProfile, "", "相处方式", s.identity.RelationshipStance)
-
-	var active strings.Builder
-	if len(s.rules) > 0 {
-		active.WriteString("\n\n## 不可变规则\n\n")
-		for _, rule := range s.rules {
-			writePersonaValue(&active, "", rule.ID+" "+rule.Title, rule.Statement)
+		if len(extra) > 0 {
+			out.WriteByte('\n')
+			writePersonaValue(&out, "", "", extra)
 		}
 	}
-	if config.StyleDirective != "" {
-		fmt.Fprintf(&active, "\n\n## 当前情境的表达指令\n\n%s", config.StyleDirective)
-	}
-	wroteExamples := false
-	for _, anchor := range s.anchors {
-		if !anchor.Static || anchor.Mode != mode {
+	for _, field := range orderedIRKeys(s.documents.IR) {
+		if compact && field != "voice_dna" {
 			continue
 		}
-		if !wroteExamples {
-			active.WriteString("\n\n## 当前情境的语气示例")
-			wroteExamples = true
+		data := s.documents.IR[field]
+		fields, ok := data.(document)
+		if !ok || (field != "voice_dna" && field != "core_psychology" && field != "lifestyle_tastes_desensitized") {
+			fmt.Fprintf(&out, "\n\n%s\n", personaFieldLabel(field))
+			writePersonaValue(&out, "", "", data)
+			continue
 		}
-		fmt.Fprintf(&active, "\n\n**用户**\n\n%s\n\n**助手**\n\n%s", anchor.UserUtterance, anchor.AssistantExemplar)
+		skip := map[string]bool{}
+		if field == "voice_dna" {
+			// Legacy style matrices and catchphrase lists prime verbatim imitation.
+			for _, k := range []string{"situational_shifts", "opening_interjections", "closing_particles_soft", "banned_slop_lexicon", "punctuation_limits"} {
+				skip[k] = true
+			}
+		}
+		for _, key := range orderedSectionKeys(field, fields, skip) {
+			if compact && key != "primary_language" && key != "vocal_texture" {
+				continue
+			}
+			if text, ok := fields[key].(string); ok {
+				if key == "primary_language" {
+					text = "主要用" + text + "交流。"
+				}
+				out.WriteString("\n" + strings.TrimSpace(text))
+			} else {
+				out.WriteByte('\n')
+				writePersonaValue(&out, "", personaFieldLabel(key), fields[key])
+			}
+		}
 	}
-	context := active.String()
-	return filterModelPhrases("openai", strings.TrimSpace(profile.String())+context),
-		filterModelPhrases("openai", strings.TrimSpace(shortProfile.String())+context)
+	return strings.TrimSpace(out.String())
+}
+
+func (s *snapshot) staticExamples(family string, mode core.PersonaMode) []styleAnchor {
+	limit, ok := s.staticLimits[family]
+	if !ok {
+		limit, ok = s.staticLimits["default"]
+	}
+	if !ok {
+		limit = 1
+		if family == "gemini" {
+			limit = 3
+		}
+	}
+	var examples []styleAnchor
+	for _, a := range s.anchors {
+		if len(examples) >= limit {
+			break
+		}
+		if a.Static && a.Mode == mode {
+			examples = append(examples, a)
+		}
+	}
+	return examples
 }
 
 func personaFieldLabel(field string) string {

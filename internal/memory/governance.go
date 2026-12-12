@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -352,7 +351,7 @@ func (s *Service) reviewFact(ctx context.Context, req core.FactReviewRequest, ad
 				return err
 			}
 			result.NewTrustState, result.TombstoneID = "rejected", tombstone.String()
-			return nil
+			return invalidateReflections(ctx, tx, tenant, []uuid.UUID{id})
 		}
 		if trustState(edge.SourceTrustTier) == sqlcgen.TrustStateEnumQuarantined && !req.AllowUntrustedBypass {
 			return errors.New("fact provenance requires explicit untrusted bypass for promotion")
@@ -375,6 +374,13 @@ func (s *Service) reviewFact(ctx context.Context, req core.FactReviewRequest, ad
 		}
 		result.NewTrustState = string(verified.TrustState)
 		result.SupersededCount = len(overlaps)
+		var superseded []uuid.UUID
+		for _, prior := range overlaps {
+			superseded = append(superseded, prior.EdgeID)
+		}
+		if err := invalidateReflections(ctx, tx, tenant, superseded); err != nil {
+			return err
+		}
 		return linkSuperseded(ctx, q, tenant, id, overlaps)
 	})
 	if err != nil {
@@ -476,6 +482,10 @@ func (s *Service) Briefing(ctx context.Context, req core.MemoryBriefingRequest) 
 }
 
 func (s *Service) ProposeMemoryEdit(ctx context.Context, in core.MemoryEditProposalInput) (core.MemoryEditProposalResult, error) {
+	return s.proposeEdit(ctx, sqlcgen.New(s.pool), in)
+}
+
+func (s *Service) proposeEdit(ctx context.Context, q *sqlcgen.Queries, in core.MemoryEditProposalInput) (core.MemoryEditProposalResult, error) {
 	var out core.MemoryEditProposalResult
 	table := strings.ToLower(strings.TrimSpace(in.TargetTable))
 	switch table {
@@ -503,7 +513,7 @@ func (s *Service) ProposeMemoryEdit(ctx context.Context, in core.MemoryEditPropo
 	if s.pool == nil {
 		return out, errMemoryDB
 	}
-	row, err := sqlcgen.New(s.pool).InsertMemoryEditProposal(ctx, sqlcgen.InsertMemoryEditProposalParams{
+	row, err := q.InsertMemoryEditProposal(ctx, sqlcgen.InsertMemoryEditProposalParams{
 		TenantID: s.tenant(in.TenantID), ScopeDomain: scopeDomain(in.ScopeDomain), TargetTable: table,
 		TargetID: target, ProposedChange: change, Reason: reason, SourceTrustTier: sqlcgen.SourceTrustTierEnumAssistantDerived,
 	})
@@ -536,84 +546,4 @@ func (q *reflectionQuota) take(tenant string, now time.Time) bool {
 	}
 	q.next[tenant] = now.Add(reflectionInterval)
 	return true
-}
-
-func (s *Service) ReflectSynthesis(ctx context.Context, req core.ReflectSynthesisRequest) (core.ReflectSynthesisResult, error) {
-	topic, _ := s.clean(req.Topic)
-	topic = strings.TrimSpace(topic)
-	result := core.ReflectSynthesisResult{Topic: topic}
-	if topic == "" {
-		return result, errors.New("reflection topic is required")
-	}
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
-	if len(scopes) == 0 {
-		return result, nil
-	}
-	if s.pool == nil {
-		return result, errMemoryDB
-	}
-	tenant := s.tenant(req.TenantID)
-	if !s.reflections.take(tenant, time.Now()) {
-		return result, errors.New("reflection quota exceeded")
-	}
-	// Topic matching runs over verified, explicit evidence and stays local.
-	rows, err := s.pool.Query(ctx, `SELECT id, kind, scope_domain, content FROM (
-		SELECT episode_id AS id, 'episode' AS kind, scope_domain, summary_text AS content, occurred_at AS recency
-		FROM memory_episodes WHERE tenant_id = $1 AND scope_domain = ANY($2::text[])
-		  AND trust_state IN ('verified','corroborated') AND lifecycle_state IN ('active','deprioritised')
-		  AND disclosure_channel = 'explicit'
-		UNION ALL
-		SELECT edge_id, 'fact', scope_domain, fact_sentence, created_at
-		FROM kg_edges WHERE tenant_id = $1 AND scope_domain = ANY($2::text[])
-		  AND trust_state IN ('verified','corroborated') AND upper_inf(system_period)
-		  AND valid_period @> now() AND disclosure_channel = 'explicit'
-	) evidence WHERE strpos(lower(content), lower($3::text)) > 0
-	ORDER BY recency DESC, id LIMIT 12`, tenant, scopes, topic)
-	if err != nil {
-		return result, err
-	}
-	defer rows.Close()
-	var facts, episodes []string
-	var evidenceScopes []string
-	for rows.Next() {
-		var id uuid.UUID
-		var kind, scope, content string
-		if err := rows.Scan(&id, &kind, &scope, &content); err != nil {
-			return result, err
-		}
-		result.EvidenceIDs = append(result.EvidenceIDs, id.String())
-		if !slices.Contains(evidenceScopes, scope) {
-			evidenceScopes = append(evidenceScopes, scope)
-		}
-		if kind == "fact" && !slices.Contains(facts, content) {
-			facts = append(facts, content)
-		}
-		if kind == "episode" && !slices.Contains(episodes, content) {
-			episodes = append(episodes, content)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return result, err
-	}
-	var sections []string
-	if len(facts) > 0 {
-		sections = append(sections, "Verified facts\n- "+strings.Join(facts, "\n- "))
-	}
-	if len(episodes) > 0 {
-		sections = append(sections, "Supporting episodes\n- "+strings.Join(episodes, "\n- "))
-	}
-	result.Synthesized = strings.Join(sections, "\n\n")
-	if len(facts) > 0 && len(episodes) > 0 && len(evidenceScopes) == 1 {
-		change, err := json.Marshal(map[string]any{"topic": topic, "markdown_content": result.Synthesized, "evidence_ids": result.EvidenceIDs})
-		if err != nil {
-			return result, err
-		}
-		proposal, err := s.ProposeMemoryEdit(ctx, core.MemoryEditProposalInput{TenantID: tenant, ScopeDomain: evidenceScopes[0],
-			TargetTable: "mental_models", ProposedChange: change, Reason: "evidence-backed reflection"})
-		if err != nil {
-			return result, err
-		}
-		result.StagedProposal = proposal.ProposalID
-	}
-	return result, nil
 }

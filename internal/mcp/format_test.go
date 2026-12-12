@@ -31,7 +31,7 @@ func TestArchiveFormattingPreservesChineseAndPagination(t *testing.T) {
 	body := strings.Repeat("中文🪶", 3000) + "末尾"
 	r := core.KBSearchResult{HasMore: true, TotalCount: 12, DegradedSemantic: true, Items: []core.KBSearchHit{{Record: core.KBRecord{Title: "档案", BodyMarkdown: body}}}}
 	got := formatKBSearchText(r, 10)
-	for _, want := range []string{body, "offset=11", "至少 12", "降级"} {
+	for _, want := range []string{body, "search_mode=lexical", "offset=0", "至少 12", "降级"} {
 		if !utf8.ValidString(got) || !strings.Contains(got, want) {
 			t.Fatal("archive lost content or pagination metadata")
 		}

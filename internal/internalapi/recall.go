@@ -14,14 +14,17 @@ import (
 const maxRecallTime = 200 * time.Millisecond
 
 type recallInput struct {
-	Query                 string           `json:"query"`
-	Mode                  core.PersonaMode `json:"mode"`
-	Scopes                []string         `json:"scopes"`
-	HasWorkTools          bool             `json:"has_work_tools"`
-	BudgetTokens          int              `json:"budget_tokens"`
-	IncludeGraveyard      bool             `json:"include_graveyard"`
-	IncludeCompactPersona bool             `json:"include_compact_persona"`
-	TenantID              string           `json:"tenant_id"`
+	Query                 string             `json:"query"`
+	TimeWindow            *core.RecallWindow `json:"time_window"`
+	QueryTimestamp        *time.Time         `json:"query_timestamp"`
+	Trace                 bool               `json:"trace"`
+	Mode                  core.PersonaMode   `json:"mode"`
+	Scopes                []string           `json:"scopes"`
+	HasWorkTools          bool               `json:"has_work_tools"`
+	BudgetTokens          int                `json:"budget_tokens"`
+	IncludeGraveyard      bool               `json:"include_graveyard"`
+	IncludeCompactPersona bool               `json:"include_compact_persona"`
+	TenantID              string             `json:"tenant_id"`
 }
 
 type recallResponse struct {
@@ -36,6 +39,10 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := strings.TrimSpace(in.Query)
+	if !in.TimeWindow.Valid() {
+		http.Error(w, "time_window requires start < end (RFC3339)", http.StatusBadRequest)
+		return
+	}
 	if query == "" && !in.IncludeCompactPersona {
 		http.Error(w, "Query is required", http.StatusBadRequest)
 		return
@@ -60,7 +67,7 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 	var export <-chan taskResult[core.PersonaExportResult]
 	if exporter, ok := h.deps.Persona.(core.PersonaExporter); ok && in.IncludeCompactPersona {
 		export = startTask(ctx, h.personaSlots, func() (core.PersonaExportResult, error) {
-			return exporter.ExportPersona(ctx, core.PersonaExportRequest{Target: "compact", Format: "compact", Mode: mode})
+			return exporter.ExportPersona(ctx, core.PersonaExportRequest{Target: "compact", Format: "compact", Mode: mode, IncludeMCPProtocol: true})
 		})
 	}
 	var packet core.RecallPacket
@@ -69,6 +76,7 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 			packet.Degraded = true
 		} else {
 			req := core.RecallRequest{
+				TimeWindow: in.TimeWindow, QueryTimestamp: in.QueryTimestamp, Trace: in.Trace,
 				TenantID: tenant, QueryText: query, AllowedScopes: slices.Clone(scopes), ActiveMode: mode,
 				HasWorkTools: hasWorkTools, BudgetTokens: in.BudgetTokens, IncludeGraveyard: in.IncludeGraveyard,
 			}
@@ -145,6 +153,7 @@ func FilterPacket(packet core.RecallPacket, scopes []string, includeGraveyard bo
 	if packet.Degraded {
 		return out
 	}
+	out.TimeWindow = packet.TimeWindow
 	keepItems := func(items []core.MemoryItem, bucket *[]core.MemoryItem) {
 		for _, item := range items {
 			domain := strings.ToLower(strings.TrimSpace(item.ScopeDomain))
@@ -152,22 +161,29 @@ func FilterPacket(packet core.RecallPacket, scopes []string, includeGraveyard bo
 			if !slices.Contains(scopes, domain) || policy == "do_not_mention" || strings.TrimSpace(item.Content) == "" {
 				continue
 			}
-			if policy == "implicit_only" || item.DisclosureChannel == core.ChannelSubconscious ||
+			if bucket == &out.SubconsciousHints || policy == "implicit_only" || item.DisclosureChannel == core.ChannelSubconscious ||
 				policy == "explicit_ask_only" && item.DisclosureChannel != core.ChannelExplicit {
 				item.DisclosureChannel = core.ChannelSubconscious
+				item.Trace, item.OccurredAt, item.ValidFrom, item.ValidTo = nil, nil, nil, nil
 				out.SubconsciousHints = append(out.SubconsciousHints, item)
 			} else {
 				*bucket = append(*bucket, item)
 			}
 			cost := item.TokenEstimate
 			if cost <= 0 {
-				cost = core.EstimateTokens(item.Content)
+				cost = core.EstimateTokens(item.DatedContent())
 			}
 			out.IncludedTokens += cost
 		}
 	}
 	keepItems(packet.SubconsciousHints, &out.SubconsciousHints)
 	keepItems(packet.ExplicitFacts, &out.ExplicitFacts)
+	for _, pattern := range packet.Observations {
+		if pattern.SupportedBy(out.ExplicitFacts) {
+			out.Observations = append(out.Observations, pattern)
+			out.IncludedTokens += core.EstimateTokens(pattern.Summary)
+		}
+	}
 	if includeGraveyard {
 		keepItems(packet.GraveyardWarnings, &out.GraveyardWarnings)
 	}
@@ -217,13 +233,20 @@ func RenderEphemeral(packet core.RecallPacket) string {
 		body.WriteString("<" + section.tag + ">\n" + section.note)
 		for _, item := range section.items {
 			attrs := ""
+			content := item.Content
 			if section.actionable {
 				attrs = memoryItemAttributes(item)
+				content = item.DatedContent()
 				hasActionableItems = true
 			}
-			body.WriteString("<item" + attrs + ">" + xmlText.Replace(item.Content) + "</item>\n")
+			body.WriteString("<item" + attrs + ">" + xmlText.Replace(content) + "</item>\n")
 		}
 		body.WriteString("</" + section.tag + ">\n")
+	}
+	for _, pattern := range packet.Observations {
+		if pattern.SupportedBy(packet.ExplicitFacts) {
+			body.WriteString("<observation>跨会话观察（非规则）：" + xmlText.Replace(pattern.Summary) + "</observation>\n")
+		}
 	}
 	if len(packet.PinnedMentalModels) != 0 {
 		body.WriteString("<pinned_mental_models>\n")

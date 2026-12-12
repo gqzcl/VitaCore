@@ -379,8 +379,31 @@ func applyOverrides(body object, overrides json.RawMessage, family string, respo
 		case "model", "stream", "messages", "input", "instructions", "tools", "previous_response_id":
 			continue
 		}
+		// Responses nests effort alongside any caller-supplied reasoning options.
+		if key == "reasoning_effort" && family == "openai" && responses {
+			if requestedEffort {
+				continue
+			}
+			reasoning := asObject(body["reasoning"])
+			if reasoning == nil {
+				if _, provided := body["reasoning"]; provided {
+					continue
+				}
+				reasoning = object{}
+			}
+			if _, provided := reasoning["effort"]; !provided {
+				reasoning["effort"] = value
+				body["reasoning"] = encode(reasoning)
+			}
+			continue
+		}
 		if _, present := body[key]; !present {
 			body[key] = value
+		}
+	}
+	if family == "gemini" {
+		for _, k := range []string{"temperature", "top_p", "top_k"} {
+			delete(body, k)
 		}
 	}
 	if family == "qwen" {

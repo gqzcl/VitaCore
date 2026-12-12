@@ -169,7 +169,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			}
 			defer session.Close()
 
-			checkToolList(t, ctx, session, tier == core.TrustUserExplicit)
+			checkToolList(t, ctx, session, tier == core.TrustUserExplicit, endpoint == "/mcp")
 
 			recall := callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
 				"query": "项目", "scopes": []string{"work"}, "mode": "work_engineering",
@@ -227,7 +227,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			const summary = "The CPU L0 cache notes are in persona-repo."
 			const object = "persona-repo/cache.md"
 			callTool[core.InsightResult](t, ctx, session, "record_insight", map[string]any{
-				"summary": summary, "object_value": object,
+				"summary": summary, "subject_entity": "project", "predicate": "documents", "object_value": object,
 			})
 			if in := received(t, memory.insights); in.Summary != summary || in.ObjectValue != object {
 				t.Errorf("insight text was not preserved: %+v", in)
@@ -281,7 +281,7 @@ func TestToolsEndToEnd(t *testing.T) {
 				checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
 				checkKBTools(t, ctx, session, deps, kbMock, spoofed)
 			}
-			checkResources(t, ctx, session, deps.Config.TenantID, persona, governance, dream, kbMock)
+			checkResources(t, ctx, session, tier == core.TrustUserExplicit, deps.Config.TenantID, persona, governance, dream, kbMock)
 		})
 	}
 }
@@ -415,7 +415,7 @@ func TestDefaultWorkMode(t *testing.T) {
 	}
 }
 
-func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession, admin bool) {
+func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession, admin, compact bool) {
 	t.Helper()
 	list, err := session.ListTools(ctx, nil)
 	if err != nil {
@@ -423,7 +423,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	}
 	want := map[string]struct{ readOnly, destructive bool }{
 		"recall_memory": {true, false}, "record_insight": {false, false},
-		"update_memory": {false, false},
+		"update_memory":   {false, false},
 		"memory_forget":   {false, true},
 		"memory_briefing": {true, false}, "query_graph": {true, false},
 		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
@@ -444,6 +444,12 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	if !admin {
 		for _, name := range []string{"dream_decide", "kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
 			delete(want, name)
+		}
+	}
+	if compact {
+		want = map[string]struct{ readOnly, destructive bool }{
+			"bootstrap_session": {true, false}, "recall_memory": {true, false}, "record_insight": {false, false}, "commit_memory": {false, false}, "update_memory": {false, false}, "memory_forget": {false, true},
+			"kb_search": {true, false}, "kb_get_record": {true, false}, "vitacore_guide": {true, false}, "vitacore_read": {true, false}, "vitacore_write": {false, false}, "vitacore_manage": {false, true},
 		}
 	}
 	if len(list.Tools) != len(want) {
@@ -734,8 +740,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 32 {
-		t.Fatalf("catalog.Tools = %d, want 32", len(catalog.Tools))
+	if len(catalog.Tools) != 36 {
+		t.Fatalf("catalog.Tools = %d, want 36", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")
@@ -828,7 +834,7 @@ func TestCleanMarkdownFormatting(t *testing.T) {
 		{Slug: "empty", Name: "空分类", CodePrefix: "EMP", RecordCount: 0},
 		{Slug: "tech", Name: "技术资料", CodePrefix: "TECH", RecordCount: 3},
 	})
-	if !strings.Contains(bootText, "## L0 人格") || !strings.Contains(bootText, "技术资料(TECH, 3条)") {
+	if !strings.Contains(bootText, "## L0 人格") || !strings.Contains(bootText, "技术资料(tech, TECH, 3条)") {
 		t.Fatalf("unexpected bootstrap markdown:\n%s", bootText)
 	}
 	if strings.Contains(bootText, "空分类") {

@@ -373,6 +373,13 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 			}
 		}
 
+		var superseded []uuid.UUID
+		for _, target := range targets {
+			superseded = append(superseded, target.EdgeID)
+		}
+		if err := invalidateReflections(ctx, tx, tenant, superseded); err != nil {
+			return err
+		}
 		result = core.MemoryUpdateResult{
 			MemoryID:        newEdgeID.String(),
 			PreviousID:      oldEdge.EdgeID.String(),
@@ -386,6 +393,11 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 	err = store.WithTx(ctx, s.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		if err := apply(tx, q); err != nil {
 			return err
+		}
+		if result.Kind == "episode" && !result.BlockedByTombstone {
+			if err := invalidateReflections(ctx, tx, tenant, []uuid.UUID{id}); err != nil {
+				return err
+			}
 		}
 		if finish != nil {
 			return finish(tx, result)

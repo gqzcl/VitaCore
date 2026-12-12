@@ -60,6 +60,10 @@ function buildPresetArgs(
   inputSchema?: Record<string, unknown>
 ): Record<string, unknown> {
   const presets: Record<string, Record<string, unknown>> = {
+    vitacore_guide: { action: 'kb_update_record' },
+    vitacore_read: { action: 'kb_list_categories', params: {} },
+    vitacore_write: { action: 'kb_update_record', params: { record_code: '', expected_version: 1, summary: '' } },
+    vitacore_manage: { action: 'kb_restore_record', params: { record_code: '' } },
     bootstrap_session: {},
     recall_memory: { query: 'PostgreSQL 存储', include_graveyard: true, mode },
     memory_briefing: { topic: 'VitaCore', mode },
@@ -223,25 +227,26 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
     return filteredTools.find((t) => t.name === selectedName) ?? filteredTools[0];
   }, [filteredTools, selectedName]);
 
-  const liveToolInfo = useMemo(
-    () => ctx.capabilities.tools.find((t) => t.name === activeTool?.name),
+  const inputSchema = useMemo(
+    () => ctx.capabilities.tools.find((t) => t.name === activeTool?.name)?.inputSchema
+      ?? activeTool?.agent_input_schema,
     [ctx.capabilities.tools, activeTool]
   );
 
   const schemaFields = useMemo(
-    () => extractSchemaFields(liveToolInfo?.inputSchema),
-    [liveToolInfo]
+    () => extractSchemaFields(inputSchema),
+    [inputSchema]
   );
 
   useEffect(() => {
     if (!activeTool) return;
     setArgsByTool((prev) => {
       if (prev[activeTool.name] !== undefined) return prev;
-      const preset = buildPresetArgs(activeTool.name, ctx.mode, liveToolInfo?.inputSchema);
+      const preset = buildPresetArgs(activeTool.name, ctx.mode, inputSchema);
       return { ...prev, [activeTool.name]: JSON.stringify(preset, null, 2) };
     });
     setTestErr('');
-  }, [activeTool, ctx.mode, liveToolInfo]);
+  }, [activeTool, ctx.mode, inputSchema]);
 
   const executeAction = async (act: PendingAction) => {
     setBusyKey(act.targetKey);
@@ -352,7 +357,10 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
           <span className="eyebrow">MCP TOOL MANAGEMENT & PLAYGROUND · /mcp + /admin/api/mcp-tools</span>
           <div className="editor-status-badges">
             <span className="pill">
-              共 <b>{catalog?.tools.length ?? 0}</b> 个工具 + 1 份全局 Instructions
+              共 <b>{catalog?.tools.length ?? 0}</b> 项配置
+              {catalog?.agent_instructions && (
+                <> · Agent 默认 <b>{catalog.tools.filter((tool) => tool.agent_entry === tool.name).length}</b> 个工具</>
+              )}
             </span>
             <span className={`pill${overrideCount > 0 ? ' warn' : ''}`}>
               已自定义 <b>{overrideCount}</b> 项
@@ -467,6 +475,12 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
               <summary>查看 Go 编译内置默认 Instructions</summary>
               <pre className="default-desc-pre">{catalog.default_instructions}</pre>
             </details>
+            {catalog.agent_instructions && (
+              <details className="default-desc-details">
+                <summary>查看普通 Agent 实际收到的接入指令</summary>
+                <pre className="default-desc-pre">{catalog.agent_instructions}</pre>
+              </details>
+            )}
           </div>
         </details>
       )}
@@ -564,6 +578,11 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
                     <span className={`access-badge ${activeTool.access_mode ?? 'read'}`}>
                       {ACCESS_LABEL[activeTool.access_mode ?? 'read'] ?? activeTool.access_mode}
                     </span>
+                    {activeTool.agent_entry && (
+                      <span className="pill">
+                        {activeTool.agent_entry === activeTool.name ? 'Agent 直接调用' : `Agent 经 ${activeTool.agent_entry} 调用`}
+                      </span>
+                    )}
                     {activeTool.admin_only && <span className="pill warn">仅管理员</span>}
                     {activeTool.overridden && <span className="pill warn">已自定义</span>}
                     {activeDirty && <span className="pill">有未保存修改</span>}
@@ -676,7 +695,7 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
                       type="button"
                       className="btn-ghost"
                       onClick={() => {
-                        const preset = buildPresetArgs(activeTool.name, ctx.mode, liveToolInfo?.inputSchema);
+                        const preset = buildPresetArgs(activeTool.name, ctx.mode, inputSchema);
                         setArgsByTool((p) => ({ ...p, [activeTool.name]: JSON.stringify(preset, null, 2) }));
                       }}
                     >

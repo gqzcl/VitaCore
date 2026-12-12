@@ -172,7 +172,7 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	}
 }
 
-func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSession, tenant string, persona *testPersona, governance *testGovernance, dream *testDream, kb *testKB) {
+func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSession, admin bool, tenant string, persona *testPersona, governance *testGovernance, dream *testDream, kb *testKB) {
 	t.Helper()
 	list, err := session.ListResources(ctx, nil)
 	if err != nil || len(list.Resources) != 3 {
@@ -213,10 +213,20 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 	if body != "# Mental model" {
 		t.Errorf("mental model resource = %q", body)
 	}
-	body = readResource(t, ctx, session, "memory://dreams/latest-diary", "text/markdown")
-	checkForwarded(t, dream.diaries, tenant)
-	if body != "# Dream diary" {
-		t.Errorf("dream diary resource = %q", body)
+	if admin {
+		body = readResource(t, ctx, session, "memory://dreams/latest-diary", "text/markdown")
+		checkForwarded(t, dream.diaries, tenant)
+		if body != "# Dream diary" {
+			t.Errorf("dream diary resource = %q", body)
+		}
+	} else {
+		if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: latestDiaryResourceURI}); err == nil || !strings.Contains(err.Error(), "administrator authorization required") {
+			t.Errorf("agent diary resource: %v", err)
+		}
+		expectToolError(t, ctx, session, "dream_inspect", map[string]any{"include_human_diary": true}, "administrator authorization required")
+		if len(dream.diaries)+len(dream.inspections) != 0 {
+			t.Fatal("agent read human diary")
+		}
 	}
 	body = readResource(t, ctx, session, "memory://graveyard/active", "application/json")
 	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: tenant, Scopes: scopes})
