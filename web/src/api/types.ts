@@ -244,9 +244,22 @@ export interface InsightResult {
   episode_id?: string;
   edge_id?: string;
   trust_state: string;
+  conflict_flag?: boolean;
+  conflicting_edge_ids?: string[];
   blocked_by_tombstone: boolean;
   tombstone_reason?: string;
   redacted_secrets: number;
+}
+
+export interface MemoryUpdateResult {
+  memory_id: string;
+  previous_id?: string;
+  kind: 'episode' | 'fact' | string;
+  trust_state: string;
+  superseded_count?: number;
+  redacted_secrets: number;
+  blocked_by_tombstone?: boolean;
+  tombstone_reason?: string;
 }
 
 export interface ForgetResult {
@@ -691,4 +704,60 @@ export interface McpToolTestResult {
   structuredContent?: unknown;
   rawEnvelope: unknown;
   errorMessage?: string;
+}
+
+export interface MemoryEpisodeRecord {
+  episode_id: string;
+  scope_domain: string;
+  thematic_scope: string;
+  summary_text: string;
+  source_session_id: string;
+  occurred_at: string;
+  source_trust_tier: string;
+  trust_state: string;
+  lifecycle_state: string;
+  disclosure_channel: 'explicit' | 'subconscious' | string;
+  mention_policy: string;
+  importance_score: number;
+  arousal_score: number;
+  recall_count: number;
+  contradiction_cnt: number;
+  is_pinned: boolean;
+  created_at: string;
+}
+
+export interface CandidateFact extends GraphEdgeDetail {
+  conflicting_edges?: GraphEdgeDetail[];
+}
+
+export interface MemoryEditProposalRecord {
+  proposal_id: string;
+  scope_domain: string;
+  target_table: string;
+  target_id?: string;
+  proposed_change: unknown;
+  reason: string;
+  source_trust_tier: string;
+  status: string;
+  created_at: string;
+  decided_at?: string;
+}
+
+export interface AdminMemoryCounts {
+  episodes_total: number;
+  edges_total: number;
+  pending_edges: number;
+  pending_episodes: number;
+  pending_proposals: number;
+  quarantined_total: number;
+}
+
+export interface AdminMemoriesSnapshot {
+  tenant_id: string;
+  counts: AdminMemoryCounts;
+  episodes: MemoryEpisodeRecord[];
+  edges: GraphEdgeDetail[];
+  candidate_facts: CandidateFact[];
+  candidate_episodes: MemoryEpisodeRecord[];
+  edit_proposals: MemoryEditProposalRecord[];
 }

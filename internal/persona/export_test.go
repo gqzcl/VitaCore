@@ -111,7 +111,7 @@ func TestExportPersonaMCPProtocol(t *testing.T) {
 	if !found || withProtocol.Mode != req.Mode {
 		t.Fatal("protocol did not append to the selected mode's full export")
 	}
-	for _, want := range []string{"## MCP 记忆协议", "首次回复前", "`mode`", "work_engineering", "服务端不保存全局模态", "L0 始终只读", "获授权"} {
+	for _, want := range []string{"## MCP 记忆协议", "首次回复前", "`mode`", "work_engineering", "由服务端决定当前情境", "L0 始终只读", "获授权"} {
 		if !strings.Contains(protocol, want) {
 			t.Errorf("MCP protocol missing %q", want)
 		}
@@ -122,7 +122,7 @@ func TestExportPersonaMCPProtocol(t *testing.T) {
 func assertMCPTriggers(t *testing.T, protocol string) {
 	t.Helper()
 	for _, want := range []string{
-		"显式传入当前 `mode`",
+		"默认省略 `mode`",
 		"上次、之前、记住的内容或习惯等既往决定、偏好或经历时调用 `recall_memory`",
 		"重试曾失败或有风险的方案前调用 `check_dead_ends`",
 		"查故障排查记录、项目规格或运维手册时用 `kb_search` 搜索、用 `kb_get_record` 读取详情",

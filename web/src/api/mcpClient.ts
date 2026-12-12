@@ -1,4 +1,6 @@
 import {
+  type AdminMemoriesSnapshot,
+  type ForgetResult,
   HealthCheckResult,
   HealthStatus,
   McpClientError,
@@ -9,6 +11,9 @@ import {
   McpToolCatalog,
   McpToolInfo,
   McpToolTestResult,
+  type MemoryEditProposalRecord,
+  type MemoryEpisodeRecord,
+  type MemoryUpdateResult,
   PersonaOverview,
   PersonaRepoState,
   RuntimeModeState,
@@ -365,6 +370,97 @@ export class VitaCoreMcpClient {
     );
   }
 
+  async getAdminMemories(
+    params: {
+      tenant_id?: string;
+      scope?: string;
+      trust_state?: string;
+      q?: string;
+      limit?: number;
+      include_quarantined?: boolean;
+    } = {},
+    options?: McpRequestOptions
+  ): Promise<AdminMemoriesSnapshot> {
+    const qs = new URLSearchParams();
+    if (params.tenant_id) qs.set('tenant_id', params.tenant_id);
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.trust_state) qs.set('trust_state', params.trust_state);
+    if (params.q) qs.set('q', params.q);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.include_quarantined) qs.set('include_quarantined', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.adminJson<AdminMemoriesSnapshot>(`/admin/api/memories${suffix}`, { method: 'GET' }, options);
+  }
+
+  async updateAdminEpisode(
+    payload: {
+      tenant_id?: string;
+      episode_id: string;
+      action?: 'update' | 'approve' | 'reject';
+      summary_text?: string;
+      scope_domain?: string;
+      disclosure_channel?: string;
+      importance_score?: number;
+      arousal_score?: number;
+      is_pinned?: boolean;
+      reason?: string;
+      create_tombstone?: boolean;
+    },
+    options?: McpRequestOptions
+  ): Promise<MemoryEpisodeRecord> {
+    return this.adminJson<MemoryEpisodeRecord>(
+      '/admin/api/memories/episode',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      options
+    );
+  }
+
+  async deleteAdminEpisode(
+    episodeId: string,
+    tombstone: boolean,
+    tenantId?: string,
+    reason?: string,
+    options?: McpRequestOptions
+  ): Promise<ForgetResult> {
+    const qs = new URLSearchParams({ episode_id: episodeId });
+    if (tombstone) qs.set('tombstone', 'true');
+    if (tenantId) qs.set('tenant_id', tenantId);
+    if (reason) qs.set('reason', reason);
+    return this.adminJson<ForgetResult>(`/admin/api/memories/episode?${qs.toString()}`, { method: 'DELETE' }, options);
+  }
+
+  async updateAdminEdge(
+    payload: {
+      tenant_id?: string;
+      edge_id: string;
+      action: 'approve' | 'reject' | 'update';
+    allow_untrusted_bypass?: boolean;
+      reason?: string;
+      fact_sentence?: string;
+      object_value?: string;
+      is_object_entity?: boolean;
+      scope_domain?: string;
+    },
+    options?: McpRequestOptions
+  ): Promise<MemoryUpdateResult | Record<string, unknown>> {
+    return this.adminJson<MemoryUpdateResult | Record<string, unknown>>(
+      '/admin/api/memories/edge',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      options
+    );
+  }
+
+  async reviewAdminProposal(
+    payload: { tenant_id?: string; proposal_id: string; action: 'approve' | 'reject' },
+    options?: McpRequestOptions
+  ): Promise<MemoryEditProposalRecord> {
+    return this.adminJson<MemoryEditProposalRecord>(
+      '/admin/api/memories/proposal',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      options
+    );
+  }
+
   private async adminJson<T>(
     path: string,
     init: RequestInit,
@@ -376,7 +472,6 @@ export class VitaCoreMcpClient {
     };
     if (this.apiKey) {
       headers['X-Admin-Api-Key'] = this.apiKey;
-      headers['X-Memory-Api-Key'] = this.apiKey;
     }
     return this.request(
       path,

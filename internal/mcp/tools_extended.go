@@ -24,7 +24,7 @@ var (
 func (s *Server) registerExtendedTools() {
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "bootstrap_session",
-		Description: "Read persona context and scoped memory once when opening a session. Request the compiled shell only if your client has not already loaded static rules.",
+		Description: "Proactively call bootstrap_session({}) once at the start of every new conversation, before the first reply. Loads the persona, only the server-resolved mode’s instructions and examples, and a scoped memory briefing. Omit mode unless the user explicitly requests a mode.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}), s.bootstrapSession)
@@ -141,8 +141,9 @@ type briefingInput struct {
 
 type bootstrapInput struct {
 	briefingInput
-	Compact      bool `json:"compact,omitempty"`
-	IncludeShell bool `json:"include_shell,omitempty" jsonschema:"Include compiled persona shell once (default false when static rules already load it)"`
+	Compact       bool  `json:"compact,omitempty"`
+	IncludeShell  *bool `json:"include_shell,omitempty" jsonschema:"Include the L0 persona text (defaults to true; pass false only when L0 is already loaded)"`
+	IncludeMemory *bool `json:"include_memory,omitempty" jsonschema:"Include the scoped memory briefing and archive index (defaults to true)"`
 }
 
 func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
@@ -157,26 +158,21 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 	result.Persona = persona
 	result.Persona.StaticShell = ""
-	result.CompiledShell = persona.StaticShell
-	if exporter, ok := s.deps.Persona.(core.PersonaExporter); ok {
-		request := core.PersonaExportRequest{Target: "openai", Mode: in.Mode, Format: "full"}
+
+	if in.IncludeShell == nil || *in.IncludeShell {
+		result.CompiledShell = strings.TrimSpace(persona.ModelText)
 		if in.Compact {
-			request.Target, request.Format = "compact", "compact"
+			result.CompiledShell = strings.TrimSpace(persona.CompactModelText)
 		}
-		export, err := exporter.ExportPersona(ctx, request)
-		if err != nil {
-			return nil, result, err
+		if result.CompiledShell == "" {
+			var text strings.Builder
+			writeCompactIdentity(&text, persona)
+			result.CompiledShell = strings.TrimSpace(text.String())
 		}
-		result.CompiledShell = export.Content
-		result.TokenEstimate = export.TokenEstimate
-	}
-	if result.TokenEstimate <= 0 {
 		result.TokenEstimate = core.EstimateTokens(result.CompiledShell)
 	}
-	if !in.IncludeShell {
-		result.CompiledShell = ""
-	}
-	if s.deps.Governance != nil {
+	includeMemory := in.IncludeMemory == nil || *in.IncludeMemory
+	if includeMemory && s.deps.Governance != nil {
 		brief, err := s.loadBriefing(ctx, in.briefingInput)
 		if err != nil {
 			return nil, result, err
@@ -186,9 +182,15 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		result.KeyFacts = brief.KeyFacts
 		result.DeadEnds = brief.DeadEnds
 	}
+	var kbCategories []core.KBCategory
+	if includeMemory && s.deps.KnowledgeBase != nil && s.effectivePolicyMode(in.Mode) != core.ModeIncognito {
+		if tax, kbErr := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, in.TenantID), 0, s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode)); kbErr == nil {
+			kbCategories = tax.Categories
+		}
+	}
 	result.StatelessMode = true
 	result.RecommendedNext = "Omit mode unless switching explicitly; the server applies the active configured mode. Use recall_memory or kb_search for details, or commit_memory to submit turns."
-	return structuredResult(fmt.Sprintf("Prepared read-only session context for %s.", in.Mode), result), result, nil
+	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }
 
 type commitTurnInput struct {
@@ -258,7 +260,11 @@ func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in co
 		TenantID: template.TenantID, SessionID: template.SessionID, ScopeDomain: template.ScopeDomain,
 		TurnsIngested: inserted, QueuedAsync: inserted > 0, TrustTier: string(template.TrustTier),
 	}
-	return structuredResult(fmt.Sprintf("Ingested %d new turns for session %s.", inserted, result.SessionID), result), result, nil
+	summary := fmt.Sprintf("Ingested %d new turns for session %s.", inserted, result.SessionID)
+	if result.QueuedAsync {
+		summary += " Queued asynchronous memory extraction."
+	}
+	return textResult(summary), result, nil
 }
 
 func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in briefingInput) (*mcp.CallToolResult, core.MemoryBriefing, error) {
@@ -266,7 +272,10 @@ func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, core.MemoryBriefing{}, errGovernanceUnavailable
 	}
 	result, err := s.loadBriefing(ctx, in)
-	return nil, result, err
+	if err != nil {
+		return nil, result, err
+	}
+	return textResult(formatBriefingText(result)), result, nil
 }
 
 func (s *Server) loadBriefing(ctx context.Context, in briefingInput) (core.MemoryBriefing, error) {
@@ -298,7 +307,10 @@ func (s *Server) queryGraph(ctx context.Context, _ *mcp.CallToolRequest, in grap
 		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode), AsOfTime: in.AsOf,
 		MaxDepth: in.MaxDepth, MaxResults: in.MaxResults,
 	})
-	return nil, result, err
+	if err != nil {
+		return nil, result, err
+	}
+	return textResult(formatGraphText(result)), result, nil
 }
 
 type deadEndsInput struct {
@@ -316,7 +328,7 @@ func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in d
 	mode := s.resolveMode(ctx, "")
 	scopes := core.ResolveEffectiveScopes(in.Scopes, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
 	if len(scopes) == 0 {
-		return nil, deadEndsResult{Entries: []core.GraveyardEntry{}}, nil
+		return textResult(formatDeadEndsText(nil)), deadEndsResult{Entries: []core.GraveyardEntry{}}, nil
 	}
 	tenant := s.tenant(ctx, in.TenantID)
 	if strings.TrimSpace(in.Query) != "" {
@@ -324,13 +336,13 @@ func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in d
 			return nil, deadEndsResult{}, errors.New("memory service is unavailable")
 		}
 		entries, err := s.deps.Memory.SearchGraveyard(ctx, tenant, scopes, in.Query, in.MaxResults)
-		return nil, deadEndsResult{Entries: entries}, err
+		return textResult(formatDeadEndsText(entries)), deadEndsResult{Entries: entries}, err
 	}
 	if s.deps.Governance == nil {
 		return nil, deadEndsResult{}, errGovernanceUnavailable
 	}
 	entries, err := s.deps.Governance.ListActiveGraveyard(ctx, tenant, scopes, in.MaxResults)
-	return nil, deadEndsResult{Entries: entries}, err
+	return textResult(formatDeadEndsText(entries)), deadEndsResult{Entries: entries}, err
 }
 
 type dreamInspectInput struct {
@@ -350,7 +362,10 @@ func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	if !in.IncludeHumanDiary {
 		result.NarrativeDiary = ""
 	}
-	return nil, result, err
+	if err != nil {
+		return nil, result, err
+	}
+	return textResult(formatDreamInspectText(result)), result, nil
 }
 
 type memoryEditInput struct {
@@ -382,7 +397,10 @@ func (s *Server) proposeMemoryEdit(ctx context.Context, _ *mcp.CallToolRequest, 
 		ScopeDomain: in.ScopeDomain, ProposedChange: in.ProposedChange, Reason: in.Reason,
 		TrustTier: s.callerTier(ctx),
 	})
-	return nil, result, err
+	if err != nil {
+		return nil, result, err
+	}
+	return textResult(fmt.Sprintf("Memory edit proposal %s (%s).", result.ProposalID, result.Status)), result, nil
 }
 
 type dreamTriggerInput struct {
@@ -398,7 +416,10 @@ func (s *Server) dreamTrigger(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	result, err := s.deps.Dream.TriggerAsync(ctx, core.DreamTriggerRequest{
 		TenantID: s.tenant(ctx, in.TenantID), From: in.From, To: in.To,
 	})
-	return nil, result, err
+	if err != nil {
+		return nil, result, err
+	}
+	return textResult(fmt.Sprintf("Queued dream job %s (%s to %s).", result.JobID, result.From.Format(time.RFC3339), result.To.Format(time.RFC3339))), result, nil
 }
 
 type dreamDecisionInput struct {
@@ -428,8 +449,11 @@ func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dre
 	default:
 		return nil, dreamDecisionResult{}, errors.New("action must be accept, partial_accept, or reject")
 	}
-	err := s.deps.Dream.ApplyDecisionForTenant(ctx, s.tenant(ctx, in.TenantID), in.DreamRunID, in.Action, in.ExcludeProposalIDs)
-	return nil, dreamDecisionResult{DreamRunID: in.DreamRunID, Action: in.Action}, err
+	if err := s.deps.Dream.ApplyDecisionForTenant(ctx, s.tenant(ctx, in.TenantID), in.DreamRunID, in.Action, in.ExcludeProposalIDs); err != nil {
+		return nil, dreamDecisionResult{}, err
+	}
+	return textResult(fmt.Sprintf("Dream run %s decision: %s.", in.DreamRunID, in.Action)),
+		dreamDecisionResult{DreamRunID: in.DreamRunID, Action: in.Action}, nil
 }
 
 type synthesisInput struct {
@@ -449,5 +473,12 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
 		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
-	return nil, result, err
+	if err != nil {
+		return nil, result, err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s", result.Topic)
+	writeNamedValues(&b, "综合结论", result.Synthesized, "证据 ID", strings.Join(result.EvidenceIDs, "、"),
+		"待审提案", result.StagedProposal)
+	return textResult(b.String()), result, nil
 }

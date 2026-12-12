@@ -326,7 +326,8 @@ export function SystemDrawer(props: SystemDrawerProps) {
             <span>本机 CLI 能力边界</span>
           </div>
           <ul className="cli-notes">
-            <li><code>pavo facts pending / approve / reject</code> · 候选事实队列直审</li>
+            <li>管理台「01 回忆」支持<strong>记忆流水</strong>直改/删除与<strong>待审队列</strong>审批；</li>
+            <li><code>pavo facts pending / approve / reject</code> · 命令行候选事实直审</li>
             <li><code>pavo facts alias --canonical … --alias …</code> · 实体别名消歧</li>
             <li><code>pavo dream rollback &lt;dream-run-id&gt;</code> · 做梦单事务回滚</li>
             <li><code>pavo reembed --dry-run / --apply</code> · 向量重嵌入切换</li>

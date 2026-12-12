@@ -1,0 +1,235 @@
+package mcp
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/core"
+)
+
+// Supplying Content explicitly prevents the MCP SDK from mirroring StructuredContent as JSON text.
+func textResult(text string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+}
+
+func writeNamedValues(b *strings.Builder, fields ...string) {
+	for i := 0; i < len(fields); i += 2 {
+		if value := fields[i+1]; strings.TrimSpace(value) != "" {
+			fmt.Fprintf(b, "\n\n**%s**\n\n%s", fields[i], value)
+		}
+	}
+}
+
+func writeMarkdownBullet(b *strings.Builder, text string) {
+	fmt.Fprintf(b, "- %s\n", strings.ReplaceAll(text, "\n", "\n  "))
+}
+
+// Grow the fence until it cannot be closed by a line in the payload.
+func writeCodeBlock(b *strings.Builder, language, text string) {
+	fenceLength, run := 3, 0
+	for i := 0; i < len(text); i++ {
+		if text[i] != '`' {
+			run = 0
+			continue
+		}
+		run++
+		fenceLength = max(fenceLength, run+1)
+	}
+	fence := strings.Repeat("`", fenceLength)
+	fmt.Fprintf(b, "\n\n%s%s\n%s", fence, language, text)
+	if !strings.HasSuffix(text, "\n") {
+		b.WriteByte('\n')
+	}
+	b.WriteString(fence)
+}
+
+func formatModeHeading(prefix, modeLabel, activeMode string) string {
+	label := strings.TrimSpace(modeLabel)
+	mode := strings.TrimSpace(activeMode)
+	switch {
+	case label != "" && mode != "":
+		return fmt.Sprintf("# %s（%s · %s）", prefix, label, mode)
+	case label != "":
+		return fmt.Sprintf("# %s（%s）", prefix, label)
+	case mode != "":
+		return fmt.Sprintf("# %s（%s）", prefix, mode)
+	default:
+		return "# " + prefix
+	}
+}
+
+func writeBriefingSections(b *strings.Builder, models []core.MentalModelPage, facts []core.MemoryItem, deadEnds []core.GraveyardEntry) bool {
+	wroteAny := false
+	if len(models) > 0 {
+		wroteAny = true
+		b.WriteString("\n\n## 心智模型\n")
+		for _, m := range models {
+			title := strings.TrimSpace(m.Title)
+			if title == "" {
+				title = strings.TrimSpace(m.TopicSlug)
+			}
+			if title != "" {
+				fmt.Fprintf(b, "\n### %s", title)
+				if m.ScopeDomain != "" {
+					fmt.Fprintf(b, " [%s]", m.ScopeDomain)
+				}
+				b.WriteString("\n\n")
+			}
+			if body := strings.TrimSpace(m.MarkdownContent); body != "" {
+				b.WriteString(body + "\n")
+			}
+		}
+	}
+	if len(facts) > 0 {
+		wroteAny = true
+		b.WriteString("\n\n## 关键事实\n\n")
+		for _, f := range facts {
+			writeLabeledItem(b, f.ID, f.ScopeDomain, f.Content)
+		}
+	}
+	if len(deadEnds) > 0 {
+		wroteAny = true
+		b.WriteString("\n\n## 避坑提醒\n")
+		writeDeadEnds(b, deadEnds)
+	}
+	return wroteAny
+}
+
+func writeLabeledItem(b *strings.Builder, id, scope, content string) {
+	text := strings.TrimSpace(content)
+	if text == "" {
+		return
+	}
+	var tags []string
+	if strings.TrimSpace(id) != "" {
+		tags = append(tags, "id:"+strings.TrimSpace(id))
+	}
+	if strings.TrimSpace(scope) != "" {
+		tags = append(tags, strings.TrimSpace(scope))
+	}
+	if len(tags) > 0 {
+		text = "[" + strings.Join(tags, " | ") + "] " + text
+	}
+	writeMarkdownBullet(b, text)
+}
+
+func writeCompactIdentity(b *strings.Builder, p core.PersonaContext) {
+	if name := strings.TrimSpace(p.DisplayName); name != "" {
+		fmt.Fprintf(b, "\n\n角色：%s", name)
+		if short := strings.TrimSpace(p.PlayfulShortName); short != "" && p.PlayfulAllowed {
+			fmt.Fprintf(b, "（%s）", short)
+		}
+	}
+	if directive := strings.TrimSpace(p.StyleDirective); directive != "" {
+		fmt.Fprintf(b, "\n\n风格指令：%s", directive)
+	}
+}
+
+func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool, kbCategories []core.KBCategory) string {
+	var b strings.Builder
+	b.WriteString(formatModeHeading("会话上下文", result.Persona.ModeLabel, string(result.Persona.ActiveMode)))
+
+	if result.CompiledShell != "" {
+		b.WriteString("\n\n")
+		b.WriteString(result.CompiledShell)
+	} else {
+		writeCompactIdentity(&b, result.Persona)
+	}
+
+	if !includeMemory {
+		return b.String()
+	}
+	if !writeBriefingSections(&b, result.MentalModels, result.KeyFacts, result.DeadEnds) {
+		b.WriteString("\n\n## 记忆简报\n\n暂无已确认长期记忆。")
+	}
+
+	var nonEmpty []string
+	for _, cat := range kbCategories {
+		if cat.RecordCount <= 0 {
+			continue
+		}
+		code := strings.TrimSpace(cat.CodePrefix)
+		if code == "" {
+			code = strings.TrimSpace(cat.Slug)
+		}
+		name := strings.TrimSpace(cat.Name)
+		if name == "" {
+			name = strings.TrimSpace(cat.Slug)
+		}
+		nonEmpty = append(nonEmpty, fmt.Sprintf("%s(%s, %d条)", name, code, cat.RecordCount))
+	}
+	if len(nonEmpty) > 0 {
+		b.WriteString("\n\n## 知识档案索引\n\n")
+		b.WriteString(strings.Join(nonEmpty, "、"))
+		b.WriteString("（按需用 kb_search 检索详情）。")
+	}
+
+	return b.String()
+}
+
+func formatRecallText(packet core.RecallPacket) string {
+	var b strings.Builder
+	wroteAny := false
+	if len(packet.ExplicitFacts) > 0 {
+		wroteAny = true
+		b.WriteString("## 可提及事实\n\n")
+		for _, item := range packet.ExplicitFacts {
+			writeLabeledItem(&b, item.ID, item.ScopeDomain, item.Content)
+		}
+	}
+	if len(packet.SubconsciousHints) > 0 {
+		if wroteAny {
+			b.WriteString("\n")
+		}
+		wroteAny = true
+		// Subconscious hints must never surface internal memory IDs or provenance metadata.
+		b.WriteString("## 静默校准线索（勿直接提及出处）\n\n")
+		for _, item := range packet.SubconsciousHints {
+			if text := strings.TrimSpace(item.Content); text != "" {
+				writeMarkdownBullet(&b, text)
+			}
+		}
+	}
+	if len(packet.GraveyardWarnings) > 0 {
+		if wroteAny {
+			b.WriteString("\n")
+		}
+		wroteAny = true
+		b.WriteString("## 死胡同警告\n\n")
+		for _, item := range packet.GraveyardWarnings {
+			writeLabeledItem(&b, item.ID, item.ScopeDomain, item.Content)
+		}
+	}
+	if len(packet.PinnedMentalModels) > 0 {
+		if wroteAny {
+			b.WriteString("\n")
+		}
+		wroteAny = true
+		b.WriteString("## 置顶心智模型\n\n")
+		for _, model := range packet.PinnedMentalModels {
+			if text := strings.TrimSpace(model); text != "" {
+				writeMarkdownBullet(&b, text)
+			}
+		}
+	}
+	if !wroteAny {
+		b.WriteString("未检索到相关记忆。")
+	}
+	if packet.Degraded {
+		b.WriteString("\n\n> 注：记忆检索触发超时降级，当前结果可能不完整。")
+	}
+	return b.String()
+}
+
+func formatBriefingText(brief core.MemoryBriefing) string {
+	var b strings.Builder
+	b.WriteString("# 主题记忆简报")
+	if len(brief.ActiveScopes) > 0 {
+		fmt.Fprintf(&b, "\n\n生效域：%s", strings.Join(brief.ActiveScopes, ", "))
+	}
+	if !writeBriefingSections(&b, brief.MentalModels, brief.KeyFacts, brief.DeadEnds) {
+		b.WriteString("\n\n暂无已确认长期记忆。")
+	}
+	return b.String()
+}

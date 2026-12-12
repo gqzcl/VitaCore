@@ -125,7 +125,7 @@ func (s *Service) ensureDefaultCategories(ctx context.Context, tx pgx.Tx, tenant
 	return nil
 }
 
-func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit int) (core.KBTaxonomyResult, error) {
+func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit int, workIsolated bool) (core.KBTaxonomyResult, error) {
 	if s.pool == nil {
 		return core.KBTaxonomyResult{}, errDBUnavailable
 	}
@@ -142,13 +142,14 @@ func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit in
 			return err
 		}
 		var err error
-		result.Categories, err = listCoreCategories(ctx, q, tenant)
+		excluded := excludedKBScopes("", workIsolated)
+		result.Categories, err = listCoreCategories(ctx, q, tenant, excluded)
 		if err != nil {
 			return err
 		}
 		tagRows, err := q.ListKBTopTags(ctx, sqlcgen.ListKBTopTagsParams{
 			TenantID: tenant,
-			Limit:    int32(tagLimit),
+			MaxTags:  int32(tagLimit), ExcludeScopes: excluded,
 		})
 		if err != nil {
 			return err
@@ -252,8 +253,8 @@ func marshalFieldSchema(schema []core.KBFieldSchema) ([]byte, error) {
 	return json.Marshal(fields)
 }
 
-func listCoreCategories(ctx context.Context, q *sqlcgen.Queries, tenant string) ([]core.KBCategory, error) {
-	rows, err := q.ListKBCategories(ctx, tenant)
+func listCoreCategories(ctx context.Context, q *sqlcgen.Queries, tenant string, excluded []string) ([]core.KBCategory, error) {
+	rows, err := q.ListKBCategories(ctx, sqlcgen.ListKBCategoriesParams{TenantID: tenant, ExcludeScopes: excluded})
 	if err != nil {
 		return nil, err
 	}

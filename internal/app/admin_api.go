@@ -8,10 +8,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/mcp"
+	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/persona"
 )
 
@@ -67,6 +72,14 @@ func (a *App) adminAPIHandler() http.Handler {
 			a.handleAdminRuntimeMode(w, r)
 		case "/admin/api/mcp-tools":
 			a.handleAdminMCPTools(w, r)
+		case "/admin/api/memories":
+			a.handleAdminMemories(w, r)
+		case "/admin/api/memories/episode":
+			a.handleAdminMemoryEpisode(w, r)
+		case "/admin/api/memories/edge":
+			a.handleAdminMemoryEdge(w, r)
+		case "/admin/api/memories/proposal":
+			a.handleAdminMemoryProposal(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -162,8 +175,8 @@ func (a *App) handleAdminPersonaOverview(w http.ResponseWriter, r *http.Request)
 }
 
 type runtimeModeResponse struct {
-	ConfiguredMode string                   `json:"configured_mode"`
-	EffectiveMode  string                   `json:"effective_mode"`
+	ConfiguredMode string                    `json:"configured_mode"`
+	EffectiveMode  string                    `json:"effective_mode"`
 	Modes          []persona.PersonaModeView `json:"modes"`
 	Overview       persona.PersonaOverview   `json:"overview"`
 }
@@ -267,6 +280,213 @@ func (a *App) handleAdminMCPTools(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (a *App) ensureAdminMemoryReady(w http.ResponseWriter) bool {
+	if a.Memory == nil || a.Pool == nil || a.DegradedDB {
+		writeAdminError(w, http.StatusServiceUnavailable, "memory database is unavailable")
+		return false
+	}
+	return true
+}
+
+func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	q := r.URL.Query()
+	limit := 50
+	var err error
+	if q.Has("limit") {
+		limit, err = strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+		if err != nil || limit < 1 || limit > 200 {
+			writeAdminError(w, http.StatusBadRequest, "limit must be between 1 and 200")
+			return
+		}
+	}
+	includeQuarantined := false
+	if q.Has("include_quarantined") {
+		includeQuarantined, err = strconv.ParseBool(strings.TrimSpace(q.Get("include_quarantined")))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid include_quarantined")
+			return
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(q.Get("trust_state"))) {
+	case "", "candidate", "verified", "corroborated", "quarantined", "rejected":
+	default:
+		writeAdminError(w, http.StatusBadRequest, "invalid trust_state")
+		return
+	}
+	if !a.ensureAdminMemoryReady(w) {
+		return
+	}
+	snap, err := a.Memory.ListAdminMemories(r.Context(), core.AdminMemoriesFilter{
+		TenantID:           strings.TrimSpace(q.Get("tenant_id")),
+		Scope:              strings.TrimSpace(q.Get("scope")),
+		TrustState:         strings.TrimSpace(q.Get("trust_state")),
+		Query:              strings.TrimSpace(q.Get("q")),
+		Limit:              limit,
+		IncludeQuarantined: includeQuarantined,
+	})
+	if err != nil {
+		writeAdminError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeAdminJSON(w, http.StatusOK, snap)
+}
+
+func (a *App) handleAdminMemoryEpisode(w http.ResponseWriter, r *http.Request) {
+	if !a.ensureAdminMemoryReady(w) {
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		var req core.AdminEpisodeUpdateRequest
+		if err := decodeAdminJSON(w, r, &req); err != nil {
+			writeAdminMemoryError(w, err)
+			return
+		}
+		rec, err := a.Memory.AdminUpdateEpisode(r.Context(), req)
+		if err != nil {
+			writeAdminMemoryError(w, err)
+			return
+		}
+		writeAdminJSON(w, http.StatusOK, rec)
+	case http.MethodDelete:
+		q := r.URL.Query()
+		id := strings.TrimSpace(q.Get("episode_id"))
+		if id == "" {
+			writeAdminError(w, http.StatusBadRequest, "episode_id query parameter is required")
+			return
+		}
+		tombstone := false
+		if q.Has("tombstone") {
+			var err error
+			tombstone, err = strconv.ParseBool(q.Get("tombstone"))
+			if err != nil {
+				writeAdminError(w, http.StatusBadRequest, "invalid tombstone")
+				return
+			}
+		}
+		res, err := a.Memory.AdminDeleteEpisode(r.Context(), strings.TrimSpace(q.Get("tenant_id")), id, tombstone, strings.TrimSpace(q.Get("reason")))
+		if err != nil {
+			writeAdminMemoryError(w, err)
+			return
+		}
+		writeAdminJSON(w, http.StatusOK, res)
+	default:
+		w.Header().Set("Allow", "PUT, DELETE")
+		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *App) handleAdminMemoryEdge(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		w.Header().Set("Allow", "PUT")
+		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !a.ensureAdminMemoryReady(w) {
+		return
+	}
+	var req struct {
+		TenantID             string     `json:"tenant_id,omitempty"`
+		EdgeID               string     `json:"edge_id"`
+		Action               string     `json:"action"` // "approve" | "reject" | "update"
+		Reason               string     `json:"reason,omitempty"`
+		AllowUntrustedBypass bool       `json:"allow_untrusted_bypass,omitempty"`
+		FactSentence         string     `json:"fact_sentence,omitempty"`
+		ObjectValue          string     `json:"object_value,omitempty"`
+		IsObjectEntity       *bool      `json:"is_object_entity,omitempty"`
+		ScopeDomain          string     `json:"scope_domain,omitempty"`
+		ValidFrom            *time.Time `json:"valid_from,omitempty"`
+		ValidTo              *time.Time `json:"valid_to,omitempty"`
+	}
+	if err := decodeAdminJSON(w, r, &req); err != nil {
+		writeAdminError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "approve", "reject":
+		res, err := a.Memory.AdminReviewFact(r.Context(), core.FactReviewRequest{
+			TenantID:             req.TenantID,
+			EdgeID:               req.EdgeID,
+			Action:               strings.ToLower(strings.TrimSpace(req.Action)),
+			Reason:               req.Reason,
+			AllowUntrustedBypass: req.AllowUntrustedBypass,
+		})
+		if err != nil {
+			writeAdminMemoryError(w, err)
+			return
+		}
+		writeAdminJSON(w, http.StatusOK, res)
+	case "update":
+		res, err := a.Memory.UpdateFact(r.Context(), core.MemoryUpdateInput{
+			TenantID:       req.TenantID,
+			MemoryID:       req.EdgeID,
+			NewContent:     req.FactSentence,
+			Reason:         req.Reason,
+			ScopeDomain:    req.ScopeDomain,
+			ObjectValue:    req.ObjectValue,
+			IsObjectEntity: req.IsObjectEntity,
+			ValidFrom:      req.ValidFrom,
+			ValidTo:        req.ValidTo,
+			TrustTier:      core.TrustUserExplicit,
+		})
+		if err != nil {
+			writeAdminMemoryError(w, err)
+			return
+		}
+		if res.BlockedByTombstone {
+			writeAdminMemoryError(w, memory.ErrMemoryBlocked)
+			return
+		}
+		writeAdminJSON(w, http.StatusOK, res)
+	default:
+		writeAdminError(w, http.StatusBadRequest, "action must be approve, reject, or update")
+	}
+}
+
+func (a *App) handleAdminMemoryProposal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		w.Header().Set("Allow", "PUT")
+		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !a.ensureAdminMemoryReady(w) {
+		return
+	}
+	var req struct {
+		TenantID   string `json:"tenant_id,omitempty"`
+		ProposalID string `json:"proposal_id"`
+		Action     string `json:"action"` // "approve" | "reject"
+	}
+	if err := decodeAdminJSON(w, r, &req); err != nil {
+		writeAdminError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rec, err := a.Memory.AdminReviewEditProposal(r.Context(), req.TenantID, req.ProposalID, req.Action)
+	if err != nil {
+		writeAdminMemoryError(w, err)
+		return
+	}
+	writeAdminJSON(w, http.StatusOK, rec)
+}
+
+func writeAdminMemoryError(w http.ResponseWriter, err error) {
+	var dbErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		writeAdminError(w, http.StatusNotFound, "memory record not found")
+	case errors.Is(err, memory.ErrMemoryChanged), errors.Is(err, memory.ErrMemoryBlocked):
+		writeAdminError(w, http.StatusConflict, err.Error())
+	case errors.As(err, &dbErr):
+		writeAdminError(w, http.StatusInternalServerError, "database operation failed")
+	default:
+		writeAdminError(w, http.StatusBadRequest, err.Error())
+	}
+}
 func decodeAdminJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	limited := http.MaxBytesReader(w, r.Body, maxAdminBodyBytes)
 	raw, err := io.ReadAll(limited)

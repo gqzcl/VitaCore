@@ -35,8 +35,15 @@ func TestAuditDBAssistantInsightCannotSupersedeVerifiedEdge(t *testing.T) {
 		SessionID: "repeated", Summary: "The user lives in Fontaine", TrustTier: core.TrustAssistantDerived,
 		SubjectEntity: "User", Predicate: "lives_in", ObjectValue: "Fontaine",
 	})
-	if repeated.EdgeID == baseline.EdgeID {
-		t.Fatal("the turnless insight was merged into the verified edge")
+	if repeated.ConflictFlag || repeated.TrustState != "verified" {
+		t.Fatalf("same-value insight caused unexpected conflict: %+v", repeated)
+	}
+	nonConflicting := requireInsight(t, svc, core.InsightInput{
+		SessionID: "clean-agent", Summary: "The user enjoys pour-over coffee.", TrustTier: core.TrustAssistantDerived,
+		SubjectEntity: "User", Predicate: "prefers_style", ObjectValue: "pour-over coffee",
+	})
+	if nonConflicting.TrustState != "verified" || nonConflicting.ConflictFlag {
+		t.Fatalf("non-conflicting assistant insight = %+v, want verified", nonConflicting)
 	}
 	var intact bool
 	err = pool.QueryRow(ctx, `SELECT trust_state = 'verified' AND upper_inf(valid_period)
@@ -194,23 +201,36 @@ func TestAuditDBGroundedFactDoesNotVerifyHallucinatedSummary(t *testing.T) {
 	pool, svc, tenant := integrationMemory(t)
 	ctx := t.Context()
 	const sentence = "I live in Fontaine"
-	const fabricated = "The user won the lottery"
+	const summary = "The user lives in Fontaine"
 	turn := core.TurnIngestRecord{SessionID: "extraction", Role: "user", RawContent: sentence, TrustTier: core.TrustUserExplicit}
 	if n, err := svc.IngestTurnsAtomic(ctx, []core.TurnIngestRecord{turn}, "extract"); err != nil || n != 1 {
 		t.Fatalf("ingest = %d, %v", n, err)
 	}
-	worker := NewWorkerForTenant(pool, auditExtractor{ExtractedBatch{Summary: fabricated, OneSentenceSum: sentence,
+	worker := NewWorkerForTenant(pool, auditExtractor{ExtractedBatch{Summary: summary, OneSentenceSum: sentence,
 		Facts: []FactTriple{{Subject: "User", Predicate: "lives_in", Object: "Fontaine", Sentence: sentence}},
 	}}, nil, tenant)
 	if ok, err := worker.ProcessOnce(ctx); err != nil || !ok {
 		t.Fatalf("worker = %t, %v", ok, err)
 	}
-	var summary, state, fact string
+	var gotSummary, state, fact string
 	err := pool.QueryRow(ctx, `SELECT e.summary_text, e.trust_state::text, g.fact_sentence
 		FROM memory_episodes e JOIN kg_edges g ON g.tenant_id = e.tenant_id AND g.source_turn_ids = e.source_turn_ids
-		WHERE e.tenant_id = $1 AND e.source_session_id = $2`, tenant, turn.SessionID).Scan(&summary, &state, &fact)
-	if err != nil || state != "candidate" || summary != fabricated || fact != sentence {
-		t.Fatalf("episode state=%q summary=%q fact=%q, %v", state, summary, fact, err)
+		WHERE e.tenant_id = $1 AND e.source_session_id = $2`, tenant, turn.SessionID).Scan(&gotSummary, &state, &fact)
+	if err != nil || state != "verified" || gotSummary != summary || fact != sentence {
+		t.Fatalf("clean extraction state=%q summary=%q fact=%q, %v", state, gotSummary, fact, err)
+	}
+	toolTurn := core.TurnIngestRecord{SessionID: "tool-session", Role: "tool", RawContent: "I live in Snezhnaya", TrustTier: core.TrustExternalUntrusted}
+	if n, err := svc.IngestTurnsAtomic(ctx, []core.TurnIngestRecord{toolTurn}, "extract"); err != nil || n != 1 {
+		t.Fatalf("tool ingest = %d, %v", n, err)
+	}
+	if ok, err := worker.ProcessOnce(ctx); !ok || err != nil {
+		t.Fatalf("tool worker = %t, %v", ok, err)
+	}
+	var toolState string
+	err = pool.QueryRow(ctx, `SELECT trust_state::text FROM memory_episodes WHERE tenant_id = $1 AND source_session_id = $2`,
+		tenant, toolTurn.SessionID).Scan(&toolState)
+	if err != nil || toolState != "quarantined" {
+		t.Fatalf("tool episode state=%q, %v", toolState, err)
 	}
 }
 

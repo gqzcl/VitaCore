@@ -402,10 +402,6 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	}
 	tier := trustedTier(in.TrustTier)
 	state := trustState(tier)
-	// Direct insights carry no source turns. Only the user's explicit input can verify them.
-	if state == sqlcgen.TrustStateEnumVerified && tier != sqlcgen.SourceTrustTierEnumUserExplicit {
-		state = sqlcgen.TrustStateEnumCandidate
-	}
 	var vector *pgvector.HalfVector
 	if state != sqlcgen.TrustStateEnumQuarantined {
 		vector = s.embed(ctx, summary)
@@ -467,9 +463,17 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 		if err != nil {
 			return err
 		}
-		edge, err := persistFact(ctx, tx, q, episode, fact, in.IsObjectEntity, in.ObjectEntityType, state, vectors, &entities)
+		edge, conflicted, conflictingIDs, err := persistFact(ctx, tx, q, episode, fact, in.IsObjectEntity, in.ObjectEntityType, state, vectors, &entities)
 		if err != nil {
 			return err
+		}
+		if conflicted {
+			if _, err := tx.Exec(ctx, `UPDATE memory_episodes SET trust_state = 'candidate' WHERE tenant_id = $1 AND episode_id = $2`, episode.TenantID, id); err != nil {
+				return err
+			}
+			result.TrustState = string(sqlcgen.TrustStateEnumCandidate)
+			result.ConflictFlag = true
+			result.ConflictingEdgeIDs = conflictingIDs
 		}
 		result.EdgeID = edge.String()
 		return entities.recordCooccurrences(ctx, q, episode.TenantID, episode.ScopeDomain)
@@ -524,20 +528,20 @@ func checkTombstone(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant, 
 }
 
 func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.InsertMemoryEpisodeParams, fact FactTriple,
-	objectEntity bool, objectType string, state sqlcgen.TrustStateEnum, vectors map[string]*pgvector.HalfVector, entities *entityBatch) (uuid.UUID, error) {
+	objectEntity bool, objectType string, state sqlcgen.TrustStateEnum, vectors map[string]*pgvector.HalfVector, entities *entityBatch) (uuid.UUID, bool, []string, error) {
 	predicate, err := q.GetPredicateInfo(ctx, fact.Predicate)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, nil, err
 	}
 	quarantined := state == sqlcgen.TrustStateEnumQuarantined
 	if !quarantined && len(vectors) > 0 {
 		if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.max_scan_tuples = 20000; SET LOCAL plan_cache_mode = force_custom_plan;"); err != nil {
-			return uuid.Nil, err
+			return uuid.Nil, false, nil, err
 		}
 	}
 	subject, err := resolveFactEntity(ctx, q, ep, fact.Subject, "person", vectors, entities.peers(), quarantined)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, nil, err
 	}
 	if !quarantined {
 		addEntity(&entities.current, subject)
@@ -548,7 +552,7 @@ func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.
 	}
 	validTo := optionalTimestamp(fact.ValidTo)
 	if validTo.Valid && !validTo.Time.After(validFrom.Time) {
-		return uuid.Nil, errors.New("fact validity must end after it starts")
+		return uuid.Nil, false, nil, errors.New("fact validity must end after it starts")
 	}
 	edge := sqlcgen.InsertKGEdgeParams{
 		TenantID: ep.TenantID, ScopeDomain: ep.ScopeDomain, SrcEntityID: subject, Predicate: fact.Predicate,
@@ -564,7 +568,7 @@ func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.
 		}
 		id, err := resolveFactEntity(ctx, q, ep, fact.Object, objectType, vectors, entities.peers(), quarantined)
 		if err != nil {
-			return uuid.Nil, err
+			return uuid.Nil, false, nil, err
 		}
 		if !quarantined {
 			addEntity(&entities.current, id)
@@ -572,33 +576,65 @@ func persistFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, ep sqlcgen.
 		edge.DstEntityID = pgtype.UUID{Bytes: id, Valid: true}
 		edge.LiteralValue = pgtype.Text{}
 	}
-	// A turnless candidate cannot contribute independent evidence for another edge.
-	canCorroborate := state == sqlcgen.TrustStateEnumVerified || len(edge.SourceTurnIds) > 0
+	// A turnless non-explicit insight cannot contribute independent evidence for another edge.
+	canCorroborate := ep.SourceTrustTier == sqlcgen.SourceTrustTierEnumUserExplicit || len(edge.SourceTurnIds) > 0
 	if !quarantined && canCorroborate && edge.SourceSessionID != "" && cleanProofTier(edge.SourceTrustTier) {
 		id, err := corroborateFact(ctx, tx, q, edge)
 		if err != nil || id != uuid.Nil {
-			return id, err
+			return id, false, nil, err
 		}
 	}
 	if state == sqlcgen.TrustStateEnumQuarantined || !edge.IsExclusive {
-		return q.InsertKGEdge(ctx, edge)
+		id, err := q.InsertKGEdge(ctx, edge)
+		return id, false, nil, err
 	}
 	overlapping, err := exclusiveOverlaps(ctx, q, ep.TenantID, ep.ScopeDomain, subject, fact.Predicate, edge.ValidFrom, edge.ValidTo)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, nil, err
 	}
-	if state == sqlcgen.TrustStateEnumCandidate {
-		edge.ConflictFlag = len(overlapping) > 0
-		return q.InsertKGEdge(ctx, edge)
+	if len(overlapping) == 1 {
+		same, err := isSameExclusiveTarget(ctx, tx, ep.TenantID, overlapping[0].EdgeID, edge.DstEntityID, edge.LiteralValue)
+		if err != nil {
+			return uuid.Nil, false, nil, err
+		}
+		if same {
+			return overlapping[0].EdgeID, false, nil, nil
+		}
+	}
+	if len(overlapping) > 0 && (state == sqlcgen.TrustStateEnumCandidate || ep.SourceTrustTier != sqlcgen.SourceTrustTierEnumUserExplicit) {
+		edge.TrustState = sqlcgen.TrustStateEnumCandidate
+		edge.ConflictFlag = true
+		id, err := q.InsertKGEdge(ctx, edge)
+		if err != nil {
+			return uuid.Nil, false, nil, err
+		}
+		conflictIDs := make([]string, 0, len(overlapping))
+		for _, old := range overlapping {
+			conflictIDs = append(conflictIDs, old.EdgeID.String())
+		}
+		return id, true, conflictIDs, nil
 	}
 	if err := truncateOverlapping(ctx, q, ep.TenantID, edge.ValidFrom, overlapping); err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, nil, err
 	}
 	id, err := q.InsertKGEdge(ctx, edge)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, nil, err
 	}
-	return id, linkSuperseded(ctx, q, ep.TenantID, id, overlapping)
+	return id, false, nil, linkSuperseded(ctx, q, ep.TenantID, id, overlapping)
+}
+
+func isSameExclusiveTarget(ctx context.Context, tx pgx.Tx, tenant string, existingID uuid.UUID, dst pgtype.UUID, literal pgtype.Text) (bool, error) {
+	var oldDst pgtype.UUID
+	var oldLiteral pgtype.Text
+	if err := tx.QueryRow(ctx, `SELECT dst_entity_id, literal_value FROM kg_edges WHERE tenant_id = $1 AND edge_id = $2`,
+		tenant, existingID).Scan(&oldDst, &oldLiteral); err != nil {
+		return false, err
+	}
+	if dst.Valid || oldDst.Valid {
+		return dst.Valid && oldDst.Valid && dst.Bytes == oldDst.Bytes, nil
+	}
+	return strings.EqualFold(strings.TrimSpace(literal.String), strings.TrimSpace(oldLiteral.String)), nil
 }
 
 func truncateOverlapping(ctx context.Context, q *sqlcgen.Queries, tenant string, from pgtype.Timestamptz, overlapping []sqlcgen.FindActiveExclusiveEdgesRow) error {

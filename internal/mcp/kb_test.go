@@ -58,7 +58,7 @@ func newTestKB() *testKB {
 	}
 }
 
-func (k *testKB) ListTaxonomy(_ context.Context, tenantID string, _ int) (core.KBTaxonomyResult, error) {
+func (k *testKB) ListTaxonomy(_ context.Context, tenantID string, _ int, _ bool) (core.KBTaxonomyResult, error) {
 	k.taxonomies <- tenantID
 	return core.KBTaxonomyResult{
 		TenantID: tenantID,
@@ -259,6 +259,51 @@ func (k *testKB) ImportBundle(_ context.Context, req core.KBImportRequest) (core
 		TenantID: req.TenantID, DryRun: req.DryRun, Created: 1,
 		Items: []core.KBImportItemResult{{Index: 0, RecordCode: "TECH-0001", Action: "created"}},
 	}, nil
+}
+
+type longRecordKB struct {
+	core.KnowledgeBaseService
+	body string
+}
+
+func (k longRecordKB) GetRecord(context.Context, core.KBGetRecordRequest) (core.KBRecordDetail, error) {
+	return core.KBRecordDetail{
+		Record: core.KBRecord{
+			RecordCode: "TECH-0001", Title: "长档案", BodyMarkdown: k.body, EmbeddingModel: "internal-model",
+			Metadata: json.RawMessage(`{"owner":"技术组"}`),
+		},
+		Entries: []core.KBRecordEntry{{EntryText: "多行记录\n\n后续说明"}},
+	}, nil
+}
+
+func TestMCPRecordModelTextPreservesLongMarkdown(t *testing.T) {
+	body := "正文\n\n```go\n" + strings.Repeat("// 多字节内容\n", 3000) + "```\n\n末尾标记\n"
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.KnowledgeBase = longRecordKB{body: body}
+	ctx, session := connectStatelessMCP(t, deps)
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "kb_get_record", Arguments: map[string]any{"record_code": "TECH-0001"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := modelText(t, "kb_get_record", result)
+	for _, want := range []string{body, "## 时间线\n\n- ", "多行记录\n  \n  后续说明", "技术组"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("model text lost content or layout (%d bytes of expected text)", len(want))
+		}
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail core.KBRecordDetail
+	if err := json.Unmarshal(data, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Record.BodyMarkdown != body || detail.Record.EmbeddingModel != "internal-model" {
+		t.Fatal("structured record no longer contains the original body or metadata")
+	}
 }
 
 func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession, deps Dependencies, kb *testKB, spoofed core.TrustTier) {

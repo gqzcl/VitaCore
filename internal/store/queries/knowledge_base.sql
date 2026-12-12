@@ -16,7 +16,8 @@ FROM kb_categories c
 LEFT JOIN kb_records r
   ON r.tenant_id = c.tenant_id
  AND r.category_slug = c.slug
-WHERE c.tenant_id = $1
+ AND r.scope_domain <> ALL(COALESCE(sqlc.arg(exclude_scopes)::TEXT[], ARRAY[]::TEXT[]))
+WHERE c.tenant_id = sqlc.arg(tenant_id)
 GROUP BY c.category_id
 ORDER BY c.code_prefix ASC, c.slug ASC;
 
@@ -90,14 +91,15 @@ SELECT
 FROM (
     SELECT unnest(tags) AS tag
     FROM kb_records
-    WHERE tenant_id = $1
+    WHERE tenant_id = sqlc.arg(tenant_id)
+      AND scope_domain <> ALL(COALESCE(sqlc.arg(exclude_scopes)::TEXT[], ARRAY[]::TEXT[]))
       AND deleted_at IS NULL
       AND status <> 'archived'
 ) t
 WHERE tag <> ''
 GROUP BY tag
 ORDER BY usage_count DESC, tag ASC
-LIMIT $2;
+LIMIT sqlc.arg(max_tags);
 
 -- name: InsertKBRecord :one
 INSERT INTO kb_records (

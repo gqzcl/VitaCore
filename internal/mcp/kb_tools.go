@@ -15,6 +15,12 @@ import (
 
 var errKBUnavailable = errors.New("knowledge base service is unavailable: check database availability and run pavo doctor to diagnose")
 
+const kbWritingGuidance = `Writing guidance: Create a readable, self-contained knowledge record around a subject or practical question. Search for related records and read the relevant ones before deciding whether to create a record or update an existing one. Consolidate complementary information, preserve important details, and split only when topics are independently useful. Do not turn conversation turns or arbitrary text chunks into separate active knowledge records. Archive material within VitaCore when needed for provenance; include the useful facts in the dossier itself, so readers do not depend on access to a local file or session.
+
+Distinguish confirmed facts, historical observations, design proposals, inferences, unresolved conflicts and unknowns. Record relevant dates, evidence, version and verification status where available; do not present an old environment snapshot or an assistant's completion claim as current verified state. Keep source attribution and traceable links within VitaCore when possible. Preserve uncertainty and conflicting evidence rather than inventing or silently discarding details. Use clear titles, informative summaries, suitable categories, scope and tags. Write in the user's language and use headings suited to the content rather than a rigid template.
+
+Choose the structure to fit the category: projects — purpose, architecture or capabilities, decisions, current status and verification, open work; tech — context, concepts or diagnosis, confirmed findings, applicable conditions and evidence; sop — goal, prerequisites, concrete steps, verification and relevant recovery; events — time, participants, what happened, decisions, outcomes and follow-up; people — identity and relationship, relevant background, confirmed preferences or interactions and source; notes — the idea, context, evidence and open questions. Include only supported, relevant sections. Update the main body when the current understanding changes; use timeline entries for meaningful dated developments. Use record_insight for an individual durable preference and commit_memory for conversation extraction.`
+
 func (s *Server) registerKBTools() {
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_list_categories",
@@ -50,7 +56,7 @@ func (s *Server) registerKBTools() {
 
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_create_record",
-		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record and record_insight for a single preference.",
+		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record.\n\n" + kbWritingGuidance,
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbCreateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
@@ -58,7 +64,7 @@ func (s *Server) registerKBTools() {
 
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:         "kb_update_record",
-		Description:  "Revise an existing archive record and save a version snapshot. Supply the expected version when editing a known revision. Use kb_append_entry for timeline events.",
+		Description:  "Revise an existing archive record and save a version snapshot. Read the current record first and supply expected_version to avoid overwriting concurrent changes. Use kb_append_entry for timeline events.\n\n" + kbWritingGuidance,
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema:  rawJSONSchema[kbUpdateInput](&jsonschema.Schema{}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
@@ -90,7 +96,7 @@ func (s *Server) registerKBTools() {
 
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "kb_append_entry",
-		Description: "Append a log, note, milestone, or incident to an existing record timeline. Use kb_update_record when the record body itself needs revision.",
+		Description: "Append a meaningful dated log, note, milestone, or incident to an existing record timeline. Include the relevant context, outcome, evidence and verification status when known. Use kb_update_record to keep the main body current when the understanding or status changes; avoid duplicating whole conversations or creating routine activity logs without lasting value.",
 		InputSchema: enumSchema[kbAppendInput](map[string]enumProperty{
 			"entry_kind": {description: "Classify the timeline entry as a log (default), note, milestone, or incident.", values: []any{"log", "note", "milestone", "incident"}},
 		}),
@@ -166,11 +172,11 @@ func (s *Server) kbListCategories(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBTaxonomyResult{}, errKBUnavailable
 	}
-	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, in.TenantID), in.TagLimit)
+	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, in.TenantID), in.TagLimit, s.effectiveHasWorkTools(ctx, false))
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Listed %d categories and %d top tags.", len(res.Categories), len(res.TopTags)), res), res, nil
+	return textResult(formatTaxonomyText(res)), res, nil
 }
 
 func (s *Server) kbUpsertCategory(ctx context.Context, _ *mcp.CallToolRequest, in core.KBCategoryUpsertInput) (*mcp.CallToolResult, core.KBCategory, error) {
@@ -186,7 +192,7 @@ func (s *Server) kbUpsertCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Saved category %s (%s).", res.Slug, res.CodePrefix), res), res, nil
+	return textResult(fmt.Sprintf("Saved category %s (%s).", res.Slug, res.CodePrefix)), res, nil
 }
 
 type kbSearchInput struct {
@@ -236,7 +242,7 @@ func (s *Server) kbSearch(ctx context.Context, _ *mcp.CallToolRequest, in kbSear
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Found %d archive records (mode=%s, returned=%d).", res.TotalCount, res.SearchModeUsed, len(res.Items)), res), res, nil
+	return textResult(formatKBSearchText(res, in.Offset)), res, nil
 }
 
 type kbGetRecordInput struct {
@@ -273,7 +279,7 @@ func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbG
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Loaded archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion), res), res, nil
+	return textResult(formatKBRecordText(res)), res, nil
 }
 
 type kbCreateInput struct {
@@ -320,9 +326,13 @@ func (s *Server) kbCreateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return structuredResult(fmt.Sprintf("Staged archive creation proposal %s for review.", res.StagedProposalID), res), res, nil
+		return archiveWriteReceipt(fmt.Sprintf("Staged archive creation proposal %s for review.", res.StagedProposalID), res.RedactedSecrets), res, nil
 	}
-	return structuredResult(fmt.Sprintf("Created archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion), res), res, nil
+	summary := fmt.Sprintf("Created archive record %s (v%d).", res.Record.RecordCode, res.Record.CurrentVersion)
+	if res.LinksCreated > 0 {
+		summary += fmt.Sprintf(" Created %d links.", res.LinksCreated)
+	}
+	return archiveWriteReceipt(summary, res.RedactedSecrets), res, nil
 }
 
 type kbUpdateInput struct {
@@ -376,9 +386,10 @@ func (s *Server) kbUpdateRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return structuredResult(fmt.Sprintf("Staged archive update proposal %s for review.", res.StagedProposalID), res), res, nil
+		return archiveWriteReceipt(fmt.Sprintf("Staged archive update proposal %s for review.", res.StagedProposalID), res.RedactedSecrets), res, nil
 	}
-	return structuredResult(fmt.Sprintf("Updated archive record %s to v%d.", res.Record.RecordCode, res.Record.CurrentVersion), res), res, nil
+	summary := fmt.Sprintf("Updated archive record %s to v%d.", res.Record.RecordCode, res.Record.CurrentVersion)
+	return archiveWriteReceipt(summary, res.RedactedSecrets), res, nil
 }
 
 type kbHistoryInput struct {
@@ -407,7 +418,7 @@ func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Loaded %d versions for %s (current v%d).", len(res.Versions), res.RecordCode, res.CurrentVersion), res), res, nil
+	return textResult(formatKBHistoryText(res)), res, nil
 }
 
 type kbRollbackInput struct {
@@ -440,9 +451,9 @@ func (s *Server) kbRollbackRecord(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return structuredResult(fmt.Sprintf("Staged archive rollback proposal %s for review.", res.StagedProposalID), res), res, nil
+		return textResult(fmt.Sprintf("Staged archive rollback proposal %s for review.", res.StagedProposalID)), res, nil
 	}
-	return structuredResult(fmt.Sprintf("Rolled back %s to v%d (new current v%d).", res.Record.RecordCode, in.TargetVersion, res.Record.CurrentVersion), res), res, nil
+	return textResult(fmt.Sprintf("Rolled back %s to v%d (new current v%d).", res.Record.RecordCode, in.TargetVersion, res.Record.CurrentVersion)), res, nil
 }
 
 type kbManageLinksInput struct {
@@ -474,9 +485,9 @@ func (s *Server) kbManageLinks(ctx context.Context, _ *mcp.CallToolRequest, in k
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return structuredResult(fmt.Sprintf("Staged archive link proposal %s for review.", res.StagedProposalID), res), res, nil
+		return textResult(fmt.Sprintf("Staged archive link proposal %s for review.", res.StagedProposalID)), res, nil
 	}
-	return structuredResult(fmt.Sprintf("Link %s between %s and %s (%s, affected=%d).", res.Action, res.SrcCode, res.DstCode, res.RelationType, res.Affected), res), res, nil
+	return textResult(fmt.Sprintf("Link %s between %s and %s (%s, affected=%d).", res.Action, res.SrcCode, res.DstCode, res.RelationType, res.Affected)), res, nil
 }
 
 type kbAppendInput struct {
@@ -498,9 +509,13 @@ func (s *Server) kbAppendEntry(ctx context.Context, _ *mcp.CallToolRequest, in k
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return structuredResult(fmt.Sprintf("Staged timeline entry proposal %s for review.", res.StagedProposalID), res), res, nil
+		return archiveWriteReceipt(fmt.Sprintf("Staged timeline entry proposal %s for review.", res.StagedProposalID), res.RedactedSecrets), res, nil
 	}
-	return structuredResult(fmt.Sprintf("Appended a timeline entry to %s.", res.RecordCode), res), res, nil
+	summary := fmt.Sprintf("Appended a timeline entry to %s.", res.RecordCode)
+	if res.Entry != nil && res.Entry.EntryID != "" {
+		summary += " Entry ID: " + res.Entry.EntryID + "."
+	}
+	return archiveWriteReceipt(summary, res.RedactedSecrets), res, nil
 }
 
 func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in core.KBDeleteRecordInput) (*mcp.CallToolResult, core.KBDeleteRecordResult, error) {
@@ -522,12 +537,12 @@ func (s *Server) kbDeleteRecord(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, res, err
 	}
 	if res.PendingReview {
-		return structuredResult(fmt.Sprintf("Staged archive delete proposal %s for review.", res.StagedProposalID), res), res, nil
+		return textResult(fmt.Sprintf("Staged archive delete proposal %s for review.", res.StagedProposalID)), res, nil
 	}
 	if res.HardDelete {
-		return structuredResult(fmt.Sprintf("Permanently deleted %s.", res.RecordCode), res), res, nil
+		return textResult(fmt.Sprintf("Permanently deleted %s.", res.RecordCode)), res, nil
 	}
-	return structuredResult(fmt.Sprintf("Moved %s to trash.", res.RecordCode), res), res, nil
+	return textResult(fmt.Sprintf("Moved %s to trash.", res.RecordCode)), res, nil
 }
 
 func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in core.KBRestoreRecordInput) (*mcp.CallToolResult, core.KBRecord, error) {
@@ -543,7 +558,7 @@ func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Restored %s from trash.", res.RecordCode), res), res, nil
+	return textResult(fmt.Sprintf("Restored %s from trash.", res.RecordCode)), res, nil
 }
 
 func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in core.KBListProposalsRequest) (*mcp.CallToolResult, core.KBListProposalsResult, error) {
@@ -558,7 +573,7 @@ func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Listed %d archive write proposals.", len(res.Proposals)), res), res, nil
+	return textResult(formatKBProposalsText(res)), res, nil
 }
 
 func (s *Server) kbReviewProposal(ctx context.Context, _ *mcp.CallToolRequest, in core.KBReviewProposalInput) (*mcp.CallToolResult, core.KBReviewProposalResult, error) {
@@ -574,7 +589,17 @@ func (s *Server) kbReviewProposal(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Reviewed archive proposal %s (%s).", res.Proposal.ProposalID, res.Proposal.Status), res), res, nil
+	summary := fmt.Sprintf("Reviewed archive proposal %s (%s).", res.Proposal.ProposalID, res.Proposal.Status)
+	switch {
+	case res.Applied != nil:
+		summary += fmt.Sprintf(" Saved %s (v%d).", res.Applied.Record.RecordCode, res.Applied.Record.CurrentVersion)
+	case res.AppliedLog != nil:
+		summary += fmt.Sprintf(" Appended a timeline entry to %s.", res.AppliedLog.RecordCode)
+	case res.AppliedLink != nil:
+		summary += fmt.Sprintf(" Link %s between %s and %s (%s, affected=%d).",
+			res.AppliedLink.Action, res.AppliedLink.SrcCode, res.AppliedLink.DstCode, res.AppliedLink.RelationType, res.AppliedLink.Affected)
+	}
+	return textResult(summary), res, nil
 }
 
 func (s *Server) kbDeleteCategory(ctx context.Context, _ *mcp.CallToolRequest, in core.KBDeleteCategoryInput) (*mcp.CallToolResult, core.KBDeleteCategoryResult, error) {
@@ -590,7 +615,7 @@ func (s *Server) kbDeleteCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Deleted category %s (%d records moved, %d aliases created).", res.DeletedSlug, res.MigratedRecords, res.AliasesCreated), res), res, nil
+	return textResult(fmt.Sprintf("Deleted category %s (%d records moved, %d aliases created).", res.DeletedSlug, res.MigratedRecords, res.AliasesCreated)), res, nil
 }
 
 func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in core.KBGraphRequest) (*mcp.CallToolResult, core.KBGraphResult, error) {
@@ -605,7 +630,7 @@ func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in cor
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Loaded archive graph with %d nodes and %d links.", len(res.Nodes), len(res.Edges)), res), res, nil
+	return textResult(formatKBGraphText(res)), res, nil
 }
 
 func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in core.KBExportRequest) (*mcp.CallToolResult, core.KBExportBundle, error) {
@@ -620,7 +645,12 @@ func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Exported %d categories and %d archive records.", len(res.Categories), len(res.Records)), res), res, nil
+	// The export payload is itself the requested data interchange format.
+	data, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return nil, res, fmt.Errorf("encode archive export: %w", err)
+	}
+	return textResult(string(data)), res, nil
 }
 
 type kbImportInput struct {
@@ -641,6 +671,5 @@ func (s *Server) kbImportBundle(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, res, err
 	}
-	return structuredResult(fmt.Sprintf("Archive import (dry run=%t): %d created, %d updated, %d skipped, %d failed.",
-		res.DryRun, res.Created, res.Updated, res.Skipped, res.Failed), res), res, nil
+	return textResult(formatKBImportText(res)), res, nil
 }

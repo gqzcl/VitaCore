@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -242,6 +241,27 @@ func TestToolsEndToEnd(t *testing.T) {
 				t.Fatal("L0 write request reached the memory service")
 			}
 
+			updated := callTool[core.MemoryUpdateResult](t, ctx, session, "update_memory", map[string]any{
+				"memory_id": "episode-1", "new_content": "Updated preference: black coffee only",
+				"reason": "user switched preference", "disclosure_channel": "explicit",
+			})
+			if in := received(t, memory.updates); in.MemoryID != "episode-1" ||
+				in.NewContent != "Updated preference: black coffee only" ||
+				in.Reason != "user switched preference" ||
+				in.TrustTier != tier || len(in.AllowedScopes) == 0 ||
+				updated.MemoryID != "episode-1" || updated.TrustState != "verified" {
+				t.Errorf("update input = %+v, result = %+v", in, updated)
+			}
+			expectToolError(t, ctx, session, "update_memory", map[string]any{
+				"memory_id": "episode-1", "new_content": "overwrite", "scope_domain": "persona-repo/rules.yaml",
+			}, "read-only")
+			expectToolError(t, ctx, session, "update_memory", map[string]any{
+				"memory_id": "episode-1", "new_content": "secret", "mode": "incognito",
+			}, "incognito")
+			if len(memory.updates) != 0 {
+				t.Fatal("blocked update_memory request reached the memory service")
+			}
+
 			forgotten := callTool[core.ForgetResult](t, ctx, session, "memory_forget", map[string]any{
 				"memory_id": "episode-1", "scope_domain": "work", "reason": "obsolete",
 			})
@@ -252,7 +272,7 @@ func TestToolsEndToEnd(t *testing.T) {
 				t.Errorf("forget input = %+v, want %+v, result = %+v", in, wantForget, forgotten)
 			}
 
-			personaContext := callTool[core.PersonaContext](t, ctx, session, "get_persona_context", nil)
+			personaContext := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"include_memory": false}).Persona
 			if mode := received(t, persona.modes); !personaContext.ReadOnlyL0 ||
 				personaContext.ActiveMode != core.ModeCasualChat || mode != core.ModeCasualChat {
 				t.Errorf("persona mode = %q, result = %+v", mode, personaContext)
@@ -364,10 +384,8 @@ func TestDefaultWorkMode(t *testing.T) {
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
 		TenantID: deps.Config.TenantID, AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 	})
-	ctxResult := callTool[core.PersonaContext](t, ctx, session, "get_persona_context", nil)
-	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
-	if ctxResult.ActiveMode != core.ModeWorkEngineering {
-		t.Errorf("persona active mode = %s", ctxResult.ActiveMode)
+	if bootstrap.Persona.ActiveMode != core.ModeWorkEngineering {
+		t.Errorf("persona active mode = %s", bootstrap.Persona.ActiveMode)
 	}
 
 	resourceScopes := []string{"work", "project", "general"}
@@ -405,7 +423,8 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	}
 	want := map[string]struct{ readOnly, destructive bool }{
 		"recall_memory": {true, false}, "record_insight": {false, false},
-		"memory_forget": {false, true}, "get_persona_context": {true, false},
+		"update_memory": {false, false},
+		"memory_forget":   {false, true},
 		"memory_briefing": {true, false}, "query_graph": {true, false},
 		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
@@ -454,8 +473,8 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	want := map[string][]string{}
 	modeFields := map[string]bool{}
 	switch tool.Name {
-	case "recall_memory", "get_persona_context", "bootstrap_session", "memory_briefing",
-		"query_graph", "reflect_synthesis", "kb_search", "kb_get_record", "kb_record_history":
+	case "recall_memory", "bootstrap_session", "memory_briefing",
+		"query_graph", "reflect_synthesis", "update_memory", "kb_search", "kb_get_record", "kb_record_history":
 		modeFields["mode"] = true
 	case "kb_link_graph", "kb_list_proposals", "kb_export_bundle":
 		modeFields["active_mode"] = true
@@ -469,6 +488,9 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		want["action"] = []string{"approve", "reject"}
 	case "dream_decide":
 		want["action"] = []string{"accept", "partial_accept", "reject"}
+	}
+	if tool.Name == "update_memory" {
+		want["disclosure_channel"] = []string{"explicit", "subconscious"}
 	}
 	if tool.Name == "kb_search" {
 		want["search_mode"] = []string{"hybrid", "lexical", "semantic", "exact_code"}
@@ -504,40 +526,6 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	}
 }
 
-func TestStructuredResultTruncation(t *testing.T) {
-	for _, tc := range []struct{ name, value string }{
-		{"multibyte", strings.Repeat("记忆", 6000)},
-		{"escaped", strings.Repeat("\x00\\\"", 6000)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			payload := map[string]string{"body": tc.value}
-			original, err := json.Marshal(payload)
-			if err != nil {
-				t.Fatal(err)
-			}
-			content := structuredResult("Summary", payload).Content
-			if got := content[0].(*mcp.TextContent).Text; got != "Summary" {
-				t.Fatalf("summary = %q", got)
-			}
-			data := content[1].(*mcp.TextContent).Text
-			var envelope struct {
-				Truncated     bool
-				OriginalBytes int `json:"original_bytes"`
-				Hint          string
-				Preview       string
-			}
-			if err := json.Unmarshal([]byte(data), &envelope); err != nil ||
-				len(data) > 32768 || !envelope.Truncated || envelope.OriginalBytes != len(original) || envelope.Hint == "" {
-				t.Fatalf("invalid truncation envelope (%d bytes, original %d): %v", len(data), envelope.OriginalBytes, err)
-			}
-			if envelope.Preview == "" || len(envelope.Preview) > 28000 ||
-				!utf8.ValidString(envelope.Preview) || !strings.HasPrefix(string(original), envelope.Preview) {
-				t.Fatal("preview is not a valid UTF-8 prefix of the original JSON")
-			}
-		})
-	}
-}
-
 func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSession, name string, args map[string]any) T {
 	t.Helper()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
@@ -549,18 +537,7 @@ func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("%s: %s", name, message.Text)
 		}
 	}
-	jsonIndex := 1
-	switch name {
-	case "memory_briefing", "query_graph", "check_dead_ends", "dream_inspect",
-		"propose_memory_edit", "dream_trigger", "dream_decide", "reflect_synthesis":
-		jsonIndex = 0 // These tools use the SDK's JSON text fallback.
-	}
-	if res.IsError || len(res.Content) != jsonIndex+1 {
-		t.Fatalf("%s: unexpected result %+v", name, res)
-	}
-	if text, ok := res.Content[0].(*mcp.TextContent); !ok || text.Text == "" {
-		t.Fatalf("%s: missing text summary", name)
-	}
+	text := modelText(t, name, res)
 	var result T
 	data, err := json.Marshal(res.StructuredContent)
 	if err != nil {
@@ -572,15 +549,82 @@ func callTool[T any](t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	var structured, fromText any
-	content, ok := res.Content[jsonIndex].(*mcp.TextContent)
-	if !ok || json.Unmarshal([]byte(content.Text), &fromText) != nil {
-		t.Fatalf("%s: Content[%d] must be valid JSON: %+v", name, jsonIndex, res.Content[jsonIndex])
+	if name == "kb_export_bundle" {
+		var structured, fromText any
+		if err := json.Unmarshal([]byte(text), &fromText); err != nil {
+			t.Fatalf("%s: invalid JSON export: %v", name, err)
+		}
+		if err := json.Unmarshal(data, &structured); err != nil || !reflect.DeepEqual(fromText, structured) {
+			t.Fatalf("%s: JSON export differs from StructuredContent (%v)", name, err)
+		}
 	}
-	if err := json.Unmarshal(data, &structured); err != nil || !reflect.DeepEqual(fromText, structured) {
-		t.Fatalf("%s: JSON text differs from StructuredContent (%v)", name, err)
-	}
+
 	return result
+}
+
+func TestBootstrapIsOnlyPersonaTool(t *testing.T) {
+	deps, _, persona := testDependencies(core.TrustAssistantDerived)
+	governance, _ := addPhase23Services(&deps)
+	kb := newTestKB()
+	deps.KnowledgeBase = kb
+	ctx, session := connectStatelessMCP(t, deps)
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range list.Tools {
+		if tool.Name == "get_persona_context" {
+			t.Fatal("retired persona tool is still advertised")
+		}
+		if tool.Name == "bootstrap_session" {
+			found = strings.Contains(tool.Description, "before the first reply")
+		}
+	}
+	if !found {
+		t.Fatal("missing proactive bootstrap tool guidance")
+	}
+
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "bootstrap_session", Arguments: map[string]any{"include_memory": false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkForwarded(t, persona.modes, core.ModeCasualChat)
+	text := modelText(t, "bootstrap_session", result)
+	if !strings.Contains(text, "人格正文 casual_chat") ||
+		strings.Contains(text, "记忆简报") || strings.Contains(text, "档案索引") {
+		t.Errorf("unexpected persona-only output: %s", text)
+	}
+	data := result.StructuredContent.(map[string]any)
+	if data["compiled_shell"] != "人格正文 casual_chat" {
+		t.Fatal("structured result did not carry the same focused persona text")
+	}
+	if len(governance.briefings) != 0 || len(kb.taxonomies) != 0 {
+		t.Fatal("persona-only bootstrap queried memory or taxonomy")
+	}
+}
+
+func modelText(t *testing.T, name string, res *mcp.CallToolResult) string {
+	t.Helper()
+	if res.IsError || len(res.Content) != 1 {
+		t.Fatalf("%s: expected a successful result with one text block: %+v", name, res)
+	}
+	block, ok := res.Content[0].(*mcp.TextContent)
+	if !ok || strings.TrimSpace(block.Text) == "" {
+		t.Fatalf("%s: missing model text: %+v", name, res.Content[0])
+	}
+	if name != "kb_export_bundle" {
+		for _, noise := range []string{`"git_commit_sha"`, `"canonical_hash"`, `"stateless_mode"`,
+			`"recommended_next"`, `"immutable_rule_ids"`, `"read_only_l0"`, `"mental_models":null`,
+			`"tenant_id"`, `"embedding_model"`, `"has_embedding"`, `[truncated:`} {
+			if strings.Contains(block.Text, noise) {
+				t.Errorf("%s: model text contains %s", name, noise)
+			}
+		}
+	}
+	return block.Text
 }
 
 func received[T any](t *testing.T, ch <-chan T) T {
@@ -621,6 +665,7 @@ func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPers
 	// should use TrustAssistantDerived and require the admin API key for elevation.
 	memory := &testMemory{
 		recalls: make(chan core.RecallRequest, 8), insights: make(chan core.InsightInput, 8),
+		updates: make(chan core.MemoryUpdateInput, 8),
 		forgets: make(chan core.ForgetRequest, 8), graveyardSearches: make(chan graveyardRequest, 8),
 	}
 	persona := &testPersona{modes: make(chan core.PersonaMode, 8)}
@@ -636,6 +681,7 @@ type testMemory struct {
 	core.MemoryService
 	recalls           chan core.RecallRequest
 	insights          chan core.InsightInput
+	updates           chan core.MemoryUpdateInput
 	forgets           chan core.ForgetRequest
 	graveyardSearches chan graveyardRequest
 }
@@ -647,7 +693,12 @@ func (m *testMemory) Recall(_ context.Context, in core.RecallRequest) (core.Reca
 
 func (m *testMemory) RecordInsight(_ context.Context, in core.InsightInput) (core.InsightResult, error) {
 	m.insights <- in
-	return core.InsightResult{EpisodeID: "episode-1", TrustState: "candidate"}, nil
+	return core.InsightResult{EpisodeID: "episode-1", TrustState: "verified"}, nil
+}
+
+func (m *testMemory) UpdateMemory(_ context.Context, in core.MemoryUpdateInput) (core.MemoryUpdateResult, error) {
+	m.updates <- in
+	return core.MemoryUpdateResult{MemoryID: in.MemoryID, Kind: "episode", TrustState: "verified"}, nil
 }
 
 func (m *testMemory) Forget(_ context.Context, in core.ForgetRequest) (core.ForgetResult, error) {
@@ -662,7 +713,10 @@ type testPersona struct {
 
 func (p *testPersona) GetPersonaContext(_ context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
 	p.modes <- mode
-	return core.PersonaContext{ActiveMode: mode, DisplayName: "Test persona", StaticShell: "Static shell for " + string(mode)}, nil
+	return core.PersonaContext{
+		ActiveMode: mode, DisplayName: "Test persona", StaticShell: "Static shell for " + string(mode),
+		ModelText: "人格正文 " + string(mode), CompactModelText: "简要人格 " + string(mode),
+	}, nil
 }
 
 type policyTestPersona struct {
@@ -737,5 +791,63 @@ func TestServerModeBindingAndCustomIsolation(t *testing.T) {
 	req = <-mem.recalls
 	if req.ActiveMode != core.ModeIncognito {
 		t.Fatalf("bound vault recall = %+v, want ActiveMode=incognito", req)
+	}
+}
+
+func TestCleanMarkdownFormatting(t *testing.T) {
+	recallText := formatRecallText(core.RecallPacket{
+		ExplicitFacts: []core.MemoryItem{
+			{ID: "exp-1", ScopeDomain: "work", Content: "Uses PG18"},
+		},
+		SubconsciousHints: []core.MemoryItem{
+			{ID: "sub-secret-id", ScopeDomain: "personal_life", Content: "Prefers concise replies"},
+		},
+		GraveyardWarnings: []core.MemoryItem{
+			{ID: "grv-1", ScopeDomain: "work", Content: "Do not use infinity in tstzrange"},
+		},
+		PinnedMentalModels: []string{"VitaCore architecture"},
+	})
+	if !strings.Contains(recallText, "[id:exp-1 | work] Uses PG18") ||
+		!strings.Contains(recallText, "- Prefers concise replies") ||
+		!strings.Contains(recallText, "[id:grv-1 | work] Do not use infinity in tstzrange") ||
+		!strings.Contains(recallText, "- VitaCore architecture") {
+		t.Fatalf("unexpected recall markdown:\n%s", recallText)
+	}
+	if strings.Contains(recallText, "sub-secret-id") {
+		t.Fatalf("subconscious hint ID leaked in markdown:\n%s", recallText)
+	}
+
+	bootText := formatBootstrapText(core.BootstrapSessionResult{
+		Persona: core.PersonaContext{
+			DisplayName: "薇塔",
+			ActiveMode:  core.ModeCasualChat,
+			ModeLabel:   "日常闲聊",
+		},
+		CompiledShell: "## L0 人格\n你好。",
+	}, true, []core.KBCategory{
+		{Slug: "empty", Name: "空分类", CodePrefix: "EMP", RecordCount: 0},
+		{Slug: "tech", Name: "技术资料", CodePrefix: "TECH", RecordCount: 3},
+	})
+	if !strings.Contains(bootText, "## L0 人格") || !strings.Contains(bootText, "技术资料(TECH, 3条)") {
+		t.Fatalf("unexpected bootstrap markdown:\n%s", bootText)
+	}
+	if strings.Contains(bootText, "空分类") {
+		t.Fatalf("empty KB category should be omitted:\n%s", bootText)
+	}
+
+	emptyBoot := formatBootstrapText(core.BootstrapSessionResult{
+		Persona: core.PersonaContext{
+			DisplayName:      "薇塔",
+			PlayfulShortName: "小薇",
+			PlayfulAllowed:   true,
+			ActiveMode:       core.ModeCasualChat,
+			StyleDirective:   "轻盈游走",
+		},
+	}, true, []core.KBCategory{{Slug: "empty", Name: "空分类", CodePrefix: "EMP", RecordCount: 0}})
+	if !strings.Contains(emptyBoot, "角色：薇塔（小薇）") ||
+		!strings.Contains(emptyBoot, "风格指令：轻盈游走") ||
+		!strings.Contains(emptyBoot, "暂无已确认长期记忆。") ||
+		strings.Contains(emptyBoot, "知识档案索引") {
+		t.Fatalf("unexpected shell-omitted bootstrap markdown:\n%s", emptyBoot)
 	}
 }

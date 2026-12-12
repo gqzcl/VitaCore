@@ -305,15 +305,11 @@ func TestPhase2DBCandidatesTemporalReviewAndGraph(t *testing.T) {
 		t.Fatalf("worker = %t, %v", ok, err)
 	}
 	candidates, err := svc.ListCandidateFacts(ctx, "", []string{"work"}, false, 10)
-	if err != nil || len(candidates) != len(turns) {
+	if err != nil || len(candidates) != 1 {
 		t.Fatalf("candidates = %+v, %v", candidates, err)
 	}
-	byPredicate := make(map[string]core.CandidateFact)
-	for _, candidate := range candidates {
-		byPredicate[candidate.Predicate] = candidate
-	}
-	lives := byPredicate["lives_in"]
-	if lives.ValidFrom.Format(time.DateOnly) != "2024-02-01" || !lives.ValidUpperInf || lives.ValidTo != nil ||
+	lives := candidates[0]
+	if lives.Predicate != "lives_in" || lives.ValidFrom.Format(time.DateOnly) != "2024-02-01" || !lives.ValidUpperInf || lives.ValidTo != nil ||
 		!lives.SystemFrom.After(lives.ValidFrom) || !lives.ConflictFlag || len(lives.ConflictingEdges) != 1 ||
 		lives.ConflictingEdges[0].EdgeID != old.EdgeID || !slices.Equal(lives.SourceQuotes, []string{turns[0].RawContent}) {
 		t.Fatalf("temporal candidate = %+v", lives)
@@ -328,24 +324,24 @@ func TestPhase2DBCandidatesTemporalReviewAndGraph(t *testing.T) {
 		t.Fatalf("prior edge = %+v, %v", prior, err)
 	}
 
-	project := byPredicate["uses_tech"]
-	if project.DstEntityID != canonical || !slices.Equal(project.SourceQuotes, []string{turns[1].RawContent}) {
-		t.Fatalf("project alias and evidence = %+v", project)
-	}
-	projectEdge, err := q.GetEdgeByID(ctx, sqlcgen.GetEdgeByIDParams{TenantID: tenant, EdgeID: uuid.MustParse(project.EdgeID)})
-	if err != nil || projectEdge.Embedding == nil || projectEdge.EmbeddingModel != embedder.model {
-		t.Fatalf("worker fact vector = %+v, %v", projectEdge, err)
-	}
-	if _, err := svc.ReviewCandidateFact(ctx, core.FactReviewRequest{EdgeID: project.EdgeID, Action: "approve"}); err != nil {
-		t.Fatal(err)
-	}
 	graph, err := svc.QueryGraph(ctx, core.GraphQueryRequest{QueryText: "pavo", AllowedScopes: []string{"work"}})
 	if err != nil || len(graph.SeedEntities) != 1 || graph.SeedEntities[0].EntityID != canonical ||
 		!slices.Contains(graph.Cooccurring, "User") || !slices.ContainsFunc(graph.Edges, func(edge core.GraphEdgeDetail) bool {
-		return edge.EdgeID == project.EdgeID && edge.TrustState == "verified" && edge.ValidUpperInf &&
+		return edge.Predicate == "uses_tech" && edge.DstEntityID == canonical && edge.TrustState == "verified" && edge.ValidUpperInf &&
 			slices.Equal(edge.SourceQuotes, []string{turns[1].RawContent})
 	}) {
 		t.Fatalf("alias graph = %+v, %v", graph, err)
+	}
+	var projectEdgeID uuid.UUID
+	for _, edge := range graph.Edges {
+		if edge.Predicate == "uses_tech" {
+			projectEdgeID = uuid.MustParse(edge.EdgeID)
+			break
+		}
+	}
+	projectEdge, err := q.GetEdgeByID(ctx, sqlcgen.GetEdgeByIDParams{TenantID: tenant, EdgeID: projectEdgeID})
+	if err != nil || projectEdge.Embedding == nil || projectEdge.EmbeddingModel != embedder.model {
+		t.Fatalf("worker fact vector = %+v, %v", projectEdge, err)
 	}
 
 	asOf := time.Date(2023, 6, 1, 0, 0, 0, 0, time.UTC)
@@ -355,22 +351,30 @@ func TestPhase2DBCandidatesTemporalReviewAndGraph(t *testing.T) {
 		t.Fatalf("valid-time historical graph = %+v, %v", history, err)
 	}
 
-	preference := byPredicate["prefers_style"]
-	rejected, err := svc.ReviewCandidateFact(ctx, core.FactReviewRequest{EdgeID: preference.EdgeID, Action: "reject", Reason: "test rejection"})
+	// Verify conflicting exclusive candidate can be rejected and creates a tombstone.
+	wrongCity := requireInsight(t, svc, core.InsightInput{
+		ScopeDomain: "work", Summary: "我住在错误城市",
+		SubjectEntity: "User", Predicate: "lives_in", ObjectValue: "错误城市",
+		TrustTier: core.TrustAssistantDerived,
+	})
+	if !wrongCity.ConflictFlag || wrongCity.TrustState != "candidate" {
+		t.Fatalf("expected conflicting candidate for wrongCity, got %+v", wrongCity)
+	}
+	rejected, err := svc.ReviewCandidateFact(ctx, core.FactReviewRequest{EdgeID: wrongCity.EdgeID, Action: "reject", Reason: "test rejection"})
 	if err != nil || rejected.NewTrustState != "rejected" || rejected.TombstoneID == "" {
 		t.Fatalf("reject = %+v, %v", rejected, err)
 	}
-	closed, err := q.GetEdgeByID(ctx, sqlcgen.GetEdgeByIDParams{TenantID: tenant, EdgeID: uuid.MustParse(preference.EdgeID)})
+	closed, err := q.GetEdgeByID(ctx, sqlcgen.GetEdgeByIDParams{TenantID: tenant, EdgeID: uuid.MustParse(wrongCity.EdgeID)})
 	if err != nil || closed.SystemPeriod.UpperType == pgtype.Unbounded || closed.TrustState != sqlcgen.TrustStateEnumRejected {
 		t.Fatalf("rejected edge = %+v, %v", closed, err)
 	}
 	tombstone, err := q.CheckTombstoneByHash(ctx, sqlcgen.CheckTombstoneByHashParams{
-		TenantID: tenant, ScopeDomain: "work", CanonicalKeyHash: canonicalHash(preference.FactSentence),
+		TenantID: tenant, ScopeDomain: "work", CanonicalKeyHash: canonicalHash("我住在错误城市"),
 	})
 	if err != nil || tombstone.TombstoneID.String() != rejected.TombstoneID || tombstone.Reason != "test rejection" {
 		t.Fatalf("tombstone = %+v, %v", tombstone, err)
 	}
-	replay := requireInsight(t, svc, core.InsightInput{ScopeDomain: "work", Summary: preference.FactSentence})
+	replay := requireInsight(t, svc, core.InsightInput{ScopeDomain: "work", Summary: "我住在错误城市"})
 	if !replay.BlockedByTombstone {
 		t.Fatalf("rejected claim resurfaced: %+v", replay)
 	}

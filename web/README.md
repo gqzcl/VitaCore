@@ -11,9 +11,9 @@
 | `#/time` | **02 时间** | `query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
 | `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide` |
 | `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
-| `#/canon` | **05 宪法** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为全部 32 个工具与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
+| `#/canon` | **05 宪法** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为全部 31 个工具与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
 | `#/archive` | **06 档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
-| 顶栏右侧 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手与 27/32 工具权限态检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
+| 顶栏右侧 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手与 27/31 工具权限态检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
 
 ## 本地开发
 
@@ -42,7 +42,7 @@ make build-with-web
 ./bin/pavo serve
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「样本记忆」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 32 个工具、提案审批、分类管理、硬删除、正式批量导入与做梦决策）或 `PAVO_MEMORY_API_KEY`。
+访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「样本记忆」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 31 个工具、提案审批、分类管理、硬删除、正式批量导入与做梦决策）或 `PAVO_MEMORY_API_KEY`。
 
 ## 验证前端
 

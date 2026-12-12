@@ -304,7 +304,7 @@ func TestMemoryDBIngestWorkerAndForget(t *testing.T) {
 		FROM memory_episodes e JOIN conversation_turns t ON t.turn_id = ANY(e.source_turn_ids)
 		JOIN kg_edges g ON g.tenant_id = e.tenant_id AND g.source_turn_ids = e.source_turn_ids
 		WHERE e.tenant_id = $1`, tenant).Scan(&summary, &turnSummary, &edgeState); err != nil ||
-		summary != batch[0].RawContent || turnSummary != summary || edgeState != "candidate" {
+		summary != batch[0].RawContent || turnSummary != summary || edgeState != "verified" {
 		t.Fatalf("worker output = %q, %q, %q, %v", summary, turnSummary, edgeState, err)
 	}
 	forgot, err := svc.Forget(ctx, core.ForgetRequest{ScopeDomain: "work", Claim: "PostgreSQL 18"})

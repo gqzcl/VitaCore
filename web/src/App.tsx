@@ -28,6 +28,7 @@ import { TimeRoom } from './rooms/TimeRoom';
 
 export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
 export type CanonTab = 'overview' | 'persona' | 'tools';
+export type RecallTab = 'recall' | 'stream' | 'pending';
 
 export interface PersonaEditTarget {
   path: string;
@@ -68,6 +69,9 @@ export interface VitaCtx {
   clearArchiveIntent: () => void;
   pendingCanonTab: CanonTab | null;
   clearCanonTab: () => void;
+  pendingRecallTab: RecallTab | null;
+  openRecallTab: (tab: RecallTab) => void;
+  clearRecallTab: () => void;
   pendingPersonaTarget: PersonaEditTarget | null;
   openPersonaEditor: (path: string, sectionKey?: string) => void;
   clearPersonaTarget: () => void;
@@ -119,6 +123,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingArchiveIntent, setPendingArchiveIntent] = useState<ArchiveIntent | null>(null);
   const [pendingCanonTab, setPendingCanonTab] = useState<CanonTab | null>(null);
+  const [pendingRecallTab, setPendingRecallTab] = useState<RecallTab | null>(null);
   const [pendingPersonaTarget, setPendingPersonaTarget] = useState<PersonaEditTarget | null>(null);
   const [coreTick, setCoreTick] = useState(0);
 
@@ -247,7 +252,7 @@ export default function App() {
     try {
       const h = await client.checkHealth({ timeoutMs });
       if (!h.ok) throw new Error(`/healthz 不可达（${h.statusText}）`);
-      await client.callTool('get_persona_context', {}, { timeoutMs });
+      await client.callTool('bootstrap_session', { include_shell: false, include_memory: false }, { timeoutMs });
       setHealth({ ok: h.ok, latencyMs: h.latencyMs });
     } catch (err) {
       client.clearApiKey();
@@ -296,6 +301,11 @@ export default function App() {
     window.location.hash = '/canon';
   }, []);
 
+  const openRecallTab = useCallback((tab: RecallTab) => {
+    setPendingRecallTab(tab);
+    window.location.hash = '/recall';
+  }, []);
+
   const ctx: VitaCtx = {
     source,
     client,
@@ -314,6 +324,9 @@ export default function App() {
     clearArchiveIntent: useCallback(() => setPendingArchiveIntent(null), []),
     pendingCanonTab,
     clearCanonTab: useCallback(() => setPendingCanonTab(null), []),
+    pendingRecallTab,
+    openRecallTab,
+    clearRecallTab: useCallback(() => setPendingRecallTab(null), []),
     pendingPersonaTarget,
     openPersonaEditor,
     clearPersonaTarget: useCallback(() => setPendingPersonaTarget(null), []),

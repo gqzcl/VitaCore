@@ -371,9 +371,9 @@ func TestKBArchiveV2E2E(t *testing.T) {
 
 	// 3. Timeline append log + MCP resource check.
 	appended := callKBTool[core.KBAppendEntryResult](t, ctx, session, "kb_append_entry", map[string]any{
-		"record_code": rec1.Record.RecordCode,
-		"entry_kind":  "milestone",
-		"entry_text":  "已在生产库验证 max_scan_tuples=20000 生效。",
+		"record_code":  rec1.Record.RecordCode,
+		"entry_kind":   "milestone",
+		"entry_text":   "已在生产库验证 max_scan_tuples=20000 生效。",
 		"author_actor": "agent_e2e",
 	})
 	if appended.PendingReview || appended.Entry == nil || appended.Entry.EntryKind != "milestone" {
@@ -588,12 +588,27 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 	lifeRec := callKBTool[core.KBRecordWriteResult](t, ctx, adminSession, "kb_create_record", map[string]any{
 		"category_slug": "sec-direct",
 		"title":         "私人健康档案",
+		"tags":          []string{"private-only-test-tag"},
 		"summary":       "私人医疗与家庭隐私记录",
 		"body_markdown": "# 私人信息\n工作模式严禁可见。\n",
 		"scope_domain":  "personal_life",
 		"related_codes": []string{peerWork.Record.RecordCode},
 	})
 
+	workTax, err := application.KB.ListTaxonomy(ctx, tenantID, 30, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range workTax.TopTags {
+		if tag.Tag == "private-only-test-tag" {
+			t.Fatal("work taxonomy included private tag")
+		}
+	}
+	for _, category := range workTax.Categories {
+		if category.Slug == "sec-direct" && category.RecordCount != 1 {
+			t.Fatalf("work category count = %d", category.RecordCount)
+		}
+	}
 	// 2. Agent is blocked from admin-only management & destructive tools.
 	callKBToolError(t, ctx, agentSession, "kb_upsert_category", map[string]any{
 		"slug": "sec-guarded", "name": "篡改策略", "agent_write_policy": "direct",
@@ -829,4 +844,3 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		t.Fatalf("expected only active node %s in graph after soft delete of peer, got %+v", guardedCode, graph)
 	}
 }
-

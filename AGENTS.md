@@ -14,7 +14,9 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - 存储底座：PostgreSQL 18（`pgvector 0.8+` `halfvec` + `btree_gist` + `pg_trgm` + 可插拔中文检索后端 `fts_simple_trgm` / `pgroonga` / `pg_search`）
 
 ## 不可违背的工程铁律
-1. **L0 人格边界与人工管理通道**：严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/`、覆盖 MCP 工具描述或切换全局激活情境的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0、默认情境与工具描述。
+1. **记忆归属模型与 L0 人格边界（Agent-Owned Memory / Human-Owned L0）**：
+   - L1/L2 记忆归属于模型自主维护：无排他冲突的记忆写入默认直接生效（`verified`），模型可通过 `update_memory` 在对话中自纠更新既有记忆（不写阻塞墓碑）；仅排他事实冲突进入 `candidate`、不可信外部工具/运行时来源隔离为 `quarantined`；Web `/admin/` 记忆流水与待审队列供人类事后查看、修改或裁决。
+   - 严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/`、覆盖 MCP 工具描述或切换全局激活情境的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0、默认情境与工具描述。
 2. **PG18 与双时态语法约束**：
    - 全文 `tsvector` 生成列必须显式写 `STORED`（PG18 默认 `VIRTUAL` 不可建索引）。
    - 主键统一使用 PG18 原生 `uuidv7()`。
@@ -40,7 +42,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/store/`：Goose 迁移（`0001–0010`）、sqlc 查询与生成代码
 - `internal/persona/`：Git IR 同步、数据驱动自定义章节与 1..N 情境、跨模型编译器、多目标导出与 marker 合并、滞回切档、压缩重锚定与 A-Anchor
 - `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 18 个 `kb_*` 工具及中文文档目录）、6 只读资源/模板（含 `kb://categories` 与 `kb://records/{code}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 `update_memory`、18 个 `kb_*` 工具及中文文档目录）、6 只读资源/模板（含 `kb://categories` 与 `kb://records/{code}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚
 - `internal/dream/`：Light → REM → Deep 三阶段离线做梦引擎、门控、Diff/日记与单事务回滚
@@ -54,3 +56,6 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - 生成 sqlc 代码：`make sqlc`
 - 运行单元测试：`make test`
 - 静态构建二进制：`make build`
+
+## 经验
+- 当代码改动完成后，在最后编译并重启本地服务，不需要等用户主动提出重启请求。

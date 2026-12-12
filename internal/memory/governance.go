@@ -215,50 +215,57 @@ func (s *Service) ListCandidateFacts(ctx context.Context, tenantID string, scope
 	tenant := s.tenant(tenantID)
 	var out []core.CandidateFact
 	err := store.WithReadOnlyIterativeScanTx(ctx, s.pool, func(q *sqlcgen.Queries) error {
-		rows, err := q.ListCandidateEdges(ctx, sqlcgen.ListCandidateEdgesParams{
-			TenantID: tenant, AllowedScopes: scopes, IncludeQuarantined: includeQuarantined, MaxResults: governanceLimit(limit, 30),
-		})
-		if err != nil {
-			return err
-		}
-		var turns []uuid.UUID
-		for _, row := range rows {
-			turns = append(turns, row.SourceTurnIds...)
-		}
-		quotes, err := sourceTurns(ctx, q, tenant, turns)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			detail := core.GraphEdgeDetail{
-				EdgeID: row.EdgeID.String(), ScopeDomain: row.ScopeDomain, SrcEntityID: row.SrcEntityID.String(),
-				SrcName: row.SrcName, Predicate: row.Predicate, DstEntityID: nullableUUID(row.DstEntityID), DstName: row.DstName,
-				LiteralValue: row.LiteralValue, FactSentence: row.FactSentence, IsExclusive: row.IsExclusive,
-				ValidFrom: row.ValidFrom.Time, ValidTo: timePointer(row.ValidTo), ValidUpperInf: row.ValidUpperInf, SystemFrom: row.SystemFrom.Time,
-				SourceSessionID: row.SourceSessionID, SourceTrustTier: string(row.SourceTrustTier), TrustState: string(row.TrustState),
-				Confidence: row.Confidence, ConflictFlag: row.ConflictFlag, StanceDelta: row.StanceDelta.String,
-			}
-			attachQuotes(&detail, row.SourceTurnIds, quotes)
-			candidate := core.CandidateFact{GraphEdgeDetail: detail}
-			if row.IsExclusive {
-				overlaps, err := exclusiveOverlaps(ctx, q, tenant, row.ScopeDomain, row.SrcEntityID, row.Predicate, row.ValidFrom, row.ValidTo)
-				if err != nil {
-					return err
-				}
-				for _, overlap := range overlaps {
-					conflict, err := conflictDetail(ctx, q, tenant, row.SrcName, overlap.EdgeID)
-					if err != nil {
-						return err
-					}
-					candidate.ConflictingEdges = append(candidate.ConflictingEdges, conflict)
-				}
-			}
-			out = append(out, candidate)
-		}
-		return nil
+		var err error
+		out, err = listCandidateFacts(ctx, q, tenant, scopes, includeQuarantined, governanceLimit(limit, 30))
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+func listCandidateFacts(ctx context.Context, q *sqlcgen.Queries, tenant string, scopes []string, includeQuarantined bool, limit int32) ([]core.CandidateFact, error) {
+	out := []core.CandidateFact{}
+	rows, err := q.ListCandidateEdges(ctx, sqlcgen.ListCandidateEdgesParams{
+		TenantID: tenant, AllowedScopes: scopes, IncludeQuarantined: includeQuarantined, MaxResults: limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var turns []uuid.UUID
+	for _, row := range rows {
+		turns = append(turns, row.SourceTurnIds...)
+	}
+	quotes, err := sourceTurns(ctx, q, tenant, turns)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		detail := core.GraphEdgeDetail{
+			EdgeID: row.EdgeID.String(), ScopeDomain: row.ScopeDomain, SrcEntityID: row.SrcEntityID.String(),
+			SrcName: row.SrcName, Predicate: row.Predicate, DstEntityID: nullableUUID(row.DstEntityID), DstName: row.DstName,
+			LiteralValue: row.LiteralValue, FactSentence: row.FactSentence, IsExclusive: row.IsExclusive,
+			ValidFrom: row.ValidFrom.Time, ValidTo: timePointer(row.ValidTo), ValidUpperInf: row.ValidUpperInf, SystemFrom: row.SystemFrom.Time,
+			SourceSessionID: row.SourceSessionID, SourceTrustTier: string(row.SourceTrustTier), TrustState: string(row.TrustState),
+			Confidence: row.Confidence, ConflictFlag: row.ConflictFlag, StanceDelta: row.StanceDelta.String,
+		}
+		attachQuotes(&detail, row.SourceTurnIds, quotes)
+		candidate := core.CandidateFact{GraphEdgeDetail: detail}
+		if row.IsExclusive {
+			overlaps, err := exclusiveOverlaps(ctx, q, tenant, row.ScopeDomain, row.SrcEntityID, row.Predicate, row.ValidFrom, row.ValidTo)
+			if err != nil {
+				return nil, err
+			}
+			for _, overlap := range overlaps {
+				conflict, err := conflictDetail(ctx, q, tenant, row.SrcName, overlap.EdgeID)
+				if err != nil {
+					return nil, err
+				}
+				candidate.ConflictingEdges = append(candidate.ConflictingEdges, conflict)
+			}
+		}
+		out = append(out, candidate)
 	}
 	return out, nil
 }
@@ -290,6 +297,14 @@ func conflictDetail(ctx context.Context, q *sqlcgen.Queries, tenant, srcName str
 }
 
 func (s *Service) ReviewCandidateFact(ctx context.Context, req core.FactReviewRequest) (core.FactReviewResult, error) {
+	return s.reviewFact(ctx, req, false)
+}
+
+func (s *Service) AdminReviewFact(ctx context.Context, req core.FactReviewRequest) (core.FactReviewResult, error) {
+	return s.reviewFact(ctx, req, true)
+}
+
+func (s *Service) reviewFact(ctx context.Context, req core.FactReviewRequest, admin bool) (core.FactReviewResult, error) {
 	var result core.FactReviewResult
 	id, err := uuid.Parse(req.EdgeID)
 	if err != nil {
@@ -318,8 +333,9 @@ func (s *Service) ReviewCandidateFact(ctx context.Context, req core.FactReviewRe
 		if err != nil {
 			return err
 		}
-		if edge.SystemPeriod.UpperType != pgtype.Unbounded ||
-			(edge.TrustState != sqlcgen.TrustStateEnumCandidate && edge.TrustState != sqlcgen.TrustStateEnumQuarantined) {
+		pending := edge.TrustState == sqlcgen.TrustStateEnumCandidate || edge.TrustState == sqlcgen.TrustStateEnumQuarantined
+		rejectActive := admin && req.Action == "reject" && (edge.TrustState == sqlcgen.TrustStateEnumVerified || edge.TrustState == sqlcgen.TrustStateEnumCorroborated)
+		if edge.SystemPeriod.UpperType != pgtype.Unbounded || (!pending && !rejectActive) {
 			return errors.New("edge is no longer an active candidate or quarantined fact")
 		}
 		result.EdgeID = id.String()

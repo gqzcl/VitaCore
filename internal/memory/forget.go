@@ -15,6 +15,10 @@ import (
 )
 
 func (s *Service) Forget(ctx context.Context, req core.ForgetRequest) (core.ForgetResult, error) {
+	return s.forget(ctx, "", req)
+}
+
+func (s *Service) forget(ctx context.Context, expectedKind string, req core.ForgetRequest) (core.ForgetResult, error) {
 	if s.pool == nil {
 		return core.ForgetResult{}, errors.New("memory database is unavailable")
 	}
@@ -43,6 +47,9 @@ func (s *Service) Forget(ctx context.Context, req core.ForgetRequest) (core.Forg
 			WHERE tenant_id = $1 AND edge_id = $2 LIMIT 1`, tenant, id).Scan(&scope, &claim, &kind)
 		if err != nil {
 			return core.ForgetResult{}, fmt.Errorf("resolve memory ID: %w", err)
+		}
+		if expectedKind != "" && expectedKind != kind {
+			return core.ForgetResult{}, pgx.ErrNoRows
 		}
 		claim, _ = s.Defense.clean(claim)
 		claim = strings.TrimSpace(claim)

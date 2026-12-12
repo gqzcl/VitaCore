@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { VitaCtx } from '../App';
-import type { PersonaMode } from '../api/types';
+import type { AdminMemoryCounts, PersonaMode } from '../api/types';
 import { CoreField } from '../components/CoreField';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { FuseGauge } from '../components/FuseGauge';
@@ -17,7 +17,23 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const engines = enginesFromOverview(personaOverview);
   const [engine, setEngine] = useState(() => engines[0]?.id ?? 'claude');
   const [swapTick, setSwapTick] = useState(0);
+  const [memCounts, setMemCounts] = useState<AdminMemoryCounts | null>(null);
   const now = new Date();
+
+  useEffect(() => {
+    let alive = true;
+    ctx.source
+      .adminMemories({ limit: 1, include_quarantined: false })
+      .then((res) => {
+        if (alive) setMemCounts(res.counts);
+      })
+      .catch(() => {
+        if (alive) setMemCounts(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ctx.source, core]);
   const face = faces.find((f) => f.id === mode) ?? faces[0];
   const blocked = persona?.blocked_domains ?? face?.blocked ?? [];
   const allowed = persona?.allowed_domains ?? face?.allowed ?? [];
@@ -190,6 +206,27 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
           )}
         </div>
 
+        <div className="card ledger-teaser">
+          <div className="card-h">
+            记忆归属于模型
+            <span>{memCounts ? `${memCounts.episodes_total + memCounts.edges_total} 条` : '查看流水'}</span>
+          </div>
+          <p className="small">
+            模型写入的无冲突记忆默认即时生效，并可在对话中自纠；仅排他冲突与不可信工具输出进入待审队列。
+          </p>
+          <div className="ledger-teaser-actions">
+            <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('stream')}>
+              记忆流水 →
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('pending')}>
+              待审队列
+              {memCounts && memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals > 0
+                ? ` (${memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals})`
+                : ''}
+            </button>
+          </div>
+        </div>
+
         <button className="card dream-teaser" onClick={() => ctx.go('dream')}>
           <span className="dt-moon" />
           <span>
@@ -262,7 +299,7 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
         </button>
       </div>
       {state.msg && <p className={state.kind === 'err' ? 'err' : 'ok'}>{state.msg}</p>}
-      <p className="hint">经 record_insight 写入；Agent 来源无原文证据时一律落为 candidate。</p>
+      <p className="hint">经 record_insight 写入；无排他冲突时默认即时生效（verified），仅冲突时进入待审队列。</p>
     </form>
   );
 }

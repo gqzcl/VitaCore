@@ -43,7 +43,7 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 		SchemaVersion: "2", TenantID: tenant, Format: format, ExportedAt: time.Now().UTC(),
 	}
 	err = s.withReadSnapshot(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		categories, err := listCoreCategories(ctx, q, tenant)
+		categories, err := listCoreCategories(ctx, q, tenant, excludeScopes)
 		if err != nil {
 			return err
 		}
@@ -398,7 +398,7 @@ func (s *Service) ImportBundle(ctx context.Context, req core.KBImportRequest) (c
 }
 
 func (s *Service) prepareImportCategories(ctx context.Context, q *sqlcgen.Queries, req core.KBImportRequest) (map[string]core.KBCategory, error) {
-	current, err := listCoreCategories(ctx, q, req.TenantID)
+	current, err := listCoreCategories(ctx, q, req.TenantID, nil)
 	if err != nil {
 		return nil, err
 	}

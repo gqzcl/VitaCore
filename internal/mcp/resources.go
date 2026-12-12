@@ -137,7 +137,7 @@ func (s *Server) kbCategoriesResource(ctx context.Context, _ *mcp.ReadResourceRe
 	if s.deps.KnowledgeBase == nil {
 		return nil, errKBUnavailable
 	}
-	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, ""), 50)
+	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, ""), 50, s.effectiveHasWorkTools(ctx, false))
 	if err != nil {
 		return nil, err
 	}

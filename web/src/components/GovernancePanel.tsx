@@ -117,7 +117,7 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
 
       {kind === 'insight' && (
         <div className="gov-form">
-          <p className="small">调用 <code>record_insight</code>：可附加结构化三元组与双时态有效区间；Agent 来源固定落为 <code>candidate</code>。</p>
+          <p className="small">调用 <code>record_insight</code>：可附加结构化三元组与双时态有效区间；无排他冲突时默认即时生效（<code>verified</code>），排他冲突自动暂存为 <code>candidate</code>。</p>
           <textarea rows={2} value={insSummary} onChange={(e) => setInsSummary(e.target.value)} placeholder="事实或洞察摘要 *" />
           <div className="form-row-2">
             <select value={insChannel} onChange={(e) => setInsChannel(e.target.value as 'explicit' | 'subconscious')}>

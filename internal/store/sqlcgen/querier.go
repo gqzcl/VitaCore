@@ -96,7 +96,7 @@ type Querier interface {
 	ListExistingRulesForDream(ctx context.Context, tenantID string) ([]ListExistingRulesForDreamRow, error)
 	ListInteractiveEpisodesForDream(ctx context.Context, arg ListInteractiveEpisodesForDreamParams) ([]MemoryEpisode, error)
 	ListInteractiveTurnsForDream(ctx context.Context, arg ListInteractiveTurnsForDreamParams) ([]ConversationTurn, error)
-	ListKBCategories(ctx context.Context, tenantID string) ([]ListKBCategoriesRow, error)
+	ListKBCategories(ctx context.Context, arg ListKBCategoriesParams) ([]ListKBCategoriesRow, error)
 	ListKBCodeAliasesForRecord(ctx context.Context, arg ListKBCodeAliasesForRecordParams) ([]string, error)
 	ListKBGraphNeighborhood(ctx context.Context, arg ListKBGraphNeighborhoodParams) ([]ListKBGraphNeighborhoodRow, error)
 	ListKBIncomingLinks(ctx context.Context, arg ListKBIncomingLinksParams) ([]ListKBIncomingLinksRow, error)

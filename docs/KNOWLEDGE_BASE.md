@@ -109,7 +109,7 @@
 
 ## 5. Agent 接入：18 个 MCP 工具与 2 个只读资源
 
-所有工具与资源均同时暴露在 `POST /mcp`、`POST /mcp/legacy` 与 `pavo mcp-stdio`（全站共 32 个工具、6 个资源/模板，其中知识档案库占 18 工具 + 2 资源）。
+所有工具与资源均同时暴露在 `POST /mcp`、`POST /mcp/legacy` 与 `pavo mcp-stdio`（全站共 31 个工具、6 个资源/模板，其中知识档案库占 18 工具 + 2 资源）。
 
 ### 5.1 MCP 工具清单 ([kb_tools.go](../internal/mcp/kb_tools.go))
 

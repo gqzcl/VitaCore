@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import type {
   KBCategory,
@@ -39,12 +39,35 @@ const ENTRY_KINDS: Array<{ id: KBEntryKind; label: string }> = [
 ];
 
 const RELATIONS = ['related', 'references', 'depends_on', 'supersedes', 'part_of'];
+const PAGE_SIZE_OPTIONS = [10, 20, 30, 50] as const;
+const DEFAULT_PAGE_SIZE = 10;
+
+function buildPageItems(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const items: Array<number | 'ellipsis'> = [1];
+  const winStart = Math.max(2, current - 1);
+  const winEnd = Math.min(total - 1, current + 1);
+  if (winStart > 2) items.push('ellipsis');
+  for (let p = winStart; p <= winEnd; p++) items.push(p);
+  if (winEnd < total - 1) items.push('ellipsis');
+  items.push(total);
+  return items;
+}
 
 function fmtTime(iso?: string) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function fmtDate(iso?: string) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
@@ -65,9 +88,12 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   const [scopeFilter, setScopeFilter] = useState('');
   const [attrFilters, setAttrFilters] = useState<Record<string, string>>({});
 
-  // 列表结果
+  // 列表结果与分页
   const [hits, setHits] = useState<KBSearchHit[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
+  const [totalIsExact, setTotalIsExact] = useState(true);
   const [hasMore, setHasMore] = useState(false);
   const [latencyMs, setLatencyMs] = useState(0);
   const [degradedSemantic, setDegradedSemantic] = useState(false);
@@ -77,19 +103,27 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   // 图谱 / 提案 / 回收站
   const [graphData, setGraphData] = useState<KBGraphResult | null>(null);
   const [graphCenter, setGraphCenter] = useState('');
+  const [pendingCount, setPendingCount] = useState(0);
+  const proposalSeq = useRef(0);
   const [proposals, setProposals] = useState<KBWriteProposal[]>([]);
   const [propStatus, setPropStatus] = useState<KBProposalStatus | ''>('pending');
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [trashHits, setTrashHits] = useState<KBSearchHit[]>([]);
 
-  // 右侧档案详情
+  // 档案详情抽屉
   const [detail, setDetail] = useState<KBRecordDetail | null>(null);
+  const [detailLoadingCode, setDetailLoadingCode] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('body');
   const [history, setHistory] = useState<KBRecordHistoryResult | null>(null);
   const [cmpFrom, setCmpFrom] = useState<number>(1);
   const [cmpTo, setCmpTo] = useState<number>(2);
   const [rollbackReason, setRollbackReason] = useState('');
   const [rawResource, setRawResource] = useState<string | null>(null);
+
+  const historySeqRef = useRef(0);
+  const searchSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const mainRef = useRef<HTMLElement>(null);
 
   // 详情页行内表单
   const [entryKind, setEntryKind] = useState<KBEntryKind>('log');
@@ -109,6 +143,15 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   const [err, setErr] = useState('');
 
   const parsedQuery = useMemo(() => parseKBQuery(submittedQuery), [submittedQuery]);
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.slug, c])), [categories]);
+
+  const closeDetail = useCallback(() => {
+    detailSeqRef.current += 1;
+    setDetail(null);
+    setDetailLoadingCode(null);
+    setRawResource(null);
+    setHistory(null);
+  }, []);
 
   const loadTaxonomy = useCallback(async () => {
     try {
@@ -122,30 +165,41 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
 
   const openRecord = useCallback(
     async (code: string, opts?: { preserveTab?: boolean }) => {
+      const seq = ++detailSeqRef.current;
       setErr('');
       setRawResource(null);
+      setDetailLoadingCode(code);
       if (!opts?.preserveTab) {
         setHistory(null);
         setDetailTab('body');
       }
       try {
         const res = await source.kbGetRecord(code, mode);
+        if (seq !== detailSeqRef.current) return;
         setDetail(res);
       } catch (e) {
+        if (seq !== detailSeqRef.current) return;
         setErr(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (seq === detailSeqRef.current) {
+          setDetailLoadingCode(null);
+        }
       }
     },
     [source, mode]
   );
 
   const runSearch = useCallback(
-    async (offset = 0, append = false) => {
+    async (targetPage = page) => {
+      const seq = ++searchSeqRef.current;
+      const safePage = Math.max(1, targetPage);
+      const offset = (safePage - 1) * pageSize;
       setListBusy(true);
       setErr('');
       try {
         const parsed = parseKBQuery(submittedQuery);
-        if (parsed.code && !append) {
-          await openRecord(parsed.code);
+        if (parsed.code) {
+          void openRecord(parsed.code);
         }
         const effectiveMode: PersonaMode = parsed.filters.mode ?? mode;
         const cleanAttrs = Object.fromEntries(
@@ -163,33 +217,98 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
           metadata_filters: Object.keys(cleanAttrs).length ? cleanAttrs : undefined,
           deleted_mode: 'active',
           sort_by: sortBy,
-          limit: 20,
+          limit: pageSize,
           offset,
           mode: effectiveMode,
         });
 
-        setHits((prev) => (append ? [...prev, ...res.items] : res.items));
+        if (seq !== searchSeqRef.current) return;
+        if (safePage > 1 && res.items.length === 0) {
+          const fallbackPage = Math.max(1, Math.ceil(res.total_count / pageSize));
+          setPage(fallbackPage);
+          return;
+        }
+        setHits(res.items);
         setTotalCount(res.total_count);
+        setTotalIsExact(res.total_is_exact !== false);
         setHasMore(Boolean(res.has_more));
         setLatencyMs(res.latency_ms);
         setDegradedSemantic(res.degraded_semantic);
         setSearchModeUsed(res.search_mode_used);
-        if (!append && res.items.length > 0 && !detail) {
-          void openRecord(res.items[0].record.record_code);
-        }
       } catch (e) {
+        if (seq !== searchSeqRef.current) return;
         setErr(e instanceof Error ? e.message : String(e));
       } finally {
-        setListBusy(false);
+        if (seq === searchSeqRef.current) {
+          setListBusy(false);
+        }
       }
     },
-    [submittedQuery, mode, attrFilters, tagFilter, searchMode, catFilter, statusFilter, scopeFilter, sortBy, source, openRecord, detail]
+    [submittedQuery, mode, attrFilters, tagFilter, searchMode, catFilter, statusFilter, scopeFilter, sortBy, page, pageSize, source, openRecord]
   );
 
+  const selectCategory = useCallback(
+    (slug: string) => {
+      setCatFilter(slug);
+      setAttrFilters({});
+      setPage(1);
+      setView('list');
+      closeDetail();
+      const parsed = parseKBQuery(submittedQuery);
+      if (parsed.code || parsed.filters.category_slug) {
+        setRawQuery('');
+        setSubmittedQuery('');
+      }
+    },
+    [submittedQuery, closeDetail]
+  );
+
+  const toggleTag = useCallback(
+    (tag: string) => {
+      setTagFilter((cur) => (cur === tag ? '' : tag));
+      setPage(1);
+      setView('list');
+      closeDetail();
+      const parsed = parseKBQuery(submittedQuery);
+      if (parsed.code) {
+        setRawQuery('');
+        setSubmittedQuery('');
+      }
+    },
+    [submittedQuery, closeDetail]
+  );
+
+  const clearAllFilters = useCallback(() => {
+    setCatFilter('');
+    setTagFilter('');
+    setStatusFilter('');
+    setScopeFilter('');
+    setAttrFilters({});
+    setRawQuery('');
+    setSubmittedQuery('');
+    setPage(1);
+    setView('list');
+    closeDetail();
+  }, [closeDetail]);
+
+  const goToPage = useCallback((nextPage: number) => {
+    setPage(Math.max(1, nextPage));
+    const el = mainRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 72) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - 76), behavior: 'smooth' });
+      }
+    }
+  }, []);
+
   const loadProposals = useCallback(async () => {
+    const seq = ++proposalSeq.current;
     try {
       const res = await source.kbListProposals(propStatus, mode);
+      if (seq !== proposalSeq.current) return;
       setProposals(res.proposals ?? []);
+      if (propStatus === 'pending') setPendingCount(res.proposals?.length ?? 0);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -218,13 +337,29 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   }, [source, graphCenter, catFilter, mode]);
 
   useEffect(() => {
+    closeDetail();
+    setPage(1);
+  }, [source, mode, closeDetail]);
+
+  useEffect(() => {
+    if (!detail && !detailLoadingCode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !editorOpen && !catMgrOpen && !bundleOpen && !confirm) {
+        closeDetail();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detail, detailLoadingCode, editorOpen, catMgrOpen, bundleOpen, confirm, closeDetail]);
+
+  useEffect(() => {
     void loadTaxonomy();
   }, [loadTaxonomy]);
 
   useEffect(() => {
-    void runSearch(0, false);
+    void runSearch(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, mode, submittedQuery, catFilter, tagFilter, statusFilter, scopeFilter, searchMode, sortBy, attrFilters]);
+  }, [source, mode, submittedQuery, catFilter, tagFilter, statusFilter, scopeFilter, searchMode, sortBy, attrFilters, page, pageSize]);
 
   useEffect(() => {
     if (view === 'proposals') void loadProposals();
@@ -234,10 +369,12 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
 
   // 初次加载待审提案计数
   useEffect(() => {
+    let active = true;
     source
       .kbListProposals('pending', mode)
-      .then((r) => setProposals(r.proposals ?? []))
+      .then((r) => { if (active) setPendingCount(r.proposals?.length ?? 0); })
       .catch(() => {});
+    return () => { active = false; };
   }, [source, mode]);
 
   // 响应全局 Cmd/Ctrl+K 跳转意图
@@ -245,6 +382,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
     if (!ctx.pendingArchiveIntent) return;
     const intent = ctx.pendingArchiveIntent;
     ctx.clearArchiveIntent();
+    setPage(1);
     setView('list');
     if (intent.code) {
       setRawQuery(intent.code);
@@ -257,18 +395,22 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   }, [ctx, openRecord]);
 
   const loadHistory = async (code: string, fromV?: number, toV?: number) => {
+    const request = ++historySeqRef.current;
+    const detailSeq = detailSeqRef.current;
     try {
       const res = await source.kbRecordHistory(code, mode, fromV, toV);
+      if (request !== historySeqRef.current || detailSeq !== detailSeqRef.current) return;
       setHistory(res);
       setCmpFrom(res.compare_from ?? Math.max(1, res.current_version - 1));
       setCmpTo(res.compare_to ?? res.current_version);
     } catch (e) {
+      if (request !== historySeqRef.current || detailSeq !== detailSeqRef.current) return;
       setErr(e instanceof Error ? e.message : String(e));
     }
   };
 
   const refreshAll = async (focusCode?: string) => {
-    await Promise.all([loadTaxonomy(), runSearch(0, false)]);
+    await Promise.all([loadTaxonomy(), runSearch(page)]);
     if (view === 'proposals') await loadProposals();
     if (view === 'trash') await loadTrash();
     if (view === 'graph') await loadGraph();
@@ -409,8 +551,11 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   };
 
   const activeCategory = categories.find((c) => c.slug === catFilter);
-  const pendingCount = proposals.filter((p) => p.status === 'pending').length;
+
   const totalArchives = categories.reduce((s, c) => s + c.record_count, 0);
+  const hasActiveAttrs = Object.values(attrFilters).some((v) => v.trim());
+  const hasActiveFilters = Boolean(catFilter || tagFilter || statusFilter || scopeFilter || submittedQuery.trim() || hasActiveAttrs);
+  const drawerOpen = Boolean(detail || detailLoadingCode);
 
   return (
     <div className="archive-room">
@@ -454,6 +599,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
           className="kb-search-form"
           onSubmit={(e) => {
             e.preventDefault();
+            setPage(1);
             setSubmittedQuery(rawQuery);
             setView('list');
           }}
@@ -464,14 +610,14 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
             placeholder="检索关键词、编号 (TECH-0001) 或组合语法：cat:tech tag:pg18 attr:environment=prod"
             aria-label="检索知识档案库"
           />
-          <select value={searchMode} onChange={(e) => setSearchMode(e.target.value as KBSearchMode | '')} aria-label="检索模式">
+          <select value={searchMode} onChange={(e) => { setSearchMode(e.target.value as KBSearchMode | ''); setPage(1); }} aria-label="检索模式">
             <option value="">自动模式</option>
             <option value="hybrid">hybrid · 混合 RRF</option>
             <option value="lexical">lexical · 词法/trgm</option>
             <option value="semantic">semantic · 向量语义</option>
             <option value="exact_code">exact_code · 精确编号</option>
           </select>
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="排序">
+          <select value={sortBy} onChange={(e) => { setSortBy(e.target.value); setPage(1); }} aria-label="排序">
             <option value="relevance">相关度</option>
             <option value="updated_desc">最近更新</option>
             <option value="created_desc">最新创建</option>
@@ -511,13 +657,13 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
             <div className="sec-mini-h">
               <span>分类目录</span>
               {catFilter && (
-                <button type="button" className="link" onClick={() => { setCatFilter(''); setAttrFilters({}); }}>
+                <button type="button" className="link" onClick={() => selectCategory('')}>
                   清除
                 </button>
               )}
             </div>
             <div className="cat-list">
-              <button type="button" className={catFilter === '' ? 'on' : ''} onClick={() => { setCatFilter(''); setAttrFilters({}); }}>
+              <button type="button" className={catFilter === '' ? 'on' : ''} onClick={() => selectCategory('')}>
                 <span>全部档案</span>
                 <b>{totalArchives}</b>
               </button>
@@ -526,10 +672,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                   type="button"
                   key={c.slug}
                   className={catFilter === c.slug ? 'on' : ''}
-                  onClick={() => {
-                    setCatFilter(c.slug);
-                    setAttrFilters({});
-                  }}
+                  onClick={() => selectCategory(c.slug)}
                 >
                   <span>
                     <code>{c.code_prefix}</code> {c.name}
@@ -541,17 +684,38 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
             </div>
           </div>
 
+          {topTags.length > 0 && (
+            <div className="rail-block">
+              <div className="sec-mini-h">
+                <span>高频标签</span>
+                {tagFilter && <button type="button" className="link" onClick={() => toggleTag('')}>清除</button>}
+              </div>
+              <div className="tag-cloud">
+                {topTags.slice(0, 18).map((t) => (
+                  <button
+                    type="button"
+                    key={t.tag}
+                    className={tagFilter === t.tag ? 'on' : ''}
+                    onClick={() => toggleTag(t.tag)}
+                  >
+                    #{t.tag} <small>{t.count}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="rail-block">
             <div className="sec-mini-h"><span>状态与作用域</span></div>
             <div className="rail-selects">
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="状态过滤">
+              <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); setView('list'); }} aria-label="状态过滤">
                 <option value="">全部状态</option>
                 <option value="active">active</option>
                 <option value="draft">draft</option>
                 <option value="deprecated">deprecated</option>
                 <option value="archived">archived</option>
               </select>
-              <select value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)} aria-label="作用域过滤">
+              <select value={scopeFilter} onChange={(e) => { setScopeFilter(e.target.value); setPage(1); setView('list'); }} aria-label="作用域过滤">
                 <option value="">全部作用域</option>
                 {SCOPES.map((s) => (
                   <option key={s.id} value={s.id}>{s.label}</option>
@@ -570,7 +734,10 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                     {f.type === 'enum' ? (
                       <select
                         value={attrFilters[f.key] ?? ''}
-                        onChange={(e) => setAttrFilters((p) => ({ ...p, [f.key]: e.target.value }))}
+                        onChange={(e) => {
+                          setAttrFilters((p) => ({ ...p, [f.key]: e.target.value }));
+                          setPage(1);
+                        }}
                       >
                         <option value="">不限</option>
                         {(f.options ?? []).map((o) => (
@@ -581,7 +748,10 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                       <input
                         value={attrFilters[f.key] ?? ''}
                         placeholder={f.placeholder || f.key}
-                        onChange={(e) => setAttrFilters((p) => ({ ...p, [f.key]: e.target.value }))}
+                        onChange={(e) => {
+                          setAttrFilters((p) => ({ ...p, [f.key]: e.target.value }));
+                          setPage(1);
+                        }}
                       />
                     )}
                   </label>
@@ -589,38 +759,55 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
               </div>
             </div>
           )}
-
-          {topTags.length > 0 && (
-            <div className="rail-block">
-              <div className="sec-mini-h">
-                <span>高频标签</span>
-                {tagFilter && <button type="button" className="link" onClick={() => setTagFilter('')}>清除</button>}
-              </div>
-              <div className="tag-cloud">
-                {topTags.slice(0, 18).map((t) => (
-                  <button
-                    type="button"
-                    key={t.tag}
-                    className={tagFilter === t.tag ? 'on' : ''}
-                    onClick={() => setTagFilter((cur) => (cur === t.tag ? '' : t.tag))}
-                  >
-                    #{t.tag} <small>{t.count}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </aside>
 
-        <section className="kb-main">
+        <section ref={mainRef} className="kb-main">
           {view === 'list' && (
             <>
-              <div className="kb-meta-bar">
-                <span>
-                  模式 <code>{searchModeUsed}</code> · {latencyMs}ms
+              <div className="kb-active-bar">
+                <div className="kb-active-filters">
+                  {activeCategory ? (
+                    <span className="kb-filter-chip on">
+                      <code>{activeCategory.code_prefix}</code> {activeCategory.name}
+                      <button type="button" aria-label="清除分类筛选" onClick={() => selectCategory('')}>×</button>
+                    </span>
+                  ) : (
+                    <span className="kb-filter-chip">全部档案</span>
+                  )}
+                  {tagFilter && (
+                    <span className="kb-filter-chip on">
+                      #{tagFilter}
+                      <button type="button" aria-label="清除标签筛选" onClick={() => toggleTag('')}>×</button>
+                    </span>
+                  )}
+                  {statusFilter && (
+                    <span className="kb-filter-chip on">
+                      状态: {statusFilter}
+                      <button type="button" aria-label="清除状态筛选" onClick={() => { setStatusFilter(''); setPage(1); }}>×</button>
+                    </span>
+                  )}
+                  {scopeFilter && (
+                    <span className="kb-filter-chip on">
+                      作用域: {SCOPES.find((s) => s.id === scopeFilter)?.label ?? scopeFilter}
+                      <button type="button" aria-label="清除作用域筛选" onClick={() => { setScopeFilter(''); setPage(1); }}>×</button>
+                    </span>
+                  )}
+                  {submittedQuery.trim() && (
+                    <span className="kb-filter-chip on">
+                      检索: {submittedQuery.trim()}
+                      <button type="button" aria-label="清除检索关键词" onClick={() => { setRawQuery(''); setSubmittedQuery(''); setPage(1); }}>×</button>
+                    </span>
+                  )}
+                  {hasActiveFilters && (
+                    <button type="button" className="link" onClick={clearAllFilters}>
+                      重置筛选
+                    </button>
+                  )}
+                </div>
+                <span className="kb-meta-summary">
+                  共 {totalCount}{totalIsExact ? '' : '+'} 条 · 模式 <code>{searchModeUsed}</code> · {latencyMs}ms
                   {degradedSemantic && <em className="red"> · 向量降级为词法</em>}
                 </span>
-                <span>共 {totalCount} 条</span>
               </div>
               {hits.length === 0 ? (
                 <div className="dream-empty">
@@ -628,39 +815,110 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                   <p>试着放宽筛选条件，或点击右上角「+ 新建档案」沉淀第一条记录。</p>
                 </div>
               ) : (
-                <div className="kb-hit-list">
-                  {hits.map((h) => {
-                    const sel = detail?.record.record_code === h.record.record_code;
+                <>
+                  <div className="kb-card-grid">
+                    {hits.map((h) => {
+                      const sel = detail?.record.record_code === h.record.record_code;
+                      const cat = categoryMap.get(h.record.category_slug);
+                      return (
+                        <button
+                          type="button"
+                          key={h.record.record_id}
+                          className={`kb-hit-card ${sel ? 'on' : ''}`}
+                          onClick={() => void openRecord(h.record.record_code)}
+                        >
+                          <div className="kb-hit-body">
+                            <div className="kb-hit-top">
+                              <code className="kb-code-pill">{h.record.record_code}</code>
+                              {cat && <span className="chip">{cat.name}</span>}
+                              <span className="badge">{h.record.status}</span>
+                              <span className="mono dim">v{h.record.current_version}</span>
+                              <span className="mono dim ml-auto">
+                                {h.match_source === 'browse'
+                                  ? fmtDate(h.record.updated_at)
+                                  : `${h.match_source} · ${h.score.toFixed(2)}`}
+                              </span>
+                            </div>
+                            <h4>{h.record.title}</h4>
+                            <p>{h.snippet || h.record.summary || '（无摘要）'}</p>
+                          </div>
+                          <div className="kb-hit-foot">
+                            <span className="chip">{SCOPES.find((s) => s.id === h.record.scope_domain)?.label ?? h.record.scope_domain}</span>
+                            {h.record.tags.slice(0, 4).map((t) => (
+                              <span key={t} className="tag-mini">#{t}</span>
+                            ))}
+                            <span className="kb-card-cta ml-auto">查看详情 →</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const totalPages = Math.max(page, Math.ceil(totalCount / pageSize));
+                    const rangeStart = (page - 1) * pageSize + 1;
+                    const rangeEnd = (page - 1) * pageSize + hits.length;
+                    const canNext = !listBusy && (page < totalPages || hasMore);
+                    const pageItems = buildPageItems(page, totalPages);
                     return (
-                      <button
-                        type="button"
-                        key={h.record.record_id}
-                        className={`kb-hit-card ${sel ? 'on' : ''}`}
-                        onClick={() => void openRecord(h.record.record_code)}
-                      >
-                        <div className="kb-hit-top">
-                          <code className="kb-code-pill">{h.record.record_code}</code>
-                          <span className="badge">{h.record.status}</span>
-                          <span className="mono dim">v{h.record.current_version}</span>
-                          <span className="mono dim ml-auto">{h.match_source} · {h.score.toFixed(2)}</span>
-                        </div>
-                        <h4>{h.record.title}</h4>
-                        <p>{h.snippet || h.record.summary || '（无摘要）'}</p>
-                        <div className="kb-hit-foot">
-                          <span className="chip">{SCOPES.find((s) => s.id === h.record.scope_domain)?.label ?? h.record.scope_domain}</span>
-                          {h.record.tags.slice(0, 4).map((t) => (
-                            <span key={t} className="tag-mini">#{t}</span>
-                          ))}
-                        </div>
-                      </button>
+                      <nav className="kb-pagination" aria-label="档案分页">
+                        <span className="kb-page-info">
+                          显示第 {rangeStart}–{rangeEnd} 条，共 {totalCount}{totalIsExact ? '' : '+'} 条
+                        </span>
+                        {(totalPages > 1 || hasMore) && (
+                          <div className="kb-page-controls">
+                            <button
+                              type="button"
+                              disabled={listBusy || page <= 1}
+                              onClick={() => goToPage(page - 1)}
+                            >
+                              上一页
+                            </button>
+                            {pageItems.map((item, idx) =>
+                              item === 'ellipsis' ? (
+                                <span key={`e-${idx}`} className="kb-page-ellipsis" aria-hidden="true">
+                                  …
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  key={item}
+                                  className={item === page ? 'on' : ''}
+                                  aria-current={item === page ? 'page' : undefined}
+                                  disabled={listBusy}
+                                  onClick={() => goToPage(item)}
+                                >
+                                  {item}
+                                </button>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              disabled={!canNext}
+                              onClick={() => goToPage(page + 1)}
+                            >
+                              下一页
+                            </button>
+                          </div>
+                        )}
+                        <label className="kb-page-size">
+                          <span>每页</span>
+                          <select
+                            value={pageSize}
+                            onChange={(e) => {
+                              setPageSize(Number(e.target.value));
+                              setPage(1);
+                            }}
+                            aria-label="每页显示条数"
+                          >
+                            {PAGE_SIZE_OPTIONS.map((n) => (
+                              <option key={n} value={n}>{n} 条</option>
+                            ))}
+                          </select>
+                        </label>
+                      </nav>
                     );
-                  })}
-                  {hasMore && (
-                    <button type="button" className="btn-ghost" disabled={listBusy} onClick={() => void runSearch(hits.length, true)}>
-                      加载更多
-                    </button>
-                  )}
-                </div>
+                  })()}
+                </>
               )}
             </>
           )}
@@ -803,54 +1061,85 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
             </div>
           )}
         </section>
+      </div>
 
-        <aside className="kb-detail">
-          {!detail ? (
-            <div className="evidence-drawer empty">
-              <p>点选左侧任意一张档案卡，查看全文 Markdown、双链关联、时间线日志与版本回滚。</p>
-            </div>
-          ) : (
-            <div className="kb-detail-card">
-              {detail.redirected_from && (
-                <div className="notice-box">
-                  旧编号 <code>{detail.redirected_from}</code> 已自动重定向至当前档案 <code>{detail.record.record_code}</code>。
-                </div>
-              )}
-
-              <header className="kd-head">
-                <div>
-                  <div className="kd-badges">
-                    <code className="kb-code-pill">{detail.record.record_code}</code>
-                    <span className="badge">{detail.record.status}</span>
-                    <span className="mono dim">v{detail.record.current_version}</span>
-                    <span className="chip">{detail.record.scope_domain}</span>
+      {drawerOpen && (
+        <div
+          className="kb-detail-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDetail();
+          }}
+        >
+          <aside
+            className="kb-detail-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={detail ? detail.record.title : '档案详情'}
+          >
+            {detailLoadingCode && (!detail || detail.record.record_code !== detailLoadingCode) ? (
+              <div className="kb-detail-card">
+                <header className="kd-head">
+                  <div>
+                    <div className="kd-badges">
+                      <code className="kb-code-pill">{detailLoadingCode}</code>
+                      <span className="mono dim">正在读取档案详情…</span>
+                    </div>
                   </div>
-                  <h2>{detail.record.title}</h2>
-                  {detail.code_aliases && detail.code_aliases.length > 0 && (
-                    <div className="small">历史别名：{detail.code_aliases.map((a) => <code key={a}>{a}</code>)}</div>
-                  )}
-                </div>
-                <div className="kd-actions">
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      setEditingRec(detail.record);
-                      setEditorOpen(true);
-                    }}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost red"
-                    disabled={actionBusy}
-                    onClick={() => void softDelete(detail.record.record_code)}
-                  >
-                    移入回收站
-                  </button>
-                </div>
-              </header>
+                  <div className="kd-actions">
+                    <button type="button" className="btn-ghost" onClick={closeDetail}>
+                      关闭 ✕
+                    </button>
+                  </div>
+                </header>
+              </div>
+            ) : detail ? (
+              <div className="kb-detail-card">
+                {detail.redirected_from && (
+                  <div className="notice-box">
+                    旧编号 <code>{detail.redirected_from}</code> 已自动重定向至当前档案 <code>{detail.record.record_code}</code>。
+                  </div>
+                )}
+
+                <header className="kd-head">
+                  <div>
+                    <div className="kd-badges">
+                      <code className="kb-code-pill">{detail.record.record_code}</code>
+                      {categoryMap.get(detail.record.category_slug) && (
+                        <span className="chip">{categoryMap.get(detail.record.category_slug)!.name}</span>
+                      )}
+                      <span className="badge">{detail.record.status}</span>
+                      <span className="mono dim">v{detail.record.current_version}</span>
+                      <span className="chip">{detail.record.scope_domain}</span>
+                    </div>
+                    <h2>{detail.record.title}</h2>
+                    {detail.code_aliases && detail.code_aliases.length > 0 && (
+                      <div className="small">历史别名：{detail.code_aliases.map((a) => <code key={a}>{a}</code>)}</div>
+                    )}
+                  </div>
+                  <div className="kd-actions">
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        setEditingRec(detail.record);
+                        setEditorOpen(true);
+                      }}
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost red"
+                      disabled={actionBusy}
+                      onClick={() => void softDelete(detail.record.record_code)}
+                    >
+                      移入回收站
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={closeDetail} aria-label="关闭详情抽屉">
+                      关闭 ✕
+                    </button>
+                  </div>
+                </header>
 
               <div className="side-tabs">
                 <button type="button" className={detailTab === 'body' ? 'on' : ''} onClick={() => setDetailTab('body')}>
@@ -879,9 +1168,10 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                       setRawResource(null);
                       return;
                     }
+                    const request = detailSeqRef.current;
                     try {
                       const r = await source.readResource(`kb://records/${detail.record.record_code}`);
-                      setRawResource(r.text);
+                      if (request === detailSeqRef.current) setRawResource(r.text);
                     } catch (e) {
                       setErr(e instanceof Error ? e.message : String(e));
                     }
@@ -1073,10 +1363,11 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                   )}
                 </div>
               )}
-            </div>
-          )}
-        </aside>
-      </div>
+              </div>
+            ) : null}
+          </aside>
+        </div>
+      )}
 
       <RecordEditorModal
         open={editorOpen}

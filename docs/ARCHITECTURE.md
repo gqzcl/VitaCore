@@ -4,6 +4,10 @@
 
 **VitaCore** 的核心架构命题是反转传统对话系统的主从关系：**长期记忆、双时态关系图谱、避坑经验与不可变人格宪法是 Agent 的本体；底层大语言模型（Claude、GPT、Gemini、DeepSeek、Qwen 及本地模型）仅是可热插拔的无状态推理引擎（CPU）。**
 
+在这个模型本体中，系统进一步确立**「记忆归属于模型（Agent-Owned Memory），L0 人格宪法归属于人类（Human-Owned L0）」**的权责分工：
+- **L0 人格与不可变铁律归属人类**：托管于只读 Git 仓库（`persona-repo/`），任何模型、MCP 工具与后台 Worker 均无写权限。
+- **L1/L2 记忆归属模型自主维护**：尽量减少人工事前审批打扰。模型写入的无冲突记忆默认直接生效（`verified`）并在后续对话中立即可召回；当用户在对话中改变偏好或纠正过时事实时（如从“喜欢喝咖啡”变为“不喜欢喝咖啡”），模型可通过 `update_memory` 直接自纠更新或以双时态方式非破坏性取代旧事实（不写阻塞性墓碑）。仅当被动写入触发**排他事实冲突**或来源属于**不可信外部工具/运行时**（`external_tool_untrusted` / `system_runtime`）时，才进入 `candidate` / `quarantined` 缓冲区。Web 管理台提供「记忆流水」与「待审队列」作为事后观察、快速改删与冲突裁决面板。
+
 全系统确立五条不可妥协的工程铁律：
 1. **证据优先于信念（Evidence Before Belief）与范围优先于排序（Scope Before Ranking）**：原始对话证据以不可变日志落盘；所有召回必须在向量/词法打分前完成租户、隐私域、信任态与时间点白名单过滤。
 2. **身份与经验解耦（防记忆-身份悖论）**：L0 核心人格与用户不可变铁律托管于只读挂载的 Git 仓库（`persona-repo/`），任何运行期 Agent、MCP 工具与后台 Worker 均无写权限。
@@ -18,8 +22,8 @@
 | 层级 | 核心职责 | 权威介质 | 写入权限 | 时态与遗忘策略 | 上下文注入槽位 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **L0 核心人格层** | 数据驱动 Persona IR（自定义章节）、人类不可变铁律、1..N 情境策略（`full` / `work_isolated` / `incognito`）、可选锚点 | Git 仓库 + PG 只读投影快照 | 仅人类 Git Commit/PR 或人类专属 `/admin/api/persona`（Agent/MCP/Worker 零写权限） | Git SHA 版本化，永不衰减（权重恒为 1.0） | 静态前缀区（Bucket 2 + 3，强 KV 缓存） |
-| **L1 双时态图谱与心智模型** | 规范实体、别名、共现矩阵、双时态事实边、活体 Markdown 心智模型页 | PostgreSQL 18（`kg_*` + `mental_models`） | 异步抽取写 `candidate`，高信任校验或做梦审阅晋升 `verified` | 双时态（`valid_period` + `system_period`，开放上界为 `NULL`）；有效期内不衰减 | 静态心智模型（Bucket 3）+ 动态事实（Bucket 5） |
-| **L2 情景记忆流** | 不可变原始对话证据 + 主题化自包含情景摘要 | PostgreSQL 18（`conversation_turns` + `memory_episodes`） | 网关短事务落盘原始轮次；异步 Worker 经 A-MAC 过滤后提炼情景 | 单时态发生时间 + 加权艾宾浩斯遗忘（四态生命周期） | 动态尾部（Bucket 5 `<explicit_facts>` / `<subconscious_context>`） |
+| **L1 双时态图谱与心智模型** | 规范实体、别名、共现矩阵、双时态事实边、活体 Markdown 心智模型页 | PostgreSQL 18（`kg_*` + `mental_models`） | 无排他冲突事实自动 `verified`，排他冲突写 `candidate`；模型可通过 `update_memory` 主动自纠取代 | 双时态（`valid_period` + `system_period`，开放上界为 `NULL`）；有效期内不衰减 | 静态心智模型（Bucket 3）+ 动态事实（Bucket 5） |
+| **L2 情景记忆流** | 不可变原始对话证据 + 主题化自包含情景摘要 | PostgreSQL 18（`conversation_turns` + `memory_episodes`） | 网关短事务落盘原始轮次；`record_insight` 与异步 Worker 无冲突直接 `verified`（仅不可信工具隔离为 `quarantined`） | 单时态发生时间 + 加权艾宾浩斯遗忘（四态生命周期） | 动态尾部（Bucket 5 `<explicit_facts>` / `<subconscious_context>`） |
 | **L3 经验规则与死胡同墓地** | Trigger → Judgment 规则（含行动边界）与 Dead-End Graveyard 四元组 | PostgreSQL 18（`experience_rules`） | 仅离线做梦（跨 ≥3 会话复现）或用户显式 `/bless` 经 Diff 批准入库 | 长期常青，支持 `superseded_by_id` 演化链 | 动态尾部优先装填（Bucket 5 顶部） |
 
 ### 2.1 加权艾宾浩斯遗忘与双阈值降级（L2）
@@ -48,13 +52,13 @@
 ### 4.1 轨道 A：MCP Server（无状态 2026-07-28 + 向下兼容）
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
 - **Agent 易用性、模式绑定与安全**：
-  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`/`tools/list` 热生效），`tool_docs.go` 为全部 32 个工具提供人类可读中文功能说明与权限边界标注；所有返回结构化数据的工具同时在 `Content[1]` 输出紧凑 JSON（超 32 KiB 时安全封装预览信封），确保仅读取 `content` 的客户端也能拿到完整结果。
+  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`/`tools/list` 热生效），`tool_docs.go` 为全部 32 个工具提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
   - **服务端主导默认情境 + 客户端绑定**：工具 Schema 中 `mode`/`active_mode` 为可选自由字段（不锁死 4 值枚举），模型默认无需传参；未传 `mode` 时服务端按「`X-Pavo-Mode` 请求头 / `/mcp?mode=<id>` 参数 → `runtime_settings` 持久化服务端默认情境（`PUT /admin/api/runtime-mode`） → CLI `--mode` → `modes.yaml` `default_mode`」解析，同时若情境为 `work_isolated` 则强制触发 `HasWorkTools` 防 MemDrift 隔离。
-  - `bootstrap_session` 默认去重省略冗余 `static_shell`（支持按需 `include_shell: true`）；`tools/list` 按调用身份向非管理员隐藏 `adminOnlyTools`（27 vs 32），同时保留后端 `requireAdmin` 二道防线。
-  - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
+  - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格指令、同情境的示例与作用域内的记忆简报。原始编译壳可通过 `persona://l0/{mode}` 查看。`tools/list` 按调用身份向非管理员隐藏 `adminOnlyTools`（27 vs 32），同时保留后端 `requireAdmin` 二道防线。
+  - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
 - **工具与资源集（零 L0 写权限，共 32 工具 + 6 资源/模板）**：
-  - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`get_persona_context`、`dream_inspect`（强工作模式下屏蔽）
-  - 记忆受控写/任务工具：`commit_memory`、`record_insight`（无源 turn 证据的 `assistant_derived` 写操作统一落为 `candidate`，不可直接覆盖已验证排他事实）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
+  - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`dream_inspect`（强工作模式下屏蔽）
+  - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
   - 知识档案库工具（18 个）：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
   - 只读资源：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
 
@@ -79,7 +83,7 @@
 
 ## 6. 记忆生命周期治理与安全防线
 
-1. **异步摄入流水线**：事务脱敏入队 → `SKIP LOCKED` 认领与回环剥离 → **A-MAC <65ms 两级准入过滤**（跳过低熵寒暄）→ 单次联合抽取（代词消解 + ISO-8601 时间锚定 + `one_sentence_sum` + `(importance, arousal)`）→ **墓碑拦截**（哈希 + 向量近义拦截防复活）→ **双时态冲突消解**（高信任显式单调更新执行非破坏性截断，隐式冲突或低信任来源落入 `candidate + conflict_flag` 待审）。
+1. **异步摄入流水线**：事务脱敏入队 → `SKIP LOCKED` 认领与回环剥离 → **A-MAC <65ms 两级准入过滤**（跳过低熵寒暄）→ 单次联合抽取（代词消解 + ISO-8601 时间锚定 + `one_sentence_sum` + `(importance, arousal)`）→ **墓碑拦截**（哈希 + 向量近义拦截防复活）→ **双时态冲突消解**（无冲突情景与非排他/首次排他事实直接 `verified` 生效，排他事实冲突落入 `candidate + conflict_flag` 待审，不可信工具/运行时来源强制隔离为 `quarantined`）。
 2. **夜间三阶段“做梦”（Light → REM → Deep）**：
    - **Light**：扫描交互会话（排除 `cron`/`heartbeat`/`subagent`），近邻去重与更新共现矩阵；
    - **REM**：主题聚类蒸馏 L3 规则/死胡同与心智模型草稿，逐条回查 `conversation_turns` 原文引证核验（无据丢弃）；
@@ -114,7 +118,7 @@
 | `internal/store/` | Goose 迁移（`0001–0010`，28 张 PG18 核心表）、`sqlc` 类型安全查询、事务与 `uuidv7()` 双时态约束 |
 | `internal/persona/` | Git IR 同步（`os.OpenRoot`）、数据驱动自定义章节与 1..N 情境、人类编辑器写入+本地 Commit+热同步、`PersonaOverview` 动态摘要与 6 桶编译器 |
 | `internal/proxy/` | OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、历史净化、`bypassTracker` 与有界采集 |
-| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、32 个工具（含中文文档目录与热覆写）、6 个资源/模板、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
+| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、32 个工具（含 `update_memory`、中文文档目录与热覆写）、6 个资源/模板、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
 | `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、四路混合 RRF 召回、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |
 | `internal/kb/` | 个人与 Agent 共享知识档案库：分类动态 Schema、发号器与重定向、渐进式检索、时间线日志、8 路径安全阀、图谱、diff/回滚与导入导出 |
@@ -137,4 +141,4 @@
 - **双级认证与监听保护**：非回环监听无 `PAVO_MEMORY_API_KEY` 启动即 `fail-closed`；`PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权。`/mcp/legacy` 在 HTTP 层绑定会话主体的同时，通过 `AddReceivingMiddleware` 每次分发从请求头实时重算权限等级与工作模式。
 - **全链路 MemDrift 强工作模式隔离**：满足 `work_*` / `isolation_policy: work_isolated` 模态、工具声明检测、请求头 `X-Pavo-Force-Work-Mode: true` 或环境变量 `PAVO_FORCE_WORK_MODE=true` 之一时，调用方不可降级；强制屏蔽 `personal_life` / `diary` 域的记忆召回、MCP 心智模型与墓地资源、`dream_inspect`/`latest-diary` 入口，以及 KB 搜索、图谱、提案、全 7 类写回执与版本历史快照（按每版自身 `scope_domain` 在同一 `REPEATABLE READ` 快照内过滤）。
 - **KB 8 路径安全阀**：`create`（含 `related_codes` 目标分类联动）、`update`、`append`、`rollback`、`delete`（含 `pending_review` 提案暂存）、`restore`、`manage_links`、`delete_category` 全部纳入权限与分类策略校验，受保护 `rollback` 暂存回执绝不泄露出目标正文。
-- **信任定级、幻觉拦截与遗忘血缘闭环**：无源 turn 证据的 `assistant_derived` 洞察固定为 `candidate`；抽取总结与事实引证解耦校验；`forgetSession` 同事务删除受影响 `mental_models` 并脱敏/置空 `dream_proposals` 与 `dream_runs` 快照；降级无库启动（`AllowDegradedDB`）下 Dream 全入口返回明确不可用错误，绝不击穿代理进程。
+- **信任定级、幻觉拦截与遗忘血缘闭环**：无排他冲突的 `assistant_derived` / Worker 抽取默认 `verified` 直接可用，排他事实冲突自动进入 `candidate`；模型可通过 `update_memory` 在对话中直接自纠 L1/L2 记忆；`external_tool_untrusted` / `system_runtime` 来源始终隔离为 `quarantined`；`forgetSession` 同事务删除受影响 `mental_models` 并脱敏/置空 `dream_proposals` 与 `dream_runs` 快照；降级无库启动（`AllowDegradedDB`）下 Dream 全入口返回明确不可用错误，绝不击穿代理进程。

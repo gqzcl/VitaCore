@@ -22,6 +22,9 @@ const proxy = {
 export default defineConfig({
   base: './',
   plugins: [react()],
+  build: {
+    rollupOptions: { output: { manualChunks: { react: ['react', 'react-dom/client'] } } },
+  },
   server: {
     // React Fast Refresh injects an inline script that the admin CSP blocks.
     hmr: false,

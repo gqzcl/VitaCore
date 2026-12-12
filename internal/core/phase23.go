@@ -347,7 +347,7 @@ type PersonaExporter interface {
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
 	Persona         PersonaContext    `json:"persona"`
-	CompiledShell   string            `json:"compiled_shell"`
+	CompiledShell   string            `json:"compiled_shell"` // Persona text scoped to the active mode.
 	ActiveScopes    []string          `json:"active_scopes"`
 	MentalModels    []MentalModelPage `json:"mental_models"`
 	KeyFacts        []MemoryItem      `json:"key_facts"`
@@ -365,4 +365,85 @@ type CommitMemoryResult struct {
 	TurnsIngested int    `json:"turns_ingested"`
 	QueuedAsync   bool   `json:"queued_async"`
 	TrustTier     string `json:"trust_tier"`
+}
+
+// MemoryEpisodeRecord exposes an L2 episode row for the admin memory ledger and review queue.
+type MemoryEpisodeRecord struct {
+	EpisodeID         string    `json:"episode_id"`
+	ScopeDomain       string    `json:"scope_domain"`
+	ThematicScope     string    `json:"thematic_scope"`
+	SummaryText       string    `json:"summary_text"`
+	SourceSessionID   string    `json:"source_session_id"`
+	OccurredAt        time.Time `json:"occurred_at"`
+	SourceTrustTier   string    `json:"source_trust_tier"`
+	TrustState        string    `json:"trust_state"`
+	LifecycleState    string    `json:"lifecycle_state"`
+	DisclosureChannel string    `json:"disclosure_channel"`
+	MentionPolicy     string    `json:"mention_policy"`
+	ImportanceScore   float32   `json:"importance_score"`
+	ArousalScore      float32   `json:"arousal_score"`
+	RecallCount       int32     `json:"recall_count"`
+	ContradictionCnt  int32     `json:"contradiction_cnt"`
+	IsPinned          bool      `json:"is_pinned"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+// MemoryEditProposalRecord exposes a staged memory edit proposal for admin review.
+type MemoryEditProposalRecord struct {
+	ProposalID      string          `json:"proposal_id"`
+	ScopeDomain     string          `json:"scope_domain"`
+	TargetTable     string          `json:"target_table"`
+	TargetID        string          `json:"target_id,omitempty"`
+	ProposedChange  json.RawMessage `json:"proposed_change"`
+	Reason          string          `json:"reason"`
+	SourceTrustTier string          `json:"source_trust_tier"`
+	Status          string          `json:"status"`
+	CreatedAt       time.Time       `json:"created_at"`
+	DecidedAt       *time.Time      `json:"decided_at,omitempty"`
+}
+
+// AdminMemoryCounts summarizes live totals across the admin memory ledger and review queues.
+type AdminMemoryCounts struct {
+	EpisodesTotal    int `json:"episodes_total"`
+	EdgesTotal       int `json:"edges_total"`
+	PendingEdges     int `json:"pending_edges"`
+	PendingEpisodes  int `json:"pending_episodes"`
+	PendingProposals int `json:"pending_proposals"`
+	QuarantinedTotal int `json:"quarantined_total"`
+}
+
+// AdminMemoriesSnapshot aggregates recent episodes, edges, and pending review queues for the Web console.
+type AdminMemoriesSnapshot struct {
+	TenantID          string                     `json:"tenant_id"`
+	Counts            AdminMemoryCounts          `json:"counts"`
+	Episodes          []MemoryEpisodeRecord      `json:"episodes"`
+	Edges             []GraphEdgeDetail          `json:"edges"`
+	CandidateFacts    []CandidateFact            `json:"candidate_facts"`
+	CandidateEpisodes []MemoryEpisodeRecord      `json:"candidate_episodes"`
+	EditProposals     []MemoryEditProposalRecord `json:"edit_proposals"`
+}
+
+// AdminMemoriesFilter configures filtering for ListAdminMemories.
+type AdminMemoriesFilter struct {
+	TenantID           string
+	Scope              string
+	TrustState         string
+	Query              string
+	Limit              int
+	IncludeQuarantined bool
+}
+
+// AdminEpisodeUpdateRequest applies an admin edit, approval, or rejection to an L2 episode.
+type AdminEpisodeUpdateRequest struct {
+	TenantID          string   `json:"tenant_id,omitempty"`
+	EpisodeID         string   `json:"episode_id"`
+	Action            string   `json:"action,omitempty"` // "update" | "approve" | "reject"
+	SummaryText       string   `json:"summary_text,omitempty"`
+	ScopeDomain       string   `json:"scope_domain,omitempty"`
+	DisclosureChannel string   `json:"disclosure_channel,omitempty"`
+	ImportanceScore   *float32 `json:"importance_score,omitempty"`
+	ArousalScore      *float32 `json:"arousal_score,omitempty"`
+	IsPinned          *bool    `json:"is_pinned,omitempty"`
+	Reason            string   `json:"reason,omitempty"`
+	CreateTombstone   bool     `json:"create_tombstone,omitempty"`
 }

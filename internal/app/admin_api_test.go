@@ -248,19 +248,19 @@ func TestAdminRuntimeModeAndPersonaOverview(t *testing.T) {
 		t.Fatalf("admin PUT /admin/api/runtime-mode = %d (%s)", putRec.Code, putRec.Body.String())
 	}
 
-	// Model calls get_persona_context with NO mode -> receives server default work_engineering.
-	callReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_persona_context","arguments":{}}}`))
+	// Model calls bootstrap_session with NO mode -> receives server default work_engineering.
+	callReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bootstrap_session","arguments":{"include_memory":false}}}`))
 	callReq.Header.Set("Content-Type", "application/json")
 	callReq.Header.Set("Accept", "application/json, text/event-stream")
 	callReq.Header.Set("X-Memory-Api-Key", "agent-secret")
 	callRec := httptest.NewRecorder()
 	h.ServeHTTP(callRec, callReq)
 	if callRec.Code != http.StatusOK || !strings.Contains(callRec.Body.String(), `"active_mode":"work_engineering"`) {
-		t.Fatalf("get_persona_context without mode = %d (%s)", callRec.Code, callRec.Body.String())
+		t.Fatalf("bootstrap_session without mode = %d (%s)", callRec.Code, callRec.Body.String())
 	}
 
 	// Client explicitly pins mode via X-Pavo-Mode header -> overrides server default for that connection.
-	pinReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_persona_context","arguments":{}}}`))
+	pinReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap_session","arguments":{"include_memory":false}}}`))
 	pinReq.Header.Set("Content-Type", "application/json")
 	pinReq.Header.Set("Accept", "application/json, text/event-stream")
 	pinReq.Header.Set("X-Memory-Api-Key", "agent-secret")
@@ -268,7 +268,7 @@ func TestAdminRuntimeModeAndPersonaOverview(t *testing.T) {
 	pinRec := httptest.NewRecorder()
 	h.ServeHTTP(pinRec, pinReq)
 	if pinRec.Code != http.StatusOK || !strings.Contains(pinRec.Body.String(), `"active_mode":"work_analysis"`) {
-		t.Fatalf("get_persona_context with X-Pavo-Mode = %d (%s)", pinRec.Code, pinRec.Body.String())
+		t.Fatalf("bootstrap_session with X-Pavo-Mode = %d (%s)", pinRec.Code, pinRec.Body.String())
 	}
 }
 
@@ -343,5 +343,85 @@ func TestAdminAPIPersonaDiskReloadAndHotSync(t *testing.T) {
 	}
 	if !slices.Contains(ctxAfter.ImmutableRuleIDs, "IR-100") {
 		t.Fatalf("expected IR-100 in active persona context, got %v", ctxAfter.ImmutableRuleIDs)
+	}
+}
+
+func TestAdminAPIMemoriesAuthAndDegradedDB(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	application, err := New(t.Context(), config.Config{
+		PersonaRepoDir: repoDir,
+		AdminAPIKey:    "admin-secret",
+		MemoryAPIKey:   "agent-secret",
+		AllowedOrigins: []string{"http://127.0.0.1:5173"},
+	}, Options{SkipDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	// 1. Missing key -> 401
+	req401 := httptest.NewRequest(http.MethodGet, "/admin/api/memories", nil)
+	rec401 := httptest.NewRecorder()
+	h.ServeHTTP(rec401, req401)
+	if rec401.Code != http.StatusUnauthorized {
+		t.Fatalf("missing key status = %d, want 401", rec401.Code)
+	}
+
+	// 2. Agent key -> 403
+	req403 := httptest.NewRequest(http.MethodGet, "/admin/api/memories", nil)
+	req403.Header.Set("X-Memory-Api-Key", "agent-secret")
+	rec403 := httptest.NewRecorder()
+	h.ServeHTTP(rec403, req403)
+	if rec403.Code != http.StatusForbidden {
+		t.Fatalf("agent key status = %d, want 403", rec403.Code)
+	}
+
+	// 3. Untrusted origin -> 403
+	reqBadOrigin := httptest.NewRequest(http.MethodGet, "/admin/api/memories", nil)
+	reqBadOrigin.Header.Set("Origin", "https://evil.example")
+	reqBadOrigin.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recBadOrigin := httptest.NewRecorder()
+	h.ServeHTTP(recBadOrigin, reqBadOrigin)
+	if recBadOrigin.Code != http.StatusForbidden {
+		t.Fatalf("bad origin status = %d, want 403", recBadOrigin.Code)
+	}
+
+	// 4. Admin key with SkipDB/DegradedDB -> 503 across all memories endpoints
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/admin/api/memories", ""},
+		{http.MethodPut, "/admin/api/memories/episode", `{"episode_id":"00000000-0000-0000-0000-000000000001"}`},
+		{http.MethodDelete, "/admin/api/memories/episode?episode_id=00000000-0000-0000-0000-000000000001", ""},
+		{http.MethodPut, "/admin/api/memories/edge", `{"edge_id":"00000000-0000-0000-0000-000000000001","action":"approve"}`},
+		{http.MethodPut, "/admin/api/memories/proposal", `{"proposal_id":"00000000-0000-0000-0000-000000000001","action":"approve"}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Origin", "http://127.0.0.1:5173")
+		req.Header.Set("X-Admin-Api-Key", "admin-secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s status = %d (%s), want 503", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestAdminMemoryFilterValidation(t *testing.T) {
+	a := &App{Cfg: config.Config{AdminAPIKey: "human", MemoryAPIKey: "agent"}}
+	h := a.adminAPIHandler()
+	for _, q := range []string{"limit=0", "limit=201", "limit=x", "include_quarantined=maybe", "trust_state=typo"} {
+		req := httptest.NewRequest("GET", "/admin/api/memories?"+q, nil)
+		for key, want := range map[string]int{"agent": 403, "human": 400} {
+			req.Header.Set("X-Admin-Api-Key", key)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != want {
+				t.Fatalf("%s: got %d want %d", q, w.Code, want)
+			}
+		}
 	}
 }

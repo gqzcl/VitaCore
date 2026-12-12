@@ -36,44 +36,9 @@ func renderPrefix(s *snapshot, family string, mode core.PersonaMode, config mode
 	}
 
 	var persona strings.Builder
-	knownOrder := []string{
-		"identity", "core_psychology", "voice_dna", "lifestyle_tastes_desensitized", "anti_ooc_guardrails",
-	}
-	renderedFields := make(map[string]bool, len(s.documents.IR))
-	appendPersonaField := func(field string, value any) {
-		renderedFields[field] = true
-		if voice, ok := value.(map[string]any); ok && field == "voice_dna" &&
-			(config.IsolationPolicy == IsolationWorkIsolated || strings.HasPrefix(string(mode), "work_")) {
-			withoutSlop := make(document, len(voice))
-			for key, data := range voice {
-				if key != "banned_slop_lexicon" {
-					withoutSlop[key] = data
-				}
-			}
-			withoutSlop["slop_policy"] = "省去套话、奉承和空泛行话。"
-			value = withoutSlop
-		}
+	forEachPersonaField(s, mode, config, func(field string, value any) {
 		fmt.Fprintf(&persona, "%s: %s\n", field, snapshotJSON(value))
-	}
-	for _, field := range knownOrder {
-		if value, ok := s.documents.IR[field]; ok {
-			appendPersonaField(field, value)
-		}
-	}
-	extraKeys := make([]string, 0, len(s.documents.IR))
-	for field := range s.documents.IR {
-		switch field {
-		case "schema_version", "persona_id", "description", revisionAssetsKey:
-			continue
-		}
-		if !renderedFields[field] {
-			extraKeys = append(extraKeys, field)
-		}
-	}
-	sort.Strings(extraKeys)
-	for _, field := range extraKeys {
-		appendPersonaField(field, s.documents.IR[field])
-	}
+	})
 	section("persona", "L0 人格", strings.TrimSpace(persona.String()))
 
 	var rules strings.Builder
@@ -121,6 +86,48 @@ func renderPrefix(s *snapshot, family string, mode core.PersonaMode, config mode
 		out.WriteString("</pinned_mental_models>\n")
 	}
 	return shell, filterModelPhrases(family, out.String())
+}
+
+// Both presentations use the same field order and work-mode filtering.
+func forEachPersonaField(s *snapshot, mode core.PersonaMode, config modeConfig, visit func(string, any)) {
+	knownOrder := []string{
+		"identity", "core_psychology", "voice_dna", "lifestyle_tastes_desensitized", "anti_ooc_guardrails",
+	}
+	renderedFields := make(map[string]bool, len(s.documents.IR))
+	appendField := func(field string, value any) {
+		renderedFields[field] = true
+		if voice, ok := value.(map[string]any); ok && field == "voice_dna" &&
+			(config.IsolationPolicy == IsolationWorkIsolated || strings.HasPrefix(string(mode), "work_")) {
+			withoutSlop := make(document, len(voice))
+			for key, data := range voice {
+				if key != "banned_slop_lexicon" {
+					withoutSlop[key] = data
+				}
+			}
+			withoutSlop["slop_policy"] = "省去套话、奉承和空泛行话。"
+			value = withoutSlop
+		}
+		visit(field, value)
+	}
+	for _, field := range knownOrder {
+		if value, ok := s.documents.IR[field]; ok {
+			appendField(field, value)
+		}
+	}
+	extraKeys := make([]string, 0, len(s.documents.IR))
+	for field := range s.documents.IR {
+		switch field {
+		case "schema_version", "persona_id", "description", revisionAssetsKey:
+			continue
+		}
+		if !renderedFields[field] {
+			extraKeys = append(extraKeys, field)
+		}
+	}
+	sort.Strings(extraKeys)
+	for _, field := range extraKeys {
+		appendField(field, s.documents.IR[field])
+	}
 }
 
 func calibrationText(family string, rules []string) string {

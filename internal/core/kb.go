@@ -560,7 +560,7 @@ type KBImportResult struct {
 
 // KnowledgeBaseService provides dual-use archive operations for Agents and human users.
 type KnowledgeBaseService interface {
-	ListTaxonomy(ctx context.Context, tenantID string, tagLimit int) (KBTaxonomyResult, error)
+	ListTaxonomy(ctx context.Context, tenantID string, tagLimit int, workIsolated bool) (KBTaxonomyResult, error)
 	UpsertCategory(ctx context.Context, in KBCategoryUpsertInput) (KBCategory, error)
 	DeleteCategory(ctx context.Context, in KBDeleteCategoryInput) (KBDeleteCategoryResult, error)
 	Search(ctx context.Context, req KBSearchRequest) (KBSearchResult, error)

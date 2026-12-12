@@ -15,7 +15,7 @@ const (
 	beginMarker = "<!-- VITACORE:BEGIN -->"
 	endMarker   = "<!-- VITACORE:END -->"
 
-	bootstrapInstruction = "每次新对话首次回复前，使用当前 `mode`（本导出为 `%s`）调用 `bootstrap_session`。每次调用支持模态的工具时显式传入当前 `mode`，服务端不保存全局模态。"
+	bootstrapInstruction = "本导出的情境为 `%s`。每次新对话首次回复前，主动调用 `bootstrap_session({})`。默认省略 `mode`，由服务端决定当前情境。仅当用户明确指定情境时传入。"
 	mcpReadInstruction   = "在授权范围内，用户提到上次、之前、记住的内容或习惯等既往决定、偏好或经历时调用 `recall_memory`。重试曾失败或有风险的方案前调用 `check_dead_ends`。查故障排查记录、项目规格或运维手册时用 `kb_search` 搜索、用 `kb_get_record` 读取详情。"
 	mcpWriteInstruction  = "写入须获授权。用户说「记住」「以后都这样」或明确表达偏好、决定时调用 `record_insight`。归档重要多轮结论时调用 `commit_memory`。新增结构化档案用 `kb_create_record`，追加时间线日志用 `kb_append_entry`。"
 	mcpLimits            = "隐身模态不读取、不写入记忆或档案。L0 始终只读，MCP 无权写入 L0。"

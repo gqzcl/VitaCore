@@ -156,7 +156,7 @@ func TestIntegrations_ExportPersonaCLIAndMarkers(t *testing.T) {
 	if strings.Count(merged, "<!-- VITACORE:BEGIN -->") != 1 || strings.Count(merged, "<!-- VITACORE:END -->") != 1 {
 		t.Fatalf("expected single marked block, got:\n%s", merged)
 	}
-	if !strings.Contains(merged, "本导出为 `casual_chat`") || strings.Contains(merged, "本导出为 `work_engineering`") {
+	if !strings.Contains(merged, "本导出的情境为 `casual_chat`") || strings.Contains(merged, "本导出的情境为 `work_engineering`") {
 		t.Fatalf("expected second marker update to replace mode content cleanly:\n%s", merged)
 	}
 }
@@ -532,16 +532,16 @@ func TestIntegrations_StdioAgentIsolationAndDoctor(t *testing.T) {
 		t.Fatalf("expected 27 agent tools on default mcp-stdio, got %d (err=%v)", len(tools.Tools), err)
 	}
 
-	// Recall without passing mode/has_work_tools: server must enforce work_engineering & return JSON in Content[1].
+	// Recall without passing mode/has_work_tools: server must enforce work_engineering & return clean Markdown in Content[0].
 	recallRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "recall_memory",
 		Arguments: map[string]any{"query": "WorkClusterSecret PrivateWeekendSecret"},
 	})
-	if err != nil || recallRes.IsError || len(recallRes.Content) < 2 {
+	if err != nil || recallRes.IsError || len(recallRes.Content) != 1 {
 		t.Fatalf("recall_memory failed: err=%v res=%+v", err, recallRes)
 	}
-	textJSON, ok := recallRes.Content[1].(*mcp.TextContent)
-	if !ok || !strings.Contains(textJSON.Text, "WorkClusterSecret") || strings.Contains(textJSON.Text, "PrivateWeekendSecret") {
-		t.Fatalf("unexpected Content[1] recall payload: %+v", recallRes.Content)
+	textMD, ok := recallRes.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(textMD.Text, "WorkClusterSecret") || strings.Contains(textMD.Text, "PrivateWeekendSecret") {
+		t.Fatalf("unexpected Content[0] recall payload: %+v", recallRes.Content)
 	}
 }

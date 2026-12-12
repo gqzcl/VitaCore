@@ -614,8 +614,8 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 			})
 			if err == nil && !resB.IsError {
 				raw, _ := json.Marshal(resB.StructuredContent)
-				if strings.Contains(string(raw), "AuroraVector18") && len(resB.Content) >= 2 {
-					if tc, ok := resB.Content[1].(*mcp.TextContent); ok && strings.Contains(tc.Text, "AuroraVector18") {
+				if strings.Contains(string(raw), "AuroraVector18") && len(resB.Content) >= 1 {
+					if tc, ok := resB.Content[0].(*mcp.TextContent); ok && strings.Contains(tc.Text, "AuroraVector18") {
 						foundB = true
 						break
 					}

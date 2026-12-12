@@ -133,6 +133,7 @@ func (c *Compiler) GetPersonaContext(_ context.Context, mode core.PersonaMode) (
 	for _, rule := range s.rules {
 		ruleIDs = append(ruleIDs, rule.ID)
 	}
+	modelText, compactModelText := renderPersonaModelText(s, mode, config)
 	return core.PersonaContext{
 		PersonaID: s.personaID, DisplayName: s.identity.DisplayName, PlayfulShortName: s.identity.PlayfulShortName,
 		GitCommitSHA: s.commitSHA, CanonicalHash: s.hash, ActiveMode: mode,
@@ -140,6 +141,8 @@ func (c *Compiler) GetPersonaContext(_ context.Context, mode core.PersonaMode) (
 		AllowedDomains: slices.Clone(config.AllowedDomains), BlockedDomains: slices.Clone(config.BlockedDomains),
 		TildeAllowed: config.TildeAllowed, PlayfulAllowed: config.PlayfulSelfAllowed,
 		StaticShell:      renderShell(s, "openai", mode, config, s.patchFor("openai"), time.Now().UTC().Format(time.DateOnly), nil),
+		ModelText:        modelText,
+		CompactModelText: compactModelText,
 		ImmutableRuleIDs: ruleIDs, ReadOnlyL0: true,
 	}, nil
 }

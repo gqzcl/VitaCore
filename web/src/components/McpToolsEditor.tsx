@@ -60,13 +60,13 @@ function buildPresetArgs(
   inputSchema?: Record<string, unknown>
 ): Record<string, unknown> {
   const presets: Record<string, Record<string, unknown>> = {
-    bootstrap_session: { include_shell: false, compact: true, mode },
-    get_persona_context: { mode },
+    bootstrap_session: {},
     recall_memory: { query: 'PostgreSQL 存储', include_graveyard: true, mode },
     memory_briefing: { topic: 'VitaCore', mode },
     query_graph: { query_text: '我', max_depth: 2, max_results: 20, mode },
     check_dead_ends: { query: '', max_results: 10 },
     record_insight: { summary: '测试记录：偏好清晰、结论先行的技术总结。', disclosure_channel: 'explicit', scope_domain: 'general' },
+    update_memory: { memory_id: '', new_content: '现在更偏好喝无糖乌龙茶（已更新偏好）。', reason: '用户偏好发生变化', mode },
     commit_memory: { session_id: 'mcp-test-session', turns: [{ role: 'user', content: '示例对话记录' }], scope_domain: 'general' },
     propose_memory_edit: { target_table: 'memory_facts', target_id: '', proposed_change: { content: '修正后文本' }, reason: '示例修正说明' },
     memory_forget: { claim: '示例待遗忘声明', reason: '测试遗忘边界' },
@@ -308,8 +308,8 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
           ...(prev[tool.name] ?? []),
         ].slice(0, 6),
       }));
-      if (res.structuredContent !== undefined) setOutputView('structured');
-      else if (res.content.length > 0) setOutputView('content');
+      if (res.content.length > 0) setOutputView('content');
+      else if (res.structuredContent !== undefined) setOutputView('structured');
       else setOutputView('raw');
     } catch (e) {
       setTestErr(e instanceof Error ? e.message : String(e));

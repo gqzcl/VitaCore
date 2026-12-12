@@ -130,6 +130,15 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 			})
 		}
 	}
+	for mode, wantLexicon := range map[core.PersonaMode]bool{core.ModeCasualChat: true, core.ModeWorkAnalysis: false} {
+		context, err := c.GetPersonaContext(t.Context(), mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(context.ModelText, "这是一个非常深刻的问题") != wantLexicon || strings.Contains(context.StaticShell, "这是一个非常深刻的问题") != wantLexicon {
+			t.Fatalf("incorrect lexicon visibility for %s", mode)
+		}
+	}
 	rawSnap := c.active.Load()
 	rawText := strings.ToLower(string(snapshotJSON(rawSnap.documents)))
 	for _, forbidden := range []string{

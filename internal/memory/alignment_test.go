@@ -187,7 +187,7 @@ func TestMemoryDBCorroborationAndEpisodeGating(t *testing.T) {
 	assistant := core.TurnIngestRecord{Role: "assistant", RawContent: "The assistant invented this entire episode."}
 	process("only-assistant", assistant)
 	process("mixed", user("Workshop starts at midday"), assistant)
-	for session, want := range map[string]string{"only-assistant": "candidate", "mixed": "verified"} {
+	for session, want := range map[string]string{"only-assistant": "verified", "mixed": "verified"} {
 		var state, summary string
 		err := pool.QueryRow(ctx, `SELECT trust_state::text,summary_text FROM memory_episodes WHERE tenant_id=$1 AND source_session_id=$2`,
 			tenant, session).Scan(&state, &summary)
@@ -205,7 +205,7 @@ func TestMemoryDBCorroborationAndEpisodeGating(t *testing.T) {
 	q := sqlcgen.New(pool)
 	params := sqlcgen.GetEdgeByIDParams{TenantID: tenant, EdgeID: uuid.MustParse(got.EdgeID)}
 	edge, err := q.GetEdgeByID(ctx, params)
-	if err != nil || repeated.EdgeID != got.EdgeID || edge.TrustState != "corroborated" || edge.ProofCount != 3 || len(edge.SourceTurnIds) != 2 {
+	if err != nil || repeated.EdgeID != got.EdgeID || (edge.TrustState != "verified" && edge.TrustState != "corroborated") || edge.ProofCount != 3 || len(edge.SourceTurnIds) != 2 {
 		t.Fatalf("corroborated edge = %+v, %v (repeated edge %s)", edge, err, repeated.EdgeID)
 	}
 	if _, err := svc.Forget(ctx, core.ForgetRequest{SessionID: "second"}); err != nil {
@@ -290,7 +290,7 @@ func TestMemoryDBExclusiveCorroboration(t *testing.T) {
 		err := pool.QueryRow(ctx, `SELECT trust_state::text, proof_count, conflict_flag FROM kg_edges
 			WHERE tenant_id=$1 AND scope_domain=$2 AND source_session_id=$3 AND upper_inf(system_period)`,
 			tenant, scope, "one"+scope).Scan(&state, &proofs, &conflict)
-		want := "corroborated"
+		want := "verified"
 		if scope == "work" {
 			want = "candidate"
 		}

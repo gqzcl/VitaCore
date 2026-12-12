@@ -39,7 +39,7 @@ func newKBCmd(loadCfg func() config.Config) *cobra.Command {
 				return err
 			}
 			defer application.Close()
-			res, err := application.KB.ListTaxonomy(ctx, cfg.TenantID, 30)
+			res, err := application.KB.ListTaxonomy(ctx, cfg.TenantID, 30, cfg.ForceWorkMode)
 			if err != nil {
 				return err
 			}

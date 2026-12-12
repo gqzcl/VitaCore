@@ -302,9 +302,6 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		return nil
 	}
 	state := trustState(tier)
-	if state == sqlcgen.TrustStateEnumVerified && !episodeGroundedInUserTurns(batch.Summary, turns) {
-		state = sqlcgen.TrustStateEnumCandidate
-	}
 	channel := sqlcgen.DisclosureChannelEnumSubconscious
 	policy := sqlcgen.MentionPolicyEnumImplicitOnly
 	if len(batch.Facts) > 0 {
@@ -366,11 +363,9 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 			}
 		}
 	}
-	if _, err := q.InsertMemoryEpisode(ctx, episode); err != nil {
+	episodeID, err := q.InsertMemoryEpisode(ctx, episode)
+	if err != nil {
 		return fmt.Errorf("insert extracted episode: %w", err)
-	}
-	if state == sqlcgen.TrustStateEnumVerified {
-		state = sqlcgen.TrustStateEnumCandidate
 	}
 	if len(facts) == 0 {
 		return nil
@@ -379,6 +374,7 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if err != nil {
 		return err
 	}
+	conflicted := false
 	for _, fact := range facts {
 		factEpisode := episode
 		factEpisode.SourceTurnIds = nil
@@ -391,8 +387,15 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 			}
 		}
 		kind := extractedObjectType(fact)
-		if _, err := persistFact(ctx, tx, q, factEpisode, fact, kind != "", kind, state, vectors, &entities); err != nil {
+		_, conflict, _, err := persistFact(ctx, tx, q, factEpisode, fact, kind != "", kind, state, vectors, &entities)
+		if err != nil {
 			return fmt.Errorf("insert extracted fact: %w", err)
+		}
+		conflicted = conflicted || conflict
+	}
+	if conflicted {
+		if _, err := tx.Exec(ctx, `UPDATE memory_episodes SET trust_state='candidate' WHERE tenant_id=$1 AND episode_id=$2`, payload.TenantID, episodeID); err != nil {
+			return err
 		}
 	}
 	return entities.recordCooccurrences(ctx, q, payload.TenantID, payload.Scope)
@@ -439,27 +442,6 @@ func batchVectorTombstone(ctx context.Context, tx pgx.Tx, payload jobPayload, mo
 		) AS matching
 	)`, payload.TenantID, payload.Scope, model, vectors).Scan(&match)
 	return match, err
-}
-
-func episodeGroundedInUserTurns(summary string, turns []sqlcgen.ConversationTurn) bool {
-	sentences := splitSentences(summary)
-	if len(sentences) == 0 {
-		return false
-	}
-	for _, sentence := range sentences {
-		grounded := false
-		for _, turn := range turns {
-			if turn.Role == "user" && eligibleTurn(turn) && cleanProofTier(turn.SourceTrustTier) &&
-				strings.Contains(turn.CleanContent, sentence) {
-				grounded = true
-				break
-			}
-		}
-		if !grounded {
-			return false
-		}
-	}
-	return true
 }
 
 // Preferences and decisions retain free-form literal values.

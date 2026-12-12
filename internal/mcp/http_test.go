@@ -96,6 +96,41 @@ func TestLegacySessionLifecycle(t *testing.T) {
 	}
 }
 
+func TestKnowledgeWritingGuidanceInToolList(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	handler := NewServer(deps).HTTPHandler()
+	response := requestMCP(t, handler, http.MethodPost, "/mcp", "", "",
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, http.StatusOK)
+	var result struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	descriptions := make(map[string]string)
+	for _, tool := range result.Result.Tools {
+		descriptions[tool.Name] = tool.Description
+	}
+	for _, name := range []string{"kb_create_record", "kb_update_record"} {
+		for _, want := range []string{"self-contained", "Search for related records", "confirmed facts", "projects", "tech", "sop", "events", "people", "notes"} {
+			if !strings.Contains(descriptions[name], want) {
+				t.Errorf("%s description missing %q", name, want)
+			}
+		}
+	}
+	if !strings.Contains(descriptions["kb_update_record"], "expected_version") {
+		t.Error("kb_update_record description must mention optimistic locking")
+	}
+	if !strings.Contains(descriptions["kb_append_entry"], "verification status") {
+		t.Error("kb_append_entry description must include evidence guidance")
+	}
+}
+
 func TestLegacySessionPrincipalAndRequestWorkMode(t *testing.T) {
 	deps, memory, _ := testDependencies(core.TrustUserExplicit)
 	deps.Config.MemoryAPIKey, deps.Config.AdminAPIKey = "agent-key", "admin-key"

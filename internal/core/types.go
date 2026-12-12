@@ -26,11 +26,13 @@ type PersonaContext struct {
 	TildeAllowed     bool        `json:"tilde_allowed"`
 	PlayfulAllowed   bool        `json:"playful_self_allowed"`
 	StaticShell      string      `json:"static_shell"`
+	ModelText        string      `json:"-"` // Markdown for MCP content; the wire schema retains StaticShell.
+	CompactModelText string      `json:"-"`
 	ImmutableRuleIDs []string    `json:"immutable_rule_ids"`
 	ReadOnlyL0       bool        `json:"read_only_l0"`
 }
 
-// PersonaInspector extends PersonaCompiler for read-only inspection (e.g., MCP get_persona_context).
+// PersonaInspector extends PersonaCompiler for read-only persona inspection by MCP and the admin console.
 type PersonaInspector interface {
 	PersonaCompiler
 	GetPersonaContext(ctx context.Context, mode PersonaMode) (PersonaContext, error)
@@ -84,12 +86,45 @@ type InsightInput struct {
 
 // InsightResult summarizes the persisted memory write or tombstone rejection.
 type InsightResult struct {
-	EpisodeID         string `json:"episode_id,omitempty"`
-	EdgeID            string `json:"edge_id,omitempty"`
-	TrustState        string `json:"trust_state"`
-	BlockedByTombstone bool  `json:"blocked_by_tombstone"`
-	TombstoneReason   string `json:"tombstone_reason,omitempty"`
-	RedactedSecrets   int    `json:"redacted_secrets"`
+	EpisodeID          string   `json:"episode_id,omitempty"`
+	EdgeID             string   `json:"edge_id,omitempty"`
+	TrustState         string   `json:"trust_state"`
+	ConflictFlag       bool     `json:"conflict_flag,omitempty"`
+	ConflictingEdgeIDs []string `json:"conflicting_edge_ids,omitempty"`
+	BlockedByTombstone bool     `json:"blocked_by_tombstone"`
+	TombstoneReason    string   `json:"tombstone_reason,omitempty"`
+	RedactedSecrets    int      `json:"redacted_secrets"`
+}
+
+// MemoryUpdateInput defines parameters for direct agent/user correction or update of an existing memory.
+type MemoryUpdateInput struct {
+	TenantID          string
+	MemoryID          string
+	NewContent        string
+	Reason            string
+	ScopeDomain       string
+	DisclosureChannel DisclosureChannel
+	ImportanceScore   *float32
+	ArousalScore      *float32
+	ObjectValue       string
+	IsObjectEntity    *bool
+	ObjectEntityType  string
+	ValidFrom         *time.Time
+	ValidTo           *time.Time
+	AllowedScopes     []string
+	TrustTier         TrustTier
+}
+
+// MemoryUpdateResult summarizes a direct memory update or bi-temporal edge supersession.
+type MemoryUpdateResult struct {
+	MemoryID           string `json:"memory_id"`
+	PreviousID         string `json:"previous_id,omitempty"`
+	Kind               string `json:"kind"` // "episode" | "fact"
+	TrustState         string `json:"trust_state"`
+	SupersededCount    int    `json:"superseded_count,omitempty"`
+	RedactedSecrets    int    `json:"redacted_secrets"`
+	BlockedByTombstone bool   `json:"blocked_by_tombstone,omitempty"`
+	TombstoneReason    string `json:"tombstone_reason,omitempty"`
 }
 
 // ForgetRequest targets a single memory ID, claim phrase, or an entire session lineage.
@@ -128,11 +163,12 @@ type GraveyardEntry struct {
 	Similarity         float64 `json:"similarity"`
 }
 
-// MemoryService provides read/write/forget operations shared across MCP, Proxy, and CLI.
+// MemoryService provides read/write/update/forget operations shared across MCP, Proxy, and CLI.
 type MemoryService interface {
 	Retriever
 	TurnIngestor
 	RecordInsight(ctx context.Context, in InsightInput) (InsightResult, error)
+	UpdateMemory(ctx context.Context, in MemoryUpdateInput) (MemoryUpdateResult, error)
 	Forget(ctx context.Context, req ForgetRequest) (ForgetResult, error)
 	SearchGraveyard(ctx context.Context, tenantID string, scopes []string, query string, maxResults int) ([]GraveyardEntry, error)
 }
@@ -173,7 +209,7 @@ func ResolveEffectiveScopes(requested []string, mode PersonaMode, hasWorkTools b
 		}
 	}
 
-	blockPersonal := hasWorkTools || mode == ModeWorkEngineering || mode == ModeWorkAnalysis
+	blockPersonal := hasWorkTools || strings.HasPrefix(string(mode), "work_")
 	seen := make(map[string]struct{}, len(base))
 	out := make([]string, 0, len(base))
 	for _, raw := range base {

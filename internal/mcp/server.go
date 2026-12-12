@@ -2,14 +2,12 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -136,7 +134,8 @@ func (s *Server) effectiveHasWorkTools(ctx context.Context, requested bool) bool
 	if requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx) {
 		return true
 	}
-	return s.modeIsolation(s.resolveMode(ctx, "")) == "work_isolated"
+	mode := s.resolveMode(ctx, "")
+	return strings.HasPrefix(string(mode), "work_") || s.modeIsolation(mode) == "work_isolated"
 }
 
 func (s *Server) effectiveWorkForMode(ctx context.Context, requested bool, resolvedMode core.PersonaMode) bool {
@@ -207,29 +206,32 @@ func NewServer(deps Dependencies) *Server {
 	})
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "recall_memory",
-		Description: "Retrieve scoped facts, silent hints, and warnings before answering about preferences, decisions, or history. Use kb_search for project documents.",
+		Description: "Retrieve scoped explicit facts, silent subconscious hints, and graveyard warnings before answering about the user, preferences, past decisions, or history. Omit mode unless switching; use kb_search for structured project documents.",
 		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}), s.recallMemory)
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "record_insight",
-		Description: "Record one durable fact or preference with server-assigned provenance. Agent insights start as candidates. Use commit_memory for conversation turns.",
+		Description: "Record one durable fact or preference. Non-conflicting insights take effect immediately as verified; exclusive fact conflicts stage as candidates for update_memory or review. Use commit_memory for conversation turns.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}), s.recordInsight)
 	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
+		Name:        "update_memory",
+		Description: "Directly update or supersede an existing recalled memory (episode or fact edge) by memory_id when the user changes preferences, updates status, or corrects an outdated detail—without creating a blocking tombstone.",
+		InputSchema: enumSchema[updateMemoryInput](map[string]enumProperty{
+			"disclosure_channel": {description: "Optional new disclosure channel (explicit or subconscious).", values: []any{"explicit", "subconscious"}},
+			"mode":               modeProperty,
+		}),
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
+	}), s.updateMemory)
+	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
 		Name:        "memory_forget",
-		Description: "Erase a memory by recalled item ID, claim, or session lineage and block its re-ingestion. Use propose_memory_edit when the user wants a correction.",
+		Description: "Erase a memory by recalled item ID, claim, or session lineage and block its re-ingestion. Use update_memory when correcting or updating a preference/fact so the new value is not blocked by a tombstone.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}), s.forgetMemory)
-	mcp.AddTool(s.mcpServer, s.tool(&mcp.Tool{
-		Name:        "get_persona_context",
-		Description: "Read the compiled L0 persona for a mode when you need only persona context. Use bootstrap_session when you also need a scoped memory briefing.",
-		InputSchema: enumSchema[personaInput](map[string]enumProperty{"mode": modeProperty}),
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-	}), s.getPersonaContext)
 	s.registerExtendedTools()
 	s.registerKBTools()
 	s.registerResources()
@@ -271,12 +273,7 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 	if packet.OmittedDiagnostics == nil {
 		packet.OmittedDiagnostics = map[string]int{}
 	}
-	summary := fmt.Sprintf("Recalled %d explicit facts, %d subconscious hints, and %d graveyard warnings.",
-		len(packet.ExplicitFacts), len(packet.SubconsciousHints), len(packet.GraveyardWarnings))
-	if packet.Degraded {
-		summary += " Recall returned a degraded result."
-	}
-	return structuredResult(summary, packet), packet, nil
+	return textResult(formatRecallText(packet)), packet, nil
 }
 
 type insightInput struct {
@@ -311,6 +308,14 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 	default:
 		return nil, core.InsightResult{}, errors.New("disclosure_channel must be explicit or subconscious")
 	}
+	scope := strings.TrimSpace(in.ScopeDomain)
+	if scope == "" {
+		scope = "general"
+	}
+	mode := s.resolveMode(ctx, "")
+	if len(core.ResolveEffectiveScopes([]string{scope}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))) == 0 {
+		return nil, core.InsightResult{}, errors.New("memory scope is outside the active mode boundaries")
+	}
 	result, err := s.deps.Memory.RecordInsight(ctx, core.InsightInput{
 		TenantID:          s.deps.Config.TenantID,
 		Summary:           in.Summary,
@@ -333,9 +338,89 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		return nil, result, err
 	}
 	if result.BlockedByTombstone {
-		return structuredResult("A memory tombstone blocked this insight.", result), result, nil
+		return textResult("A memory tombstone blocked this insight. " + result.TombstoneReason), result, nil
 	}
-	return structuredResult("Recorded insight.", result), result, nil
+	var text strings.Builder
+	text.WriteString("Recorded insight.")
+	writeNamedValues(&text, "Episode ID", result.EpisodeID, "Edge ID", result.EdgeID, "Trust state", result.TrustState)
+	if result.ConflictFlag {
+		fmt.Fprintf(&text, "\n\n检测到与已有排他事实冲突（冲突边 ID: %s），已暂存为 candidate；若用户当前状态已变更，可直接调用 update_memory(memory_id=...) 取代旧事实。",
+			strings.Join(result.ConflictingEdgeIDs, ", "))
+	}
+	if result.RedactedSecrets > 0 {
+		fmt.Fprintf(&text, "\n\nRedacted secrets: %d", result.RedactedSecrets)
+	}
+	return textResult(text.String()), result, nil
+}
+
+type updateMemoryInput struct {
+	MemoryID          string     `json:"memory_id"`
+	NewContent        string     `json:"new_content"`
+	Reason            string     `json:"reason,omitempty"`
+	ScopeDomain       string     `json:"scope_domain,omitempty"`
+	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
+	ImportanceScore   *float32   `json:"importance_score,omitempty"`
+	ArousalScore      *float32   `json:"arousal_score,omitempty"`
+	ObjectValue       string     `json:"object_value,omitempty"`
+	IsObjectEntity    *bool      `json:"is_object_entity,omitempty"`
+	ObjectEntityType  string     `json:"object_entity_type,omitempty"`
+	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start for edge replacement"`
+	ValidTo           *time.Time `json:"valid_to,omitempty" jsonschema:"RFC3339 validity end for edge replacement"`
+	Mode              string     `json:"mode,omitempty"`
+	TenantID          string     `json:"tenant_id,omitempty"`
+}
+
+func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in updateMemoryInput) (*mcp.CallToolResult, core.MemoryUpdateResult, error) {
+	if strings.TrimSpace(in.MemoryID) == "" || strings.TrimSpace(in.NewContent) == "" {
+		return nil, core.MemoryUpdateResult{}, errors.New("memory_id and new_content must not be blank")
+	}
+	if mentionsL0(in.MemoryID, in.ScopeDomain, in.ObjectValue) {
+		return nil, core.MemoryUpdateResult{}, errors.New("L0 persona and immutable rules are read-only")
+	}
+	channel := core.DisclosureChannel(in.DisclosureChannel)
+	switch channel {
+	case "", core.ChannelExplicit, core.ChannelSubconscious:
+	default:
+		return nil, core.MemoryUpdateResult{}, errors.New("disclosure_channel must be explicit or subconscious")
+	}
+	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
+	allowedScopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	if len(allowedScopes) == 0 {
+		return nil, core.MemoryUpdateResult{}, errors.New("memory updates are disabled in incognito mode")
+	}
+	result, err := s.deps.Memory.UpdateMemory(ctx, core.MemoryUpdateInput{
+		TenantID:          s.tenant(ctx, in.TenantID),
+		MemoryID:          in.MemoryID,
+		NewContent:        in.NewContent,
+		Reason:            in.Reason,
+		ScopeDomain:       in.ScopeDomain,
+		DisclosureChannel: channel,
+		ImportanceScore:   in.ImportanceScore,
+		ArousalScore:      in.ArousalScore,
+		ObjectValue:       in.ObjectValue,
+		IsObjectEntity:    in.IsObjectEntity,
+		ObjectEntityType:  in.ObjectEntityType,
+		ValidFrom:         in.ValidFrom,
+		ValidTo:           in.ValidTo,
+		AllowedScopes:     allowedScopes,
+		TrustTier:         s.callerTier(ctx),
+	})
+	if err != nil {
+		return nil, result, err
+	}
+	if result.BlockedByTombstone {
+		return textResult("更新内容命中了遗忘墓碑而被拦截：" + result.TombstoneReason), result, nil
+	}
+	var text strings.Builder
+	text.WriteString("已更新记忆。")
+	writeNamedValues(&text, "Memory ID", result.MemoryID, "Previous ID", result.PreviousID, "Kind", result.Kind, "Trust state", result.TrustState)
+	if result.SupersededCount > 0 {
+		fmt.Fprintf(&text, "\n\nSuperseded edges: %d", result.SupersededCount)
+	}
+	if result.RedactedSecrets > 0 {
+		fmt.Fprintf(&text, "\n\nRedacted secrets: %d", result.RedactedSecrets)
+	}
+	return textResult(text.String()), result, nil
 }
 
 type forgetInput struct {
@@ -366,63 +451,16 @@ func (s *Server) forgetMemory(ctx context.Context, _ *mcp.CallToolRequest, in fo
 	}
 	summary := fmt.Sprintf("Forgot %d episodes, rejected %d edges, and quarantined %d rules.",
 		result.EpisodesForgotten, result.EdgesRejected, result.RulesQuarantined)
-	return structuredResult(summary, result), result, nil
-}
-
-type personaInput struct {
-	Mode string `json:"mode,omitempty"`
-}
-
-func (s *Server) getPersonaContext(ctx context.Context, _ *mcp.CallToolRequest, in personaInput) (*mcp.CallToolResult, core.PersonaContext, error) {
-	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
-	if mode == "" {
-		mode = core.ModeCasualChat
+	if result.SessionForgotten {
+		summary += fmt.Sprintf("\n\nErased %d turns and cancelled %d jobs for the forgotten session.", result.TurnsErased, result.JobsCancelled)
 	}
-	result, err := s.readPersonaContext(ctx, mode)
-	if err != nil {
-		return nil, result, err
+	if result.ModelsDeleted > 0 || result.DreamProposalsRedacted > 0 {
+		summary += fmt.Sprintf("\n\nDeleted %d models and redacted %d dream proposals.", result.ModelsDeleted, result.DreamProposalsRedacted)
 	}
-	return structuredResult(fmt.Sprintf("Read-only L0 persona context for %s.", mode), result), result, nil
-}
-
-func structuredResult(summary string, payload any) *mcp.CallToolResult {
-	const budget = 32768
-	data, err := json.Marshal(payload)
-	if err != nil {
-		// The SDK reports the output encoding error when it marshals StructuredContent.
-		data = []byte("null")
+	if result.TombstoneID != "" {
+		summary += "\n\nTombstone ID: " + result.TombstoneID
 	}
-	if len(data) > budget {
-		envelope := map[string]any{
-			"truncated":      true,
-			"original_bytes": len(data),
-			"hint":           "Text content exceeded 32KB; narrow query/filters/limit or inspect structuredContent.",
-		}
-		for limit := 28000; ; limit /= 2 {
-			envelope["preview"] = utf8ValidPrefix(data, limit)
-			encoded, _ := json.Marshal(envelope)
-			// Escaping the preview as a string can expand it past the budget.
-			if len(encoded) <= budget {
-				data = encoded
-				break
-			}
-		}
-	}
-	return &mcp.CallToolResult{Content: []mcp.Content{
-		&mcp.TextContent{Text: summary},
-		&mcp.TextContent{Text: string(data)},
-	}}
-}
-
-// data is valid UTF-8 from json.Marshal.
-func utf8ValidPrefix(data []byte, limit int) string {
-	if len(data) <= limit {
-		return string(data)
-	}
-	for !utf8.RuneStart(data[limit]) {
-		limit--
-	}
-	return string(data[:limit])
+	return textResult(summary), result, nil
 }
 
 var l0Reference = regexp.MustCompile(`(?i)\bl0\b|persona-repo|immutable_rules`)

@@ -87,6 +87,16 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 			t.Errorf("dream_inspect returned %+v", inspected)
 		}
 	}
+	rawDream, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "dream_inspect", Arguments: map[string]any{"dream_run_id": "run-2", "include_human_diary": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := modelText(t, "dream_inspect", rawDream); strings.Contains(text, "Dream diary") ||
+		!strings.Contains(text, "```diff\n--- a/memory_episodes") {
+		t.Error("dream model text must show the formatted diff without the human diary")
+	}
 
 	for _, change := range []json.RawMessage{json.RawMessage(`{"count":9007199254740993}`), json.RawMessage(`"rewrite the summary"`)} {
 		proposal := callTool[core.MemoryEditProposalResult](t, ctx, session, "propose_memory_edit", map[string]any{
@@ -268,32 +278,38 @@ func connectStatelessMCP(t *testing.T, deps Dependencies) (context.Context, *mcp
 func TestBootstrapSession(t *testing.T) {
 	deps, _, persona := testDependencies(core.TrustAssistantDerived)
 	governance, _ := addPhase23Services(&deps)
-	compiler := &testPersonaExporter{testPersona: persona, exports: make(chan core.PersonaExportRequest, 2)}
-	deps.Persona = compiler
 	ctx, session := connectStatelessMCP(t, deps)
 	scopes := []string{"work", "personal_life"}
 
+	// Omitting include_shell defaults to true and returns the full compiled shell.
 	full := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{
-		"mode": core.ModeWorkEngineering, "tenant_id": "alternate", "topic": "project", "scopes": scopes, "include_shell": true,
+		"mode": core.ModeWorkEngineering, "tenant_id": "alternate", "topic": "project", "scopes": scopes,
 	})
 	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
-	checkForwarded(t, compiler.exports, core.PersonaExportRequest{Mode: core.ModeWorkEngineering, Target: "openai", Format: "full"})
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
 		TenantID: deps.Config.TenantID, Topic: "project", AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 	})
 	if !full.StatelessMode || !full.Persona.ReadOnlyL0 || full.Persona.ActiveMode != core.ModeWorkEngineering ||
-		full.CompiledShell != "full work_engineering" || full.Persona.StaticShell != "" || full.TokenEstimate != 42 || full.RecommendedNext == "" ||
+		full.CompiledShell != "人格正文 work_engineering" || full.Persona.StaticShell != "" || full.TokenEstimate != core.EstimateTokens(full.CompiledShell) || full.RecommendedNext == "" ||
 		!slices.Equal(full.ActiveScopes, []string{"work"}) || len(full.MentalModels) != 1 || full.MentalModels[0].TopicSlug != "project" ||
 		len(full.KeyFacts) != 1 || full.KeyFacts[0].Content != "Project fact" || len(full.DeadEnds) != 1 || full.DeadEnds[0].RuleID != "briefing-1" {
 		t.Errorf("full bootstrap returned %+v", full)
 	}
 
-	compact := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"compact": true, "include_shell": true})
+	// Compact bootstrap retains the effective mode and uses the shorter persona text.
+	compact := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"compact": true})
 	checkForwarded(t, persona.modes, core.ModeCasualChat)
-	checkForwarded(t, compiler.exports, core.PersonaExportRequest{Mode: core.ModeCasualChat, Target: "compact", Format: "compact"})
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID, ActiveMode: core.ModeCasualChat})
-	if !compact.StatelessMode || compact.Persona.ActiveMode != core.ModeCasualChat || compact.CompiledShell != "compact casual_chat" || compact.Persona.StaticShell != "" {
+	if !compact.StatelessMode || compact.Persona.ActiveMode != core.ModeCasualChat || compact.CompiledShell != "简要人格 casual_chat" || compact.Persona.StaticShell != "" {
 		t.Errorf("compact bootstrap returned %+v", compact)
+	}
+
+	// Explicit include_shell=false skips the shell and keeps TokenEstimate=0.
+	noShell := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"include_shell": false})
+	checkForwarded(t, persona.modes, core.ModeCasualChat)
+	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID, ActiveMode: core.ModeCasualChat})
+	if noShell.CompiledShell != "" || noShell.TokenEstimate != 0 || noShell.Persona.StaticShell != "" {
+		t.Errorf("include_shell=false returned %+v", noShell)
 	}
 }
 
@@ -378,9 +394,14 @@ func TestOptionalServicesUnavailable(t *testing.T) {
 	ctx, session := connectStatelessMCP(t, deps)
 	bootstrap := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", nil)
 	checkForwarded(t, persona.modes, core.ModeCasualChat)
-	if bootstrap.CompiledShell != "" || bootstrap.Persona.StaticShell != "" ||
+	if bootstrap.CompiledShell != "人格正文 casual_chat" || bootstrap.TokenEstimate <= 0 || bootstrap.Persona.StaticShell != "" ||
 		len(bootstrap.ActiveScopes) != 0 || len(bootstrap.MentalModels) != 0 || len(bootstrap.KeyFacts) != 0 || len(bootstrap.DeadEnds) != 0 {
 		t.Errorf("bootstrap without optional services returned %+v", bootstrap)
+	}
+	noShell := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"include_shell": false})
+	checkForwarded(t, persona.modes, core.ModeCasualChat)
+	if noShell.CompiledShell != "" || noShell.TokenEstimate != 0 || noShell.Persona.StaticShell != "" {
+		t.Errorf("bootstrap(include_shell=false) without optional services returned %+v", noShell)
 	}
 
 	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": "database"})
@@ -463,16 +484,6 @@ type graveyardRequest struct {
 	Query  string
 	Scopes []string
 	Limit  int
-}
-
-type testPersonaExporter struct {
-	*testPersona
-	exports chan core.PersonaExportRequest
-}
-
-func (p *testPersonaExporter) ExportPersona(_ context.Context, request core.PersonaExportRequest) (core.PersonaExportResult, error) {
-	p.exports <- request
-	return core.PersonaExportResult{Content: request.Format + " " + string(request.Mode), TokenEstimate: 42}, nil
 }
 
 type turnIngestCall struct {
@@ -577,6 +588,7 @@ func (d *testDream) InspectWithOptions(_ context.Context, tenant, runID string, 
 	return core.DreamInspectResult{
 		// Return the diary even when omitted to check the MCP boundary itself.
 		NarrativeDiary: "# Dream diary",
+		UnifiedDiffMD:  "--- a/memory_episodes\n+++ b/memory_episodes\n",
 		Proposals: []core.DreamProposalView{{
 			ProposalID: "proposal-1", AfterState: json.RawMessage(`{"confidence":0.9}`),
 		}},

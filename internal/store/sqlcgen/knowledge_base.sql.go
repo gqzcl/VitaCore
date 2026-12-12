@@ -1082,10 +1082,16 @@ FROM kb_categories c
 LEFT JOIN kb_records r
   ON r.tenant_id = c.tenant_id
  AND r.category_slug = c.slug
-WHERE c.tenant_id = $1
+ AND r.scope_domain <> ALL(COALESCE($1::TEXT[], ARRAY[]::TEXT[]))
+WHERE c.tenant_id = $2
 GROUP BY c.category_id
 ORDER BY c.code_prefix ASC, c.slug ASC
 `
+
+type ListKBCategoriesParams struct {
+	ExcludeScopes []string `json:"exclude_scopes"`
+	TenantID      string   `json:"tenant_id"`
+}
 
 type ListKBCategoriesRow struct {
 	CategoryID       uuid.UUID          `json:"category_id"`
@@ -1102,8 +1108,8 @@ type ListKBCategoriesRow struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) ListKBCategories(ctx context.Context, tenantID string) ([]ListKBCategoriesRow, error) {
-	rows, err := q.db.Query(ctx, listKBCategories, tenantID)
+func (q *Queries) ListKBCategories(ctx context.Context, arg ListKBCategoriesParams) ([]ListKBCategoriesRow, error) {
+	rows, err := q.db.Query(ctx, listKBCategories, arg.ExcludeScopes, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -1709,18 +1715,20 @@ FROM (
     SELECT unnest(tags) AS tag
     FROM kb_records
     WHERE tenant_id = $1
+      AND scope_domain <> ALL(COALESCE($2::TEXT[], ARRAY[]::TEXT[]))
       AND deleted_at IS NULL
       AND status <> 'archived'
 ) t
 WHERE tag <> ''
 GROUP BY tag
 ORDER BY usage_count DESC, tag ASC
-LIMIT $2
+LIMIT $3
 `
 
 type ListKBTopTagsParams struct {
-	TenantID string `json:"tenant_id"`
-	Limit    int32  `json:"limit"`
+	TenantID      string   `json:"tenant_id"`
+	ExcludeScopes []string `json:"exclude_scopes"`
+	MaxTags       int32    `json:"max_tags"`
 }
 
 type ListKBTopTagsRow struct {
@@ -1729,7 +1737,7 @@ type ListKBTopTagsRow struct {
 }
 
 func (q *Queries) ListKBTopTags(ctx context.Context, arg ListKBTopTagsParams) ([]ListKBTopTagsRow, error) {
-	rows, err := q.db.Query(ctx, listKBTopTags, arg.TenantID, arg.Limit)
+	rows, err := q.db.Query(ctx, listKBTopTags, arg.TenantID, arg.ExcludeScopes, arg.MaxTags)
 	if err != nil {
 		return nil, err
 	}

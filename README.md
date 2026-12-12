@@ -46,7 +46,7 @@
   - **真无痕与血缘级联遗忘**：`X-Memory-Bypass: true` 持久化无明文 SHA-256 指纹并在截断/中断时启用防重放保底；无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
 - **内嵌个人管理台 Web UI (`/admin/`)**
-  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供 7 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 宪法` / `06 档案`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 32 个 MCP 工具的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
+  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供 7 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 宪法` / `06 档案`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 31 个 MCP 工具的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
 
 ---
 
@@ -172,7 +172,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 
 ### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
 
-VitaCore 内置 **32 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动隐藏 5 个纯管理员工具，仅暴露 27 个安全工具）与 **6 个只读资源/模板**，并在工具响应 `content[1]` 同步内联 JSON、`ServerOptions.Instructions` 与中文功能目录，开箱兼容各类大模型 MCP 客户端：
+VitaCore 内置 **31 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动隐藏 5 个纯管理员工具，仅暴露 26 个工具）与 **6 个只读资源/模板**，提供模型可读的工具文本、`structuredContent`、会话引导与中文功能目录，开箱兼容各类大模型 MCP 客户端：
 
 - **服务端默认情境与客户端绑定（模型免猜 `mode`）**：`mode` / `active_mode` 参数对模型均为可选项。未传时，服务端自动按「客户端连接绑定（`X-Pavo-Mode` 请求头、`/mcp?mode=<id>` 查询参数或 `pavo mcp-stdio --mode`） → 管理员持久化服务端默认情境（`PUT /admin/api/runtime-mode` / Web `#/canon`） → `modes.yaml` `default_mode`」顺序解析，并在 `work_isolated` 或工作工具下强制隔离私域数据。
 - **在线微调 MCP 文案**：人类管理员可在 Web `#/canon` →「MCP 工具描述」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
@@ -186,7 +186,9 @@ VitaCore 内置 **32 个 MCP 工具**（对 Agent 身份按 `tools/list` 自动�
   > `pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行；仅本人人工管理会话且确有需要时，才可显式传 `--trust admin` 或设置 `PAVO_STDIO_TRUST=admin`。
 
 核心工具组速览：
-- **记忆与人格**：`bootstrap_session`、`recall_memory`、`memory_briefing`、`query_graph`、`check_dead_ends`、`get_persona_context`、`commit_memory`、`record_insight`、`memory_forget`、`propose_memory_edit`、`reflect_synthesis`
+新会话首次回复前主动调用 `bootstrap_session({})`，由服务端选择当前情境并返回人格与有权访问的记忆简报。仅查看人格时传入 `include_memory: false`。
+
+- **记忆与人格**：`bootstrap_session`、`recall_memory`、`memory_briefing`、`query_graph`、`check_dead_ends`、`commit_memory`、`record_insight`、`memory_forget`、`propose_memory_edit`、`reflect_synthesis`
 - **离线做梦审阅**：`dream_trigger`、`dream_inspect`、`dream_decide`
 - **知识档案库 (`kb`)**：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`

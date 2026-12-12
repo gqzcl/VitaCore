@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { VitaCtx } from '../App';
-import type { MemoryItem, PersonaMode, RecallPacket } from '../api/types';
+import type { RecallTab, VitaCtx } from '../App';
+import type { AdminMemoryCounts, MemoryItem, PersonaMode, RecallPacket } from '../api/types';
 import { ForgettingCurve } from '../components/ForgettingCurve';
+import { MemoryLedger } from '../components/MemoryLedger';
 import { modesFromOverview, SCOPES } from '../data/model';
 
 const SUGGEST = ['PostgreSQL 存储', '热路径 LLM', '咖啡', '双时态 infinity', '周末徒步'];
@@ -14,12 +15,36 @@ const OMIT_LABEL: Record<string, string> = {
 };
 
 export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
+  const [tab, setTab] = useState<RecallTab>(() => ctx.pendingRecallTab ?? 'recall');
+  const [counts, setCounts] = useState<AdminMemoryCounts | null>(null);
   const [q, setQ] = useState('');
   const [packet, setPacket] = useState<RecallPacket | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [asked, setAsked] = useState('');
   const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (ctx.pendingRecallTab) {
+      setTab(ctx.pendingRecallTab);
+      ctx.clearRecallTab();
+    }
+  }, [ctx]);
+
+  useEffect(() => {
+    let alive = true;
+    ctx.source
+      .adminMemories({ limit: 1, include_quarantined: false })
+      .then((res) => {
+        if (alive) setCounts(res.counts);
+      })
+      .catch(() => {
+        if (alive) setCounts(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ctx.source, ctx.core]);
 
   const run = async (query: string) => {
     if (!query.trim()) return;
@@ -51,9 +76,44 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   }, [ctx.mode, ctx.source]);
 
   const tail = packet ? Math.min(1800, packet.included_tokens) : 0;
+  const pendingCount = counts ? counts.pending_edges + counts.pending_episodes + counts.pending_proposals : 0;
 
   return (
     <div className="recall-room">
+      <div className="recall-tabs" role="tablist" aria-label="回忆视图切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'recall'}
+          className={tab === 'recall' ? 'on' : ''}
+          onClick={() => setTab('recall')}
+        >
+          召回实验
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'stream'}
+          className={tab === 'stream' ? 'on' : ''}
+          onClick={() => setTab('stream')}
+        >
+          记忆流水 {counts ? `(${counts.episodes_total + counts.edges_total})` : ''}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'pending'}
+          className={tab === 'pending' ? 'on' : ''}
+          onClick={() => setTab('pending')}
+        >
+          待审队列 {pendingCount > 0 ? <span className="tab-pill">{pendingCount}</span> : null}
+        </button>
+      </div>
+
+      {tab !== 'recall' ? (
+        <MemoryLedger ctx={ctx} view={tab} onSnapshot={(snap) => setCounts(snap.counts)} />
+      ) : (
+        <>
       <form
         className="ask"
         onSubmit={(e) => {
@@ -191,6 +251,8 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       )}
 
       <Playground />
+        </>
+      )}
     </div>
   );
 }
