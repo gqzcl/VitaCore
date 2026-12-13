@@ -1066,7 +1066,10 @@ hops AS (
     FROM kg_edges g, params p
     WHERE g.tenant_id = p.tenant_id
       AND g.scope_domain = ANY(p.allowed_scopes)
-      AND (g.src_entity_id = ANY(p.seed_entity_ids) OR g.dst_entity_id = ANY(p.seed_entity_ids))
+      AND (g.src_entity_id = ANY(p.seed_entity_ids) OR g.dst_entity_id = ANY(p.seed_entity_ids)
+        OR (length($7::text) >= 2 AND (
+          strpos(lower(g.fact_sentence), lower($7)) > 0
+          OR strpos(lower(g.literal_value), lower($7)) > 0)))
       AND g.trust_state IN ('verified', 'corroborated')
       AND g.valid_period @> p.as_of_ts
       AND upper_inf(g.system_period)
@@ -1114,6 +1117,7 @@ type QueryGraphNeighborhoodParams struct {
 	SeedEntityIds []uuid.UUID        `json:"seed_entity_ids"`
 	MaxDepth      int32              `json:"max_depth"`
 	AsOfTs        pgtype.Timestamptz `json:"as_of_ts"`
+	FactQuery     string             `json:"fact_query"`
 }
 
 type QueryGraphNeighborhoodRow struct {
@@ -1151,6 +1155,7 @@ func (q *Queries) QueryGraphNeighborhood(ctx context.Context, arg QueryGraphNeig
 		arg.SeedEntityIds,
 		arg.MaxDepth,
 		arg.AsOfTs,
+		arg.FactQuery,
 	)
 	if err != nil {
 		return nil, err

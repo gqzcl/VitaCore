@@ -54,8 +54,10 @@ arm_hits AS (
     FROM unnest(sqlc.arg(lex_facts)::UUID[]) WITH ORDINALITY AS items(id, rnk)
     UNION ALL
     SELECT 'episode', episode_id, 'semantic', row_number() OVER (ORDER BY distance, episode_id) FROM episode_neighbors
+    WHERE sqlc.arg(embedding_model)::text NOT ILIKE '%bge-m3%' OR distance <= 0.55
     UNION ALL
     SELECT 'fact', edge_id, 'semantic', row_number() OVER (ORDER BY distance, edge_id) FROM fact_neighbors
+    WHERE sqlc.arg(embedding_model)::text NOT ILIKE '%bge-m3%' OR distance <= 0.55
     UNION ALL
     SELECT 'fact', edge_id, 'graph', rnk FROM graph_arm
     UNION ALL

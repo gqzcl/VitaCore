@@ -402,6 +402,7 @@ export class VitaCoreMcpClient {
     params: {
       tenant_id?: string;
       scope?: string;
+      channel?: string;
       trust_state?: string;
       q?: string;
       limit?: number;
@@ -412,6 +413,7 @@ export class VitaCoreMcpClient {
     const qs = new URLSearchParams();
     if (params.tenant_id) qs.set('tenant_id', params.tenant_id);
     if (params.scope) qs.set('scope', params.scope);
+    if (params.channel) qs.set('channel', params.channel);
     if (params.trust_state) qs.set('trust_state', params.trust_state);
     if (params.q) qs.set('q', params.q);
     if (params.limit) qs.set('limit', String(params.limit));

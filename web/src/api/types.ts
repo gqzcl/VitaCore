@@ -97,6 +97,7 @@ export interface SearchRange {
 }
 
 export interface RecallOptions extends SearchRange {
+  budget_tokens?: number;
   trace?: boolean;
   query_timestamp?: string;
 }
@@ -203,6 +204,8 @@ export interface GraphNode {
 }
 
 export interface GraphEdgeDetail {
+  disclosure_channel?: string;
+  mention_policy?: string;
   edge_id: string;
   scope_domain: string;
   src_entity_id: string;

@@ -87,11 +87,12 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 		FROM memory_episodes
 		WHERE tenant_id = $1
 			AND lifecycle_state <> 'forgotten'
+            AND ($7='' OR disclosure_channel::text=$7)
 			AND ($2 = '' OR scope_domain = $2)
 			AND ($3 = '' OR trust_state::text = $3)
 			AND ($4 = '' OR strpos(lower(summary_text), lower($4)) > 0 OR strpos(lower(summary_text),lower($6))>0 OR strpos(lower(thematic_scope), lower($4)) > 0)
 		ORDER BY created_at DESC, episode_id DESC
-		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, []string{scopeFilter}))
+		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, []string{scopeFilter}), filter.Channel)
 	if err != nil {
 		return core.AdminMemoriesSnapshot{}, err
 	}
@@ -106,20 +107,20 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			g.predicate, g.dst_entity_id, COALESCE(dst.canonical_name, ''), COALESCE(g.literal_value, ''),
 			g.fact_sentence, g.is_exclusive, lower(g.valid_period), upper(g.valid_period), upper_inf(g.valid_period),
 			lower(g.system_period), g.source_session_id, g.source_turn_ids, g.source_trust_tier::text,
-			g.trust_state::text, g.confidence, g.conflict_flag, COALESCE(g.stance_delta, '')
+			g.trust_state::text, g.confidence, g.conflict_flag, COALESCE(g.stance_delta, ''),g.disclosure_channel::text,g.mention_policy::text
 		FROM kg_edges g
 		JOIN kg_entities src ON src.entity_id = g.src_entity_id AND src.tenant_id = g.tenant_id
 		LEFT JOIN kg_entities dst ON dst.entity_id = g.dst_entity_id AND dst.tenant_id = g.tenant_id
 		WHERE g.tenant_id = $1
 			AND upper_inf(g.system_period)
 			AND g.trust_state <> 'rejected'
-			AND ($2 = '' OR g.scope_domain = $2)
+			AND ($6='' OR g.disclosure_channel::text=$6) AND ($2 = '' OR g.scope_domain = $2)
 			AND ($3 = '' OR g.trust_state::text = $3)
 			AND ($4 = '' OR strpos(lower(g.fact_sentence), lower($4)) > 0
 				OR strpos(lower(src.canonical_name), lower($4)) > 0
 				OR strpos(lower(COALESCE(dst.canonical_name, g.literal_value, '')), lower($4)) > 0)
 		ORDER BY g.created_at DESC, g.edge_id DESC
-		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit)
+		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit, filter.Channel)
 	if err != nil {
 		return core.AdminMemoriesSnapshot{}, err
 	}
@@ -136,7 +137,7 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			&detail.Predicate, &dstID, &detail.DstName, &detail.LiteralValue,
 			&detail.FactSentence, &detail.IsExclusive, &vFrom, &vTo, &detail.ValidUpperInf,
 			&sFrom, &detail.SourceSessionID, &srcTurns, &detail.SourceTrustTier,
-			&detail.TrustState, &detail.Confidence, &detail.ConflictFlag, &detail.StanceDelta,
+			&detail.TrustState, &detail.Confidence, &detail.ConflictFlag, &detail.StanceDelta, &detail.DisclosureChannel, &detail.MentionPolicy,
 		); err != nil {
 			edgeRows.Close()
 			return core.AdminMemoriesSnapshot{}, err

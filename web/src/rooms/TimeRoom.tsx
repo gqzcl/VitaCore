@@ -6,16 +6,9 @@ import type { GraphEdgeDetail, GraphNode, GraphQueryResult } from '../api/types'
 import { GovernancePanel } from '../components/GovernancePanel';
 import { modesFromOverview, SCOPES } from '../data/model';
 
-const SEEDS = [
-  { label: '我', q: '我' },
-  { label: 'VitaCore', q: 'VitaCore' },
-  { label: 'PostgreSQL 18', q: 'PostgreSQL 18' },
-  { label: '年糕', q: '年糕' },
-  { label: '全部', q: '' },
-];
-
-const HORIZON_DAYS = 400;
-const DAY_MS = 86_400_000;
+function localMinute(ms: number) {
+  return new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 function fmtDate(iso?: string) {
   if (!iso) return 'NULL (进行中)';
@@ -27,7 +20,7 @@ function fmtDate(iso?: string) {
 export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   const [query, setQuery] = useState('我');
   const [submitted, setSubmitted] = useState('我');
-  const [daysAgo, setDaysAgo] = useState(0);
+  const [cutoff, setCutoff] = useState<number | null>(null);
   const [anchorNow, setAnchorNow] = useState(() => Date.now());
   const [graph, setGraph] = useState<GraphQueryResult>({ seed_entities: [], edges: [] });
   const [selected, setSelected] = useState<GraphEdgeDetail | null>(null);
@@ -40,11 +33,8 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   const faces = modesFromOverview(ctx.personaOverview);
   const face = faces.find((f) => f.id === ctx.mode) ?? faces[0];
   const blocked = ctx.persona?.blocked_domains ?? face?.blocked ?? [];
-  const asOfMs = anchorNow - daysAgo * DAY_MS;
-  const asOfIso = useMemo(
-    () => (daysAgo === 0 ? undefined : new Date(anchorNow - daysAgo * DAY_MS).toISOString()),
-    [daysAgo, anchorNow]
-  );
+  const asOfMs = cutoff ?? anchorNow;
+  const asOfIso = cutoff === null ? undefined : new Date(cutoff).toISOString();
 
   const fetchGraph = useCallback(() => {
     const seq = ++reqSeqRef.current;
@@ -55,11 +45,14 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
       .then((res) => {
         if (seq !== reqSeqRef.current) return;
         setGraph(res);
+        setAnchorNow(Date.now());
         const list = res.edges ?? [];
-        setSelected((prev) => (prev && list.some((e) => e.edge_id === prev.edge_id) ? prev : list[0] ?? null));
+        setSelected((prev) => (list.find(e => e.edge_id === prev?.edge_id) ?? list[0] ?? null));
       })
       .catch((e) => {
         if (seq !== reqSeqRef.current) return;
+        setGraph({ seed_entities: [], edges: [] });
+        setSelected(null);
         setErr(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
@@ -68,8 +61,10 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   }, [ctx.source, ctx.mode, submitted, asOfIso]);
 
   useEffect(() => {
-    setAnchorNow(Date.now());
-  }, [ctx.source]);
+    setGraph({ seed_entities: [], edges: [] });
+    setSelected(null);
+    return () => { reqSeqRef.current++; };
+  }, [ctx.source, ctx.mode]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -101,8 +96,10 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   }, [timelineEdges, asOfMs]);
 
   const nowMs = anchorNow;
-  const minMs = nowMs - HORIZON_DAYS * DAY_MS;
-  const pctAt = (ms: number) => Math.max(0, Math.min(100, ((ms - minMs) / (HORIZON_DAYS * DAY_MS)) * 100));
+  const minMs = Math.min(nowMs - 60_000, asOfMs, ...timelineEdges.map(e => Date.parse(e.valid_from)));
+  const axisLabel = (ms: number) => localMinute(ms).replace('T', ' ');
+  const seeds = Array.from(new Set(['我', ...timelineEdges.flatMap(e => [e.src_name, e.dst_name])])).filter((name): name is string => !!name).slice(0, 6);
+  const pctAt = (ms: number) => Math.max(0, Math.min(100, ((ms - minMs) / (nowMs - minMs)) * 100));
   const cursorPct = pctAt(asOfMs);
 
   const models = ctx.core?.briefing.mental_models ?? [];
@@ -112,31 +109,25 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
       <ExperienceTimeline key={ctx.mode} ctx={ctx} />
       <header className="room-head">
         <div>
-          <div className="eyebrow">L1 双时态图谱 · 开放上界 = NULL（严禁 'infinity'）</div>
-          <h1>事实会过时，但历史不会被擦掉</h1>
+          <div className="eyebrow">L1 · 双时态图谱</div>
+          <h1>图谱事实随时间的变化</h1>
           <p className="lead">
-            每条事实边同时记录 <code>valid_period</code>（业务何时为真）与 <code>system_period</code>（她何时学会），由 PostgreSQL 18{' '}
-            <code>EXCLUDE USING gist</code> 兜住并发冲突；旧事实非破坏性截断，随时可沿时间切片回看。
+            按生效时间查看当时成立的事实，点选关系可核对系统记录时间和原文。已撤销的错误记录不参与展示。
           </p>
         </div>
         <div className="scrubber-card">
           <div className="scrubber-top">
             <span>时间切片游标 <code>as_of</code></span>
-            <b>{daysAgo === 0 ? '今天 · 实时切片' : `${daysAgo} 天前 · ${fmtDate(asOfIso)}`}</b>
+            <b>{cutoff === null ? '实时切片' : axisLabel(asOfMs)}</b>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={365}
-            step={1}
-            value={365 - daysAgo}
-            aria-label="双时态时间游标"
-            onChange={(e) => setDaysAgo(365 - Number(e.target.value))}
-          />
           <div className="scrubber-jumps">
-            <button type="button" className={daysAgo === 200 ? 'on' : ''} onClick={() => setDaysAgo(200)}>200 天前 · SQLite 时代</button>
-            <button type="button" className={daysAgo === 100 ? 'on' : ''} onClick={() => setDaysAgo(100)}>100 天前 · 迁入 PG18</button>
-            <button type="button" className={daysAgo === 0 ? 'on' : ''} onClick={() => setDaysAgo(0)}>今天 · 实时</button>
+            <input type="datetime-local" aria-label="按时间查看生效事实" max={localMinute(anchorNow)}
+              value={localMinute(asOfMs)}
+              onChange={e => {
+                const time = e.target.value && new Date(e.target.value).getTime();
+                if (typeof time === 'number' && Number.isFinite(time) && time <= Date.now()) setCutoff(time);
+              }} />
+            <button type="button" className={cutoff === null ? 'on' : ''} onClick={() => setCutoff(null)}>今天 · 实时</button>
           </div>
         </div>
       </header>
@@ -145,13 +136,13 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
         className="time-bar"
         onSubmit={(e) => {
           e.preventDefault();
-          setSubmitted(query.trim());
+          setSubmitted(query.trim() || '我');
         }}
       >
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索实体或关系，如 VitaCore、PostgreSQL 18、杭州…"
+          placeholder="搜索实体、事实正文或取值"
           aria-label="检索图谱实体"
         />
         <button type="submit" className="btn-ink" disabled={busy}>
@@ -162,7 +153,6 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
           className="btn-ghost"
           disabled={busy}
           onClick={() => {
-            setAnchorNow(Date.now());
             fetchGraph();
             ctx.reloadCore();
           }}
@@ -170,17 +160,17 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
           刷新
         </button>
         <div className="seed-chips">
-          {SEEDS.map((s) => (
+          {seeds.map((name) => (
             <button
               type="button"
-              key={s.label}
-              className={submitted === s.q ? 'on' : ''}
+              key={name}
+              className={submitted === name ? 'on' : ''}
               onClick={() => {
-                setQuery(s.q);
-                setSubmitted(s.q);
+                setQuery(name);
+                setSubmitted(name);
               }}
             >
-              {s.label}
+              {name}
             </button>
           ))}
         </div>
@@ -200,13 +190,12 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
             </div>
 
             {timelineEdges.length === 0 ? (
-              <p className="empty-note">当前模态与检索条件下没有可展示的图谱事实边。</p>
+              <p className="empty-note">该日期与作用域下未找到生效的图谱事实。经历和情景记忆请在召回实验中查询。</p>
             ) : (
               <div className="lane-stage">
                 <div className="lane-axis">
-                  <span>400 天前</span>
-                  <span>200 天前</span>
-                  <span>今天</span>
+                  <span>{axisLabel(minMs)}</span>
+                  <span>{axisLabel(nowMs)}</span>
                 </div>
                 <div className="lane-rows">
                   <div className="asof-cursor" style={{ left: `calc(168px + (100% - 168px) * ${cursorPct / 100})` }}>
@@ -239,7 +228,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
                         <span className="lane-track">
                           <span
                             className={`lane-bar ${edge.valid_upper_inf ? 'open' : 'closed'} ${isConflict ? 'conflict' : ''}`}
-                            style={{ left: `${left}%`, width: `${width}%`, ['--bar-c' as string]: scopeHue }}
+                            style={{ left: `${Math.min(left, 100 - width)}%`, width: `${width}%`, ['--bar-c' as string]: scopeHue }}
                           >
                             <span className="bar-text">
                               {edge.dst_name ?? edge.literal_value ?? edge.fact_sentence}
@@ -257,9 +246,10 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
 
           <section className="panel constellation-panel">
             <div className="panel-h">
-              <span>1–2 跳有界递归关系星座</span>
+              <span>关系图 · {activeEdges.filter(e => e.depth !== 2).length} 条一跳、{activeEdges.filter(e => e.depth === 2).length} 条二跳</span>
               <span className="mono">WITH RECURSIVE · depth ≤ 2</span>
             </div>
+            {activeEdges.length > 0 && activeEdges.every(e => !e.dst_entity_id) && <p className="small">当前事实的取值均为文本，没有可继续遍历的目标实体。</p>}
             <Constellation
               nodes={graph.seed_entities ?? []}
               edges={activeEdges}
@@ -378,7 +368,9 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
                             const r = await ctx.source.readResource(`memory://mental-models/${mm.topic_slug}`);
                             setMmRaw((p) => ({ ...p, [mm.topic_slug]: r.text }));
                           } catch (e) {
-                            setErr(e instanceof Error ? e.message : String(e));
+                            setGraph({ seed_entities: [], edges: [] });
+        setSelected(null);
+        setErr(e instanceof Error ? e.message : String(e));
                           }
                         }}
                       >
@@ -431,14 +423,13 @@ function Constellation(props: {
       if (dst && !names.has(dst)) names.set(dst, { scope: e.scope_domain, mentions: 2 });
     });
     const list = Array.from(names.entries()).slice(0, 14);
-    const rx = 225;
+    const rx = 190;
     const ry = 98;
     list.forEach(([name, meta], i) => {
-      if (name === '我' || name === 'VitaCore') {
-        const offset = name === '我' ? -56 : 56;
-        map.set(name, { x: cx + (list.length > 2 ? offset : 0), y: cy, name, ...meta });
+      if (name === edges[0]?.src_name) {
+        map.set(name, { x: list.length === 2 ? cx - 170 : cx, y: cy, name, ...meta });
       } else {
-        const angle = (i / Math.max(1, list.length)) * Math.PI * 2 - Math.PI / 2;
+        const angle = (i / Math.max(1, list.length)) * Math.PI * 2 + Math.PI;
         map.set(name, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry, name, ...meta });
       }
     });
@@ -479,9 +470,16 @@ function Constellation(props: {
         const r = 4 + Math.min(5, nd.mentions / 14);
         const hue = SCOPES.find((s) => s.id === nd.scope)?.hue ?? 'var(--ink)';
         return (
-          <g key={nd.name} className="c-node" onClick={() => onPickNode(nd.name)}>
+          <g key={nd.name} className="c-node" onClick={() => {
+              const edge = edges.find(e => !e.dst_entity_id && e.literal_value === nd.name);
+              if (edge) onPickEdge(edge); else onPickNode(nd.name);
+            }}>
             <circle cx={nd.x} cy={nd.y} r={r} fill={hue} />
-            <text x={nd.x} y={nd.y + r + 13} textAnchor="middle">{nd.name}</text>
+            <text x={nd.x} y={nd.y + r + 13} textAnchor="middle">
+              {(Array.from(nd.name).slice(0, extras.length === 2 ? 56 : 14).join('').match(/.{1,14}/gu) ?? []).map((line, i, lines) =>
+                <tspan key={i} x={nd.x} dy={i ? 16 : 0}>{line}{i === lines.length - 1 && lines.join('') !== nd.name ? '…' : ''}</tspan>)}
+            </text>
+            <title>{nd.name}</title>
           </g>
         );
       })}

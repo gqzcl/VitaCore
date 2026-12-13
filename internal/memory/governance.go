@@ -39,7 +39,7 @@ func (s *Service) QueryGraph(ctx context.Context, req core.GraphQueryRequest) (c
 	}
 	tenant := s.tenant(req.TenantID)
 	names := readNames(ctx, s.pool, tenant)
-	if query == names.Owner {
+	if query == names.Owner || query == "我" || query == "本人" {
 		query = "User"
 	} else if query == names.Agent {
 		query = "Assistant"
@@ -125,11 +125,12 @@ func (s *Service) QueryGraph(ctx context.Context, req core.GraphQueryRequest) (c
 				}
 			}
 		}
-		if len(visibleSeeds) == 0 {
-			return nil
+		var factQuery string
+		if len(visibleSeeds) == 0 && query != "User" && query != "Assistant" {
+			factQuery = query
 		}
 		edges, err := q.QueryGraphNeighborhood(ctx, sqlcgen.QueryGraphNeighborhoodParams{
-			TenantID: tenant, AllowedScopes: scopes, SeedEntityIds: visibleSeeds, MaxDepth: int32(min(maxDepth, 3)),
+			TenantID: tenant, AllowedScopes: scopes, SeedEntityIds: visibleSeeds, FactQuery: factQuery, MaxDepth: int32(min(maxDepth, 3)),
 			MaxResults: governanceLimit(req.MaxResults, 40), AsOfTs: optionalTimestamp(req.AsOfTime),
 		})
 		if err != nil {

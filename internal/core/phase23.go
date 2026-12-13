@@ -70,29 +70,31 @@ type GraphNode struct {
 
 // GraphEdgeDetail describes a bitemporal L1 edge with source provenance and evidence.
 type GraphEdgeDetail struct {
-	EdgeID          string     `json:"edge_id"`
-	ScopeDomain     string     `json:"scope_domain"`
-	SrcEntityID     string     `json:"src_entity_id"`
-	SrcName         string     `json:"src_name"`
-	Predicate       string     `json:"predicate"`
-	DstEntityID     string     `json:"dst_entity_id,omitempty"`
-	DstName         string     `json:"dst_name,omitempty"`
-	LiteralValue    string     `json:"literal_value,omitempty"`
-	FactSentence    string     `json:"fact_sentence"`
-	IsExclusive     bool       `json:"is_exclusive"`
-	ValidFrom       time.Time  `json:"valid_from"`
-	ValidTo         *time.Time `json:"valid_to,omitempty"`
-	ValidUpperInf   bool       `json:"valid_upper_inf"`
-	SystemFrom      time.Time  `json:"system_from"`
-	SourceSessionID string     `json:"source_session_id"`
-	SourceTurnIDs   []string   `json:"source_turn_ids,omitempty"`
-	SourceQuotes    []string   `json:"source_quotes,omitempty"`
-	SourceTrustTier string     `json:"source_trust_tier"`
-	TrustState      string     `json:"trust_state"`
-	Confidence      float32    `json:"confidence"`
-	ConflictFlag    bool       `json:"conflict_flag"`
-	StanceDelta     string     `json:"stance_delta,omitempty"`
-	Depth           int        `json:"depth"`
+	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
+	MentionPolicy     string     `json:"mention_policy,omitempty"`
+	EdgeID            string     `json:"edge_id"`
+	ScopeDomain       string     `json:"scope_domain"`
+	SrcEntityID       string     `json:"src_entity_id"`
+	SrcName           string     `json:"src_name"`
+	Predicate         string     `json:"predicate"`
+	DstEntityID       string     `json:"dst_entity_id,omitempty"`
+	DstName           string     `json:"dst_name,omitempty"`
+	LiteralValue      string     `json:"literal_value,omitempty"`
+	FactSentence      string     `json:"fact_sentence"`
+	IsExclusive       bool       `json:"is_exclusive"`
+	ValidFrom         time.Time  `json:"valid_from"`
+	ValidTo           *time.Time `json:"valid_to,omitempty"`
+	ValidUpperInf     bool       `json:"valid_upper_inf"`
+	SystemFrom        time.Time  `json:"system_from"`
+	SourceSessionID   string     `json:"source_session_id"`
+	SourceTurnIDs     []string   `json:"source_turn_ids,omitempty"`
+	SourceQuotes      []string   `json:"source_quotes,omitempty"`
+	SourceTrustTier   string     `json:"source_trust_tier"`
+	TrustState        string     `json:"trust_state"`
+	Confidence        float32    `json:"confidence"`
+	ConflictFlag      bool       `json:"conflict_flag"`
+	StanceDelta       string     `json:"stance_delta,omitempty"`
+	Depth             int        `json:"depth"`
 }
 
 // GraphQueryResult returns seed-resolved nodes, bitemporal edges, and co-occurring entities.
@@ -496,6 +498,7 @@ type AdminMemoriesSnapshot struct {
 
 // AdminMemoriesFilter configures filtering for ListAdminMemories.
 type AdminMemoriesFilter struct {
+	Channel            string
 	TenantID           string
 	Scope              string
 	TrustState         string

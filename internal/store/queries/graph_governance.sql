@@ -175,7 +175,10 @@ hops AS (
     FROM kg_edges g, params p
     WHERE g.tenant_id = p.tenant_id
       AND g.scope_domain = ANY(p.allowed_scopes)
-      AND (g.src_entity_id = ANY(p.seed_entity_ids) OR g.dst_entity_id = ANY(p.seed_entity_ids))
+      AND (g.src_entity_id = ANY(p.seed_entity_ids) OR g.dst_entity_id = ANY(p.seed_entity_ids)
+        OR (length(sqlc.arg(fact_query)::text) >= 2 AND (
+          strpos(lower(g.fact_sentence), lower(sqlc.arg(fact_query))) > 0
+          OR strpos(lower(g.literal_value), lower(sqlc.arg(fact_query))) > 0)))
       AND g.trust_state IN ('verified', 'corroborated')
       AND g.valid_period @> p.as_of_ts
       AND upper_inf(g.system_period)

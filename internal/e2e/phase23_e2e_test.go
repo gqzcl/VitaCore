@@ -45,7 +45,7 @@ func startMockInt8EmbedServer(t *testing.T) string {
 		vec := make([]float32, 1024)
 		// Deterministic semantic direction for query/fact matching in tests.
 		switch {
-		case strings.Contains(req.Input, "QuantumMesh") || strings.Contains(req.Input, "星图引擎"):
+		case req.Input == "legacy unseen bilingual clue" || strings.Contains(req.Input, "QuantumMesh") || strings.Contains(req.Input, "星图引擎"):
 			vec[0], vec[1] = 0.9, 0.4
 		default:
 			vec[2] = 1.0
@@ -209,6 +209,10 @@ func TestP23_L1FactEmbeddingAndReembedCLI(t *testing.T) {
 		if it.ID == legacyEpID.String() {
 			foundLegacyAfter = true
 		}
+	}
+	unrelated, err := application.Memory.Recall(ctx, core.RecallRequest{TenantID: tenantID, QueryText: "unrelated ocean", AllowedScopes: []string{"work"}, ActiveMode: core.ModeWorkEngineering})
+	if err != nil || unrelated.Degraded || len(unrelated.ExplicitFacts)+len(unrelated.SubconsciousHints) != 0 {
+		t.Fatalf("orthogonal query: %+v %v", unrelated, err)
 	}
 	if !foundLegacyAfter {
 		t.Fatalf("expected reembedded episode to be recalled in bge-m3-int8 space: %+v", pktAfter)

@@ -413,6 +413,7 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		return &packet.SubconsciousHints, &subconsciousBudget, "subconscious"
 	}
 	seen := make(map[string]bool)
+	silentCount := 0
 	pack := func(item core.MemoryItem) {
 		if !slices.Contains(scopes, item.ScopeDomain) {
 			packet.OmittedDiagnostics["scope"]++
@@ -437,6 +438,11 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 			}
 		}
 		if item.DisclosureChannel != core.ChannelExplicit {
+			if silentCount >= 3 {
+				packet.OmittedDiagnostics["silent_limit"]++
+				return
+			}
+			silentCount++
 			item.Trace, item.OccurredAt, item.ValidFrom, item.ValidTo = nil, nil, nil, nil
 		}
 		dst, remaining, _ := channel(item)
@@ -449,6 +455,13 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 			Content:           strings.Join([]string{rule.Title, rule.TriggerCondition, rule.GuidanceBody}, "\n"),
 			DisclosureChannel: core.ChannelExplicit, MentionPolicy: "proactive_ok", Score: rule.Similarity})
 	}
+	// For topical recall reserve the first slots for ranked memories.
+	// History queries keep chronological evidence first.
+	for _, item := range items {
+		if req.TimeWindow == nil && (item.Kind == "fact" || item.Kind == "episode") || req.TimeWindow != nil && item.Kind == "event" {
+			pack(item)
+		}
+	}
 	for _, model := range models {
 		summary := []rune(strings.Join(strings.Fields(model.MarkdownContent), " "))
 		if len(summary) > 320 {
@@ -458,7 +471,9 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 			Content: strings.TrimSpace(model.Title + "\n" + string(summary)), DisclosureChannel: core.ChannelExplicit})
 	}
 	for _, item := range items {
-		pack(item)
+		if !seen[item.ID] {
+			pack(item)
+		}
 	}
 	budget = explicitBudget + subconsciousBudget
 	for _, item := range overflow {

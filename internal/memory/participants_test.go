@@ -69,7 +69,7 @@ func TestMemoryDBParticipantIdentity(t *testing.T) {
 		t.Fatal(snap.Episodes, err)
 	}
 	rec, err := s.Recall(ctx, core.RecallRequest{QueryText: "月历", ActiveMode: core.ModeCasualChat, BudgetTokens: 1400})
-	if err != nil || len(rec.ExplicitFacts) == 0 || !strings.Contains(rec.ExplicitFacts[0].Content, "林甲（同学）") {
+	if err != nil || len(rec.ExplicitFacts) != 2 || rec.ExplicitFacts[0].Kind != "episode" || rec.ExplicitFacts[1].Kind != "event" || !strings.Contains(rec.ExplicitFacts[1].Content, "林甲（同学）") {
 		t.Fatal(rec, err)
 	}
 	other, err := ReadParticipants(ctx, sqlcgen.New(pool), tenant+"-other")

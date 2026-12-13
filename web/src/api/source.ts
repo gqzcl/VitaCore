@@ -244,6 +244,7 @@ export interface VitaSource {
   // 记忆流水与待审队列 (/admin/api/memories*)
   adminMemories(filter?: {
     scope?: string;
+    channel?: string;
     trust_state?: string;
     q?: string;
     limit?: number;
@@ -770,6 +771,7 @@ export class LiveSource implements VitaSource {
   async adminMemories(
     filter: {
       scope?: string;
+      channel?: string;
       trust_state?: string;
       q?: string;
       limit?: number;
@@ -1491,6 +1493,7 @@ export class SpecimenSource implements VitaSource {
   async adminMemories(
     filter: {
       scope?: string;
+      channel?: string;
       trust_state?: string;
       q?: string;
       limit?: number;
@@ -1506,6 +1509,7 @@ export class SpecimenSource implements VitaSource {
     const episodes = allEps.filter(
       (e) =>
         (!scope || e.scope_domain === scope) &&
+        (!filter.channel || (e.disclosure_channel ?? 'explicit') === filter.channel) &&
         (!trust || e.trust_state === trust) &&
         (!q || e.summary_text.toLowerCase().includes(q))
     );
@@ -1513,6 +1517,7 @@ export class SpecimenSource implements VitaSource {
       (e) =>
         e.trust_state !== 'rejected' &&
         (!scope || e.scope_domain === scope) &&
+        (!filter.channel || (e.disclosure_channel ?? 'explicit') === filter.channel) &&
         (!trust || e.trust_state === trust) &&
         (!q || `${e.src_name}${e.predicate}${e.dst_name ?? ''}${e.literal_value ?? ''}${e.fact_sentence}`.toLowerCase().includes(q))
     );

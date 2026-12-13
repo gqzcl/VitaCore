@@ -348,6 +348,7 @@ func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap, err := a.Memory.ListAdminMemories(r.Context(), core.AdminMemoriesFilter{
+		Channel:            strings.TrimSpace(q.Get("channel")),
 		TenantID:           strings.TrimSpace(q.Get("tenant_id")),
 		Scope:              strings.TrimSpace(q.Get("scope")),
 		TrustState:         strings.TrimSpace(q.Get("trust_state")),

@@ -81,7 +81,7 @@ export function TraceLine({ trace }: { trace: NonNullable<MemoryItem['trace']> }
   const ranks = { 词法: trace.lexical_rank, 语义: trace.semantic_rank, 图谱: trace.graph_rank, 时间: trace.temporal_rank };
   return <div className="trace-line mono">
     {Object.entries(ranks).map(([name, rank]) => rank ? <span key={name}>{name} #{rank}</span> : null)}
-    <span>RRF {trace.rrf.toFixed(6)} × {trace.modulation.toFixed(4)}</span>
+    <span>RRF {trace.rrf.toFixed(6)} × 权重 {trace.modulation.toFixed(4)}</span>
   </div>;
 }
 

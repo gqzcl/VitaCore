@@ -218,6 +218,7 @@ export function MemoryLedger({
   const [query, setQuery] = useState('');
   const [submittedQ, setSubmittedQ] = useState('');
   const [scope, setScope] = useState('');
+  const [channel, setChannel] = useState('');
   const [trust, setTrust] = useState('');
   const [includeQuarantined, setIncludeQuarantined] = useState(true);
   const [streamKind, setStreamKind] = useState<'all' | 'episodes' | 'edges'>('all');
@@ -253,6 +254,7 @@ export function MemoryLedger({
     try {
       const res = await ctx.source.adminMemories({
         scope: scope || undefined,
+        channel: view === 'stream' && channel || undefined,
         trust_state: view === 'stream' && trust ? trust : undefined,
         q: view === 'stream' && submittedQ || undefined,
         limit: 80,
@@ -271,7 +273,7 @@ export function MemoryLedger({
     } finally {
       if (request === seq.current) setBusy(false);
     }
-  }, [ctx.source, scope, trust, submittedQ, includeQuarantined, view]);
+  }, [ctx.source, scope, channel, trust, submittedQ, includeQuarantined, view]);
 
   useEffect(() => {
     void load();
@@ -489,6 +491,11 @@ export function MemoryLedger({
 
         {view === 'stream' ? (
           <>
+            <select value={channel} onChange={e => setChannel(e.target.value)} aria-label="按存储通道过滤">
+              <option value="">全部存储通道</option>
+              <option value="explicit">明示</option>
+              <option value="subconscious">潜意识</option>
+            </select>
             <select value={trust} onChange={(e) => setTrust(e.target.value)} aria-label="按信任态过滤">
               <option value="">全部信任态</option>
               <option value="verified">verified · 已生效</option>
@@ -741,6 +748,7 @@ export function MemoryLedger({
                                 >
                                   {edge.trust_state}
                                 </span>
+                                {edge.disclosure_channel && <span className="badge">{edge.disclosure_channel === 'subconscious' ? '潜意识' : '明示'}</span>}
                                 {edge.is_exclusive && <span className="badge">排他</span>}
                                 {edge.conflict_flag && <span className="badge red">冲突</span>}
                                 <span className="badge">{edge.source_trust_tier}</span>

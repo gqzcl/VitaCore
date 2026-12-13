@@ -9,7 +9,11 @@ import { modesFromOverview, SCOPES } from '../data/model';
 
 const SUGGEST = ['PostgreSQL 存储', '热路径 LLM', '咖啡', '双时态 infinity', '周末徒步'];
 
+const KIND: Record<string, string> = { fact: '图谱事实', episode: '情景记忆', event: '经历', rule: '规则', mental_model: '心智模型' };
 const OMIT_LABEL: Record<string, string> = {
+  silent_limit: '潜意识条数上限',
+  explicit: '明示预算不足',
+  subconscious: '潜意识预算不足',
   embed_error: '向量服务异常',
   scope_blocked: '域隔离',
   archived: '已沉底',
@@ -26,6 +30,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   const [err, setErr] = useState('');
   const [asked, setAsked] = useState('');
   const [fields, setFields] = useState(defaultRange);
+  const [budget, setBudget] = useState(1500);
   const [trace, setTrace] = useState(true);
   const reqSeqRef = useRef(0);
 
@@ -65,7 +70,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
     setPacket(null);
     setAsked(text);
     try {
-      const res = await ctx.source.recall(text, ctx.mode, { ...searchOptions(fields), trace });
+      const res = await ctx.source.recall(text, ctx.mode, { ...searchOptions(fields), trace, budget_tokens: budget });
       if (seq !== reqSeqRef.current) return;
       setPacket(res);
     } catch (e) {
@@ -92,7 +97,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.mode, ctx.source]);
 
-  const tail = packet ? Math.min(1800, packet.included_tokens) : 0;
+  const tail = packet ? Math.min(budget, packet.included_tokens) : 0;
   const pendingCount = counts ? counts.pending_edges + counts.pending_episodes + counts.pending_proposals : 0;
 
   return (
@@ -151,6 +156,12 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
         </div>
         <div className="recall-controls">
           <RangeInputs ctx={ctx} fields={fields} change={setFields} />
+          {ctx.source.kind === 'live' && <select aria-label="召回预算" value={budget} disabled={busy}
+            onChange={e => { setBudget(Number(e.target.value)); setPacket(null); }}>
+            <option value={720}>720 tokens · 自动上下文预算</option>
+            <option value={1500}>1500 tokens · 默认</option>
+            <option value={1800}>1800 tokens · 上限</option>
+          </select>}
           <label><input type="checkbox" checked={trace} onChange={(event) => setTrace(event.target.checked)} />解释排名</label>
         </div>
         {ctx.source.kind === 'specimen' && <p className="small">样本仅模拟关键词、记忆域与指定区间。连接实时服务后可查看相对日期解析、排名和跨会话观察。</p>}
@@ -196,9 +207,9 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
           <div className="cache-line"><span>CACHE BOUNDARY</span></div>
           <div className="seg s-hist" style={{ flex: 22 }}><b>净化历史</b><small>跨模型单句摘要</small></div>
           <div className="seg s-tail" style={{ flex: 14 }}>
-            <i style={{ width: `${(tail / 1800) * 100}%` }} />
+            <i style={{ width: `${(tail / budget) * 100}%` }} />
             <b>瞬态记忆</b>
-            <small>{packet ? `${packet.included_tokens} / 1800 tok` : '≤ 1800 tok'}</small>
+            <small>{packet ? `${packet.included_tokens} / ${budget} tok` : `≤ ${budget} tok`}</small>
           </div>
           <div className="seg s-out" style={{ flex: 20 }}><b>输出预留</b><small>≥ 4096 tok</small></div>
         </div>
@@ -217,16 +228,16 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       {packet ? (
         <div className="recall-grid">
           <Column
-            title="明示"
+            title={`明示 · ${packet.explicit_facts.length}`}
             tag="<explicit_facts>"
-            note="可以被自然提起的事实"
+            note="可直接提及。按来源标注图谱事实、情景记忆与经历。"
             items={packet.explicit_facts}
-            empty="没有命中的明示事实。"
+            empty="没有命中的明示记忆。"
           />
           <Column
-            title="潜意识"
+            title={`潜意识 · ${packet.subconscious_hints.length}`}
             tag="<subconscious_context>"
-            note="只用于静默校准语气 · IR-003 禁止生硬炫耀“我记得你说过”"
+            note="仅作静默参考，最多 3 条。包含存为潜意识的记忆和本次未满足明示条件的线索。"
             items={packet.subconscious_hints}
             empty={ctx.mode.startsWith('work') ? '工作态下生活线索已被硬性屏蔽。' : '没有浮上来的潜意识线索。'}
             whisper
@@ -257,7 +268,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
                   ))}
                 </ul>
               )}
-              <small>范围优先于排序：先过滤租户、域、信任态与时间点，再打分。</small>
+              <small>普通检索优先放入评分后的记忆。时间回顾优先展示经历。情景记忆的强度影响排序，预算不足会省略整条。</small>
             </div>
             {packet.pinned_mental_models.length > 0 && (
               <div className="metric">
@@ -324,15 +335,14 @@ function Column(props: {
           {props.items.map((it, i) => (
             <li key={it.id} style={{ animationDelay: `${i * 60}ms` }}
               {...(!props.whisper && !props.grave && { id: 'evidence-' + it.id, tabIndex: -1 })}>
-              {!props.whisper && !props.grave && <small>[{i + 1}] {evidenceDate(it)}</small>}
+              {!props.whisper && !props.grave && <small>[{i + 1}] {KIND[it.kind] ?? it.kind} · {evidenceDate(it)}</small>}
               <p>{it.content}</p>
               {!props.whisper && !props.grave && it.trace && <TraceLine trace={it.trace} />}
               <div className="rmeta">
                 <span className="chip" style={{ ['--c' as string]: SCOPES.find((s) => s.id === it.scope_domain)?.hue }}>
                   {SCOPES.find((s) => s.id === it.scope_domain)?.label ?? it.scope_domain}
                 </span>
-                <span className="score"><i style={{ width: `${Math.round(it.score * 100)}%` }} /></span>
-                <span className="mono">{it.score.toFixed(2)}</span>
+                {!props.whisper && it.trace && <span className="mono">排序分 {it.score.toFixed(5)}</span>}
                 <span className="mono dim">{it.token_estimate} tok</span>
               </div>
             </li>
