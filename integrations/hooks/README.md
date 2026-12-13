@@ -126,3 +126,27 @@ Use VitaCore for relevant project context (bound to work isolation via mcp-stdio
 Omit `mode` in tool calls unless switching explicitly.
 <!-- VITACORE:END -->
 ```
+
+## Codex 桌面日常聊天自动采集
+
+`pavo hook codex` 接收 Codex 原生的 UserPromptSubmit、Stop 和 Interrupt 事件。仅当工作目录真实路径是 `$PAVO_CODEX_CHAT_ROOT/YYYY-MM-DD/<chat>` 且服务端默认情境为允许个人记忆的 casual_chat 时启用。不要在同一目录再启用旧的 notify 或 Companion 写回。该入口不扫描聊天历史。
+
+1. 构建 pavo。为这三个事件各配置一个 command hook，分别给 3、4、2 秒超时。以下给出默认布局的命令，在 hooks.json 中使用展开后的绝对路径。保留现有 hooks 并按 Codex 的提示审核新命令。
+2. 在 Codex 的 vitacore stdio MCP 环境也配置相同的 PAVO_CODEX_CHAT_ROOT 与 PAVO_CONFIG。bootstrap_session 返回的 capture_status 为 client_managed 时，实际是否已暂存以本轮 UserPromptSubmit 的提示为准。其他客户端默认为 unconfirmed。无痕模式为 disabled，不提供记忆指引。
+3. 按本机路径检查 deploy/vitacore-codex-retry.service 与对应 timer，放入 ~/.config/systemd/user 后启用 timer。可手动给下列命令追加 --retry 进行补投。
+
+```sh
+/usr/bin/env PAVO_CONFIG="$HOME/workspace/code/VitaCore/.env" PAVO_CODEX_CHAT_ROOT="$HOME/Documents/Codex" "$HOME/workspace/code/VitaCore/bin/pavo" hook codex
+```
+
+**单轮跳过**可在消息开头写 `#不记录` 或 `#private`。明确的自然语言拒绝也会尽力识别。单次 MCP 调用传入 mode 只影响该调用，不能当作宿主的隐私开关。禁用自动采集时同时移除这三条钩子、MCP 环境中的目录值并停止重试定时器。需要阻止旧队列再投递时检查并清理对应的本地暂存文件。
+
+**实际保证**为已授权且成功配对的用户文本和最终回复提供重试及幂等入库。按 codex:会话ID:轮次ID 记录在 personal_life，使用 Agent 身份。工具调用、推理和图片不参与。先用 Defense 清洗，再写入仅本用户可读的 XDG_STATE_HOME/pavo/codex 目录（默认为 ~/.local/state/pavo/codex）。.pending 等待 Stop，.queue 等待送达，.receipt 仅含会话、时间与新增条数。默认计时器每五分钟重试，清理超过 24 小时的暂存与超过 7 天的回执。开始时无法核实权限、缺少事件、计划模式、中断或无最终文本时不保证采集。服务端切换至受限模式会取消待提交的内容。
+
+**验收**时分别核对 hooks/list 的信任状态、当轮上下文、回执、conversation_turns、memory_jobs 与 recall_memory。回执为 0 可能是幂等重放或遗忘拦截。Worker 可能过滤寒暄或仅生成静默提示。共同经历可另用 record_insight 精炼记录日期、经过和用户反馈，设置 thematic_scope=shared_experience 与 mention_policy=explicit_ask_only。不要把一次选择自动泛化为长期偏好。抽取和向量服务仍遵循现有 VitaCore 配置。
+
+### 明确纠正
+
+用户明确纠正时，先用 recall_memory 确认原意和目标 ID，按需用 update_memory 同步正文和变化的 object_value，再按主题召回复查。事实更新会产生新 ID，经历修订保留原发生时间。数据库事务回读验证写入和取代关系，无法判断自然语言是否准确。
+
+Codex 日常聊天遇到纠正线索时会尝试召回。若首次可见的事实 ID 在 Stop 复查时全部仍被召回，返回一次 block 请求模型判断，仅采集最终答复。提示词、关键词和排名都无法证明纠正成立。无可见事实、召回降级或命中集合改变时不拦截，禁止检索、隔离及不记录优先。其他客户端没有该 Stop 复查。

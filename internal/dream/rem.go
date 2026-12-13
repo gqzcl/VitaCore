@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/vitacore/vitacore/internal/core"
-	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
@@ -68,11 +67,14 @@ func keyword(text string) string {
 }
 
 func (d stageData) cleanLineage(ids []uuid.UUID, session, scope string) bool {
-	if len(ids) == 0 || d.noninteractive[session] || !d.hasLineage(ids, session, scope) {
+	if len(ids) == 0 || d.noninteractive[session] || d.forgotten[session] || !d.hasLineage(ids, session, scope) {
 		return false
 	}
 	for _, id := range ids {
-		if !cleanTier(d.byTurn[id].SourceTrustTier) {
+		turn := d.byTurn[id]
+		if !cleanTier(turn.SourceTrustTier) || turn.ErasedAt.Valid || d.forgotten[turn.SessionID] ||
+			(turn.SessionKind != "" && turn.SessionKind != "interactive") ||
+			(d.tenant != "" && turn.TenantID != "" && turn.TenantID != d.tenant) {
 			return false
 		}
 	}
@@ -89,46 +91,66 @@ func (d stageData) observations() (map[topicKey][]observation, int) {
 			associated[id] = true
 		}
 		if !cleanTier(ep.SourceTrustTier) || !d.cleanLineage(ep.SourceTurnIds, ep.SourceSessionID, ep.ScopeDomain) ||
+			ep.LifecycleState == "forgotten" ||
 			ep.TrustState == "rejected" || ep.TrustState == "quarantined" || ep.TrustState == "candidate" ||
 			ep.DisclosureChannel != "explicit" || ep.MentionPolicy != "proactive_ok" {
 			dropped++
 			continue
 		}
-		theme := strings.Join(words(ep.ThematicScope), " ")
-		if theme == "" || theme == "general" {
-			theme = keyword(ep.SummaryText)
-		}
-		var sources []quoteRef
-		for _, id := range ep.SourceTurnIds {
-			sources = append(sources, quoteRef{id, strings.TrimSpace(ep.SummaryText)})
-		}
-		verified := verifiedQuotes(sources, d.byTurn)
-		if theme == "" || len(verified) == 0 {
+		verified := verifyEpisodeQuotes(ep, d.byTurn)
+		if len(verified) == 0 {
 			dropped++
 			continue
 		}
-		key := topicKey{ep.ScopeDomain, theme}
+		rawTheme := strings.Join(words(ep.ThematicScope), " ")
+		added := 0
 		for _, ref := range verified {
+			theme := rawTheme
+			if theme == "" || theme == "general" || theme == "conversation" {
+				theme = keyword(ref.Text)
+				if theme == "" {
+					theme = keyword(ep.SummaryText)
+				}
+				if theme == "" && rawTheme == "conversation" {
+					theme = rawTheme
+				}
+			}
+			if theme == "" {
+				continue
+			}
+			key := topicKey{ep.ScopeDomain, theme}
 			groups[key] = append(groups[key], observation{ref, ep})
+			added++
+		}
+		if added == 0 {
+			dropped++
 		}
 	}
 	for _, turn := range d.turns {
-		if associated[turn.TurnID] || d.noninteractive[turn.SessionID] {
+		if associated[turn.TurnID] || d.noninteractive[turn.SessionID] || d.forgotten[turn.SessionID] ||
+			turn.ErasedAt.Valid || (turn.SessionKind != "" && turn.SessionKind != "interactive") ||
+			(d.tenant != "" && turn.TenantID != "" && turn.TenantID != d.tenant) {
+			continue
+		}
+		if !isUserTurn(turn) || isCodexTurn(turn) {
 			continue
 		}
 		if !cleanTier(turn.SourceTrustTier) {
 			dropped++
 			continue
 		}
-		// Standalone turns contribute bounded, standalone lines of original text.
-		for _, line := range strings.Split(turn.CleanContent, "\n") {
-			line = strings.TrimSpace(line)
-			if len(words(line)) < 4 && utf8.RuneCountInString(line) < 12 || len(line) > 1600 {
+		if _, ok := d.byTurn[turn.TurnID]; !ok {
+			continue
+		}
+		// Legacy standalone user turns contribute bounded verbatim sentences
+		// after filtering out chitchat, questions, and one-off commands.
+		for _, sentence := range splitVerbatimSentences(turn.CleanContent) {
+			if !hasStandaloneSubstance(sentence) || isChitchatOrEphemeral(sentence) {
 				continue
 			}
-			if theme := keyword(line); theme != "" {
+			if theme := keyword(sentence); theme != "" {
 				key := topicKey{turn.ScopeDomain, theme}
-				groups[key] = append(groups[key], observation{quoteRef{turn.TurnID, line}, nil})
+				groups[key] = append(groups[key], observation{quoteRef{turn.TurnID, sentence}, nil})
 			}
 		}
 	}
@@ -140,6 +162,13 @@ func collectEvidence(scope string, items []observation, turns map[uuid.UUID]sqlc
 	turnIDs, episodeIDs, sessions := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}, map[string]bool{}
 	var refs []quoteRef
 	for _, item := range items {
+		turn, ok := turns[item.quoteRef.TurnID]
+		if !ok || !isUserTurn(turn) || turn.ScopeDomain != scope {
+			continue
+		}
+		if len(verifiedQuotes([]quoteRef{item.quoteRef}, turns)) == 0 {
+			continue
+		}
 		refs = append(refs, item.quoteRef)
 		if item.episode != nil {
 			episodeIDs[item.episode.EpisodeID] = true
@@ -198,7 +227,23 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 			dropped++
 			continue
 		}
-		blocked, err := tombstonedEvidence(ctx, tx, d.tenant, support)
+		tombstoneCheckTexts := make([]string, 0, len(support.Quotes)+len(items))
+		seenText := make(map[string]bool, len(support.Quotes)+len(items))
+		for _, ref := range support.Quotes {
+			if !seenText[ref.Text] {
+				seenText[ref.Text] = true
+				tombstoneCheckTexts = append(tombstoneCheckTexts, ref.Text)
+			}
+		}
+		for _, item := range items {
+			if item.episode != nil {
+				if summary := strings.TrimSpace(item.episode.SummaryText); summary != "" && !seenText[summary] {
+					seenText[summary] = true
+					tombstoneCheckTexts = append(tombstoneCheckTexts, summary)
+				}
+			}
+		}
+		blocked, err := tombstonedTexts(ctx, tx, d.tenant, support.Scope, tombstoneCheckTexts)
 		if err != nil {
 			return nil, dropped, err
 		}
@@ -254,6 +299,9 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 		}
 		ev := evidence{Scope: edge.ScopeDomain, Turns: edge.SourceTurnIds}
 		for _, id := range ev.Turns {
+			if !isUserTurn(d.byTurn[id]) {
+				continue
+			}
 			ev.Quotes = append(ev.Quotes, quoteRef{id, strings.TrimSpace(edge.FactSentence)})
 		}
 		ev.Quotes = verifiedQuotes(ev.Quotes, d.byTurn)
@@ -287,6 +335,13 @@ func tombstonedEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev eviden
 	for _, ref := range ev.Quotes {
 		texts = append(texts, ref.Text)
 	}
+	return tombstonedTexts(ctx, tx, tenant, ev.Scope, texts)
+}
+
+func tombstonedTexts(ctx context.Context, tx pgx.Tx, tenant, scope string, texts []string) (bool, error) {
+	if len(texts) == 0 {
+		return false, nil
+	}
 	var blocked bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM memory_tombstones t, unnest($3::text[]) AS evidence(quote)
@@ -294,7 +349,7 @@ func tombstonedEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev eviden
 		AND (t.canonical_key_hash = encode(sha256(convert_to(normalize(btrim(evidence.quote), NFC), 'UTF8')), 'hex')
 			OR (t.rejected_claim <> '' AND strpos(lower(normalize(evidence.quote, NFC)),
 				lower(normalize(t.rejected_claim, NFC))) > 0))
-	)`, tenant, ev.Scope, texts).Scan(&blocked)
+	)`, tenant, scope, texts).Scan(&blocked)
 	return blocked, err
 }
 
@@ -302,14 +357,7 @@ func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev ev
 	slug := strings.ReplaceAll(key.theme, " ", "-")
 	change := modelChange{TopicSlug: slug, Title: key.theme, EdgeIDs: []uuid.UUID{}, Evidence: ev}
 	var draft strings.Builder
-	var sources []insight.Source
-	for _, ref := range ev.Quotes {
-		turn := d.byTurn[ref.TurnID]
-		if turn.Role == "user" {
-			sources = append(sources, insight.Source{ID: ref.TurnID.String(), Session: turn.SessionID, Scope: key.scope, Text: ref.Text})
-		}
-	}
-	change.Patterns = insight.Observe(sources)
+	change.Patterns = observeModelPatterns(key.scope, ev.Quotes, d.byTurn)
 	fmt.Fprintf(&draft, "# %s\n\n## Observations\n", change.Title)
 	for _, pattern := range change.Patterns {
 		fmt.Fprintf(&draft, "- 跨会话观察（非规则）：%q\n", pattern.Summary)
@@ -422,6 +470,9 @@ func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids [
 }
 
 func (e *Engine) stageRule(d stageData, key topicKey, claim string, items []observation, rules map[ruleKey]sqlcgen.ListExistingRulesForDreamRow) (proposal, bool) {
+	if isChitchatOrEphemeral(claim) {
+		return proposal{}, false
+	}
 	change := ruleChange{
 		RuleKind: "rule", Title: key.theme, Trigger: key.theme, Guidance: claim,
 		ActionBoundary: map[string]string{"scope_domain": key.scope, "execution": "requires_explicit_authorization"},
@@ -433,9 +484,26 @@ func (e *Engine) stageRule(d stageData, key topicKey, claim string, items []obse
 		return proposal{}, false
 	}
 	change.Evidence, change.Sessions = collectEvidence(key.scope, items, d.byTurn)
-	change.Recurrence = len(change.Sessions)
+	change.Recurrence = countDistinctSessions(change.Sessions)
 	change.Turns = change.Evidence.Turns
 	if len(change.Evidence.Quotes) == 0 {
+		return proposal{}, false
+	}
+	for _, ref := range change.Evidence.Quotes {
+		turn, ok := d.byTurn[ref.TurnID]
+		if !ok || !isUserTurn(turn) || turn.ScopeDomain != key.scope || !cleanTier(turn.SourceTrustTier) ||
+			turn.ErasedAt.Valid || d.forgotten[turn.SessionID] || d.noninteractive[turn.SessionID] ||
+			(turn.SessionKind != "" && turn.SessionKind != "interactive") {
+			return proposal{}, false
+		}
+	}
+	userTurns := 0
+	for _, id := range change.Evidence.Turns {
+		if turn, ok := d.byTurn[id]; ok && isUserTurn(turn) {
+			userTurns++
+		}
+	}
+	if userTurns == 0 {
 		return proposal{}, false
 	}
 
@@ -446,7 +514,7 @@ func (e *Engine) stageRule(d stageData, key topicKey, claim string, items []obse
 	}
 	change.Blessed = existing.IsUserBlessed
 	metrics := ruleMetrics{
-		evidenceDensity: float64(len(change.Evidence.Quotes)) / float64(len(change.Evidence.Turns)),
+		evidenceDensity: float64(len(change.Evidence.Quotes)) / float64(userTurns),
 		recurrence:      change.Recurrence, blessed: change.Blessed, clean: true,
 		specificity: float64(len(tokenSet(claim))) / 8,
 	}

@@ -54,10 +54,11 @@ type pairChange struct {
 }
 
 type evidence struct {
-	Scope    string      `json:"scope_domain"`
-	Turns    []uuid.UUID `json:"turn_ids"`
-	Quotes   []quoteRef  `json:"quote_refs"`
-	Episodes []uuid.UUID `json:"episode_ids,omitempty"`
+	SummaryDigest string      `json:"summary_digest,omitempty"`
+	Scope         string      `json:"scope_domain"`
+	Turns         []uuid.UUID `json:"turn_ids"`
+	Quotes        []quoteRef  `json:"quote_refs"`
+	Episodes      []uuid.UUID `json:"episode_ids,omitempty"`
 }
 
 type stageData struct {
@@ -83,6 +84,11 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 	if err != nil {
 		return fmt.Errorf("REM phase: %w", err)
 	}
+	standalone, err := stageSummaries(ctx, tx, run)
+	if err != nil {
+		return fmt.Errorf("standalone review: %w", err)
+	}
+	rem = append(rem, standalone...)
 	deep, err := data.forgetting(ctx, tx, q, e.now())
 	if err != nil {
 		return fmt.Errorf("deep forgetting pass: %w", err)

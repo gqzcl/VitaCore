@@ -385,8 +385,13 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	}
 	summary, redacted := s.Defense.clean(in.Summary)
 	summary = strings.TrimSpace(summary)
+	names := readNames(ctx, s.pool, s.tenant(in.TenantID))
+	summary = names.encode(summary)
 	if summary == "" {
 		return core.InsightResult{}, errors.New("insight summary is required")
+	}
+	if !HasStandaloneContent(summary) {
+		return core.InsightResult{}, errors.New("summarize the content; a link or path alone cannot be recalled independently")
 	}
 	in.ThematicScope, _ = s.Defense.clean(in.ThematicScope)
 	in.SubjectEntity, _ = s.Defense.clean(in.SubjectEntity)
@@ -412,6 +417,12 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 		SourceTrustTier: tier, TrustState: state, DisclosureChannel: disclosure(in.DisclosureChannel), MentionPolicy: mentionPolicy(in.MentionPolicy),
 		ImportanceScore: boundedScore(in.ImportanceScore), ArousalScore: boundedScore(in.ArousalScore),
 		EmbeddingModel: embeddingSpace(s.embedder), EmbeddingDim: embeddingDim, Embedding: vector,
+	}
+	if in.OccurredAt != nil {
+		if in.OccurredAt.IsZero() || in.OccurredAt.After(time.Now().Add(time.Minute)) {
+			return core.InsightResult{}, errors.New("occurred_at must refer to an actual past event")
+		}
+		episode.OccurredAt = timestamp(*in.OccurredAt)
 	}
 	hasFact := in.SubjectEntity != "" && in.Predicate != "" && in.ObjectValue != ""
 	fact := groundFact(FactTriple{Subject: in.SubjectEntity, Predicate: in.Predicate, Object: in.ObjectValue, Sentence: summary}, episode.OccurredAt.Time)
@@ -451,11 +462,39 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 				return err
 			}
 		}
+		if in.Kind == "event" {
+			if episode.DisclosureChannel != "explicit" || (episode.MentionPolicy == "implicit_only" || episode.MentionPolicy == "never_cross_domain") || state != "verified" {
+				return errors.New("event requires an explicit trusted account")
+			}
+			basis := "recorded"
+			if in.OccurredAt != nil {
+				basis = "explicit"
+			}
+			eventID, err := saveEvent(ctx, tx, jobPayload{TenantID: episode.TenantID, SessionID: in.SessionID, Scope: episode.ScopeDomain}, summary, episode.OccurredAt.Time, basis)
+			if err == nil {
+				result.EventID = eventID.String()
+			}
+			return err
+		}
+		if hasFact {
+			info, err := q.GetPredicateInfo(ctx, fact.Predicate)
+			if err != nil {
+				return err
+			}
+			if info.DefaultPolicy == "implicit_only" || info.DefaultPolicy == "never_cross_domain" || (info.DefaultPolicy == "explicit_ask_only" && episode.MentionPolicy == "proactive_ok") {
+				episode.MentionPolicy = info.DefaultPolicy
+			}
+		}
 		id, err := q.InsertMemoryEpisode(ctx, episode)
 		if err != nil {
 			return err
 		}
 		result.EpisodeID = id.String()
+		if strings.HasPrefix(in.SessionID, "codex:") && strings.Count(in.SessionID, ":") == 2 {
+			if _, err := tx.Exec(ctx, `INSERT INTO memory_links(tenant_id,from_id,to_id,relation) SELECT tenant_id,$4,event_id,'related' FROM experience_events WHERE tenant_id=$1 AND scope_domain=$2 AND source_session_id=$3 ON CONFLICT DO NOTHING`, episode.TenantID, episode.ScopeDomain, in.SessionID, id); err != nil {
+				return err
+			}
+		}
 		if !hasFact {
 			return nil
 		}
@@ -474,6 +513,11 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 			result.TrustState = string(sqlcgen.TrustStateEnumCandidate)
 			result.ConflictFlag = true
 			result.ConflictingEdgeIDs = conflictingIDs
+		}
+		if edge != uuid.Nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO memory_links(tenant_id,from_id,to_id,relation) VALUES($1,$2,$3,'derived_from') ON CONFLICT DO NOTHING", episode.TenantID, edge, id); err != nil {
+				return err
+			}
 		}
 		result.EdgeID = edge.String()
 		return entities.recordCooccurrences(ctx, q, episode.TenantID, episode.ScopeDomain)

@@ -3,11 +3,14 @@ import type { RecallTab, VitaCtx } from '../App';
 import type { AdminMemoriesSnapshot, AdminMemoryCounts, MemoryItem, PersonaMode, RecallPacket } from '../api/types';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { MemoryLedger } from '../components/MemoryLedger';
+import { defaultRange, evidenceDate, Observations, RangeInputs, searchOptions, TraceLine, WindowLabel } from '../components/MemoryEvidence';
+import { ReflectionPanel } from '../components/ReflectionPanel';
 import { modesFromOverview, SCOPES } from '../data/model';
 
 const SUGGEST = ['PostgreSQL 存储', '热路径 LLM', '咖啡', '双时态 infinity', '周末徒步'];
 
 const OMIT_LABEL: Record<string, string> = {
+  embed_error: '向量服务异常',
   scope_blocked: '域隔离',
   archived: '已沉底',
   budget: '预算截断',
@@ -22,6 +25,8 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [asked, setAsked] = useState('');
+  const [fields, setFields] = useState(defaultRange);
+  const [trace, setTrace] = useState(true);
   const reqSeqRef = useRef(0);
 
   const { pendingRecallTab, clearRecallTab } = ctx;
@@ -52,13 +57,15 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   }, [ctx.source, ctx.core]);
 
   const run = async (query: string) => {
-    if (!query.trim()) return;
+    const text = query.trim() || (fields.period === 'window' ? '时间线' : '');
+    if (!text) return;
     const seq = ++reqSeqRef.current;
     setBusy(true);
     setErr('');
-    setAsked(query);
+    setPacket(null);
+    setAsked(text);
     try {
-      const res = await ctx.source.recall(query.trim(), ctx.mode);
+      const res = await ctx.source.recall(text, ctx.mode, { ...searchOptions(fields), trace });
       if (seq !== reqSeqRef.current) return;
       setPacket(res);
     } catch (e) {
@@ -71,11 +78,16 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   };
 
   useEffect(() => {
-    if (asked) {
+    if (asked && tab === 'recall') {
       void run(asked);
-    } else if (ctx.source.kind === 'specimen') {
+    } else if (!asked && ctx.source.kind === 'specimen' && tab === 'recall') {
       setQ('PostgreSQL 存储');
       void run('PostgreSQL 存储');
+    } else {
+      reqSeqRef.current++;
+      setPacket(null);
+      setBusy(false);
+      setErr('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.mode, ctx.source]);
@@ -94,6 +106,10 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
           onClick={() => setTab('recall')}
         >
           召回实验
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'reflect'}
+          className={tab === 'reflect' ? 'on' : ''} onClick={() => setTab('reflect')}>
+          主题复盘
         </button>
         <button
           type="button"
@@ -115,7 +131,9 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
         </button>
       </div>
 
-      {tab !== 'recall' ? (
+      {tab === 'reflect' ? (
+        <ReflectionPanel key={ctx.mode} ctx={ctx} />
+      ) : tab !== 'recall' ? (
         <MemoryLedger ctx={ctx} view={tab} onSnapshot={handleLedgerSnapshot} />
       ) : (
         <>
@@ -128,9 +146,14 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       >
         <label htmlFor="ask">问她记得什么</label>
         <div className="ask-line">
-          <input id="ask" value={q} onChange={(e) => setQ(e.target.value)} placeholder="比如：我们为什么换掉 SQLite？" autoComplete="off" />
-          <button type="submit" className="btn-ink" disabled={busy}>{busy ? '回想中…' : '回想'}</button>
+          <input id="ask" value={q} onChange={(e) => setQ(e.target.value)} placeholder={fields.period === 'window' ? '输入关键词，留空查看区间内的事件时间线' : '比如：上周 部署、昨天发生了什么？'} autoComplete="off" />
+          <button type="submit" className="btn-ink" disabled={busy || (!q.trim() && fields.period !== 'window')}>{busy ? '回想中…' : !q.trim() && fields.period === 'window' ? '看时间线' : '回想'}</button>
         </div>
+        <div className="recall-controls">
+          <RangeInputs ctx={ctx} fields={fields} change={setFields} />
+          <label><input type="checkbox" checked={trace} onChange={(event) => setTrace(event.target.checked)} />解释排名</label>
+        </div>
+        {ctx.source.kind === 'specimen' && <p className="small">样本仅模拟关键词、记忆域与指定区间。连接实时服务后可查看相对日期解析、排名和跨会话观察。</p>}
         <div className="suggest">
           {SUGGEST.map((s) => (
             <button
@@ -168,7 +191,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
         </div>
         <div className="anat-bar">
           <div className="seg s-static" style={{ flex: 12 }}><b>Tools</b><small>ASCII 排序</small></div>
-          <div className="seg s-static" style={{ flex: 18 }}><b>L0 壳</b><small>日期粒度到日</small></div>
+          <div className="seg s-static" style={{ flex: 18 }}><b>L0 壳</b><small>静态人格</small></div>
           <div className="seg s-static" style={{ flex: 7 }}><b>锚点</b><small>Voice-DNA</small></div>
           <div className="cache-line"><span>CACHE BOUNDARY</span></div>
           <div className="seg s-hist" style={{ flex: 22 }}><b>净化历史</b><small>跨模型单句摘要</small></div>
@@ -187,6 +210,10 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
 
       {err && <div className="err-box">{err}</div>}
 
+      {packet && <>
+        <div className="result-heading"><strong>「{asked}」</strong><WindowLabel range={packet.time_window} /></div>
+        <Observations items={packet.observations} sources={packet.explicit_facts} />
+      </>}
       {packet ? (
         <div className="recall-grid">
           <Column
@@ -243,14 +270,14 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       ) : (
         !busy && (
           <div className="recall-idle">
-            <p>四路召回：语义向量 0.35 · 词法 0.20 · 两跳双时态图扩散 0.25 · L1 事实向量 0.20，单条 SQL 内做 RRF，再叠加遗忘衰减。</p>
+            <p>词法、语义和图谱按各路名次融合。勾选「解释排名」可查看明示记忆的命中路径与分数；静默线索不展示诊断。</p>
           </div>
         )
       )}
 
       {packet && (
         <section className="tail-preview">
-          <div className="anat-head"><span>这一段会被附在你下一句话的尾巴上</span><span className="mono">ephemeral tail</span></div>
+          <div className="anat-head"><span>动态尾部示意 · 不注入排名诊断</span><span className="mono">ephemeral tail</span></div>
           <pre>{renderTail(packet)}</pre>
         </section>
       )}
@@ -268,6 +295,7 @@ function renderTail(p: RecallPacket) {
   if (p.explicit_facts.length) parts.push(' <explicit_facts>', ...p.explicit_facts.map(line), ' </explicit_facts>');
   if (p.subconscious_hints.length) parts.push(' <subconscious_context>', ...p.subconscious_hints.map(line), ' </subconscious_context>');
   if (p.graveyard_warnings.length) parts.push(' <graveyard_warnings>', ...p.graveyard_warnings.map(line), ' </graveyard_warnings>');
+  for (const item of p.observations ?? []) parts.push(' <observation>跨会话观察（非规则）：' + item.summary + '</observation>');
   if (parts.length === 1) parts.push('  (空 · 本轮无注入)');
   parts.push('</vitacore_ephemeral>');
   return parts.join('\n');
@@ -294,8 +322,11 @@ function Column(props: {
       ) : (
         <ol>
           {props.items.map((it, i) => (
-            <li key={it.id} style={{ animationDelay: `${i * 60}ms` }}>
+            <li key={it.id} style={{ animationDelay: `${i * 60}ms` }}
+              {...(!props.whisper && !props.grave && { id: 'evidence-' + it.id, tabIndex: -1 })}>
+              {!props.whisper && !props.grave && <small>[{i + 1}] {evidenceDate(it)}</small>}
               <p>{it.content}</p>
+              {!props.whisper && !props.grave && it.trace && <TraceLine trace={it.trace} />}
               <div className="rmeta">
                 <span className="chip" style={{ ['--c' as string]: SCOPES.find((s) => s.id === it.scope_domain)?.hue }}>
                   {SCOPES.find((s) => s.id === it.scope_domain)?.label ?? it.scope_domain}

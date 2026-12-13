@@ -380,7 +380,7 @@ func (q *Queries) ListModelCalibrationPatches(ctx context.Context) ([]ModelCalib
 }
 
 const listPinnedMentalModels = `-- name: ListPinnedMentalModels :many
-SELECT topic_slug, title, markdown_content
+SELECT scope_domain, topic_slug, title, markdown_content
 FROM mental_models
 WHERE tenant_id = $1
   AND scope_domain = ANY($2::TEXT[])
@@ -395,6 +395,7 @@ type ListPinnedMentalModelsParams struct {
 }
 
 type ListPinnedMentalModelsRow struct {
+	ScopeDomain     string `json:"scope_domain"`
 	TopicSlug       string `json:"topic_slug"`
 	Title           string `json:"title"`
 	MarkdownContent string `json:"markdown_content"`
@@ -409,7 +410,12 @@ func (q *Queries) ListPinnedMentalModels(ctx context.Context, arg ListPinnedMent
 	items := []ListPinnedMentalModelsRow{}
 	for rows.Next() {
 		var i ListPinnedMentalModelsRow
-		if err := rows.Scan(&i.TopicSlug, &i.Title, &i.MarkdownContent); err != nil {
+		if err := rows.Scan(
+			&i.ScopeDomain,
+			&i.TopicSlug,
+			&i.Title,
+			&i.MarkdownContent,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

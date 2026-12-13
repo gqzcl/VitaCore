@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgvector/pgvector-go"
@@ -263,11 +264,32 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 			}
 			batch = cleanExtracted(w.service.Defense, batch)
 			batch.Facts = groundExtractedFacts(batch.Facts, turns)
+			if trustState(tier) == sqlcgen.TrustStateEnumVerified {
+				batch = disposition(turns, batch)
+			} else {
+				batch.Kind, batch.Method, batch.Reason = "conversation", "gate", "外部来源隔离"
+			}
 		}
 	}
 
+	if batch.Kind == routeEvent || batch.Kind == routeLesson || batch.Kind == routeFact {
+		names := readNames(ctx, w.service.pool, payload.TenantID)
+		batch.Summary = names.encode(batch.Summary)
+		batch.Process = names.encode(batch.Process)
+		batch.Cognition = names.encode(batch.Cognition)
+	}
+	if batch.Kind == routeEvent {
+		if !HasStandaloneContent(batch.Process) {
+			batch.Process = batch.Summary
+		}
+		if HasStandaloneContent(batch.Cognition) && batch.Cognition != batch.Process {
+			batch.Summary = batch.Cognition
+		} else {
+			batch.Summary = batch.Process
+		}
+	}
 	var vector *pgvector.HalfVector
-	if trustState(tier) == sqlcgen.TrustStateEnumVerified {
+	if batch.Summary != "" && trustState(tier) == sqlcgen.TrustStateEnumVerified {
 		vector = w.service.embed(ctx, batch.Summary)
 	}
 	vectors := w.service.factVectors(ctx, batch.Facts, func(fact FactTriple) bool { return extractedObjectType(fact) != "" }, trustState(tier), batch.Summary, vector)
@@ -281,15 +303,26 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 		}
 		// Completing inside the write transaction fences stale leases before any side effects.
 		completed, err := q.CompleteJob(ctx, sqlcgen.CompleteJobParams{JobID: job.JobID, FencingToken: job.FencingToken})
-		if err != nil || completed == 0 || forgotten || batch.Summary == "" {
+		if err != nil || completed == 0 || forgotten {
 			return err
 		}
-		return w.persistExtraction(ctx, tx, q, payload, turns, batch, tier, vector, vectors)
+		if batch.Kind == routeArchive {
+			if err := stageArchive(ctx, tx, q, payload, turns, &batch); err != nil {
+				return err
+			}
+		}
+		var ep uuid.UUID
+		if batch.Summary != "" {
+			if err := w.persistExtraction(ctx, tx, q, payload, turns, batch, tier, vector, vectors, &ep); err != nil {
+				return err
+			}
+		}
+		return routeJob(ctx, tx, job.JobID, payload.TenantID, batch, ep)
 	})
 }
 
 func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, payload jobPayload,
-	turns []sqlcgen.ConversationTurn, batch ExtractedBatch, tier sqlcgen.SourceTrustTierEnum, vector *pgvector.HalfVector, vectors map[string]*pgvector.HalfVector) error {
+	turns []sqlcgen.ConversationTurn, batch ExtractedBatch, tier sqlcgen.SourceTrustTierEnum, vector *pgvector.HalfVector, vectors map[string]*pgvector.HalfVector, saved *uuid.UUID) error {
 	model := embeddingSpace(w.service.embedder)
 	claims, err := q.ListActiveTombstoneClaims(ctx, sqlcgen.ListActiveTombstoneClaimsParams{
 		TenantID: payload.TenantID, ScopeDomain: payload.Scope,
@@ -308,9 +341,18 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		channel = sqlcgen.DisclosureChannelEnumExplicit
 		policy = sqlcgen.MentionPolicyEnumProactiveOk
 	}
+	theme := "conversation"
+	if batch.Kind == routeEvent || batch.Kind == routeLesson {
+		theme = map[string]string{routeEvent: "shared_experience", routeLesson: "lesson"}[batch.Kind]
+		channel = sqlcgen.DisclosureChannelEnumExplicit
+		policy = sqlcgen.MentionPolicyEnumExplicitAskOnly
+		if batch.Kind == routeLesson && payload.Scope != "personal_life" {
+			policy = sqlcgen.MentionPolicyEnumProactiveOk
+		}
+	}
 	episode := sqlcgen.InsertMemoryEpisodeParams{
-		TenantID: payload.TenantID, ScopeDomain: payload.Scope, ThematicScope: "conversation", SummaryText: batch.Summary,
-		SourceSessionID: payload.SessionID, SourceTurnIds: payload.TurnIDs, OccurredAt: turns[len(turns)-1].CreatedAt,
+		TenantID: payload.TenantID, ScopeDomain: payload.Scope, ThematicScope: theme, SummaryText: batch.Summary,
+		SourceSessionID: payload.SessionID, SourceTurnIds: payload.TurnIDs, OccurredAt: timestamp(episodeAnchor(turns, batch)),
 		SourceTrustTier: tier, TrustState: state, DisclosureChannel: channel,
 		MentionPolicy: policy, ImportanceScore: boundedScore(batch.Importance), ArousalScore: boundedScore(batch.Arousal),
 		EmbeddingModel: model, EmbeddingDim: embeddingDim, Embedding: vector,
@@ -329,11 +371,17 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		if v := vectors[fact.Sentence]; v != nil {
 			tombstoneVectors = append(tombstoneVectors, v.String())
 		}
-		if _, err := q.GetPredicateInfo(ctx, fact.Predicate); err != nil {
+		info, err := q.GetPredicateInfo(ctx, fact.Predicate)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
 			return err
+		}
+		if info.DefaultPolicy == "implicit_only" || info.DefaultPolicy == "never_cross_domain" {
+			episode.MentionPolicy = info.DefaultPolicy
+		} else if info.DefaultPolicy == "explicit_ask_only" && episode.MentionPolicy == "proactive_ok" {
+			episode.MentionPolicy = info.DefaultPolicy
 		}
 		facts = append(facts, fact)
 	}
@@ -341,6 +389,31 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		match, err := batchVectorTombstone(ctx, tx, payload, model, tombstoneVectors)
 		if err != nil || match {
 			return err
+		}
+	}
+	var eventID uuid.UUID
+	if state == "verified" && episode.MentionPolicy != "implicit_only" && episode.MentionPolicy != "never_cross_domain" && (batch.Kind == routeEvent || batch.Kind == routeLesson || batch.Kind == routeFact) {
+		process := batch.Process
+		if !HasStandaloneContent(process) {
+			process = userMaterial(turns)
+		}
+		if blocked(process) {
+			return nil
+		}
+		if HasStandaloneContent(process) {
+			at := episodeAnchor(turns, batch)
+			basis := "recorded"
+			if !at.Equal(turns[len(turns)-1].CreatedAt.Time) {
+				basis = "period"
+			}
+			eventID, err = saveEvent(ctx, tx, payload, process, at, basis)
+			if err != nil {
+				return err
+			}
+			if batch.Kind == routeEvent && batch.Summary == batch.Process && len(facts) == 0 {
+				*saved = eventID
+				return nil
+			}
 		}
 	}
 	for _, turn := range turns {
@@ -367,6 +440,12 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if err != nil {
 		return fmt.Errorf("insert extracted episode: %w", err)
 	}
+	*saved = episodeID
+	if eventID != uuid.Nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO memory_links(tenant_id,from_id,to_id,relation) VALUES($1,$2,$3,'derived_from') ON CONFLICT DO NOTHING`, payload.TenantID, episodeID, eventID); err != nil {
+			return err
+		}
+	}
 	if len(facts) == 0 {
 		return nil
 	}
@@ -379,7 +458,7 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 		factEpisode := episode
 		factEpisode.SourceTurnIds = nil
 		for _, turn := range turns {
-			if (turn.Role == "user" || turn.Role == "") && eligibleTurn(turn) && strings.Contains(turn.CleanContent, fact.Sentence) {
+			if (turn.Role == "user" || turn.Role == "") && eligibleTurn(turn) && directStatement(turn.CleanContent, fact.Sentence, fact.Predicate) {
 				if len(factEpisode.SourceTurnIds) == 0 {
 					factEpisode.OccurredAt = turn.CreatedAt
 				}
@@ -387,9 +466,14 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 			}
 		}
 		kind := extractedObjectType(fact)
-		_, conflict, _, err := persistFact(ctx, tx, q, factEpisode, fact, kind != "", kind, state, vectors, &entities)
+		factID, conflict, _, err := persistFact(ctx, tx, q, factEpisode, fact, kind != "", kind, state, vectors, &entities)
 		if err != nil {
 			return fmt.Errorf("insert extracted fact: %w", err)
+		}
+		if factID != uuid.Nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO memory_links(tenant_id,from_id,to_id,relation) VALUES($1,$2,$3,'derived_from') ON CONFLICT DO NOTHING`, payload.TenantID, factID, episodeID); err != nil {
+				return err
+			}
 		}
 		conflicted = conflicted || conflict
 	}
@@ -463,7 +547,7 @@ func groundExtractedFacts(facts []FactTriple, turns []sqlcgen.ConversationTurn) 
 	out := facts[:0]
 	for _, fact := range facts {
 		for _, turn := range turns {
-			if (turn.Role == "user" || turn.Role == "") && eligibleTurn(turn) && strings.Contains(turn.CleanContent, fact.Sentence) {
+			if (turn.Role == "user" || turn.Role == "") && eligibleTurn(turn) && directStatement(turn.CleanContent, fact.Sentence, fact.Predicate) {
 				out = append(out, groundFact(fact, turn.CreatedAt.Time))
 				break
 			}

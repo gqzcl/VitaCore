@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { VitaCtx } from '../App';
+import {
+  ANONYMOUS_MOTE_TEXT,
+  describeCoreEmptyState,
+  EXPLICIT_ASK_ONLY_MOTE_TEXT,
+  summarizeCoreTide,
+} from '../api/source';
 import type { AdminMemoryCounts, PersonaMode } from '../api/types';
 import { CoreField } from '../components/CoreField';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { FuseGauge } from '../components/FuseGauge';
 import { enginesFromOverview, modesFromOverview, SCOPES, type Mote } from '../data/model';
-import { LIFE_LABEL, lifeState, retention, strengthDays, type LifeState } from '../lib/forgetting';
+import { LIFE_LABEL, type LifeState } from '../lib/forgetting';
 import { greet, SLOT_TITLE, slotOf } from '../lib/voice';
+import './CoreRoom.css';
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -17,40 +24,91 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const engines = enginesFromOverview(personaOverview);
   const [engine, setEngine] = useState(() => engines[0]?.id ?? 'claude');
   const [swapTick, setSwapTick] = useState(0);
-  const [memCounts, setMemCounts] = useState<AdminMemoryCounts | null>(null);
+  const [fetchedCounts, setFetchedCounts] = useState<AdminMemoryCounts | null>(null);
   const now = new Date();
+  const face = faces.find((f) => f.id === mode) ?? faces[0];
+  const blocked = persona?.blocked_domains ?? face?.blocked ?? [];
+  const allowed = persona?.allowed_domains ?? face?.allowed ?? [];
+  const isIncognito = mode === 'incognito' || face?.isolation === 'incognito' || blocked.includes('*');
+  const isWorkIsolated = !isIncognito && (face?.isolation === 'work_isolated' || blocked.includes('personal_life'));
+  const coreReady = Boolean(core && (!core.mode || core.mode === mode));
 
   useEffect(() => {
+    if (source.kind === 'live') {
+      if (
+        !coreReady ||
+        core?.briefingError ||
+        isIncognito ||
+        core?.adminCounts !== undefined ||
+        core?.adminRestricted ||
+        !ctx.capabilities.isAdmin
+      ) {
+        setFetchedCounts(null);
+        return;
+      }
+    }
     let alive = true;
-    ctx.source
+    source
       .adminMemories({ limit: 1, include_quarantined: false })
       .then((res) => {
-        if (alive) setMemCounts(res.counts);
+        if (alive) setFetchedCounts(res.counts);
       })
       .catch(() => {
-        if (alive) setMemCounts(null);
+        if (alive) setFetchedCounts(null);
       });
     return () => {
       alive = false;
     };
-  }, [ctx.source, core]);
-  const face = faces.find((f) => f.id === mode) ?? faces[0];
-  const blocked = persona?.blocked_domains ?? face?.blocked ?? [];
-  const allowed = persona?.allowed_domains ?? face?.allowed ?? [];
-  const motes = core?.motes ?? [];
+  }, [source, core, coreReady, isIncognito, ctx.capabilities.isAdmin]);
 
-  const census = useMemo(() => {
-    const c: Record<LifeState, number> = { active: 0, deprioritised: 0, archived: 0, pinned: 0 };
-    motes.forEach((m) => {
-      if (m.kind === 'rule') return;
-      c[lifeState(retention(m.ageDays, strengthDays(m)), m.pinned)]++;
+  const memCounts = !coreReady || isIncognito || core?.briefingError ? null : (core?.adminCounts ?? fetchedCounts);
+  const rawMotes = coreReady ? (core?.motes ?? []) : [];
+  const fieldMotes = useMemo(() => {
+    if (source.kind !== 'live') return rawMotes;
+    if (isIncognito || core?.briefingError) return [];
+    return rawMotes.filter((m) => {
+      const scope = String(m.scope).trim().toLowerCase();
+      if (blocked.includes('*') || blocked.includes(scope)) return false;
+      if (isWorkIsolated && (scope === 'personal_life' || scope === 'diary')) return false;
+      return true;
     });
-    return c;
-  }, [motes]);
-  const total = Object.values(census).reduce((a, b) => a + b, 0) || 1;
+  }, [source.kind, rawMotes, isIncognito, core?.briefingError, blocked, isWorkIsolated]);
+
+  const activeSelected = useMemo(() => {
+    if (!selected) return null;
+    const found = fieldMotes.find((m) => m.id === selected.id) ?? null;
+    if (!found) return null;
+    if (blocked.includes('*') || blocked.includes(String(found.scope))) return null;
+    return found;
+  }, [selected, fieldMotes, blocked]);
+
+  useEffect(() => {
+    setSelected(null);
+  }, [mode, source]);
+
+  const { census, visibleCount, ruleCount } = useMemo(
+    () => summarizeCoreTide(fieldMotes, blocked),
+    [fieldMotes, blocked]
+  );
+  const emptyNotice = useMemo(
+    () =>
+      describeCoreEmptyState({
+        sourceKind: source.kind,
+        core,
+        mode,
+        visibleCount,
+        isIncognito,
+        isWorkIsolated,
+        memCounts,
+      }),
+    [source.kind, core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts]
+  );
+  const totalStored = memCounts ? memCounts.episodes_total + memCounts.edges_total : null;
+  const pendingTotal = memCounts
+    ? memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals
+    : 0;
   const sealText = ` L0 · ${persona?.persona_id ?? 'persona'} @ ${(persona?.git_commit_sha ?? '').slice(0, 7)} · READ-ONLY · 仅人类可改 ·`;
   const eng = engines.find((e) => e.id === engine) ?? engines[0];
-  const ruleCount = motes.filter((m) => m.kind === 'rule').length;
 
   return (
     <div className="core-room">
@@ -99,20 +157,34 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
 
       <section className="core-center">
         <CoreField
-          motes={motes}
-          graph={core?.graph ?? { seed_entities: [], edges: [] }}
-          graveyard={core?.graveyard ?? []}
+          motes={fieldMotes}
+          graph={coreReady && !core?.briefingError && !isIncognito ? (core?.graph ?? { seed_entities: [], edges: [] }) : { seed_entities: [], edges: [] }}
+          graveyard={coreReady && !core?.briefingError && !isIncognito ? (core?.graveyard ?? []) : []}
           blocked={blocked}
           sealText={sealText}
           swapTick={swapTick}
           theme={ctx.theme}
-          selectedId={selected?.id}
+          selectedId={activeSelected?.id}
           onSelect={setSelected}
         />
-        {core && motes.length === 0 && (
-          <div className="core-empty">
-            <b>她还没有记忆。</b>
-            <span>通过代理网关或 MCP 和她聊几句，Worker 会把对话异步沉淀到这里。</span>
+        {emptyNotice && (
+          <div className={`core-empty core-empty-${emptyNotice.tone}`} role={emptyNotice.tone === 'error' ? 'alert' : 'status'}>
+            <b>{emptyNotice.title}</b>
+            <span>{emptyNotice.detail}</span>
+            {(emptyNotice.canRetry || emptyNotice.canOpenStream) && (
+              <div className="core-empty-actions">
+                {emptyNotice.canRetry && (
+                  <button type="button" className="btn-ghost" onClick={() => ctx.reloadCore()}>
+                    重试读取
+                  </button>
+                )}
+                {emptyNotice.canOpenStream && (
+                  <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('stream')}>
+                    查看记忆流水 →
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
         <div className="legend">
@@ -163,11 +235,14 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         </div>
 
         <div className="card">
-          <div className="card-h">记忆潮汐<span>{total} 粒</span></div>
-          <div className="tide">
-            {(['pinned', 'active', 'deprioritised', 'archived'] as LifeState[]).map((k) => (
-              <i key={k} className={`tide-${k}`} style={{ flexGrow: census[k] || 0.0001 }} title={`${LIFE_LABEL[k]} ${census[k]}`} />
-            ))}
+          <div className="card-h">记忆潮汐<span>当前展示 {visibleCount} 粒</span></div>
+          <div className={visibleCount === 0 ? 'tide tide-empty' : 'tide'}>
+            {visibleCount > 0 &&
+              (['pinned', 'active', 'deprioritised', 'archived'] as LifeState[])
+                .filter((k) => census[k] > 0)
+                .map((k) => (
+                  <i key={k} className={`tide-${k}`} style={{ flexGrow: census[k] }} title={`${LIFE_LABEL[k]} ${census[k]}`} />
+                ))}
           </div>
           <div className="tide-legend">
             {(['pinned', 'active', 'deprioritised', 'archived'] as LifeState[]).map((k) => (
@@ -177,22 +252,33 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
               </span>
             ))}
           </div>
+          <p className="small core-card-note">
+            仅计当前情境画布展示的可见记忆，不等同于全库总存量。
+          </p>
         </div>
 
         <div className="card focus-card">
-          {selected ? (
+          {activeSelected ? (
             <>
               <div className="card-h">
-                {SCOPES.find((s) => s.id === selected.scope)?.label ?? selected.scope} · {selected.channel === 'subconscious' ? '潜意识' : '明示'}
+                {SCOPES.find((s) => s.id === activeSelected.scope)?.label ?? activeSelected.scope} · {activeSelected.channel === 'subconscious' ? '潜意识' : '明示'}
                 <button className="link" onClick={() => setSelected(null)}>×</button>
               </div>
-              <p className="focus-text">{selected.text}</p>
-              <ForgettingCurve input={selected} ageDays={selected.ageDays} pinned={selected.pinned} />
+              <p
+                className={
+                  activeSelected.text === ANONYMOUS_MOTE_TEXT || activeSelected.text === EXPLICIT_ASK_ONLY_MOTE_TEXT
+                    ? 'focus-text focus-text-redacted'
+                    : 'focus-text'
+                }
+              >
+                {activeSelected.text}
+              </p>
+              <ForgettingCurve input={activeSelected} ageDays={activeSelected.ageDays} pinned={activeSelected.pinned} />
               <div className="focus-meta">
-                <span>重要度 {selected.importance.toFixed(2)}</span>
-                <span>唤起度 {selected.arousal.toFixed(2)}</span>
-                <span>被想起 {selected.recallCount} 次</span>
-                {selected.contradictions > 0 && <span className="red">被纠正 {selected.contradictions} 次</span>}
+                <span>重要度 {activeSelected.importance.toFixed(2)}</span>
+                <span>唤起度 {activeSelected.arousal.toFixed(2)}</span>
+                <span>被想起 {activeSelected.recallCount} 次</span>
+                {activeSelected.contradictions > 0 && <span className="red">被纠正 {activeSelected.contradictions} 次</span>}
               </div>
             </>
           ) : (
@@ -209,20 +295,25 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="card ledger-teaser">
           <div className="card-h">
             记忆归属于模型
-            <span>{memCounts ? `${memCounts.episodes_total + memCounts.edges_total} 条` : '查看流水'}</span>
+            <span>{totalStored !== null ? `全库存量 ${totalStored} 条` : '查看流水'}</span>
           </div>
           <p className="small">
             模型写入的无冲突记忆默认即时生效，并可在对话中自纠；仅排他冲突与不可信工具输出进入待审队列。
           </p>
+          {memCounts && (
+            <div className="core-stock-meta">
+              <span>情景 {memCounts.episodes_total}</span>
+              <span>事实边 {memCounts.edges_total}</span>
+              {memCounts.quarantined_total > 0 && <span>隔离 {memCounts.quarantined_total}</span>}
+            </div>
+          )}
           <div className="ledger-teaser-actions">
             <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('stream')}>
               记忆流水 →
             </button>
             <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('pending')}>
               待审队列
-              {memCounts && memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals > 0
-                ? ` (${memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals})`
-                : ''}
+              {pendingTotal > 0 ? ` (${pendingTotal})` : ''}
             </button>
           </div>
         </div>

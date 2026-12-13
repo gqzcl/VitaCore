@@ -21,7 +21,10 @@ type reflectionRow = sqlcgen.ReflectionEvidenceRow
 const reflectionReason = "evidence-backed reflection"
 
 func invalidateReflections(ctx context.Context, tx pgx.Tx, tenant string, changed []uuid.UUID) error {
-	_, err := tx.Exec(ctx, `UPDATE memory_edit_proposals p
+	if err := invalidateSummaryDrafts(ctx, tx, tenant, changed); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `WITH invalidated AS (UPDATE memory_edit_proposals p
 		SET proposed_change='{"redacted":true,"reason":"evidence_changed"}'::jsonb,
 		    status=CASE WHEN status='pending' THEN 'rejected' ELSE status END,
 		    decided_at=coalesce(decided_at,now())
@@ -38,13 +41,21 @@ func invalidateReflections(ctx context.Context, tx pgx.Tx, tenant string, change
 				SELECT 1 FROM kg_edges g WHERE g.tenant_id=p.tenant_id AND g.edge_id=typed.id
 				  AND g.scope_domain=p.scope_domain AND upper_inf(g.system_period)
 				  AND g.trust_state IN ('verified','corroborated')
-			))`, tenant, reflectionReason, changed)
+			)) RETURNING proposal_id, scope_domain, status)
+		DELETE FROM mental_models m USING invalidated p
+		WHERE p.status='accepted' AND m.tenant_id=$1 AND m.scope_domain=p.scope_domain
+		  AND m.topic_slug='reflection-' || p.proposal_id::text`, tenant, reflectionReason, changed)
 	return err
 }
 
 func (s *Service) ReflectSynthesis(ctx context.Context, req core.ReflectSynthesisRequest) (core.ReflectSynthesisResult, error) {
 	topic, _ := s.clean(req.Topic)
 	topic = strings.TrimSpace(topic)
+	if req.TimeWindow == nil {
+		if trimmed, win := resolveRecallTime(topic, core.RecallRequest{}, time.Now()); win != nil && trimmed != "" {
+			topic, req.TimeWindow = trimmed, win
+		}
+	}
 	result := core.ReflectSynthesisResult{Topic: topic, TimeWindow: req.TimeWindow}
 	if topic == "" || len(topic) > 512 {
 		return result, errors.New("reflection topic is required (max 512 bytes)")
@@ -80,24 +91,23 @@ func (s *Service) ReflectSynthesis(ctx context.Context, req core.ReflectSynthesi
 		if err != nil {
 			return err
 		}
+		// Render only the display copy. Review digests always use canonical content.
+		if req.ReadOnly {
+			names, err := ReadParticipants(ctx, q, tenant)
+			if err != nil {
+				return err
+			}
+			for i, v := range rows {
+				rows[i].Content = names.render(v.Content, v.ScopeDomain)
+			}
+		}
 		analyzeEvidence(&result, rows)
 		result.Synthesized = renderReflection(result)
-		if req.ReadOnly || len(result.Conflicts) > 0 || len(rows) == 0 {
+		if req.ReadOnly || !canStageReflection(rows, result) {
 			return nil
 		}
 		scope := rows[0].ScopeDomain
-		var fact, episode bool
-		for _, row := range rows {
-			if row.ScopeDomain != scope {
-				return nil
-			}
-			fact = fact || row.Kind == "fact"
-			episode = episode || row.Kind == "episode"
-		}
-		if !(fact && episode) && len(result.Observations) == 0 {
-			return nil
-		}
-		draft, err := json.Marshal(map[string]any{"topic": topic, "markdown_content": result.Synthesized, "evidence_ids": result.EvidenceIDs, "time_window": req.TimeWindow})
+		draft, err := json.Marshal(reflectionDraft{topic, result.Synthesized, result.EvidenceIDs, req.TimeWindow})
 		if err != nil {
 			return err
 		}
@@ -112,6 +122,67 @@ func (s *Service) ReflectSynthesis(ctx context.Context, req core.ReflectSynthesi
 		return core.ReflectSynthesisResult{}, err
 	}
 	return result, nil
+}
+
+type reflectionDraft struct {
+	Topic       string             `json:"topic"`
+	Markdown    string             `json:"markdown_content"`
+	EvidenceIDs []string           `json:"evidence_ids"`
+	TimeWindow  *core.RecallWindow `json:"time_window"`
+}
+
+func canStageReflection(rows []reflectionRow, result core.ReflectSynthesisResult) bool {
+	if len(result.Conflicts) > 0 || len(rows) == 0 {
+		return false
+	}
+	var fact, episode bool
+	for _, row := range rows {
+		if row.ScopeDomain != rows[0].ScopeDomain {
+			return false
+		}
+		fact = fact || row.Kind == "fact"
+		episode = episode || row.Kind == "episode"
+	}
+	return fact && episode || len(result.Observations) > 0
+}
+
+func (s *Service) applyReflection(ctx context.Context, tx pgx.Tx, tenant string, prop core.MemoryEditProposalRecord) error {
+	var draft reflectionDraft
+	if json.Unmarshal(prop.ProposedChange, &draft) != nil || draft.Topic == "" || len(draft.Topic) > 512 || !draft.TimeWindow.Valid() {
+		return ErrMemoryChanged
+	}
+	result := core.ReflectSynthesisResult{Topic: draft.Topic, TimeWindow: draft.TimeWindow}
+	rows, err := gatherEvidence(ctx, sqlcgen.New(tx), tenant, []string{prop.ScopeDomain}, &result)
+	if err != nil {
+		return err
+	}
+	analyzeEvidence(&result, rows)
+	if !canStageReflection(rows, result) || !slices.Equal(result.EvidenceIDs, draft.EvidenceIDs) {
+		return ErrMemoryChanged
+	}
+	markdown, _ := s.clean(renderReflection(result))
+	if markdown != draft.Markdown {
+		return ErrMemoryChanged
+	}
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	_, err = tx.Exec(ctx, `WITH sources AS (
+		SELECT episode_id AS id, source_session_id, source_turn_ids, false AS fact
+		FROM memory_episodes WHERE tenant_id=$1 AND scope_domain=$2 AND episode_id=ANY($6::uuid[])
+		UNION ALL
+		SELECT edge_id, source_session_id, source_turn_ids, true
+		FROM kg_edges WHERE tenant_id=$1 AND scope_domain=$2 AND edge_id=ANY($6::uuid[])
+	)
+	INSERT INTO mental_models (tenant_id, scope_domain, topic_slug, title, markdown_content,
+		evidence_count, source_edge_ids, evidence_session_ids, evidence_turn_ids)
+	VALUES ($1, $2, $3, $4, $5, cardinality($6::uuid[]),
+		ARRAY(SELECT id FROM sources WHERE fact),
+		ARRAY(SELECT DISTINCT source_session_id FROM sources WHERE source_session_id <> ''),
+		ARRAY(SELECT DISTINCT unnest(source_turn_ids) FROM sources))`,
+		tenant, prop.ScopeDomain, "reflection-"+prop.ProposalID, draft.Topic, markdown, ids)
+	return err
 }
 
 func gatherEvidence(ctx context.Context, q *sqlcgen.Queries, tenant string, scopes []string, result *core.ReflectSynthesisResult) ([]reflectionRow, error) {
@@ -237,31 +308,197 @@ func analyzeEvidence(result *core.ReflectSynthesisResult, rows []reflectionRow) 
 		}
 	}
 	result.Observations = insight.Observe(sources)
+	detectCausalConflicts(result)
 	if len(result.Conflicts) == 0 {
 		joinCauses(result)
 	}
 	temporalRelations(result, rows)
 }
 
+type causalEdge struct {
+	from, to string
+	rel      core.EvidenceRelation
+}
+
+func causalGraph(relations []core.EvidenceRelation) (map[string]map[string][]causalEdge, map[string][]core.EvidenceRelation, map[string]map[[2]string]bool) {
+	adj := map[string]map[string][]causalEdge{}
+	denied := map[string][]core.EvidenceRelation{}
+	direct := map[string]map[[2]string]bool{}
+	for _, rel := range relations {
+		u, v := insight.Key(rel.From), insight.Key(rel.To)
+		if u == "" || v == "" {
+			continue
+		}
+		switch rel.Kind {
+		case "reported_cause":
+			if adj[rel.Scope] == nil {
+				adj[rel.Scope] = map[string][]causalEdge{}
+				direct[rel.Scope] = map[[2]string]bool{}
+			}
+			adj[rel.Scope][u] = append(adj[rel.Scope][u], causalEdge{from: u, to: v, rel: rel})
+			direct[rel.Scope][[2]string{u, v}] = true
+		case "denied_cause":
+			denied[rel.Scope] = append(denied[rel.Scope], rel)
+		}
+	}
+	return adj, denied, direct
+}
+
+func findCausalPath(adj map[string][]causalEdge, start, target string) ([]core.EvidenceRelation, bool) {
+	if start == "" || target == "" {
+		return nil, false
+	}
+	type step struct {
+		node string
+		path []core.EvidenceRelation
+	}
+	visited := map[string]bool{start: true}
+	queue := []step{{node: start}}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, edge := range adj[cur.node] {
+			nextPath := append(slices.Clone(cur.path), edge.rel)
+			if edge.to == target {
+				return nextPath, true
+			}
+			if !visited[edge.to] {
+				visited[edge.to] = true
+				queue = append(queue, step{node: edge.to, path: nextPath})
+			}
+		}
+	}
+	return nil, false
+}
+
+func mergeEvidenceIDs(rels ...core.EvidenceRelation) []string {
+	var ids []string
+	for _, rel := range rels {
+		for _, id := range rel.EvidenceIDs {
+			if id != "" && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+func detectCausalConflicts(result *core.ReflectSynthesisResult) {
+	adj, _, direct := causalGraph(result.Relations)
+	seenCycle := map[string]bool{}
+	for _, rel := range result.Relations {
+		if rel.Kind != "reported_cause" {
+			continue
+		}
+		u, v := insight.Key(rel.From), insight.Key(rel.To)
+		if u == "" || v == "" {
+			continue
+		}
+		path, ok := findCausalPath(adj[rel.Scope], v, u)
+		if !ok {
+			continue
+		}
+		nodes := []string{u, v}
+		for _, edge := range path {
+			if key := insight.Key(edge.To); !slices.Contains(nodes, key) {
+				nodes = append(nodes, key)
+			}
+		}
+		slices.Sort(nodes)
+		sig := rel.Scope + "\x00" + strings.Join(nodes, "\x00")
+		if seenCycle[sig] {
+			continue
+		}
+		seenCycle[sig] = true
+		all := append([]core.EvidenceRelation{rel}, path...)
+		result.Conflicts = append(result.Conflicts, core.EvidenceRelation{
+			Kind:        "causal_disagreement",
+			Scope:       rel.Scope,
+			From:        rel.From,
+			To:          rel.To,
+			EvidenceIDs: mergeEvidenceIDs(all...),
+		})
+	}
+	for _, rel := range result.Relations {
+		if rel.Kind != "denied_cause" {
+			continue
+		}
+		u, v := insight.Key(rel.From), insight.Key(rel.To)
+		if u == "" || v == "" || direct[rel.Scope][[2]string{u, v}] {
+			continue
+		}
+		path, ok := findCausalPath(adj[rel.Scope], u, v)
+		if !ok {
+			continue
+		}
+		all := append(path, rel)
+		result.Conflicts = append(result.Conflicts, core.EvidenceRelation{
+			Kind:        "causal_disagreement",
+			Scope:       rel.Scope,
+			From:        rel.From,
+			To:          rel.To,
+			EvidenceIDs: mergeEvidenceIDs(all...),
+		})
+	}
+}
+
 func joinCauses(result *core.ReflectSynthesisResult) {
 	links := result.Relations
+	adj, denied, _ := causalGraph(links)
+	reaches := func(scope, start, target string) bool {
+		if start == target {
+			return true
+		}
+		_, ok := findCausalPath(adj[scope], start, target)
+		return ok
+	}
 	for _, first := range links {
 		if first.Kind != "reported_cause" {
 			continue
 		}
+		a, b := insight.Key(first.From), insight.Key(first.To)
+		if a == "" || b == "" || a == b {
+			continue
+		}
 		for _, second := range links {
-			if second.Kind != "reported_cause" || first.Scope != second.Scope ||
-				insight.Key(first.To) != insight.Key(second.From) || insight.Key(first.From) == insight.Key(second.To) {
+			if second.Kind != "reported_cause" || first.Scope != second.Scope {
 				continue
 			}
-			ids := slices.Clone(first.EvidenceIDs)
-			for _, id := range second.EvidenceIDs {
-				if !slices.Contains(ids, id) {
-					ids = append(ids, id)
+			c := insight.Key(second.To)
+			if b != insight.Key(second.From) || c == "" || b == c || a == c {
+				continue
+			}
+			if _, cycle := findCausalPath(adj[first.Scope], b, a); cycle {
+				continue
+			}
+			if _, cycle := findCausalPath(adj[first.Scope], c, b); cycle {
+				continue
+			}
+			if _, cycle := findCausalPath(adj[first.Scope], c, a); cycle {
+				continue
+			}
+			contradicted := false
+			for _, d := range denied[first.Scope] {
+				du, dv := insight.Key(d.From), insight.Key(d.To)
+				if du == "" || dv == "" {
+					continue
+				}
+				if (du == a && dv == b) || (du == b && dv == c) || (reaches(first.Scope, du, a) && reaches(first.Scope, c, dv)) {
+					contradicted = true
+					break
 				}
 			}
-			result.Relations = append(result.Relations, core.EvidenceRelation{Kind: "possible_chain", Scope: first.Scope,
-				From: first.From, Via: first.To, To: second.To, EvidenceIDs: ids})
+			if contradicted {
+				continue
+			}
+			result.Relations = append(result.Relations, core.EvidenceRelation{
+				Kind:        "possible_chain",
+				Scope:       first.Scope,
+				From:        first.From,
+				Via:         first.To,
+				To:          second.To,
+				EvidenceIDs: mergeEvidenceIDs(first, second),
+			})
 			if len(result.Relations)-len(links) >= 4 {
 				return
 			}
@@ -271,30 +508,43 @@ func joinCauses(result *core.ReflectSynthesisResult) {
 
 func temporalRelations(result *core.ReflectSynthesisResult, rows []reflectionRow) {
 	ordered := slices.Clone(rows)
-	slices.SortStableFunc(ordered, func(left, right reflectionRow) int { return left.EventTime.Time.Compare(right.EventTime.Time) })
-	type group struct{ scope, session, subject, predicate string }
+	slices.SortStableFunc(ordered, func(left, right reflectionRow) int {
+		if left.EventTime.Valid != right.EventTime.Valid {
+			if !left.EventTime.Valid {
+				return 1
+			}
+			return -1
+		}
+		return left.EventTime.Time.Compare(right.EventTime.Time)
+	})
+	type group struct{ kind, scope, session, subject, predicate string }
 	previous := map[group]reflectionRow{}
 	for _, row := range ordered {
-		key := group{scope: row.ScopeDomain}
+		if !row.EventTime.Valid {
+			continue
+		}
+		key := group{kind: row.Kind, scope: row.ScopeDomain}
 		if row.Kind == "episode" {
-			if row.SourceSessionID == "" {
+			if strings.TrimSpace(row.SourceSessionID) == "" {
 				continue
 			}
-			key.session = row.SourceSessionID
-		} else {
-			if !row.IsExclusive {
+			key.session = insight.SessionKey(row.SourceSessionID)
+		} else if row.Kind == "fact" {
+			if !row.IsExclusive || row.Subject == "" || row.Predicate == "" {
 				continue
 			}
 			key.subject, key.predicate = row.Subject, row.Predicate
+		} else {
+			continue
 		}
 		prior, ok := previous[key]
 		previous[key] = row
-		if !ok || !prior.EventTime.Time.Before(row.EventTime.Time) {
+		if !ok || prior.ID == row.ID || !prior.EventTime.Time.Before(row.EventTime.Time) {
 			continue
 		}
 		kind := "before"
 		if row.Kind == "fact" {
-			if !prior.ValidTo.Valid || prior.ValidTo.Time.After(row.EventTime.Time) || prior.ObjectKey == row.ObjectKey {
+			if !prior.ValidTo.Valid || prior.ValidTo.Time.Before(prior.EventTime.Time) || prior.ValidTo.Time.After(row.EventTime.Time) || prior.ObjectKey == row.ObjectKey {
 				continue
 			}
 			kind = "value_changed"

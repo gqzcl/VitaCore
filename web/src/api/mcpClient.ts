@@ -1,5 +1,7 @@
 import {
   type AdminMemoriesSnapshot,
+  type ExtractionConfig,
+  type ExtractionEdit,
   type ForgetResult,
   HealthCheckResult,
   HealthStatus,
@@ -320,6 +322,32 @@ export class VitaCoreMcpClient {
 
   async getPersonaOverview(options?: McpRequestOptions): Promise<PersonaOverview> {
     return this.adminJson<PersonaOverview>('/admin/api/persona/overview', { method: 'GET' }, options);
+  }
+
+  bindEventPerson(edit: {event_id:string; expected:string; start:number; end:number; person:string}) {
+    return this.adminJson<{ok:boolean}>('/admin/api/participants/event', { method:'PUT', body: JSON.stringify(edit) });
+  }
+
+  getParticipants(options?: McpRequestOptions) {
+    return this.adminJson<import('./types').Participants>('/admin/api/participants', { method: 'GET' }, options);
+  }
+
+  saveParticipants(value: import('./types').Participants) {
+    return this.adminJson<import('./types').Participants>('/admin/api/participants', { method: 'PUT', body: JSON.stringify(value) });
+  }
+
+  getExtraction(options?: McpRequestOptions) {
+    return this.adminJson<ExtractionConfig>('/admin/api/extraction', { method: 'GET' }, options);
+  }
+
+  saveExtraction(edit: ExtractionEdit) {
+    return this.adminJson<ExtractionConfig>('/admin/api/extraction', { method: 'PUT', body: JSON.stringify(edit) });
+  }
+
+  testExtraction(edit: ExtractionEdit) {
+    return this.adminJson<{ ok: boolean; latency_ms: number }>(
+      '/admin/api/extraction/test', { method: 'PUT', body: JSON.stringify(edit) }, { timeoutMs: 23000 }
+    );
   }
 
   async getRuntimeMode(options?: McpRequestOptions): Promise<RuntimeModeState> {

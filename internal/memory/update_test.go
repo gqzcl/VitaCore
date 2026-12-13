@@ -306,3 +306,29 @@ func TestConcurrentProposalApprovalAppliesOnce(t *testing.T) {
 		t.Fatalf("successful approvals %d, committed corrections %d", successes, corrections)
 	}
 }
+
+func TestAgyLimitedDecision(t *testing.T) {
+	if directStatement("我决定多用 Google agy，但仅限这一次。", "我决定多用 Google agy", "decided_on") {
+		t.Fatal("lost exception")
+	}
+	if !directStatement("我决定多用 Google agy。", "我决定多用 Google agy", "decided_on") {
+		t.Fatal("lost decision")
+	}
+}
+
+func TestAgyCorrectionRecall(t *testing.T) {
+	_, svc, _ := integrationMemory(t)
+	ctx := t.Context()
+	old := requireInsight(t, svc, core.InsightInput{SessionID: "agy", ScopeDomain: "personal_life", Summary: "开发任务多用 Google agy", SubjectEntity: "User", Predicate: "decided_on", ObjectValue: "多用 Google agy", TrustTier: core.TrustAssistantDerived})
+	value := "多用 Google agy 仅限那次额度紧张的开发任务"
+	res, err := svc.UpdateMemory(ctx, core.MemoryUpdateInput{MemoryID: old.EdgeID, NewContent: value, ObjectValue: value, AllowedScopes: []string{"personal_life"}, TrustTier: core.TrustAssistantDerived})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "Google agy", ActiveMode: core.ModeCasualChat, AllowedScopes: []string{"personal_life"}})
+	if err != nil || !slices.ContainsFunc(packet.ExplicitFacts, func(it core.MemoryItem) bool {
+		return it.ID == res.MemoryID && strings.Contains(it.Content, "仅限那次")
+	}) || slices.ContainsFunc(packet.ExplicitFacts, func(it core.MemoryItem) bool { return it.ID == old.EdgeID }) {
+		t.Fatal(packet, err)
+	}
+}

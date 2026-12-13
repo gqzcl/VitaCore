@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry locally staged VitaCore Codex chat turns
+[Service]
+Type=oneshot
+WorkingDirectory=%h/workspace/code/VitaCore
+Environment=PAVO_CONFIG=%h/workspace/code/VitaCore/.env
+Environment=PAVO_CODEX_CHAT_ROOT=%h/Documents/Codex
+ExecStart=%h/workspace/code/VitaCore/bin/pavo hook codex --retry
+TimeoutStartSec=30
+UMask=0077
+NoNewPrivileges=yes

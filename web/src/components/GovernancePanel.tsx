@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { VitaCtx } from '../App';
-import type { ForgetResult, InsightResult, MemoryEditProposalResult, ReflectSynthesisResult } from '../api/types';
+import type { ForgetResult, InsightResult, MemoryEditProposalResult } from '../api/types';
 import { SCOPES } from '../data/model';
 import { ConfirmDialog } from './ConfirmDialog';
 
-type GovKind = 'insight' | 'edit' | 'reflect' | 'forget';
+type GovKind = 'insight' | 'edit' | 'forget';
 
 export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
   const [kind, setKind] = useState<GovKind>('insight');
@@ -34,11 +34,6 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
   const [edReason, setEdReason] = useState('');
   const [edOut, setEdOut] = useState<MemoryEditProposalResult | null>(null);
 
-  // 3. reflect_synthesis
-  const [refTopic, setRefTopic] = useState('');
-  const [refOut, setRefOut] = useState<ReflectSynthesisResult | null>(null);
-
-  // 4. memory_forget
   const [fgSession, setFgSession] = useState('');
   const [fgMemId, setFgMemId] = useState('');
   const [fgClaim, setFgClaim] = useState('');
@@ -77,9 +72,6 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
           reason: edReason.trim(),
         });
         setEdOut(res);
-      } else if (kind === 'reflect') {
-        const res = await ctx.source.reflect(refTopic.trim(), ctx.mode);
-        setRefOut(res);
       } else if (kind === 'forget') {
         const res = await ctx.source.forget({
           session_id: fgSession.trim() || undefined,
@@ -103,7 +95,6 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
   const canSubmit =
     (kind === 'insight' && Boolean(insSummary.trim()) && ctx.mode !== 'incognito') ||
     (kind === 'edit' && Boolean(edReason.trim())) ||
-    (kind === 'reflect' && Boolean(refTopic.trim())) ||
     (kind === 'forget' && Boolean(fgSession.trim() || fgMemId.trim() || fgClaim.trim()));
 
   return (
@@ -111,7 +102,7 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
       <div className="gov-tabs">
         <button type="button" className={kind === 'insight' ? 'on' : ''} onClick={() => setKind('insight')}>精细写入</button>
         <button type="button" className={kind === 'edit' ? 'on' : ''} onClick={() => setKind('edit')}>修订提案</button>
-        <button type="button" className={kind === 'reflect' ? 'on' : ''} onClick={() => setKind('reflect')}>主题反思</button>
+        <button type="button" onClick={() => ctx.openRecallTab('reflect')}>主题复盘 ↗</button>
         <button type="button" className={kind === 'forget' ? 'on danger' : 'danger'} onClick={() => setKind('forget')}>高危遗忘</button>
       </div>
 
@@ -184,22 +175,6 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
         </div>
       )}
 
-      {kind === 'reflect' && (
-        <div className="gov-form">
-          <p className="small">调用 <code>reflect_synthesis</code>：针对给定主题执行低配额慢反思综合。</p>
-          <input value={refTopic} onChange={(e) => setRefTopic(e.target.value)} placeholder="输入反思主题，如：PostgreSQL 索引选型 *" />
-          {refOut && (
-            <div className="reflect-out">
-              <p>{refOut.synthesized}</p>
-              <div className="small">
-                证据数：{refOut.evidence_ids?.length ?? 0}
-                {refOut.staged_proposal_id && <> · 暂存提案 <code>{refOut.staged_proposal_id}</code></>}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       {kind === 'forget' && (
         <div className="gov-form danger-box">
           <p className="small red">
@@ -233,9 +208,7 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
           ? '提交精细写入'
           : kind === 'edit'
             ? '提交修订提案'
-            : kind === 'reflect'
-              ? '发起慢反思'
-              : '执行遗忘与写墓碑'}
+            : '执行遗忘与写墓碑'}
       </button>
 
       <ConfirmDialog
@@ -247,18 +220,14 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
             ? '确认写入记忆洞察'
             : kind === 'edit'
               ? '确认提交修订提案'
-              : kind === 'reflect'
-                ? '确认触发主题慢反思'
-                : '确认执行高危遗忘与写墓碑'
+              : '确认执行高危遗忘与写墓碑'
         }
         summary={
           kind === 'forget'
             ? '此操作会立即写入墓碑防复活，并级联清理相关心智模型与 Dream 血缘快照，无法直接撤销。'
             : kind === 'insight'
               ? `将在 ${insScope} 域通过 ${insChannel} 通道写入：「${insSummary.slice(0, 80)}」`
-              : kind === 'edit'
-                ? `将在 ${edTable} 暂存待审修订提案：${edReason}`
-                : `将围绕主题「${refTopic}」执行慢反思综合。`
+              : `将在 ${edTable} 暂存待审修订提案：${edReason}`
         }
         confirmLabel={kind === 'forget' ? '确认遗忘' : '确认执行'}
         onConfirm={() => void execute()}

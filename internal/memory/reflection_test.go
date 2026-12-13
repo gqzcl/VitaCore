@@ -62,8 +62,49 @@ func TestReflectionEvidenceDisagreement(t *testing.T) {
 	}
 }
 
+func TestReviewReflection(t *testing.T) {
+	for _, action := range []string{"approve", "reject", "changed"} {
+		t.Run(action, func(t *testing.T) {
+			pool, service, tenant := integrationMemory(t)
+			ctx := t.Context()
+			var source string
+			for _, session := range []string{"部署", "重启"} {
+				source = requireInsight(t, service, core.InsightInput{ScopeDomain: "work", SessionID: session, Summary: "每次" + session + "后，我都会检查连接状态。", MentionPolicy: "proactive_ok"}).EpisodeID
+			}
+			result, err := service.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{Topic: "检查连接状态", AllowedScopes: []string{"work"}})
+			if err != nil || result.StagedProposal == "" {
+				t.Fatal(result, err)
+			}
+			if action == "changed" {
+				requireInsight(t, service, core.InsightInput{ScopeDomain: "work", SessionID: "升级", Summary: "每次升级后，我都会检查连接状态。", MentionPolicy: "proactive_ok"})
+				if _, err := service.AdminReviewEditProposal(ctx, tenant, result.StagedProposal, "approve"); err != ErrMemoryChanged {
+					t.Fatal("expected stale evidence rejection", err)
+				}
+			} else if _, err := service.AdminReviewEditProposal(ctx, tenant, result.StagedProposal, action); err != nil {
+				t.Fatal(err)
+			}
+			if action == "approve" {
+				var count int
+				err := pool.QueryRow(ctx, `SELECT evidence_count FROM mental_models WHERE tenant_id=$1 AND scope_domain='work'
+					AND topic_slug=$2 AND NOT is_pinned_briefing AND cardinality(evidence_session_ids)=2`,
+					tenant, "reflection-"+result.StagedProposal).Scan(&count)
+				if err != nil || count != 2 {
+					t.Fatal(count, err)
+				}
+				if _, err := service.UpdateMemory(ctx, core.MemoryUpdateInput{MemoryID: source, NewContent: "只检查日志", AllowedScopes: []string{"work"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var exists bool
+			if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM mental_models WHERE tenant_id=$1)", tenant).Scan(&exists); err != nil || exists {
+				t.Fatal("unexpected reflection model", err)
+			}
+		})
+	}
+}
+
 func TestObservationAndStagedEvidenceLifecycle(t *testing.T) {
-	for _, action := range []string{"forget", "correct", "session"} {
+	for _, action := range []string{"forget", "correct", "session", "admin-edit", "admin-reject", "admin-delete"} {
 		t.Run(action, func(t *testing.T) {
 			pool, service, tenant := integrationMemory(t)
 			ctx := t.Context()
@@ -81,6 +122,12 @@ func TestObservationAndStagedEvidenceLifecycle(t *testing.T) {
 				t.Fatalf("%+v %v", got, err)
 			}
 			switch action {
+			case "admin-edit":
+				_, err = service.AdminUpdateEpisode(ctx, core.AdminEpisodeUpdateRequest{EpisodeID: id, Action: "update", DisclosureChannel: "subconscious"})
+			case "admin-reject":
+				_, err = service.AdminUpdateEpisode(ctx, core.AdminEpisodeUpdateRequest{EpisodeID: id, Action: "reject"})
+			case "admin-delete":
+				_, err = service.AdminDeleteEpisode(ctx, tenant, id, false, "")
 			case "forget":
 				_, err = service.Forget(ctx, core.ForgetRequest{MemoryID: id})
 			case "session":

@@ -1,48 +1,52 @@
 import { VitaCoreMcpClient } from './mcpClient';
-import type {
-  AdminMemoriesSnapshot,
-  DreamInspectResult,
-  ForgetResult,
-  GraphQueryResult,
-  GraveyardEntry,
-  InsightResult,
-  KBAppendEntryResult,
-  KBCategory,
-  KBDeleteCategoryResult,
-  KBDeleteRecordResult,
-  KBEntryKind,
-  KBExportBundle,
-  KBFieldSchema,
-  KBGraphResult,
-  KBImportResult,
-  KBLinkResult,
-  KBListProposalsResult,
-  KBProposalStatus,
-  KBRecord,
-  KBRecordDetail,
-  KBRecordHistoryResult,
-  KBRecordWriteResult,
-  KBReviewProposalResult,
-  KBSearchResult,
-  KBTaxonomyResult,
-  KBWritePolicy,
-  McpResourceContent,
-  McpToolCatalog,
-  McpToolTestResult,
-  MemoryBriefing,
-  MemoryEditProposalRecord,
-  MemoryEditProposalResult,
-  MemoryEpisodeRecord,
-  MemoryItem,
-  MemoryUpdateResult,
-  PersonaContext,
-  PersonaMode,
-  PersonaOverview,
-  PersonaRepoState,
-  RecallPacket,
-  ReflectSynthesisResult,
-  RuntimeModeState,
-  SavePersonaResult,
+import {
+  McpClientError,
+  type AdminMemoriesSnapshot,
+  type AdminMemoryCounts,
+  type DreamInspectResult,
+  type ForgetResult,
+  type GraphQueryResult,
+  type GraveyardEntry,
+  type InsightResult,
+  type KBAppendEntryResult,
+  type KBCategory,
+  type KBDeleteCategoryResult,
+  type KBDeleteRecordResult,
+  type KBEntryKind,
+  type KBExportBundle,
+  type KBFieldSchema,
+  type KBGraphResult,
+  type KBImportResult,
+  type KBLinkResult,
+  type KBListProposalsResult,
+  type KBProposalStatus,
+  type KBRecord,
+  type KBRecordDetail,
+  type KBRecordHistoryResult,
+  type KBRecordWriteResult,
+  type KBReviewProposalResult,
+  type KBSearchResult,
+  type KBTaxonomyResult,
+  type KBWritePolicy,
+  type McpResourceContent,
+  type McpToolCatalog,
+  type McpToolTestResult,
+  type MemoryBriefing,
+  type MemoryEditProposalRecord,
+  type MemoryEditProposalResult,
+  type MemoryEpisodeRecord,
+  type MemoryItem,
+  type MemoryUpdateResult,
+  type PersonaContext,
+  type PersonaMode,
+  type PersonaOverview,
+  type PersonaRepoState,
+  type RecallOptions,
+  type RecallPacket,
+  type ReflectionOptions,
+  type ReflectSynthesisResult,
+  type RuntimeModeState,
+  type SavePersonaResult,
 } from './types';
 import type { Mote } from '../data/model';
 import {
@@ -55,15 +59,51 @@ import {
 } from '../data/specimen';
 import { SpecimenAdminStore } from '../data/specimenAdmin';
 import { SpecimenKBStore, type KBSearchReq } from '../data/specimenKB';
-import { retention, strengthDays } from '../lib/forgetting';
+import { lifeState, retention, strengthDays, type LifeState } from '../lib/forgetting';
 
 export type SourceKind = 'live' | 'specimen';
+
+export const ANONYMOUS_MOTE_TEXT = '潜意识线索（匿名点，不展示正文）';
+export const EXPLICIT_ASK_ONLY_MOTE_TEXT = '需明确询问的记忆（不直接展示正文）';
+
+const CORE_EPISODE_FETCH_LIMIT = 80;
+const WORK_BLOCKED_SCOPES = new Set(['personal_life', 'diary']);
+const VALID_EPISODE_TRUST_STATES = new Set(['verified', 'corroborated']);
 
 export interface CoreSnapshot {
   motes: Mote[];
   graph: GraphQueryResult;
   graveyard: GraveyardEntry[];
   briefing: MemoryBriefing;
+  mode?: PersonaMode;
+  briefingError?: string;
+  adminCounts?: AdminMemoryCounts | null;
+  adminRestricted?: boolean;
+  adminError?: string;
+}
+
+export interface CoreTideSummary {
+  census: Record<LifeState, number>;
+  visibleCount: number;
+  ruleCount: number;
+}
+
+export interface CoreEmptyNotice {
+  tone: 'empty' | 'muted' | 'error';
+  title: string;
+  detail: string;
+  canRetry?: boolean;
+  canOpenStream?: boolean;
+}
+
+export interface CoreEmptyStateInput {
+  sourceKind: SourceKind;
+  core: CoreSnapshot | null;
+  mode: PersonaMode;
+  visibleCount: number;
+  isIncognito: boolean;
+  isWorkIsolated: boolean;
+  memCounts: AdminMemoryCounts | null;
 }
 
 export interface RecordInsightInput {
@@ -104,7 +144,7 @@ export interface VitaSource {
   health(): Promise<{ ok: boolean; latencyMs: number }>;
   persona(mode: PersonaMode): Promise<PersonaContext>;
   core(mode: PersonaMode): Promise<CoreSnapshot>;
-  recall(query: string, mode: PersonaMode): Promise<RecallPacket>;
+  recall(query: string, mode: PersonaMode, options?: RecallOptions): Promise<RecallPacket>;
   graph(query: string, mode: PersonaMode, asOf?: string): Promise<GraphQueryResult>;
   deadEnds(query: string): Promise<GraveyardEntry[]>;
   dream(runId?: string): Promise<DreamInspectResult | null>;
@@ -113,7 +153,7 @@ export interface VitaSource {
   remember(summary: string, channel: 'explicit' | 'subconscious', scope: string): Promise<InsightResult>;
   rememberFull(input: RecordInsightInput): Promise<InsightResult>;
   proposeEdit(input: ProposeMemoryEditInput): Promise<MemoryEditProposalResult>;
-  reflect(topic: string, mode: PersonaMode, scopes?: string[]): Promise<ReflectSynthesisResult>;
+  reflect(topic: string, mode: PersonaMode, options?: ReflectionOptions): Promise<ReflectSynthesisResult>;
   forget(input: ForgetMemoryInput): Promise<ForgetResult>;
   readResource(uri: string): Promise<McpResourceContent>;
 
@@ -267,33 +307,100 @@ export class LiveSource implements VitaSource {
       this.client.callTool<GraphQueryResult>('query_graph', { query_text: '我', mode, max_results: 40, tenant_id: this.t }),
       this.client.callTool<{ entries: GraveyardEntry[] | null }>('check_dead_ends', { query: '', max_results: 12, tenant_id: this.t }),
     ]);
-    const briefing: MemoryBriefing =
-      b.status === 'fulfilled'
-        ? b.value.result
-        : { tenant_id: this.t ?? 'default', active_scopes: [], key_facts: [], mental_models: [], dead_ends: [] };
-    const graph: GraphQueryResult = g.status === 'fulfilled' ? g.value.result : { seed_entities: [], edges: [] };
+    const graph: GraphQueryResult =
+      g.status === 'fulfilled'
+        ? { ...g.value.result, seed_entities: arr(g.value.result.seed_entities), edges: arr(g.value.result.edges) }
+        : { seed_entities: [], edges: [] };
+    if (b.status !== 'fulfilled') {
+      const briefing: MemoryBriefing = {
+        tenant_id: this.t ?? 'default',
+        active_scopes: [],
+        key_facts: [],
+        mental_models: [],
+        dead_ends: [],
+      };
+      const graveyard = d.status === 'fulfilled' ? arr(d.value.result.entries) : [];
+      const briefingError = b.reason instanceof Error ? b.reason.message : String(b.reason || '记忆简报读取失败');
+      return { motes: [], graph, graveyard, briefing, mode, briefingError };
+    }
+
+    const briefing = b.value.result;
     const graveyard = d.status === 'fulfilled' ? arr(d.value.result.entries) : arr(briefing.dead_ends);
-    const motes: Mote[] = [
-      ...arr(briefing.key_facts).map((f, i) => itemToMote(f, i)),
-      ...arr(briefing.mental_models).map<Mote>((mm) => ({
-        id: mm.model_page_id,
-        kind: 'mental_model',
-        text: mm.title,
-        scope: mm.scope_domain,
-        channel: 'explicit',
-        ageDays: (Date.now() - Date.parse(mm.updated_at)) / 86_400_000 || 0,
-        importance: 0.8,
-        arousal: 0.2,
-        recallCount: mm.evidence_count,
-        contradictions: 0,
-        pinned: mm.is_pinned_briefing,
-      })),
-    ];
-    return { motes, graph, graveyard, briefing };
+    const effectiveScopes = resolveCoreEpisodeScopes(mode, briefing.active_scopes);
+    const allowedSet = new Set(effectiveScopes);
+    const seenIds = new Set<string>();
+    const motes: Mote[] = [];
+
+    if (allowedSet.size > 0) {
+      arr(briefing.key_facts).forEach((f, i) => {
+        if (!allowedSet.has(normalizeScope(f.scope_domain))) return;
+        const mote = itemToMote(f, i);
+        if (!mote || seenIds.has(mote.id)) return;
+        seenIds.add(mote.id);
+        motes.push(mote);
+      });
+      arr(briefing.mental_models).forEach((mm) => {
+        if (!allowedSet.has(normalizeScope(mm.scope_domain)) || seenIds.has(mm.model_page_id)) return;
+        seenIds.add(mm.model_page_id);
+        const updatedTs = Date.parse(mm.updated_at);
+        motes.push({
+          id: mm.model_page_id,
+          kind: 'mental_model',
+          text: mm.title,
+          scope: mm.scope_domain,
+          channel: 'explicit',
+          ageDays: Number.isFinite(updatedTs) ? Math.max(0, (Date.now() - updatedTs) / 86_400_000) : 0,
+          importance: 0.8,
+          arousal: 0.2,
+          recallCount: mm.evidence_count,
+          contradictions: 0,
+          pinned: mm.is_pinned_briefing,
+        });
+      });
+    }
+
+    let adminCounts: AdminMemoryCounts | null | undefined;
+    let adminRestricted = false;
+    let adminError: string | undefined;
+
+    if (effectiveScopes.length > 0) {
+      try {
+        const snap = await this.adminMemories({
+          scope: effectiveScopes.length === 1 ? effectiveScopes[0] : undefined,
+          limit: CORE_EPISODE_FETCH_LIMIT,
+          include_quarantined: false,
+        });
+        adminCounts = snap.counts;
+        for (const mote of selectVisibleEpisodeMotes(arr(snap.episodes), mode, effectiveScopes)) {
+          if (seenIds.has(mote.id)) continue;
+          seenIds.add(mote.id);
+          motes.push(mote);
+        }
+      } catch (err) {
+        if (err instanceof McpClientError && (err.kind === 'unauthorized' || err.kind === 'forbidden')) {
+          adminRestricted = true;
+          adminCounts = null;
+        } else {
+          adminError = err instanceof Error ? err.message : String(err || '情景记忆读取失败');
+        }
+      }
+    }
+
+    return {
+      motes,
+      graph,
+      graveyard,
+      briefing,
+      mode,
+      adminCounts,
+      ...(adminRestricted ? { adminRestricted } : {}),
+      ...(adminError ? { adminError } : {}),
+    };
   }
 
-  async recall(query: string, mode: PersonaMode) {
+  async recall(query: string, mode: PersonaMode, options: RecallOptions = {}) {
     const { result } = await this.client.callTool<RecallPacket>('recall_memory', {
+      ...options,
       query,
       mode,
       include_graveyard: true,
@@ -381,11 +488,13 @@ export class LiveSource implements VitaSource {
     return result;
   }
 
-  async reflect(topic: string, mode: PersonaMode, scopes?: string[]) {
+  async reflect(topic: string, mode: PersonaMode, options: ReflectionOptions = {}) {
     const { result } = await this.client.callTool<ReflectSynthesisResult>('reflect_synthesis', {
       topic,
       mode,
-      scopes,
+      scopes: options.scopes,
+      time_window: options.time_window,
+      read_only: options.read_only ?? true,
       tenant_id: this.t,
     });
     return result;
@@ -695,14 +804,222 @@ export class LiveSource implements VitaSource {
   }
 }
 
-function itemToMote(f: MemoryItem, i: number): Mote {
+function normalizeScope(scope: string | null | undefined): string {
+  return (scope ?? '').trim().toLowerCase();
+}
+
+function normalizeScopes(scopes: readonly string[] | null | undefined): string[] {
+  if (!Array.isArray(scopes)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of scopes) {
+    const s = normalizeScope(raw);
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+function isIncognitoMode(mode: PersonaMode): boolean {
+  return mode.trim().toLowerCase() === 'incognito';
+}
+
+function isWorkMode(mode: PersonaMode): boolean {
+  const m = mode.trim().toLowerCase();
+  return m === 'work' || m.startsWith('work_');
+}
+
+export function resolveCoreEpisodeScopes(
+  mode: PersonaMode,
+  activeScopes: readonly string[] | null | undefined
+): string[] {
+  if (isIncognitoMode(mode)) return [];
+  const scopes = normalizeScopes(activeScopes);
+  if (scopes.length === 0) return [];
+  if (isWorkMode(mode)) {
+    return scopes.filter((s) => !WORK_BLOCKED_SCOPES.has(s));
+  }
+  return scopes;
+}
+
+function sanitizeMoteContent(
+  content: string,
+  channelRaw: string | null | undefined,
+  policyRaw: string | null | undefined
+): { channel: 'explicit' | 'subconscious'; text: string } | null {
+  const policy = (policyRaw ?? '').trim().toLowerCase();
+  const channel = (channelRaw ?? '').trim().toLowerCase();
+  if (policy === 'do_not_mention') return null;
+  if (policy === 'implicit_only' || channel === 'subconscious') {
+    return { channel: 'subconscious', text: ANONYMOUS_MOTE_TEXT };
+  }
+  if (policy === 'explicit_ask_only') {
+    return { channel: 'explicit', text: EXPLICIT_ASK_ONLY_MOTE_TEXT };
+  }
+  const text = content.trim();
+  if (!text) return null;
+  return { channel: 'explicit', text };
+}
+
+function clamp01(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+}
+
+export function episodeToMote(ep: MemoryEpisodeRecord, nowMs = Date.now()): Mote | null {
+  if (!ep.episode_id) return null;
+  const safe = sanitizeMoteContent(ep.summary_text ?? '', ep.disclosure_channel, ep.mention_policy);
+  if (!safe) return null;
+  const ts = Date.parse(ep.occurred_at || ep.created_at || '');
+  const ageDays = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86_400_000) : 0;
+  return {
+    id: ep.episode_id,
+    kind: 'episode',
+    text: safe.text,
+    scope: normalizeScope(ep.scope_domain) || 'general',
+    channel: safe.channel,
+    ageDays,
+    importance: clamp01(ep.importance_score, 0.5),
+    arousal: clamp01(ep.arousal_score, 0.2),
+    recallCount: typeof ep.recall_count === 'number' && Number.isFinite(ep.recall_count) ? Math.max(0, ep.recall_count) : 0,
+    contradictions:
+      typeof ep.contradiction_cnt === 'number' && Number.isFinite(ep.contradiction_cnt)
+        ? Math.max(0, ep.contradiction_cnt)
+        : 0,
+    pinned: Boolean(ep.is_pinned),
+    estimated: false,
+  };
+}
+
+export function selectVisibleEpisodeMotes(
+  episodes: readonly MemoryEpisodeRecord[],
+  mode: PersonaMode,
+  activeScopes: readonly string[] | null | undefined,
+  nowMs = Date.now()
+): Mote[] {
+  const allowed = new Set(resolveCoreEpisodeScopes(mode, activeScopes));
+  if (allowed.size === 0) return [];
+  const out: Mote[] = [];
+  const seen = new Set<string>();
+  for (const ep of episodes) {
+    if (!ep || !ep.episode_id || seen.has(ep.episode_id)) continue;
+    const trust = (ep.trust_state ?? '').trim().toLowerCase();
+    const lifecycle = (ep.lifecycle_state ?? '').trim().toLowerCase();
+    const scope = normalizeScope(ep.scope_domain);
+    if (!VALID_EPISODE_TRUST_STATES.has(trust)) continue;
+    if (lifecycle !== 'active') continue;
+    if (!allowed.has(scope)) continue;
+    const mote = episodeToMote(ep, nowMs);
+    if (!mote) continue;
+    seen.add(ep.episode_id);
+    out.push(mote);
+  }
+  return out;
+}
+
+export function summarizeCoreTide(motes: readonly Mote[], blocked: readonly string[] = []): CoreTideSummary {
+  const census: Record<LifeState, number> = { active: 0, deprioritised: 0, archived: 0, pinned: 0 };
+  const blockedSet = new Set(blocked.map((s) => normalizeScope(s)));
+  const blockAll = blockedSet.has('*');
+  let ruleCount = 0;
+  for (const m of motes) {
+    if (m.kind === 'rule') {
+      ruleCount++;
+      continue;
+    }
+    if (blockAll || blockedSet.has(normalizeScope(String(m.scope)))) continue;
+    census[lifeState(retention(m.ageDays, strengthDays(m)), m.pinned)]++;
+  }
+  const visibleCount = census.pinned + census.active + census.deprioritised + census.archived;
+  return { census, visibleCount, ruleCount };
+}
+
+export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNotice | null {
+  const { sourceKind, core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts } = input;
+  if (!core || (core.mode && core.mode !== mode)) return null;
+  if (core.briefingError) {
+    return {
+      tone: 'error',
+      title: '记忆核心读取失败',
+      detail: `${core.briefingError}（未做跨范围兜底，请检查服务连接后重试）`,
+      canRetry: true,
+    };
+  }
+  if (isIncognito) {
+    return {
+      tone: 'muted',
+      title: '无痕隐私模式',
+      detail: '零召回、零落盘，当前会话不展示也不记录任何记忆。',
+    };
+  }
+  if (visibleCount > 0) return null;
+
+  const totalStored = memCounts ? memCounts.episodes_total + memCounts.edges_total : null;
+  const pendingTotal = memCounts
+    ? memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals
+    : 0;
+
+  if (sourceKind === 'live' && core.adminError) {
+    return {
+      tone: 'error',
+      title: '情景记忆加载失败',
+      detail: `精简简报暂无可见事实，且近期 L2 情景读取失败：${core.adminError}`,
+      canRetry: true,
+    };
+  }
+  if (sourceKind === 'live' && isWorkIsolated) {
+    return {
+      tone: 'muted',
+      title: '当前工作范围暂无可展示记忆',
+      detail:
+        totalStored !== null && totalStored > 0
+          ? '个人生活域已硬性屏蔽，其他域或非活跃记录不会跨范围展示。'
+          : '工作隔离态已屏蔽个人生活域；后续工作与项目记忆会沉淀到这里。',
+      canOpenStream: Boolean(totalStored && totalStored > 0),
+    };
+  }
+  if (sourceKind === 'live' && normalizeScopes(core.briefing.active_scopes).length === 0) {
+    return {
+      tone: 'muted',
+      title: '当前情境未开放任何记忆域',
+      detail: '激活作用域为空，未做跨范围兜底展示。',
+    };
+  }
+  if (sourceKind === 'live' && (core.adminRestricted || totalStored === null)) {
+    return {
+      tone: 'muted',
+      title: '当前简报暂无已确认事实或心智模型',
+      detail: '非管理员视图仅展示精简简报；完整 L2 情景记录需管理员凭据，或前往「回忆」按主题检索。',
+    };
+  }
+  if (totalStored !== null && totalStored > 0) {
+    return {
+      tone: 'muted',
+      title: '当前视野暂无活跃记忆',
+      detail:
+        pendingTotal > 0
+          ? `全库共存量 ${totalStored} 条（含 ${pendingTotal} 条待审），当前情境范围内暂无已生效的活跃记忆。`
+          : `全库共存量 ${totalStored} 条，可能处于退潮/沉底、隔离或当前情境未开放的域，可前往「记忆流水」查看。`,
+      canOpenStream: true,
+    };
+  }
+  return {
+    tone: 'empty',
+    title: '她还没有记忆。',
+    detail: '通过代理网关或 MCP 和她聊几句，Worker 会把对话异步沉淀到这里。',
+  };
+}
+
+function itemToMote(f: MemoryItem, i: number): Mote | null {
+  const safe = sanitizeMoteContent(f.content ?? '', f.disclosure_channel, f.mention_policy);
+  if (!safe) return null;
   const score = Math.max(0, Math.min(1, f.score || 0.5));
   return {
     id: f.id || `live-${i}`,
     kind: (f.kind as Mote['kind']) || 'fact',
-    text: f.content,
-    scope: f.scope_domain,
-    channel: f.disclosure_channel === 'subconscious' ? 'subconscious' : 'explicit',
+    text: safe.text,
+    scope: normalizeScope(f.scope_domain) || 'general',
+    channel: safe.channel,
     ageDays: (1 - score) * 60,
     importance: score,
     arousal: 0.3,
@@ -838,6 +1155,7 @@ export class SpecimenSource implements VitaSource {
     const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
     const ok = this.allowedFor(mode);
     return {
+      mode,
       motes: SPECIMEN_MOTES,
       graph: { seed_entities: SPECIMEN_NODES, edges: SPECIMEN_EDGES.filter((e) => ok(e.scope_domain)) },
       graveyard: SPECIMEN_GRAVEYARD,
@@ -851,23 +1169,32 @@ export class SpecimenSource implements VitaSource {
     };
   }
 
-  async recall(query: string, mode: PersonaMode): Promise<RecallPacket> {
+  async recall(query: string, mode: PersonaMode, options: RecallOptions = {}): Promise<RecallPacket> {
     const started = performance.now();
     await sleep(25 + Math.random() * 50);
     const ov = this.admin.getPersonaOverview();
     const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
     const isIncognito = m?.isolation_policy === 'incognito' || mode === 'incognito';
     const q = tokenize(query);
-    const ok = this.allowedFor(mode);
+    const allowed = this.allowedFor(mode);
+    const ok = (scope: string) => allowed(scope) && (!options.scopes?.length || options.scopes.includes(scope));
+    const range = options.time_window;
+    const timeline = range && query === '时间线';
+    const now = Date.now();
     const omitted: Record<string, number> = {};
     const scored = SPECIMEN_MOTES.filter((x) => x.kind !== 'graveyard')
+      .filter((item) => {
+        const timestamp = now - item.ageDays * 86400000;
+        if (timeline && item.kind !== 'episode') return false;
+        return !range || (timestamp < Date.parse(range.end) && (item.kind === 'fact' || timestamp >= Date.parse(range.start)));
+      })
       .map((x) => {
         const r = retention(x.ageDays, strengthDays(x));
-        const rel = overlap(q, x.text);
+        const rel = timeline ? 1 : overlap(q, x.text);
         return { x, r, score: rel * (0.55 + 0.45 * r) };
       })
       .filter((s) => s.score > 0.04)
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => timeline ? a.x.ageDays - b.x.ageDays : b.score - a.score);
     const items: MemoryItem[] = [];
     for (const s of scored) {
       if (!ok(String(s.x.scope))) {
@@ -879,6 +1206,9 @@ export class SpecimenSource implements VitaSource {
         continue;
       }
       items.push({
+        ...(s.x.channel === 'explicit' && {
+          [s.x.kind === 'fact' ? 'valid_from' : 'occurred_at']: new Date(now - s.x.ageDays * 86400000).toISOString(),
+        }),
         id: s.x.id,
         kind: s.x.kind,
         content: s.x.text,
@@ -913,7 +1243,8 @@ export class SpecimenSource implements VitaSource {
     return {
       explicit_facts: mode === 'incognito' ? [] : explicit,
       subconscious_hints: mode === 'incognito' ? [] : sub,
-      graveyard_warnings: isIncognito ? [] : graveyard,
+      time_window: range,
+      graveyard_warnings: isIncognito || !ok('work') || range ? [] : graveyard,
       pinned_mental_models: SPECIMEN_MENTAL_MODELS.filter((x) => ok(x.scope_domain)).map((x) => x.title),
       included_tokens: isIncognito ? 0 : included,
       omitted_diagnostics: omitted,
@@ -987,13 +1318,18 @@ export class SpecimenSource implements VitaSource {
     return { proposal_id: 'sp-edit-1', status: 'pending', created_at: new Date().toISOString() };
   }
 
-  async reflect(topic: string): Promise<ReflectSynthesisResult> {
-    await sleep(260);
+  async reflect(topic: string, mode: PersonaMode, options: ReflectionOptions = {}): Promise<ReflectSynthesisResult> {
+    const packet = await this.recall(topic, mode, options);
+    const evidence = packet.explicit_facts
+      .filter((item) => item.content.toLowerCase().includes(topic.toLowerCase()))
+      .map((item) => ({ ...item, source_trust_tier: '样本' }));
     return {
       topic,
-      synthesized: `（样本反思）关于「${topic}」：多条证据指向同一个原则——热路径绝不阻塞，结论必须可回溯到原始对话。`,
-      evidence_ids: ['sp-1', 'sp-3'],
-      staged_proposal_id: 'sp-reflect-1',
+      time_window: options.time_window,
+      synthesized: evidence.length ? '样本只演示主题匹配。连接实时服务后可分析关系与分歧。' : '样本中没有匹配的明示记录。',
+      rounds: [{ strategy: 'topic', added: evidence.length }],
+      evidence,
+      evidence_ids: evidence.map((item) => item.id),
     };
   }
 

@@ -121,7 +121,7 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		}
 		want := 12
 		if q == "?profile=full" {
-			want = 27
+			want = 29
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))

@@ -104,7 +104,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		}
 	}
 	compiler := persona.NewCompiler(pool, cfg.PersonaRepoDir, cfg.TenantID)
-	extractor := memory.NewLLMExtractor(cfg.ExtractionBaseURL, cfg.ExtractionModel, cfg.ExtractionAPIKey)
+	extractor := &runtimeExtractor{pool: pool, cfg: cfg}
 	worker := memory.NewWorkerForTenant(pool, extractor, embedder, cfg.TenantID)
 	var dreamEngine *dream.Engine
 	var dreamService core.DreamService

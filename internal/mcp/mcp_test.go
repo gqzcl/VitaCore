@@ -425,6 +425,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"recall_memory": {true, false}, "record_insight": {false, false},
 		"update_memory":   {false, false},
 		"memory_forget":   {false, true},
+		"memory_timeline": {true, false}, "link_memory": {false, false},
 		"memory_briefing": {true, false}, "query_graph": {true, false},
 		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
@@ -479,7 +480,7 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	want := map[string][]string{}
 	modeFields := map[string]bool{}
 	switch tool.Name {
-	case "recall_memory", "bootstrap_session", "memory_briefing",
+	case "memory_timeline", "recall_memory", "bootstrap_session", "memory_briefing",
 		"query_graph", "reflect_synthesis", "update_memory", "kb_search", "kb_get_record", "kb_record_history":
 		modeFields["mode"] = true
 	case "kb_link_graph", "kb_list_proposals", "kb_export_bundle":
@@ -740,8 +741,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 36 {
-		t.Fatalf("catalog.Tools = %d, want 36", len(catalog.Tools))
+	if len(catalog.Tools) != 38 {
+		t.Fatalf("catalog.Tools = %d, want 38", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")
@@ -852,7 +853,7 @@ func TestCleanMarkdownFormatting(t *testing.T) {
 	}, true, []core.KBCategory{{Slug: "empty", Name: "空分类", CodePrefix: "EMP", RecordCount: 0}})
 	if !strings.Contains(emptyBoot, "角色：薇塔（小薇）") ||
 		!strings.Contains(emptyBoot, "风格指令：轻盈游走") ||
-		!strings.Contains(emptyBoot, "暂无已确认长期记忆。") ||
+		!strings.Contains(emptyBoot, "本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。") ||
 		strings.Contains(emptyBoot, "知识档案索引") {
 		t.Fatalf("unexpected shell-omitted bootstrap markdown:\n%s", emptyBoot)
 	}

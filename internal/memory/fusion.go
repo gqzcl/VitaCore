@@ -39,12 +39,19 @@ func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic
 			item.Trace = &core.RecallTrace{LexicalRank: row.LexicalRank, SemanticRank: row.SemanticRank,
 				GraphRank: row.GraphRank, TemporalRank: row.TemporalRank, RRF: rrf, Modulation: row.Modulation}
 		}
-		if window := req.TimeWindow; window != nil {
+		if window := req.TimeWindow; window != nil || req.AccessTrack == "mcp" {
+			loc := time.Local
+			if req.QueryTimestamp != nil {
+				loc = req.QueryTimestamp.Location()
+			}
+			if window != nil {
+				loc = window.Start.Location()
+			}
 			local := func(value pgtype.Timestamptz) *time.Time {
 				if !value.Valid {
 					return nil
 				}
-				stamp := value.Time.In(window.Start.Location())
+				stamp := value.Time.In(loc)
 				return &stamp
 			}
 			if item.Kind == "episode" {

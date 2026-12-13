@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
@@ -44,6 +45,9 @@ func corroborateFact(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, edge sq
 	}
 	if existing.SourceSessionID == edge.SourceSessionID {
 		return uuid.Nil, nil
+	}
+	if insight.SessionKey(existing.SourceSessionID) == insight.SessionKey(edge.SourceSessionID) {
+		return existing.EdgeID, nil
 	}
 	if supported {
 		return existing.EdgeID, nil

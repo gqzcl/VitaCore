@@ -144,7 +144,7 @@ func Load() Config {
 		EmbeddingDim:             embedDim,
 		EmbeddingAPIKey:          getOptional("PAVO_EMBEDDING_API_KEY", ""),
 		ExtractionBaseURL:        get("PAVO_EXTRACTION_BASE_URL", ""),
-		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-chat"),
+		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-flash"),
 		ExtractionAPIKey:         getOptional("PAVO_EXTRACTION_API_KEY", ""),
 		DreamBaseURL:             get("PAVO_DREAM_BASE_URL", ""),
 		DreamModel:               get("PAVO_DREAM_MODEL", "claude-sonnet-4-5"),

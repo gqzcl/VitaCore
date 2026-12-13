@@ -7,13 +7,22 @@
 | 路径 | 房间 | 对应能力与 MCP 接口 |
 | --- | --- | --- |
 | `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、`/healthz` 200ms 熔断仪表、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
-| `#/recall` | **01 回忆** | `recall_memory` 四路召回、Split-Prefix 6 桶缓存拓扑、`<explicit_facts>` / `<subconscious_context>` / `<graveyard_warnings>` 三栏与 `<vitacore_ephemeral data_only="true">` 预览、遗忘曲线实验台 |
+| `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
 | `#/time` | **02 时间** | `query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
 | `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide` |
 | `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
 | `#/canon` | **05 宪法** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为全部 31 个工具与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
 | `#/archive` | **06 档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
 | 顶栏右侧 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手与 27/31 工具权限态检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
+
+## 回忆与复盘
+
+- **回忆 → 召回实验**：选择记忆域，输入「上周 部署」或指定相对日期基准。指定区间时按浏览器本地时间填写起止（含起点、不含终点），仅填关键词，留空则看事件时间线。「解释排名」显示明示结果的分路名次、RRF 与调制系数，不进入动态尾部。跨会话观察旁的编号可定位支持它的事件。
+- **回忆 → 主题复盘**：输入原文短语，日期另选区间。默认只读，查看各轮新增证据、分歧、时间与因果陈述，点击编号核对来源。也可从「时间 → 治理动作」进入。每租户每服务实例每分钟一次，暂存会另做一次复盘，不是保存上次结果。
+- **回忆 → 待审队列**：选择「复盘并尝试暂存提案」并确认后，符合条件的结果才会进入队列。采纳时重新核对证据，若已变更，请驳回过时草稿并重新复盘。采纳后可在提案卡查看独立模型的资源 URI，不会覆盖同名模型或自动置顶。
+- **梦 → 提案卡片**：REM 提案如含跨会话观察，可展开查看来源对话轮次 ID。这里的 ID 不等于召回事件 ID，仍按原流程人工审阅。
+
+样本模式不写入提案。完整的排名、复盘与审批流程请使用已连接本机服务的管理员凭据。参数及证据边界见 [MCP 指南](../docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
 ## 本地开发
 
@@ -59,3 +68,12 @@ npm run build
 - **运行期凭据边界**：默认仅保存于 `VitaCoreMcpClient` 实例内存字段，不写入 `sessionStorage`、Cookie 或 URL 参数；当访问本机回环地址（`localhost` / `127.0.0.1` / `[::1]`）且用户显式勾选「记住凭据」时，才会写入本机 `localStorage`（非回环地址自动禁用持久化）。
 - **L0 物理只读与人工治理通道**：Agent、MCP 工具与夜间做梦引擎对 L0 保持零写权限；`#/canon` 下的 L0 编辑、服务端默认情境切换与 MCP 工具描述覆写通过独立 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 路由严格校验 `PAVO_ADMIN_API_KEY`（拒绝 `PAVO_MEMORY_API_KEY`），经编译验证写入 `persona-repo/` 并热同步后立即同步刷新管理页全局展示。
 - **高危写入确认**：`record_insight`（实时/精细写入）、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_decide`、`kb_review_proposal`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_import_bundle(dry_run: false)`、写入 L0 `persona-repo/` 与实盘覆写/恢复 MCP 工具文案均需 `ConfirmDialog` 二次确认后才会发出调用。
+
+## 记忆抽取
+
+使用管理员凭据登录，在右上角 pavo 状态按钮打开「记忆抽取」，也可直接访问 `/admin/?settings=extraction`。本地规则不调用外部聊天模型。LLM 模式支持 OpenAI 兼容的 Chat Completions 和 JSON Output，可填服务根地址、以 /v1 结尾的地址或完整 /chat/completions URL。DeepSeek Flash 预设使用非思考模式。
+
+- 「测试抽取」只提交一条虚构的读书笔记样例，校验结构化响应，不保存设置、不写记忆。测试会产生一次模型请求。
+- 「保存并启用」后，当前服务租户的 Worker 从下次抽取开始读取配置。脱敏后的真实对话可能包含个人信息，启用前请核对接收方。模型不可用或输出无效时退回本地规则。已处理的历史对话不会自动重跑。
+- 接口地址不变时，密钥留空表示保留。更换地址需重新输入密钥。切回本地规则可选择同时清除已保存的抽取密钥。管理台设置优先于环境配置，不改写 .env。
+- 设置保存在 PostgreSQL 的 runtime_settings，按租户使用 AES-GCM 加密。网关与 Worker 需配置相同的高熵 PAVO_ADMIN_API_KEY。轮换管理员密钥后需在管理台重新填写抽取配置。接口仅返回是否配置密钥，浏览器不持久化抽取密钥。

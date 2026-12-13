@@ -314,6 +314,10 @@ describe('VitaCoreMcpClient', () => {
     await client.getPersonaOverview();
     await client.getRuntimeMode();
     await client.setRuntimeMode('work_engineering');
+    const extraction = { enabled: true, base_url: 'https://example.org/v1', model: 'test', api_key: 'sample' };
+    await client.getExtraction();
+    await client.testExtraction(extraction);
+    await client.saveExtraction(extraction);
     await client.setMcpToolOverride('recall_memory', '自定义描述');
     await client.resetMcpToolOverride('recall_memory');
 
@@ -322,6 +326,9 @@ describe('VitaCoreMcpClient', () => {
       'GET /admin/api/persona/overview',
       'GET /admin/api/runtime-mode',
       'PUT /admin/api/runtime-mode',
+      'GET /admin/api/extraction',
+      'PUT /admin/api/extraction/test',
+      'PUT /admin/api/extraction',
       'PUT /admin/api/mcp-tools',
       'DELETE /admin/api/mcp-tools?target_key=recall_memory',
     ]);

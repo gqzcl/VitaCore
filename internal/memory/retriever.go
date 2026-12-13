@@ -87,7 +87,9 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		packet.OmittedDiagnostics["lexical_extension_conflict"] = 1
 		return packet, nil
 	}
-	vector, embedReason := r.recallVector(ctx, query)
+	names := readNames(ctx, r.pool, req.TenantID)
+	search := names.canonicalQuery(query, scopes)
+	vector, embedReason := r.recallVector(ctx, search)
 	var rows []sqlcgen.HybridRecallRow
 	var warnings []sqlcgen.SearchGraveyardLexicalRow
 	var pinned []sqlcgen.ListPinnedMentalModelsRow
@@ -115,7 +117,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 			if err != nil {
 				return err
 			}
-			if err := lexicalIDs(ctx, tx, backend, query, &params); err != nil {
+			if err := lexicalIDs(ctx, tx, backend, search, &params); err != nil {
 				return err
 			}
 		}
@@ -166,6 +168,56 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	}
 
 	items := rankRecall(rows, req, vector != nil)
+	for i := range items {
+		items[i].Content = names.render(items[i].Content, items[i].ScopeDomain)
+	}
+	for i := range relevant {
+		relevant[i].MarkdownContent = names.render(relevant[i].MarkdownContent, relevant[i].ScopeDomain)
+	}
+	for i := range pinned {
+		pinned[i].MarkdownContent = names.render(pinned[i].MarkdownContent, pinned[i].ScopeDomain)
+	}
+	if req.Automatic && query != "" {
+		// Nearest-neighbour search returns a top-k even for unrelated prompts.
+		// Automatic context is deliberately narrower than an explicit MCP search.
+		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return !queryMentionsItem(query, item.Content) })
+		relevant = slices.DeleteFunc(relevant, func(row sqlcgen.SearchRelevantMentalModelsRow) bool { return !queryMentionsItem(query, row.Title) })
+	}
+	if req.TimeWindow != nil || query != "" {
+		var lo, hi *time.Time
+		if req.TimeWindow != nil {
+			lo, hi = &req.TimeWindow.Start, &req.TimeWindow.End
+		}
+		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis FROM experience_events
+   WHERE tenant_id=$1 AND scope_domain=ANY($2::text[]) AND ($3::timestamptz IS NULL OR occurred_at>=$3 AND occurred_at<$4)
+   AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10)
+   ORDER BY occurred_at DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search)
+		if err == nil {
+			var events []core.MemoryItem
+			for ev.Next() {
+				var id uuid.UUID
+				var scope, text, basis string
+				var at time.Time
+				if ev.Scan(&id, &scope, &text, &at, &basis) != nil {
+					break
+				}
+				text = names.render(text, scope)
+				if query != "" && !queryMentionsItem(query, text) {
+					continue
+				}
+				at = at.In(time.Local)
+				if basis == "period" {
+					text = "（按时段起点索引）" + text
+				}
+				if basis == "recorded" {
+					text = "（按记录时间索引）" + text
+				}
+				events = append(events, core.MemoryItem{ID: id.String(), Kind: "event", ScopeDomain: scope, DisclosureChannel: core.ChannelExplicit, MentionPolicy: "explicit_ask_only", Content: text, OccurredAt: &at})
+			}
+			ev.Close()
+			items = append(events, items...)
+		}
+	}
 	packet, included := packRecall(req, scopes, items, warnings, pinned, rules, relevant)
 	observeRecall(&packet, rows, req.BudgetTokens)
 	if ctx.Err() != nil {
@@ -377,7 +429,10 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		case "implicit_only":
 			item.DisclosureChannel = core.ChannelSubconscious
 		case "explicit_ask_only":
-			if !queryMentionsItem(req.QueryText, item.Content) {
+			// An explicit "what happened that day?" asks for a timeline.
+			// A silent-only item can never become explicit through this branch.
+			timeline := req.TimeWindow != nil && req.QueryText == "" && (item.Kind == "episode" || item.Kind == "event")
+			if !timeline && !queryMentionsItem(req.QueryText, item.Content) {
 				item.DisclosureChannel = core.ChannelSubconscious
 			}
 		}

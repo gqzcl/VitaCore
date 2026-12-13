@@ -301,8 +301,8 @@ func (s *Service) prepareCreate(in core.KBCreateRecordInput) (core.KBCreateRecor
 		return in, 0, errors.New("title must not be blank")
 	}
 	body, red2 := s.defense.CleanText(strings.TrimSpace(in.BodyMarkdown))
-	if strings.TrimSpace(body) == "" {
-		return in, 0, errors.New("body_markdown must not be blank")
+	if !memory.HasStandaloneContent(body) {
+		return in, 0, errors.New("body_markdown must not be blank or just a link")
 	}
 	summary, red3 := s.defense.CleanText(strings.TrimSpace(in.Summary))
 	changeNote, red4 := s.defense.CleanText(strings.TrimSpace(in.ChangeNote))
@@ -1180,8 +1180,8 @@ func (s *Service) mergeUpdateFields(cur sqlcgen.GetKBRecordByIDRow, in core.KBUp
 	}
 	if in.BodyMarkdown != nil {
 		cleaned, red := s.defense.CleanText(strings.TrimSpace(*in.BodyMarkdown))
-		if cleaned == "" {
-			return mergedFields{}, 0, errors.New("body_markdown must not be blank")
+		if !memory.HasStandaloneContent(cleaned) {
+			return mergedFields{}, 0, errors.New("body_markdown must not be blank or just a link")
 		}
 		out.body = cleaned
 		redactions += red

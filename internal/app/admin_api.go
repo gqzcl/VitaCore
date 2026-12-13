@@ -70,6 +70,32 @@ func (a *App) adminAPIHandler() http.Handler {
 			a.handleAdminPersonaOverview(w, r)
 		case "/admin/api/runtime-mode":
 			a.handleAdminRuntimeMode(w, r)
+		case "/admin/api/participants/event":
+			if r.Method != "PUT" {
+				writeAdminError(w, 405, "PUT")
+				return
+			}
+			if !a.ensureAdminMemoryReady(w) {
+				return
+			}
+			var edit memory.EventMention
+			if decodeAdminJSON(w, r, &edit) != nil {
+				writeAdminError(w, 400, "无效的人物引用")
+				return
+			}
+			if err := a.Memory.BindEvent(r.Context(), edit); err != nil {
+				if errors.Is(err, memory.ErrMention) {
+					writeAdminError(w, 400, err.Error())
+				} else {
+					writeAdminMemoryError(w, err)
+				}
+				return
+			}
+			writeAdminJSON(w, 200, map[string]bool{"ok": true})
+		case "/admin/api/participants":
+			a.handleParticipants(w, r)
+		case "/admin/api/extraction", "/admin/api/extraction/test":
+			a.handleExtraction(w, r)
 		case "/admin/api/mcp-tools":
 			a.handleAdminMCPTools(w, r)
 		case "/admin/api/memories":

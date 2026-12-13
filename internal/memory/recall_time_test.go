@@ -14,6 +14,7 @@ func TestResolveRecallTime(t *testing.T) {
 	req := core.RecallRequest{QueryTimestamp: &anchor}
 	for _, test := range []struct{ input, topic, start, end string }{
 		{"昨天我们聊了什么？", "", "2025-12-31", "2026-01-01"},
+		{"上周三", "", "2025-12-24", "2025-12-25"},
 		{"上周的部署", "部署", "2025-12-22", "2025-12-29"},
 		{"上周 部署", "部署", "2025-12-22", "2025-12-29"},
 		{"what happened last week?", "", "2025-12-22", "2025-12-29"},
@@ -27,7 +28,7 @@ func TestResolveRecallTime(t *testing.T) {
 			t.Errorf("%q: topic=%q window=%+v", test.input, topic, window)
 		}
 	}
-	for _, input := range []string{"项目", "昨天和今天", "上周三", "今天帮我改代码", "2025-02-29", "build-2025-10-01", "since yesterday", "2025-01-01至2025-02-01 2024-12-23"} {
+	for _, input := range []string{"项目", "昨天和今天", "今天帮我改代码", "2025-02-29", "build-2025-10-01", "since yesterday", "2025-01-01至2025-02-01 2024-12-23"} {
 		if topic, window := resolveRecallTime(input, req, anchor); window != nil || topic != input {
 			t.Errorf("unexpected date inference for %q: %q %+v", input, topic, window)
 		}

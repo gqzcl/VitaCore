@@ -49,6 +49,10 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlcgen.New(tx)
+	names, err := ReadParticipants(ctx, q, tenant)
+	if err != nil {
+		return out, err
+	}
 
 	if err := tx.QueryRow(ctx, `SELECT
 				(SELECT count(*) FROM memory_episodes WHERE tenant_id = $1 AND lifecycle_state <> 'forgotten'),
@@ -69,6 +73,12 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 		return core.AdminMemoriesSnapshot{}, err
 	}
 
+	if limit > 1 && queryFilter == "" && trustFilter == "" {
+		out.Routing, err = listRouting(ctx, tx, tenant, scopeFilter, limit)
+		if err != nil {
+			return out, err
+		}
+	}
 	// 1. Recent episodes (filtered)
 	epRows, err := tx.Query(ctx, `SELECT episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
 			occurred_at, source_trust_tier::text, trust_state::text, lifecycle_state::text,
@@ -79,9 +89,9 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			AND lifecycle_state <> 'forgotten'
 			AND ($2 = '' OR scope_domain = $2)
 			AND ($3 = '' OR trust_state::text = $3)
-			AND ($4 = '' OR strpos(lower(summary_text), lower($4)) > 0 OR strpos(lower(thematic_scope), lower($4)) > 0)
+			AND ($4 = '' OR strpos(lower(summary_text), lower($4)) > 0 OR strpos(lower(summary_text),lower($6))>0 OR strpos(lower(thematic_scope), lower($4)) > 0)
 		ORDER BY created_at DESC, episode_id DESC
-		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit)
+		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, []string{scopeFilter}))
 	if err != nil {
 		return core.AdminMemoriesSnapshot{}, err
 	}
@@ -222,6 +232,17 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 	if err := tx.Commit(ctx); err != nil {
 		return core.AdminMemoriesSnapshot{}, err
 	}
+	for _, list := range [][]core.MemoryEpisodeRecord{out.Episodes, out.CandidateEpisodes} {
+		for i := range list {
+			names.episode(&list[i])
+		}
+	}
+	for i := range out.Edges {
+		names.edge(&out.Edges[i])
+	}
+	for i := range out.CandidateFacts {
+		names.edge(&out.CandidateFacts[i].GraphEdgeDetail)
+	}
 	return out, nil
 }
 
@@ -288,7 +309,7 @@ func (s *Service) AdminUpdateEpisode(ctx context.Context, req core.AdminEpisodeU
 				if tag.RowsAffected() == 0 {
 					return pgx.ErrNoRows
 				}
-				return nil
+				return invalidateReflections(ctx, tx, tenant, []uuid.UUID{id})
 			})
 			if err != nil {
 				return core.MemoryEpisodeRecord{}, err
@@ -316,7 +337,7 @@ func (s *Service) AdminUpdateEpisode(ctx context.Context, req core.AdminEpisodeU
 	summary := currentSummary
 	if req.SummaryText != "" {
 		summary, _ = s.Defense.clean(req.SummaryText)
-		summary = strings.TrimSpace(summary)
+		summary = readNames(ctx, s.pool, tenant).encode(strings.TrimSpace(summary))
 		if summary == "" {
 			return core.MemoryEpisodeRecord{}, errors.New("summary_text cannot be blank")
 		}
@@ -406,12 +427,18 @@ func (s *Service) AdminUpdateEpisode(ctx context.Context, req core.AdminEpisodeU
 					recall_count, contradiction_cnt, is_pinned, created_at`,
 				tenant, id, summary, scope, channel, imp, aro, pinned, version)
 		}
-		return row.Scan(
+		if err := row.Scan(
 			&outID, &rec.ScopeDomain, &rec.ThematicScope, &rec.SummaryText, &rec.SourceSessionID,
 			&rec.OccurredAt, &rec.SourceTrustTier, &rec.TrustState, &rec.LifecycleState,
 			&rec.DisclosureChannel, &rec.MentionPolicy, &rec.ImportanceScore, &rec.ArousalScore,
 			&rec.RecallCount, &rec.ContradictionCnt, &rec.IsPinned, &rec.CreatedAt,
-		)
+		); err != nil {
+			return err
+		}
+		if summary != currentSummary || scope != currentScope || channel != currentChannel {
+			return invalidateReflections(ctx, tx, tenant, []uuid.UUID{id})
+		}
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.MemoryEpisodeRecord{}, ErrMemoryChanged
@@ -420,6 +447,7 @@ func (s *Service) AdminUpdateEpisode(ctx context.Context, req core.AdminEpisodeU
 		return core.MemoryEpisodeRecord{}, err
 	}
 	rec.EpisodeID = id.String()
+	readNames(ctx, s.pool, tenant).episode(&rec)
 	return rec, nil
 }
 
@@ -444,7 +472,10 @@ func (s *Service) AdminDeleteEpisode(ctx context.Context, tenantID, episodeID st
 			return err
 		}
 		affected, err = q.ForgetEpisodeByID(ctx, sqlcgen.ForgetEpisodeByIDParams{TenantID: tenant, EpisodeID: id})
-		return err
+		if err != nil || affected == 0 {
+			return err
+		}
+		return invalidateReflections(ctx, tx, tenant, []uuid.UUID{id})
 	})
 	if err != nil {
 		return core.ForgetResult{}, err
@@ -500,7 +531,17 @@ func (s *Service) AdminReviewEditProposal(ctx context.Context, tenantID, proposa
 		prop.DecidedAt = timePointer(decided)
 		return err
 	}
-	if action == "approve" {
+	if action == "approve" && prop.TargetTable == "mental_models" && prop.Reason == reflectionReason && !targetUUID.Valid {
+		err = store.WithTx(ctx, s.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
+			if err := lockMemoryWrites(ctx, tx, tenant); err != nil {
+				return err
+			}
+			if err := decide(tx, "accepted"); err != nil {
+				return err
+			}
+			return s.applyReflection(ctx, tx, tenant, prop)
+		})
+	} else if action == "approve" {
 		kinds := map[string]string{"memory_episodes": "episode", "kg_edges": "fact"}
 		kind := kinds[prop.TargetTable]
 		var change map[string]any

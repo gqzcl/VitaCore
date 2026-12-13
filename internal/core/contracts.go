@@ -102,6 +102,7 @@ func (item MemoryItem) DatedContent() string {
 
 // RecallRequest 约束 Scope Before Ranking 检索入参。
 type RecallRequest struct {
+	Automatic        bool // Conservative relevance cutoff for proactive context.
 	TenantID         string
 	QueryText        string
 	AllowedScopes    []string

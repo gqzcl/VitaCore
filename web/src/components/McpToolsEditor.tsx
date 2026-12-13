@@ -74,7 +74,7 @@ function buildPresetArgs(
     commit_memory: { session_id: 'mcp-test-session', turns: [{ role: 'user', content: '示例对话记录' }], scope_domain: 'general' },
     propose_memory_edit: { target_table: 'memory_facts', target_id: '', proposed_change: { content: '修正后文本' }, reason: '示例修正说明' },
     memory_forget: { claim: '示例待遗忘声明', reason: '测试遗忘边界' },
-    reflect_synthesis: { topic: 'PostgreSQL 18', mode },
+    reflect_synthesis: { topic: 'PostgreSQL 18', mode, read_only: true },
     dream_inspect: { include_human_diary: true },
     dream_trigger: {},
     dream_decide: { dream_run_id: '', action: 'accept' },

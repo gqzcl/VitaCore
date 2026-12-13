@@ -13,10 +13,12 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
-	guideTool:  {TitleZH: "操作指南与参数预检", Group: "session", AccessMode: "read", FunctionSummaryZH: "按操作返回真实输入结构、调用示例与写入规范，预检不执行操作。", WhenToUseZH: "首次使用某项操作或检查草稿时调用。", ParamsSummaryZH: "留空列出操作，action 查询用法，另传 params 检查输入。"},
-	readTool:   {TitleZH: "扩展查询", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "查询图谱、避坑记录、档案分类、版本与提案。", WhenToUseZH: "常规召回与档案搜索不足时调用。", ParamsSummaryZH: "action 选择只读操作，params 为参数对象。"},
-	writeTool:  {TitleZH: "档案写入与记忆整理", Group: "kb_write", AccessMode: "write", FunctionSummaryZH: "创建或更新档案、追加时间线、提交记忆提案与整理任务。", WhenToUseZH: "先搜索和阅读相关档案，按主题整理后写入。", ParamsSummaryZH: "action 和 params。创建指定 category_slug，更新提供 expected_version。"},
-	manageTool: {TitleZH: "档案关系与生命周期", Group: "kb_write", AccessMode: "destructive", FunctionSummaryZH: "维护链接、移入回收站、恢复或回滚档案。", WhenToUseZH: "明确需要管理档案时调用，回滚前先查历史版本。", ParamsSummaryZH: "action 和 params。仅支持软删除。"},
+	"memory_timeline": {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "回顾经过和追溯记忆来源", ParamsSummaryZH: "query、anchor_id、time_window、limit"},
+	"link_memory":     {TitleZH: "关联记忆", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "关联同域的经历、记忆和经验", WhenToUseZH: "补充已有资料之间的关系，不凭先后推断因果", ParamsSummaryZH: "from、to、relation (derived_from、related、corrects、reported_cause)"},
+	guideTool:         {TitleZH: "操作指南与参数预检", Group: "session", AccessMode: "read", FunctionSummaryZH: "按操作返回真实输入结构、调用示例与写入规范，预检不执行操作。", WhenToUseZH: "首次使用某项操作或检查草稿时调用。", ParamsSummaryZH: "留空列出操作，action 查询用法，另传 params 检查输入。"},
+	readTool:          {TitleZH: "扩展查询", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "查询图谱、避坑记录、档案分类、版本与提案。", WhenToUseZH: "常规召回与档案搜索不足时调用。", ParamsSummaryZH: "action 选择只读操作，params 为参数对象。"},
+	writeTool:         {TitleZH: "档案写入与记忆整理", Group: "kb_write", AccessMode: "write", FunctionSummaryZH: "创建或更新档案、追加时间线、提交记忆提案与整理任务。", WhenToUseZH: "先搜索和阅读相关档案，按主题整理后写入。", ParamsSummaryZH: "action 和 params。创建指定 category_slug，更新提供 expected_version。"},
+	manageTool:        {TitleZH: "档案关系与生命周期", Group: "kb_write", AccessMode: "destructive", FunctionSummaryZH: "维护链接、移入回收站、恢复或回滚档案。", WhenToUseZH: "明确需要管理档案时调用，回滚前先查历史版本。", ParamsSummaryZH: "action 和 params。仅支持软删除。"},
 
 	"bootstrap_session": {
 		TitleZH:           "加载会话人格与记忆",
@@ -71,7 +73,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_write",
 		AccessMode:        "write",
 		FunctionSummaryZH: "由模型在对话中直接修改既有情景摘要（覆盖正文与重算向量）或以双时态方式非破坏性取代已有 L1 事实边（旧边截断并记录 superseded_by_edge_id），不会写入阻断性的遗忘墓碑。",
-		WhenToUseZH:       "用户态度反转、状态变更或指出某条回忆已过时（如「从今天起我不喝咖啡了」「已经搬到东京」）时，直接传入召回的 memory_id 自纠更新；彻底销毁请用 memory_forget。",
+		WhenToUseZH:       "用户态度反转、状态变更或指出某条回忆已过时（如「从今天起我不喝咖啡了」「已经搬到东京」）时，直接传入召回的 memory_id 自纠更新，值变化时同步 object_value，再按主题召回核对新旧内容；彻底销毁请用 memory_forget。",
 		ParamsSummaryZH:   "memory_id（必填）、new_content（必填新陈述）、reason（更新原因）、object_value / valid_from / valid_to（可选事实边字段）",
 	},
 	"commit_memory": {

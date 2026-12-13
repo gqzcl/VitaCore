@@ -76,7 +76,7 @@ func TestLegacySessionLifecycle(t *testing.T) {
 			Tools []struct{ Name string }
 		}
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 27 {
+	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 29 {
 		t.Fatalf("legacy tools/list response = %s (%v)", response.Body.String(), err)
 	}
 	response = requestMCP(t, handler, http.MethodPost, endpoint, key, sessionID, recallBody, http.StatusOK)
@@ -298,7 +298,7 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 		}
 		wantCount := 12
 		if key == "admin-key" {
-			wantCount = 32
+			wantCount = 34
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil ||
 			len(listed.Result.Tools) != wantCount || listed.Result.CacheScope != "private" {

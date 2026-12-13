@@ -445,6 +445,22 @@ func TestPhase2DBBriefingAndStagedReflection(t *testing.T) {
 	if _, err := svc.ReflectSynthesis(ctx, request); err == nil {
 		t.Fatal("reflection quota was not enforced")
 	}
+	if _, err := svc.ProposeMemoryEdit(ctx, core.MemoryEditProposalInput{
+		TargetTable: "mental_models", Reason: reflectionReason, ProposedChange: json.RawMessage(`{}`),
+	}); err == nil {
+		t.Fatal("generic edit should not masquerade as reflection")
+	}
+	if _, err := svc.AdminReviewEditProposal(ctx, tenant, reflection.StagedProposal, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	slug := "reflection-" + reflection.StagedProposal
+	model, err := svc.GetMentalModel(ctx, tenant, []string{"work"}, slug)
+	if err != nil || model.Pinned || model.MarkdownContent != reflection.Synthesized {
+		t.Fatalf("approved reflection = %+v, %v", model, err)
+	}
+	if _, err := svc.GetMentalModel(ctx, tenant, []string{"personal_life"}, slug); err == nil {
+		t.Fatal("approved model leaked across scopes")
+	}
 	proposal, err := svc.ProposeMemoryEdit(ctx, core.MemoryEditProposalInput{ScopeDomain: "work", TargetTable: "kg_edges",
 		TargetID: visible.EdgeID, ProposedChange: json.RawMessage(`{"label":"staged"}`), Reason: "evidence review", TrustTier: core.TrustUserExplicit})
 	if err != nil || proposal.Status != "pending" {

@@ -401,6 +401,7 @@ type PersonaExporter interface {
 
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
+	CaptureStatus    string            `json:"capture_status,omitempty"`
 	Persona          PersonaContext    `json:"persona"`
 	CompiledShell    string            `json:"compiled_shell"` // Persona text scoped to the active mode.
 	ActiveScopes     []string          `json:"active_scopes"`
@@ -430,6 +431,7 @@ type MemoryEpisodeRecord struct {
 	ScopeDomain       string    `json:"scope_domain"`
 	ThematicScope     string    `json:"thematic_scope"`
 	SummaryText       string    `json:"summary_text"`
+	SummaryTemplate   string    `json:"summary_template,omitempty"`
 	SourceSessionID   string    `json:"source_session_id"`
 	OccurredAt        time.Time `json:"occurred_at"`
 	SourceTrustTier   string    `json:"source_trust_tier"`
@@ -469,8 +471,20 @@ type AdminMemoryCounts struct {
 	QuarantinedTotal int `json:"quarantined_total"`
 }
 
+type RoutingDecision struct {
+	JobID     string    `json:"job_id"`
+	CreatedAt time.Time `json:"created_at"`
+	Scope     string    `json:"scope_domain"`
+	Kind      string    `json:"kind"`
+	Reason    string    `json:"reason"`
+	Method    string    `json:"method"`
+	EpisodeID string    `json:"episode_id,omitempty"`
+	Preview   string    `json:"preview,omitempty"`
+}
+
 // AdminMemoriesSnapshot aggregates recent episodes, edges, and pending review queues for the Web console.
 type AdminMemoriesSnapshot struct {
+	Routing           []RoutingDecision          `json:"routing,omitempty"`
 	TenantID          string                     `json:"tenant_id"`
 	Counts            AdminMemoryCounts          `json:"counts"`
 	Episodes          []MemoryEpisodeRecord      `json:"episodes"`

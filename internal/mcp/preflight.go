@@ -58,6 +58,9 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 		if mentionsL0(in.ScopeDomain, in.ThematicScope, in.SessionID, in.MentionPolicy, in.SubjectEntity, in.Predicate) {
 			return errors.New("L0 persona and immutable rules are read-only")
 		}
+		if err := in.normalizeKind(); err != nil {
+			return err
+		}
 		return checkFact(in.SubjectEntity, in.Predicate, in.ObjectValue, in.IsObjectEntity, in.ValidFrom, in.ValidTo)
 	case "update_memory":
 		var in updateMemoryInput

@@ -63,6 +63,8 @@ type TurnIngestor interface {
 
 // InsightInput defines parameters for controlled memory write via MCP or CLI.
 type InsightInput struct {
+	Kind              string
+	OccurredAt        *time.Time
 	TenantID          string
 	SessionID         string
 	ScopeDomain       string
@@ -86,6 +88,7 @@ type InsightInput struct {
 
 // InsightResult summarizes the persisted memory write or tombstone rejection.
 type InsightResult struct {
+	EventID            string   `json:"event_id,omitempty"`
 	EpisodeID          string   `json:"episode_id,omitempty"`
 	EdgeID             string   `json:"edge_id,omitempty"`
 	TrustState         string   `json:"trust_state"`

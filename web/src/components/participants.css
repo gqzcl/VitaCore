@@ -1,0 +1,6 @@
+.people-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.people-settings summary { cursor:pointer; font-size:13px; color:var(--ink-2); }
+.people-card { padding:12px 0; border-top:1px solid var(--line); }
+.people-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:8px; overflow-wrap:anywhere; }
+.people-row select { max-width:100%; color:var(--ink); background:var(--paper); border:1px solid var(--line-strong); border-radius:var(--r-sm); padding:5px; }
+.people-settings details > button { margin-top:8px; }

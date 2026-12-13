@@ -1,3 +1,4 @@
+import { ParticipantEditor } from './ParticipantSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import {
@@ -5,9 +6,14 @@ import {
   type GraphEdgeDetail,
   McpClientError,
   type MemoryEpisodeRecord,
+  type MemoryRoutingKind,
+  type MemoryRoutingMethod,
+  type MemoryRoutingRecord,
+  type PersonaOverview,
 } from '../api/types';
-import { SCOPES } from '../data/model';
+import { modesFromOverview, SCOPES } from '../data/model';
 import { ConfirmDialog } from './ConfirmDialog';
+import './memoryRouting.css';
 
 function fmtTs(iso?: string) {
   if (!iso) return '—';
@@ -20,7 +26,174 @@ function scopeLabel(scope: string) {
   return SCOPES.find((s) => s.id === scope)?.label ?? scope;
 }
 
+function shortId(id: string) {
+  const s = id.trim();
+  return s.length > 8 ? s.slice(0, 8) : s;
+}
+
+export const ROUTING_KIND_ORDER: readonly MemoryRoutingKind[] = [
+  'skip',
+  'fact',
+  'event',
+  'lesson',
+  'archive',
+  'blocked',
+];
+
+const ROUTING_KIND_META: Record<
+  MemoryRoutingKind,
+  { label: string; tone: MemoryRoutingKind; caveat?: string }
+> = {
+  skip: { label: '跳过', tone: 'skip' },
+  fact: { label: '事实', tone: 'fact' },
+  event: { label: '经历', tone: 'event' },
+  lesson: {
+    label: '可复用经验',
+    tone: 'lesson',
+    caveat: '可复用经验：仅为经验沉淀，非已批准规则。',
+  },
+  archive: {
+    label: '档案建议',
+    tone: 'archive',
+    caveat: '归档建议：需人工复核并合并，不等于已写入知识库。',
+  },
+  blocked: { label: '已拦截', tone: 'blocked' },
+};
+
+const ROUTING_METHOD_LABEL: Record<MemoryRoutingMethod, string> = {
+  llm: 'LLM 分流',
+  rules: '本地规则',
+  gate: '门控',
+};
+
+export function routingKindInfo(kind: string): {
+  label: string;
+  tone: MemoryRoutingKind;
+  caveat?: string;
+} {
+  return (
+    ROUTING_KIND_META[kind as MemoryRoutingKind] ?? {
+      label: kind || '未知',
+      tone: 'skip',
+    }
+  );
+}
+
+export function routingMethodLabel(method: string): string {
+  return ROUTING_METHOD_LABEL[method as MemoryRoutingMethod] ?? (method || '未知');
+}
+
+export interface RoutingPrivacyPolicy {
+  isolation: 'full' | 'work_isolated' | 'incognito';
+  blockedDomains: Set<string>;
+}
+
+export function resolveRoutingPrivacy(
+  mode: string,
+  persona?: { blocked_domains?: string[] | null } | null,
+  personaOverview?: PersonaOverview | null
+): RoutingPrivacyPolicy {
+  const face = modesFromOverview(personaOverview).find((f) => f.id === mode);
+  const blockedDomains = new Set<string>(
+    [...(persona?.blocked_domains ?? []), ...(face?.blocked ?? [])]
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const lowerMode = (mode || '').trim().toLowerCase();
+  if (
+    face?.isolation === 'incognito' ||
+    lowerMode === 'incognito' ||
+    lowerMode.startsWith('incognito_') ||
+    blockedDomains.has('*')
+  ) {
+    return { isolation: 'incognito', blockedDomains };
+  }
+  if (
+    face?.isolation === 'work_isolated' ||
+    lowerMode === 'work' ||
+    lowerMode.startsWith('work_') ||
+    blockedDomains.has('personal_life') ||
+    blockedDomains.has('diary')
+  ) {
+    blockedDomains.add('personal_life');
+    blockedDomains.add('diary');
+    return { isolation: 'work_isolated', blockedDomains };
+  }
+  return { isolation: 'full', blockedDomains };
+}
+
+export function isPersonalRoutingScope(
+  scopeDomain: string,
+  privacy: RoutingPrivacyPolicy
+): boolean {
+  if (privacy.isolation === 'incognito' || privacy.blockedDomains.has('*')) {
+    return true;
+  }
+  const s = (scopeDomain || '').trim().toLowerCase();
+  if (s !== '' && privacy.blockedDomains.has(s)) {
+    return true;
+  }
+  if (privacy.isolation === 'work_isolated') {
+    return s === '' || s === 'personal_life' || s === 'diary' || s.startsWith('personal');
+  }
+  return false;
+}
+
+export function routingPreviewText(
+  item: MemoryRoutingRecord,
+  privacy: RoutingPrivacyPolicy
+): string {
+  if (privacy.isolation === 'incognito' || isPersonalRoutingScope(item.scope_domain, privacy)) {
+    return '';
+  }
+  return typeof item.preview === 'string' ? item.preview.trim() : '';
+}
+
+export function filterRoutingForDisplay(
+  items: readonly MemoryRoutingRecord[] | null | undefined,
+  privacy: RoutingPrivacyPolicy,
+  scopeFilter = ''
+): {
+  visible: MemoryRoutingRecord[];
+  hiddenPersonalCount: number;
+  countsByKind: Record<MemoryRoutingKind, number>;
+} {
+  const countsByKind: Record<MemoryRoutingKind, number> = {
+    skip: 0,
+    fact: 0,
+    event: 0,
+    lesson: 0,
+    archive: 0,
+    blocked: 0,
+  };
+  const list: readonly MemoryRoutingRecord[] = items ?? [];
+  if (privacy.isolation === 'incognito') {
+    return { visible: [], hiddenPersonalCount: list.length, countsByKind };
+  }
+  const normalizedScopeFilter = scopeFilter.trim().toLowerCase();
+  const visible: MemoryRoutingRecord[] = [];
+  let hiddenPersonalCount = 0;
+  for (const item of list) {
+    if (isPersonalRoutingScope(item.scope_domain, privacy)) {
+      hiddenPersonalCount += 1;
+      continue;
+    }
+    if (
+      normalizedScopeFilter &&
+      (item.scope_domain || '').trim().toLowerCase() !== normalizedScopeFilter
+    ) {
+      continue;
+    }
+    visible.push(item);
+    if (item.kind in countsByKind) {
+      countsByKind[item.kind] += 1;
+    }
+  }
+  return { visible, hiddenPersonalCount, countsByKind };
+}
+
 type ConfirmAction =
+  | { kind: 'apply-reflection'; id: string; summary: string; tombstone: false }
   | { kind: 'del-ep'; id: string; summary: string; tombstone: boolean }
   | { kind: 'reject-edge'; id: string; summary: string }
   | { kind: 'reject-cand-ep'; id: string; summary: string; tombstone: boolean };
@@ -108,7 +281,7 @@ export function MemoryLedger({
   const startEditEp = (ep: MemoryEpisodeRecord) => {
     setEditingEdge(null);
     setEditingEp(ep);
-    setEpText(ep.summary_text);
+    setEpText(ep.summary_template ?? ep.summary_text);
     setEpScope(ep.scope_domain);
     setEpChannel(ep.disclosure_channel === 'subconscious' ? 'subconscious' : 'explicit');
     setEpPinned(ep.is_pinned);
@@ -177,7 +350,10 @@ export function MemoryLedger({
     setErr('');
     setNotice('');
     try {
-      if (confirm.kind === 'del-ep') {
+      if (confirm.kind === 'apply-reflection') {
+        await ctx.source.adminReviewProposal(confirm.id, 'approve');
+        setNotice('证据已复核，已生成独立的心智模型，未置顶。');
+      } else if (confirm.kind === 'del-ep') {
         await ctx.source.adminDeleteEpisode(
           confirm.id,
           confirm.tombstone,
@@ -204,7 +380,9 @@ export function MemoryLedger({
       refresh();
       ctx.reloadCore();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(confirm.kind === 'apply-reflection' && e instanceof McpClientError && e.httpStatus === 409
+        ? '提案或证据已变化，未生成模型。请刷新队列，核对后重新复盘。'
+        : e instanceof Error ? e.message : String(e));
       setConfirm(null);
     } finally {
       setMutatingId(null);
@@ -277,6 +455,7 @@ export function MemoryLedger({
   const candFacts = snap?.candidate_facts ?? [];
   const candEps = snap?.candidate_episodes ?? [];
   const proposals = snap?.edit_proposals ?? [];
+  const routingPrivacy = resolveRoutingPrivacy(ctx.mode, ctx.persona, ctx.personaOverview);
 
   return (
     <div className="ledger-wrap">
@@ -365,6 +544,14 @@ export function MemoryLedger({
 
       {view === 'stream' ? (
         <div className="ledger-sections">
+          {streamKind === 'all' && (
+            <RoutingSection
+              items={snap?.routing}
+              privacy={routingPrivacy}
+              scopeFilter={scope}
+            />
+          )}
+
           {(streamKind === 'all' || streamKind === 'episodes') && (
             <section className="panel ledger-sec">
               <div className="panel-h">
@@ -382,7 +569,7 @@ export function MemoryLedger({
                       <li key={ep.episode_id} className="ledger-item">
                         {isEditing ? (
                           <div className="inline-edit">
-                            <textarea rows={2} value={epText} onChange={(e) => setEpText(e.target.value)} />
+                            <ParticipantEditor client={ctx.client} scope={epScope} text={epText} change={setEpText} local={!ctx.tenantOverride} />
                             <div className="inline-edit-row">
                               <select value={epScope} onChange={(e) => setEpScope(e.target.value)}>
                                 {SCOPES.map((s) => (
@@ -730,6 +917,9 @@ export function MemoryLedger({
             ) : (
               <ul className="ledger-list">
                 {proposals.map((p) => {
+                  const reflection = p.target_table === 'mental_models' && p.reason === 'evidence-backed reflection';
+                  const draft = reflection ? p.proposed_change as { topic?: string; markdown_content?: string; redacted?: boolean } | null : null;
+                  const topic = typeof draft?.topic === 'string' ? draft.topic : '';
                   return (
                     <li key={p.proposal_id} className="pending-card">
                       <div className="ledger-meta">
@@ -741,15 +931,24 @@ export function MemoryLedger({
                         {p.target_id && <code className="small">{p.target_id.slice(0, 8)}</code>}
                         <span className="mono small">{fmtTs(p.created_at)}</span>
                       </div>
-                      <p className="ledger-text">原因：{p.reason}</p>
-                      <pre className="proposal-json">{JSON.stringify(p.proposed_change, null, 2)}</pre>
+                      {draft?.redacted ? <p>证据已变更，复盘内容已撤回。</p> : topic && typeof draft?.markdown_content === 'string' ? <>
+                        <p className="ledger-text">主题复盘 · {topic}</p>
+                        <pre className="proposal-json">{draft.markdown_content}</pre>
+                        {p.status === 'accepted' && <code>memory://mental-models/reflection-{p.proposal_id}</code>}
+                        <details><summary>提案原文与证据 ID</summary><pre className="proposal-json">{JSON.stringify(p.proposed_change, null, 2)}</pre></details>
+                      </> : <>
+                        <p className="ledger-text">原因：{p.reason}</p>
+                        <pre className="proposal-json">{JSON.stringify(p.proposed_change, null, 2)}</pre>
+                      </>}
                       {p.status === 'pending' && (
                         <div className="ledger-actions">
                           <button
                             type="button"
                             className="btn-ink"
                             disabled={!!mutatingId}
-                            onClick={() => void reviewProposal(p.proposal_id, 'approve')}
+                            onClick={() => reflection
+                              ? setConfirm({ kind: 'apply-reflection', id: p.proposal_id, summary: topic, tombstone: false })
+                              : void reviewProposal(p.proposal_id, 'approve')}
                           >
                             采纳应用
                           </button>
@@ -777,7 +976,7 @@ export function MemoryLedger({
         danger={confirm?.kind === 'reject-edge' || Boolean(confirm?.tombstone)}
         busy={Boolean(mutatingId)}
         title={
-          confirm?.kind === 'del-ep'
+          confirm?.kind === 'apply-reflection' ? '确认采纳复盘提案' : confirm?.kind === 'del-ep'
             ? confirm.tombstone
               ? '确认遗忘并写入墓碑'
               : '确认删除该情景记忆'
@@ -786,7 +985,9 @@ export function MemoryLedger({
               : '确认处理该候选情景'
         }
         summary={
-          confirm
+          confirm?.kind === 'apply-reflection'
+            ? `重新核对「${confirm.summary}」的证据。若未变化，将生成独立、不置顶的心智模型，不替换其他模型。`
+            : confirm
             ? `「${confirm.summary.slice(0, 90)}」${
                 confirm.kind === 'reject-edge' || confirm.tombstone
                   ? ' — 将写入防复活墓碑，后续模型无法再次记录相同内容。'
@@ -799,5 +1000,171 @@ export function MemoryLedger({
         onCancel={() => setConfirm(null)}
       />
     </div>
+  );
+}
+
+export function RoutingSection({
+  items,
+  privacy,
+  scopeFilter = '',
+}: {
+  items: readonly MemoryRoutingRecord[] | null | undefined;
+  privacy: RoutingPrivacyPolicy;
+  scopeFilter?: string;
+}) {
+  const [kindFilter, setKindFilter] = useState<'all' | MemoryRoutingKind>('all');
+  const { visible, hiddenPersonalCount, countsByKind } = filterRoutingForDisplay(
+    items,
+    privacy,
+    scopeFilter
+  );
+  const filtered =
+    kindFilter === 'all' ? visible : visible.filter((item) => item.kind === kindFilter);
+  const nonZeroKinds = ROUTING_KIND_ORDER.filter((k) => countsByKind[k] > 0);
+  const isIncognito = privacy.isolation === 'incognito';
+
+  return (
+    <details className="panel ledger-sec routing-panel">
+      <summary className="routing-summary">
+        <span className="routing-summary-main">
+          <span className="routing-caret" aria-hidden="true">▸</span>
+          <span>
+            自动分流{isIncognito ? '' : `（${visible.length} 条）`}
+          </span>
+          {isIncognito && <span className="badge">无痕已隐藏</span>}
+          {privacy.isolation === 'work_isolated' && <span className="badge">工作隔离</span>}
+        </span>
+        <span className="routing-summary-side">
+          {!isIncognito && nonZeroKinds.length > 0 && (
+            <span className="routing-mini-counts">
+              {nonZeroKinds.map((k) => `${routingKindInfo(k).label} ${countsByKind[k]}`).join(' · ')}
+            </span>
+          )}
+          <span>原始采集 → 分类分流（只读元信息）</span>
+        </span>
+      </summary>
+
+      <div className="routing-body">
+        <div className="routing-legend">
+          <p>
+            <strong>原始采集</strong>（对话入队作业）经自动分流判定为
+            <strong>跳过</strong>、<strong>事实</strong>、<strong>经历</strong>、
+            <strong>可复用经验</strong>、<strong>档案建议</strong>或<strong>已拦截</strong>
+            ；本列表仅展示只读元信息，不可编辑。
+          </p>
+          <p>
+            <strong>档案建议</strong>（archive）仅是归档建议，需人工复核并合并，不等于已写入知识库；
+            <strong>可复用经验</strong>（lesson）仅为经验沉淀，非已批准规则。
+          </p>
+        </div>
+
+        {isIncognito ? (
+          <p className="routing-privacy-note">
+            当前处于无痕模式，自动分流列表不显示个人信息与用户素材预览。
+          </p>
+        ) : (
+          <>
+            {privacy.isolation === 'work_isolated' ? (
+              <p className="routing-privacy-note">
+                {hiddenPersonalCount > 0
+                  ? `当前处于工作隔离模式，已隐藏 ${hiddenPersonalCount} 条生活或受限域分流记录，不显示个人信息。`
+                  : '当前处于工作隔离模式，生活域分流记录与个人信息不在此显示。'}
+              </p>
+            ) : hiddenPersonalCount > 0 ? (
+              <p className="routing-privacy-note">
+                当前情境已隐藏 {hiddenPersonalCount} 条受限域分流记录。
+              </p>
+            ) : null}
+
+            {visible.length > 0 && (
+              <div className="routing-filters" role="group" aria-label="按自动分流类型过滤">
+                <button
+                  type="button"
+                  className={`routing-filter-btn ${kindFilter === 'all' ? 'on' : ''}`}
+                  aria-pressed={kindFilter === 'all'}
+                  onClick={() => setKindFilter('all')}
+                >
+                  全部 ({visible.length})
+                </button>
+                {ROUTING_KIND_ORDER.map((k) => {
+                  const meta = routingKindInfo(k);
+                  const n = countsByKind[k];
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`routing-filter-btn ${kindFilter === k ? 'on' : ''} ${n === 0 ? 'zero' : ''}`}
+                      aria-pressed={kindFilter === k}
+                      onClick={() => setKindFilter(k)}
+                    >
+                      {meta.label} ({n})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {visible.length === 0 ? (
+              <p className="empty-note">当前筛选条件下暂无自动分流记录。</p>
+            ) : filtered.length === 0 ? (
+              <p className="empty-note">当前分流类型下暂无记录。</p>
+            ) : (
+              <ul className="routing-list">
+                {filtered.map((item, idx) => {
+                  const kindMeta = routingKindInfo(item.kind);
+                  const preview = routingPreviewText(item, privacy);
+                  const jobShort = shortId(item.job_id || '');
+                  const epShort = item.episode_id ? shortId(item.episode_id) : '';
+                  const rowKey = `${item.job_id}-${item.kind}-${item.episode_id ?? ''}-${idx}`;
+                  return (
+                    <li key={rowKey} className="routing-item">
+                      <div className="routing-item-head">
+                        <div className="routing-badges">
+                          <span className={`routing-kind routing-kind-${kindMeta.tone}`}>
+                            {kindMeta.label}
+                          </span>
+                          <span className="chip">
+                            {item.scope_domain ? scopeLabel(item.scope_domain) : '未指定域'}
+                          </span>
+                          <span className="badge">{routingMethodLabel(item.method)}</span>
+                          {jobShort && (
+                            <code className="routing-id" title={`原始采集任务 ${item.job_id}`}>
+                              采集 #{jobShort}
+                            </code>
+                          )}
+                          {epShort && (
+                            <code className="routing-id" title={`关联情景 ${item.episode_id}`}>
+                              情景 #{epShort}
+                            </code>
+                          )}
+                        </div>
+                        <span className="mono small routing-time">{fmtTs(item.created_at)}</span>
+                      </div>
+                      <p className="routing-reason">{item.reason || '—'}</p>
+                      {kindMeta.caveat && (
+                        <p className={`routing-caveat routing-caveat-${kindMeta.tone}`}>
+                          {kindMeta.caveat}
+                        </p>
+                      )}
+                      {preview && (
+                        <details
+                          key={`${privacy.isolation}-${rowKey}`}
+                          className="routing-preview"
+                        >
+                          <summary className="routing-preview-summary">
+                            原始采集短预览（已清洗）
+                          </summary>
+                          <p className="routing-preview-text">{preview}</p>
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </details>
   );
 }

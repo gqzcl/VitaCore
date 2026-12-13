@@ -3540,14 +3540,6 @@ p {
   background: var(--seal-soft);
 }
 
-.reflect-out {
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  background: var(--paper);
-  border-left: 2px solid var(--ink);
-  font-size: 12.5px;
-}
-
 .dream-lookup {
   display: flex;
   align-items: center;
@@ -5962,6 +5954,7 @@ p {
 
 .recall-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 4px;
@@ -5989,6 +5982,74 @@ p {
   background: var(--card);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
+}
+
+.recall-controls, .rounds, .result-heading, .trace-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.recall-controls, .ask > .small, .rounds { margin-top: 14px; }
+.recall-controls label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  margin: 0;
+}
+
+.recall-controls select, .recall-controls input[type="datetime-local"], .stage-btn {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  padding: 6px 8px;
+  max-width: 100%;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.recall-controls input[type="checkbox"] { accent-color: var(--accent); }
+.stage-btn, .cite, .evidence-section summary, .reflection-report summary { cursor: pointer; color: var(--accent); }
+.stage-btn { margin-left: auto; }
+.stage-btn:not(:disabled):hover, .cite:hover { background: var(--accent-soft); }
+.stage-btn:disabled { opacity: .5; cursor: default; }
+.trace-line { color: var(--accent); font-size: 11px; gap: 4px 10px; margin: 8px 0; }
+.evidence-section, .reflection-report, .result-heading, .rcol li { overflow-wrap: anywhere; }
+.evidence-section {
+  padding: 14px 18px;
+  border-left: 3px solid var(--accent);
+  background: var(--card);
+  border-radius: var(--r-sm);
+}
+
+.reflection-report { font-size: 14px; line-height: 1.65; }
+.reflection-report > .evidence-section, .proposal-card .evidence-section {
+  margin: 16px 0;
+  background: var(--paper);
+}
+
+.reflection-report .disputes { border-color: var(--seal); background: var(--seal-soft); }
+.reflection-report .disputes h3 { color: var(--seal); }
+.reflection-report p { white-space: pre-wrap; }
+.reflection-report small, .evidence-section small, .rcol li small { color: var(--ink-2); font-weight: 400; }
+.rounds b, .finding b { color: var(--accent); margin-right: 8px; }
+.finding { padding: 10px 0; font-size: 14px; line-height: 1.65; }
+.finding + .finding { border-top: 1px solid var(--line); }
+.finding details { font-size: 12px; }
+.cite { background: none; border: 0; padding: 2px 5px; font: 12px var(--font-mono); }
+[id^="evidence-"] { scroll-margin-top: 100px; }
+[id^="evidence-"]:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+@media (max-width: 600px) {
+  .recall-controls label { width: 100%; justify-content: space-between; }
+  .recall-controls select, .recall-controls input[type="datetime-local"] { flex: 1; min-width: 0; }
+  .recall-controls label:has(input[type="checkbox"]) { justify-content: start; }
+  .ask-line .btn-ink { padding: 0 10px; }
+  .recall-tabs button { padding: 6px 9px; }
 }
 
 .tab-pill {

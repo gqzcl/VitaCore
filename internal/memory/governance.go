@@ -38,6 +38,12 @@ func (s *Service) QueryGraph(ctx context.Context, req core.GraphQueryRequest) (c
 		return result, errMemoryDB
 	}
 	tenant := s.tenant(req.TenantID)
+	names := readNames(ctx, s.pool, tenant)
+	if query == names.Owner {
+		query = "User"
+	} else if query == names.Agent {
+		query = "Assistant"
+	}
 	model, vector := embeddingSpace(s.embedder), s.embed(ctx, query)
 	maxDepth := req.MaxDepth
 	if maxDepth <= 0 {
@@ -155,6 +161,16 @@ func (s *Service) QueryGraph(ctx context.Context, req core.GraphQueryRequest) (c
 	})
 	if err != nil {
 		return core.GraphQueryResult{}, err
+	}
+	for i := range result.Edges {
+		names.edge(&result.Edges[i])
+	}
+	for i, n := range result.SeedEntities {
+		if n.Canonical == "User" {
+			result.SeedEntities[i].Canonical = names.Owner
+		} else if n.Canonical == "Assistant" {
+			result.SeedEntities[i].Canonical = names.Agent
+		}
 	}
 	return result, nil
 }
@@ -477,11 +493,22 @@ func (s *Service) Briefing(ctx context.Context, req core.MemoryBriefingRequest) 
 			DisclosureChannel: core.DisclosureChannel(row.DisclosureChannel), MentionPolicy: string(row.MentionPolicy), Score: float64(row.Confidence),
 		})
 	}
+	names := readNames(ctx, s.pool, result.TenantID)
+	for i, v := range result.KeyFacts {
+		result.KeyFacts[i].Content = names.render(v.Content, v.ScopeDomain)
+	}
+	for i, v := range result.MentalModels {
+		result.MentalModels[i].MarkdownContent = names.render(v.MarkdownContent, v.ScopeDomain)
+	}
 	result.DeadEnds, err = s.ListActiveGraveyard(ctx, result.TenantID, scopes, 10)
 	return result, err
 }
 
 func (s *Service) ProposeMemoryEdit(ctx context.Context, in core.MemoryEditProposalInput) (core.MemoryEditProposalResult, error) {
+	reason, _ := s.clean(in.Reason)
+	if strings.TrimSpace(reason) == reflectionReason {
+		return core.MemoryEditProposalResult{}, errors.New("reflection proposals require reflect_synthesis")
+	}
 	return s.proposeEdit(ctx, sqlcgen.New(s.pool), in)
 }
 

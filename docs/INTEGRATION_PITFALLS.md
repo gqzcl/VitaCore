@@ -1,6 +1,6 @@
 # VitaCore (`pavo`) 跨平台接入与防踩坑工程规范
 
-本文档沉淀将 VitaCore 接入 Antigravity、Claude Code、Codex CLI、Remote MCP 云端助手、浏览器脚本或移动端快捷指令时**必须遵守的 4 项工程防线**，避免在实际部署中破坏 L0 只读边界、多端隔离、KV-Cache 稳定性和公网安全。
+本文档说明如何将 VitaCore 接入 Antigravity、Claude Code、Codex CLI、Remote MCP 云端助手、浏览器脚本或移动端快捷指令，保护 L0 只读边界、多端隔离、KV-Cache 稳定性和公网安全。
 
 ---
 
@@ -45,3 +45,13 @@
   - 所有注入链路统一使用 `<vitacore_ephemeral>...</vitacore_ephemeral>` 包裹（其中 `explicit_facts` 与 `graveyard_warnings` 附带 `<item id kind scope>` 可操作属性以便修正/遗忘，而 `subconscious_context` 不透出 ID）；`/internal/ingest`、`pavo ingest` 与后台 `MemoryDefense` 在清洗阶段强制调用 `StripEphemeralBlocks` 剥离全部瞬态标签后再做链式去重哈希与抽取，确保**零回环再摄入**。
   - 浏览器前端代理优先拦截请求载荷而非污染可见输入框 DOM；本地 Agent Hooks（`pavo_recall.sh`）强制 200ms 硬超时熔断并在异常或超时时静默返回空字符串且退出码为 `0`，推荐设置 `PAVO_URL` 走常驻 `/internal/recall` 避免冷启动超时，并可设 `PAVO_HOOK_DEBUG=1` 排查问题。
   - 注意客户端回写边界：Claude Code（`Stop` hook）与 Codex（`notify`）支持自动回写；Antigravity 的 `Stop` 事件暂不提供助手回复正文，需依赖 MCP `ServerOptions.Instructions` 引导模型主动调用 `record_insight` / `commit_memory` 或显式 `pavo ingest`。
+
+---
+
+## 5. 不要把复盘接到每轮召回的 Hook 上
+
+每轮注入用 `/internal/recall` 或 `pavo recall --format ephemeral`，保持 200 ms 超时。需要核对前因后果时再单独发起[只读复盘](MCP_AGENT.md#复盘和跨会话归纳)。复盘最多耗时 2 秒，同一服务实例内每个租户每分钟限一次，包含只读请求。CLI 的 `--reflect` 始终只读；MCP 的 `reflect_synthesis` 要显式传 `read_only: true`，否则可能创建待审提案。
+
+- **查上周的事件**：普通召回能识别「上周 连接失败」。复盘会把整个 `topic` 当作字面短语，不解析相对日期。把主题写成「连接失败」，另传 `time_window`；CLI 用成对的 `--from`、`--to`（含起点，不含终点）。
+- **复盘只返回一轮**：若 `rounds[0].strategy` 为 `topic` 且 `added` 为 `0`，说明首轮没有可用于扩展的显式证据，并非超时。先检查允许的域和时间窗口，再用原记录中连续出现的短语查询。普通召回的语义命中或静默线索不保证能进入复盘。
+- **核对排名**：单独运行 `pavo recall --scope work --trace '上周 连接失败'`。`--reflect` 不可与 `--trace`、`--query-timestamp`、`--graveyard`、`--budget` 或 `--format ephemeral` 同用。

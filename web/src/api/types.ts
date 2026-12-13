@@ -85,7 +85,41 @@ export interface McpResourceContent {
 
 export type DisclosureChannel = 'explicit' | 'subconscious';
 
-export interface MemoryItem {
+export interface EvidenceTime {
+  occurred_at?: string;
+  valid_from?: string;
+  valid_to?: string;
+}
+
+export interface SearchRange {
+  scopes?: string[];
+  time_window?: { start: string; end: string };
+}
+
+export interface RecallOptions extends SearchRange {
+  trace?: boolean;
+  query_timestamp?: string;
+}
+
+export interface ReflectionOptions extends SearchRange {
+  read_only?: boolean;
+}
+
+export interface Observation {
+  scope_domain: string;
+  summary: string;
+  evidence_ids: string[];
+}
+
+export interface MemoryItem extends EvidenceTime {
+  trace?: {
+    lexical_rank?: number;
+    semantic_rank?: number;
+    graph_rank?: number;
+    temporal_rank?: number;
+    rrf: number;
+    modulation: number;
+  };
   id: string;
   kind: 'fact' | 'episode' | 'rule' | 'graveyard' | 'mental_model' | string;
   content: string;
@@ -97,6 +131,8 @@ export interface MemoryItem {
 }
 
 export interface RecallPacket {
+  time_window?: SearchRange['time_window'];
+  observations?: Observation[];
   explicit_facts: MemoryItem[];
   subconscious_hints: MemoryItem[];
   graveyard_warnings: MemoryItem[];
@@ -278,7 +314,22 @@ export interface MemoryEditProposalResult {
   created_at: string;
 }
 
+export interface EvidenceRelation {
+  kind: string;
+  scope_domain: string;
+  from: string;
+  via?: string;
+  to: string;
+  evidence_ids: string[];
+}
+
 export interface ReflectSynthesisResult {
+  time_window?: SearchRange['time_window'];
+  rounds?: { strategy: string; added: number }[];
+  evidence?: (EvidenceTime & { id: string; scope_domain: string; kind: string; content: string; source_trust_tier: string })[];
+  observations?: Observation[];
+  relations?: EvidenceRelation[];
+  conflicts?: EvidenceRelation[];
   topic: string;
   synthesized: string;
   evidence_ids?: string[];
@@ -711,6 +762,7 @@ export interface McpToolTestResult {
 }
 
 export interface MemoryEpisodeRecord {
+  summary_template?: string;
   episode_id: string;
   scope_domain: string;
   thematic_scope: string;
@@ -756,6 +808,20 @@ export interface AdminMemoryCounts {
   quarantined_total: number;
 }
 
+export type MemoryRoutingKind = 'skip' | 'fact' | 'event' | 'lesson' | 'archive' | 'blocked';
+export type MemoryRoutingMethod = 'llm' | 'rules' | 'gate';
+
+export interface MemoryRoutingRecord {
+  job_id: string;
+  created_at: string;
+  scope_domain: string;
+  kind: MemoryRoutingKind;
+  reason: string;
+  method: MemoryRoutingMethod;
+  episode_id?: string;
+  preview?: string;
+}
+
 export interface AdminMemoriesSnapshot {
   tenant_id: string;
   counts: AdminMemoryCounts;
@@ -764,4 +830,34 @@ export interface AdminMemoriesSnapshot {
   candidate_facts: CandidateFact[];
   candidate_episodes: MemoryEpisodeRecord[];
   edit_proposals: MemoryEditProposalRecord[];
+  routing?: MemoryRoutingRecord[];
+}
+
+export interface ExtractionConfig {
+  enabled: boolean;
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  source: 'database' | 'environment' | 'locked';
+}
+
+export interface ExtractionEdit {
+  enabled: boolean;
+  base_url: string;
+  model: string;
+  api_key?: string;
+  clear_key?: boolean;
+}
+
+export interface Participant {
+  id: string;
+  name: string;
+  context: string;
+  scope: string;
+}
+export interface Participants {
+  owner: string;
+  agent: string;
+  people: Participant[];
+  revision: number;
 }

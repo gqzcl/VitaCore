@@ -1,0 +1,52 @@
+.core-empty {
+  max-width: min(360px, calc(100% - 32px));
+}
+
+.core-empty-error {
+  border-color: var(--seal);
+  background: color-mix(in srgb, var(--card) 92%, var(--seal-soft));
+}
+
+.core-empty-error b {
+  color: var(--seal);
+}
+
+.core-empty-muted {
+  border-color: var(--line-strong);
+}
+
+.core-empty-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.core-empty-actions .btn-ghost {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.tide-empty {
+  background: var(--paper-2);
+  border: 1px dashed var(--line);
+}
+
+.core-card-note {
+  margin-top: 8px;
+}
+
+.core-stock-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.focus-text-redacted {
+  color: var(--ink-2);
+  font-style: italic;
+}

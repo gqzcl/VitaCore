@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ParticipantSettings } from './ParticipantSettings';
+import { ExtractionSettings } from './ExtractionSettings';
 import { canRememberCredential, loadRememberedCredential } from '../api/localCredential';
 import type { VitaCoreMcpClient } from '../api/mcpClient';
 import type { VitaSource } from '../api/source';
@@ -26,6 +28,7 @@ interface SystemDrawerProps {
   health: { ok: boolean; latencyMs: number } | null;
   tenantOverride: string;
   capabilities: McpCapabilities;
+  onNamesSaved: () => void;
   onTenantChange: (t: string) => void;
   onConnectLive: (key: string, remember: boolean) => Promise<void>;
   onSwitchSpecimen: () => void;
@@ -198,6 +201,18 @@ export function SystemDrawer(props: SystemDrawerProps) {
             </div>
           )}
         </section>
+
+        {source.kind === 'live' && capabilities.isAdmin ? (
+          <>
+            {!tenantOverride && <ParticipantSettings client={client} onSaved={props.onNamesSaved} />}
+            <ExtractionSettings client={client} />
+          </>
+        ) : (
+          <section className="drawer-sec">
+            <div className="sec-mini-h">记忆抽取</div>
+            <p className="small">使用管理员凭据接入本机 pavo 后，可设置抽取模型与密钥。</p>
+          </section>
+        )}
 
         <section className="drawer-sec">
           <div className="sec-mini-h">

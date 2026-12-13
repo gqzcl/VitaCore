@@ -1,0 +1,48 @@
+.extraction fieldset {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.extraction .badge { max-width: 72%; overflow-wrap: anywhere; white-space: normal; text-transform: none; }
+.extract-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  padding: 3px;
+}
+.extract-mode button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 7px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.extract-mode button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+.extraction .extract-model, .extraction fieldset label { display: grid; min-width: 0; gap: 5px; color: var(--ink-2); font-size: 13px; }
+.extraction .extract-model > div, .extraction fieldset label > span { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.extraction small { color: var(--ink-3); font-size: 12px; }
+.extraction input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  height: 36px;
+  padding: 0 10px;
+  color: var(--ink);
+  font: 12px var(--font-mono);
+}
+.extraction fieldset .extract-clear { display: flex; gap: 6px; align-items: center; }
+.extraction :is(input,button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.extract-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }

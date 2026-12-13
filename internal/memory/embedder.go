@@ -102,6 +102,12 @@ var modelHTTPClient = &http.Client{
 	},
 }
 
+type modelHTTPError int
+
+func (code modelHTTPError) Error() string {
+	return fmt.Sprintf("model endpoint returned HTTP %d", int(code))
+}
+
 func postJSON(ctx context.Context, url, key string, payload, result any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -121,7 +127,7 @@ func postJSON(ctx context.Context, url, key string, payload, result any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("model endpoint returned HTTP %d", resp.StatusCode)
+		return modelHTTPError(resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(result)
 }

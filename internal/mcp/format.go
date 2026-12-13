@@ -147,7 +147,7 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 	if result.BriefingDegraded {
 		b.WriteString("\n\n记忆简报暂不可用，不能据此判断没有记忆。")
 	} else if !writeBriefingSections(&b, result.MentalModels, result.KeyFacts, result.DeadEnds) {
-		b.WriteString("\n\n## 记忆简报\n\n暂无已确认长期记忆。")
+		b.WriteString("\n\n## 记忆简报\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")
 	}
 
 	if result.ArchiveDegraded {
@@ -253,7 +253,7 @@ func formatBriefingText(brief core.MemoryBriefing) string {
 		fmt.Fprintf(&b, "\n\n生效域：%s", strings.Join(brief.ActiveScopes, ", "))
 	}
 	if !writeBriefingSections(&b, brief.MentalModels, brief.KeyFacts, brief.DeadEnds) {
-		b.WriteString("\n\n暂无已确认长期记忆。")
+		b.WriteString("\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")
 	}
 	return b.String()
 }

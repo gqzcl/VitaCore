@@ -167,15 +167,16 @@ func NewServer(deps Dependencies) *Server {
 	}, s.recallMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "record_insight",
-		Description: "Record one durable fact or preference. Non-conflicting insights take effect immediately as verified; exclusive fact conflicts stage as candidates for update_memory or review. Use commit_memory for conversation turns.",
+		Description: "Remember a grounded fact, experience or lesson. Recall first to avoid duplicates. Fact conflicts require review. Use KB tools for standalone reference documents.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
+			"kind":               {description: "memory, fact, event or lesson. Use kb_search before archiving a document.", values: []any{"memory", "fact", "event", "lesson"}},
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.recordInsight)
 	registerTool(s, &mcp.Tool{
 		Name:        "update_memory",
-		Description: "Directly update or supersede an existing recalled memory (episode or fact edge) by memory_id when the user changes preferences, updates status, or corrects an outdated detail—without creating a blocking tombstone.",
+		Description: "Directly update or supersede an existing recalled memory (episode or fact edge) by memory_id when the user changes preferences, updates status, or corrects an outdated detail—without creating a blocking tombstone. Include object_value if the value changed. Verify by recalling the topic again.",
 		InputSchema: enumSchema[updateMemoryInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Optional new disclosure channel (explicit or subconscious).", values: []any{"explicit", "subconscious"}},
 			"mode":               modeProperty,
@@ -188,6 +189,7 @@ func NewServer(deps Dependencies) *Server {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}, s.forgetMemory)
 	s.registerExtendedTools()
+	s.registerTimeline()
 	s.registerKBTools()
 	s.registerAgentCatalog()
 	s.registerResources()
@@ -242,7 +244,9 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 }
 
 type insightInput struct {
-	Summary           string     `json:"summary" jsonschema:"One self-contained durable fact. For a graph fact supply subject_entity, predicate and object_value together."`
+	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method. For documents use kb_search and KB tools."`
+	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
+	Summary           string     `json:"summary" jsonschema:"Self-contained account. Include context, stated reason, outcome and caveats. Never depend on a file path."`
 	ScopeDomain       string     `json:"scope_domain,omitempty"`
 	ThematicScope     string     `json:"thematic_scope,omitempty"`
 	SessionID         string     `json:"session_id,omitempty"`
@@ -259,6 +263,39 @@ type insightInput struct {
 	SourceTrustTier   string     `json:"source_trust_tier,omitempty" jsonschema:"Ignored by the server"`
 }
 
+func (in *insightInput) normalizeKind() error {
+	if in.OccurredAt != nil && (in.OccurredAt.IsZero() || in.OccurredAt.After(time.Now().Add(time.Minute))) {
+		return errors.New("occurred_at must be a past event")
+	}
+	switch in.Kind {
+	case "":
+	case "fact":
+		if strings.TrimSpace(in.SubjectEntity) == "" || strings.TrimSpace(in.Predicate) == "" || strings.TrimSpace(in.ObjectValue) == "" {
+			return errors.New("kind=fact requires subject_entity, predicate and object_value")
+		}
+	case "memory", "event", "lesson":
+		if in.SubjectEntity != "" || in.Predicate != "" || in.ObjectValue != "" || in.ValidFrom != nil || in.ValidTo != nil {
+			return errors.New("memory/event/lesson uses occurred_at, not fact fields")
+		}
+		if in.Kind == "memory" {
+			in.ThematicScope = "memory"
+		} else if in.Kind == "event" {
+			in.ThematicScope = "shared_experience"
+		} else {
+			in.ThematicScope = "lesson"
+		}
+		if in.MentionPolicy == "" {
+			in.MentionPolicy = "explicit_ask_only"
+		}
+	default:
+		return errors.New("use memory, fact, event or lesson; for an archive start with kb_search")
+	}
+	if in.OccurredAt != nil && in.Predicate != "" {
+		return errors.New("use valid_from and valid_to for facts")
+	}
+	return nil
+}
+
 func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in insightInput) (*mcp.CallToolResult, core.InsightResult, error) {
 	if strings.TrimSpace(in.Summary) == "" {
 		return nil, core.InsightResult{}, errors.New("summary must not be blank")
@@ -266,6 +303,9 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 	// Reject protected targets on the write path. L0 inspection uses a separate tool.
 	if mentionsL0(in.ScopeDomain, in.ThematicScope, in.SessionID, in.MentionPolicy, in.SubjectEntity, in.Predicate) {
 		return nil, core.InsightResult{}, errors.New("L0 persona and immutable rules are read-only")
+	}
+	if err := in.normalizeKind(); err != nil {
+		return nil, core.InsightResult{}, err
 	}
 	if err := checkFact(in.SubjectEntity, in.Predicate, in.ObjectValue, in.IsObjectEntity, in.ValidFrom, in.ValidTo); err != nil {
 		return nil, core.InsightResult{}, err
@@ -285,8 +325,9 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		return nil, core.InsightResult{}, errors.New("memory scope is outside the active mode boundaries")
 	}
 	result, err := s.deps.Memory.RecordInsight(ctx, core.InsightInput{
-		TenantID:          s.deps.Config.TenantID,
-		Summary:           in.Summary,
+		TenantID: s.deps.Config.TenantID,
+		Summary:  in.Summary,
+		Kind:     in.Kind, OccurredAt: in.OccurredAt,
 		ScopeDomain:       in.ScopeDomain,
 		ThematicScope:     in.ThematicScope,
 		SessionID:         in.SessionID,
@@ -310,7 +351,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 	}
 	var text strings.Builder
 	text.WriteString("Recorded insight.")
-	writeNamedValues(&text, "Episode ID", result.EpisodeID, "Edge ID", result.EdgeID, "Trust state", result.TrustState)
+	writeNamedValues(&text, "Event ID", result.EventID, "Episode ID", result.EpisodeID, "Edge ID", result.EdgeID, "Trust state", result.TrustState)
 	if result.ConflictFlag {
 		fmt.Fprintf(&text, "\n\n检测到与已有排他事实冲突（冲突边 ID: %s），已暂存为 candidate；若用户当前状态已变更，可直接调用 update_memory(memory_id=...) 取代旧事实。",
 			strings.Join(result.ConflictingEdgeIDs, ", "))
@@ -383,7 +424,10 @@ func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in up
 		return textResult("更新内容命中了遗忘墓碑而被拦截：" + result.TombstoneReason), result, nil
 	}
 	var text strings.Builder
-	text.WriteString("已更新记忆。")
+	text.WriteString("已更新记忆。请再用 recall_memory 按主题核对新内容和旧事实是否仍生效。")
+	if result.Kind == "fact" && strings.TrimSpace(in.ObjectValue) == "" {
+		text.WriteString(" 本次沿用旧图谱值。若决定、偏好或状态的值已变化，请用新 ID 同步修正 object_value。")
+	}
 	writeNamedValues(&text, "Memory ID", result.MemoryID, "Previous ID", result.PreviousID, "Kind", result.Kind, "Trust state", result.TrustState)
 	if result.SupersededCount > 0 {
 		fmt.Fprintf(&text, "\n\nSuperseded edges: %d", result.SupersededCount)

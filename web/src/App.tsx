@@ -28,7 +28,7 @@ import { TimeRoom } from './rooms/TimeRoom';
 
 export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
 export type CanonTab = 'overview' | 'persona' | 'tools';
-export type RecallTab = 'recall' | 'stream' | 'pending';
+export type RecallTab = 'recall' | 'reflect' | 'stream' | 'pending';
 
 export interface PersonaEditTarget {
   path: string;
@@ -119,12 +119,20 @@ export default function App() {
   const [capabilities, setCapabilities] = useState<McpCapabilities>(EMPTY_CAPS);
   const [themePref, setThemePref] = useState<ThemePref>(() => loadThemePref());
   const [clockDream, setClockDream] = useState(isDreamHour());
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(() => ['participants','extraction'].includes(new URLSearchParams(window.location.search).get('settings') ?? ''));
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!drawerOpen && ['participants','extraction'].includes(url.searchParams.get('settings') ?? '')) {
+      url.searchParams.delete('settings');
+      history.replaceState(history.state, '', url);
+    }
+  }, [drawerOpen]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingArchiveIntent, setPendingArchiveIntent] = useState<ArchiveIntent | null>(null);
   const [pendingCanonTab, setPendingCanonTab] = useState<CanonTab | null>(null);
   const [pendingRecallTab, setPendingRecallTab] = useState<RecallTab | null>(null);
   const [pendingPersonaTarget, setPendingPersonaTarget] = useState<PersonaEditTarget | null>(null);
+  const [namesVersion, setNamesVersion] = useState(0);
   const [coreTick, setCoreTick] = useState(0);
 
   useEffect(() => {
@@ -361,7 +369,7 @@ export default function App() {
             >
               ⌘K
             </button>
-            <button className={`src-pill ${source.kind}`} onClick={() => setDrawerOpen(true)}>
+            <button title="系统连接与记忆抽取" className={`src-pill ${source.kind}`} onClick={() => setDrawerOpen(true)}>
               <i className={health?.ok ? 'dot ok' : 'dot'} />
               {bootstrapping
                 ? '同步中…'
@@ -401,7 +409,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="stage" key={`${room}-${source.kind}-${tenantOverride}`}>
+      <main className="stage" key={`${room}-${source.kind}-${tenantOverride}-${namesVersion}`}>
         {bootstrapping ? (
           <div className="boot-stage panel">
             <Mark size={44} />
@@ -413,7 +421,7 @@ export default function App() {
         ) : (
           <>
             {room === 'core' && <CoreRoom ctx={ctx} />}
-            {room === 'recall' && <RecallRoom ctx={ctx} />}
+            {room === 'recall' && <RecallRoom key={JSON.stringify([source.kind, tenantOverride])} ctx={ctx} />}
             {room === 'time' && <TimeRoom ctx={ctx} />}
             {room === 'dream' && <DreamRoom ctx={ctx} />}
             {room === 'graveyard' && <GraveyardRoom ctx={ctx} />}
@@ -431,6 +439,7 @@ export default function App() {
         health={health}
         tenantOverride={tenantOverride}
         capabilities={capabilities}
+        onNamesSaved={() => { setNamesVersion(v => v + 1); ctx.reloadCore(); }}
         onTenantChange={(t) => setTenantOverride(t)}
         onConnectLive={connectLive}
         onSwitchSpecimen={() => {

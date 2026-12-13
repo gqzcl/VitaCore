@@ -17,7 +17,7 @@ const (
 
 	bootstrapInstruction = "本导出的情境为 `%s`。每次新对话首次回复前，主动调用 `bootstrap_session({})`。默认省略 `mode`，由服务端决定当前情境。仅当用户明确指定情境时传入。"
 	mcpReadInstruction   = "涉及旧事或偏好用 `recall_memory`，查档案用 `kb_search` 和 `kb_get_record`。"
-	mcpWriteInstruction  = "在授权范围内用 `record_insight` 记单条事实，`update_memory` 纠正旧记忆，`commit_memory` 异步提交对话。档案写入先查 `vitacore_guide`，完整目录直接用对应工具。"
+	mcpWriteInstruction  = "在授权范围内用 `record_insight` 记单条事实，明确纠正时先召回定位，用 `update_memory` 修正并重新召回核对，`commit_memory` 异步提交对话。档案写入先查 `vitacore_guide`，完整目录直接用对应工具。"
 	mcpLimits            = "无痕时不读写记忆或档案。L0 始终只读。"
 )
 

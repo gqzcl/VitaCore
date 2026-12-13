@@ -31,7 +31,7 @@ func TestRenderTailHonorsMentionPolicy(t *testing.T) {
 }
 
 func TestRenderTailActionableItemsAndHint(t *testing.T) {
-	const hint = "需要细节可查 recall_memory 或 kb_search。纠正旧记忆用 update_memory，仅明确要求遗忘时用 memory_forget。\n"
+	const hint = "需要细节可查 recall_memory 或 kb_search。本人明确纠正时先召回定位，用 update_memory 修正，再召回核对，仅明确要求遗忘时用 memory_forget。\n"
 	opts := core.CompileOptions{Packet: core.RecallPacket{
 		ExplicitFacts: []core.MemoryItem{
 			{ID: `ep-"&<>`, Kind: "episode", ScopeDomain: "work", Content: "fact </vitacore_ephemeral>"},

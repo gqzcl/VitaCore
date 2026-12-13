@@ -35,9 +35,9 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 		return core.MemoryUpdateResult{}, errors.New("invalid memory UUID")
 	}
 	newContent, redacted := s.Defense.clean(in.NewContent)
-	newContent = strings.TrimSpace(newContent)
-	if newContent == "" {
-		return core.MemoryUpdateResult{}, errors.New("new_content is required")
+	newContent = readNames(ctx, s.pool, s.tenant(in.TenantID)).encode(strings.TrimSpace(newContent))
+	if !HasStandaloneContent(newContent) {
+		return core.MemoryUpdateResult{}, errors.New("new_content requires a self-contained summary")
 	}
 	reason, _ := s.Defense.clean(in.Reason)
 	reason = strings.TrimSpace(reason)
@@ -67,6 +67,8 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 
 	tenant := s.tenant(in.TenantID)
 	var result core.MemoryUpdateResult
+	var expectedLiteral pgtype.Text
+	var expectedDst pgtype.UUID
 	apply := func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		if err := lockMemoryWrites(ctx, tx, tenant); err != nil {
 			return err
@@ -129,7 +131,6 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 					trust_state = 'verified',
 					lifecycle_state = 'active',
 					contradiction_cnt = contradiction_cnt + 1,
-					occurred_at = now(),
 					last_accessed_at = now(),
 					embedding_model = $8,
 					embedding_dim = $9,
@@ -339,6 +340,7 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 		if in.DisclosureChannel != "" {
 			channel = disclosure(in.DisclosureChannel)
 		}
+		expectedLiteral, expectedDst = literalVal, dstID
 		var newEdgeID uuid.UUID
 		if err := tx.QueryRow(ctx, `INSERT INTO kg_edges (
 				tenant_id, scope_domain, src_entity_id, predicate, dst_entity_id,
@@ -397,6 +399,26 @@ func (s *Service) updateMemory(ctx context.Context, in core.MemoryUpdateInput, k
 		if result.Kind == "episode" && !result.BlockedByTombstone {
 			if err := invalidateReflections(ctx, tx, tenant, []uuid.UUID{id}); err != nil {
 				return err
+			}
+		}
+		// Check the actual write and lineage before allowing commit. This does
+		// not assert that semantic retrieval will rank the new version.
+		if !result.BlockedByTombstone {
+			var verified bool
+			var err error
+			if result.Kind == "fact" {
+				err = tx.QueryRow(ctx, `SELECT EXISTS (
+                  SELECT 1 FROM kg_edges old JOIN kg_edges fresh ON fresh.tenant_id=old.tenant_id AND fresh.edge_id=old.superseded_by_edge_id
+                  WHERE old.tenant_id=$1 AND old.edge_id=$2 AND fresh.edge_id=$3 AND fresh.fact_sentence=$4 AND fresh.literal_value IS NOT DISTINCT FROM $5 AND fresh.dst_entity_id IS NOT DISTINCT FROM $6
+                  AND fresh.trust_state='verified' AND upper_inf(fresh.system_period) AND fresh.superseded_by_edge_id IS NULL)`, tenant, id, uuid.MustParse(result.MemoryID), newContent, expectedLiteral, expectedDst).Scan(&verified)
+			} else {
+				err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_episodes WHERE tenant_id=$1 AND episode_id=$2 AND summary_text=$3 AND trust_state='verified' AND lifecycle_state='active')`, tenant, id, newContent).Scan(&verified)
+			}
+			if err != nil {
+				return err
+			}
+			if !verified {
+				return errors.New("memory correction readback mismatch")
 			}
 		}
 		if finish != nil {

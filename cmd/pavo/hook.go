@@ -68,7 +68,7 @@ func newHookCmd() *cobra.Command {
 	install.Flags().StringVar(&dir, "dir", "", "Override the script installation directory")
 	install.Flags().StringVar(&mode, "mode", string(core.ModeWorkEngineering), "Persona mode for recall hooks and MCP stdio")
 	install.Flags().StringVar(&pavoBin, "pavo-bin", "", "pavo executable path or command name for the generated configuration")
-	cmd.AddCommand(install)
+	cmd.AddCommand(install, newCodexCaptureCmd())
 	return cmd
 }
 

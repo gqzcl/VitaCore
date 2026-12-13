@@ -281,7 +281,7 @@ func TestRecallScopeAndRendering(t *testing.T) {
 		"<explicit_facts>\n" + `<item id="ep-&#34;&amp;&lt;&gt;" kind="episode" scope="work">work &lt;rule&gt; &amp; &lt;/vitacore_ephemeral&gt;</item>`,
 		"<graveyard_warnings>\n" + `<item id="dead-1" kind="graveyard" scope="work">dead end</item>`,
 		"<subconscious_context>", "<item>quiet preference</item>", "<model>project &lt;notes&gt;</model>",
-		"Hint: Use recall_memory or kb_search for details; use memory_forget or propose_memory_edit with item id if inaccurate.\n</vitacore_ephemeral>",
+		"Hint: Use recall_memory or kb_search for details; for explicit corrections recall the target, update_memory by ID, then recall again to verify. Only forget on explicit erasure.\n</vitacore_ephemeral>",
 	} {
 		if !strings.Contains(out.EphemeralText, want) {
 			t.Errorf("ephemeral text missing %q", want)

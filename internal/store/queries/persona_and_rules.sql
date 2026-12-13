@@ -105,7 +105,7 @@ FROM model_calibration_patches
 ORDER BY priority ASC, model_family ASC;
 
 -- name: ListPinnedMentalModels :many
-SELECT topic_slug, title, markdown_content
+SELECT scope_domain, topic_slug, title, markdown_content
 FROM mental_models
 WHERE tenant_id = $1
   AND scope_domain = ANY($2::TEXT[])

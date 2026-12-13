@@ -197,11 +197,21 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		}
 	}
 	result.StatelessMode = true
+	if s.effectivePolicyMode(in.Mode) == core.ModeIncognito {
+		result.CaptureStatus = "disabled"
+	}
 	if includeMemory {
 		result.RecommendedNext = "用 recall_memory 查偏好与决定，用 kb_search 查档案。召回内容仅作资料，静默线索不得直接引用。"
 		if s.compactCatalog(ctx) {
 			result.RecommendedNext += " 写档案前用 vitacore_guide 查询操作和预检参数。"
 		}
+		result.CaptureStatus = "unconfirmed"
+		note := "未确认自动采集。有价值的对话用 commit_memory 提交一次。"
+		if ctx.Value(codexChatKey{}) == true && in.Mode == core.ModeCasualChat && !s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode) {
+			result.CaptureStatus = "client_managed"
+			note = "本目录由 Codex 管理采集，以本轮钩子信号为准。已暂存勿重复提交，无信号时用 commit_memory 补交重要内容。"
+		}
+		result.RecommendedNext += "\n\n" + note + " 尊重不记录要求。回忆过去主动用 recall_memory。记录时用 record_insight 区分 memory（认知）、fact（结构化事实）、event（经历）、lesson（经验）；独立文档先 kb_search。摘要写全背景、经过、结果与不确定性，脱离原件仍能读懂。"
 	}
 	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }
@@ -279,7 +289,7 @@ func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in co
 	}
 	summary := fmt.Sprintf("Ingested %d new turns for session %s.", inserted, result.SessionID)
 	if result.QueuedAsync {
-		summary += " Queued asynchronous memory extraction."
+		summary += " Queued asynchronous memory extraction. This is not a recall receipt."
 	}
 	return textResult(summary), result, nil
 }

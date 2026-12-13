@@ -1,3 +1,4 @@
+import { ExperienceTimeline } from '../components/ExperienceTimeline';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import { SPECIMEN_TIMELINE } from '../api/source';
@@ -108,6 +109,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
 
   return (
     <div className="time-room">
+      <ExperienceTimeline key={ctx.mode} ctx={ctx} />
       <header className="room-head">
         <div>
           <div className="eyebrow">L1 双时态图谱 · 开放上界 = NULL（严禁 'infinity'）</div>

@@ -478,7 +478,16 @@ func (e *Engine) applyRule(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, t
 }
 
 func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, id uuid.UUID, watermark time.Time, before json.RawMessage, change modelChange) (uuid.UUID, error) {
-	byTurn, err := checkedEvidenceTurns(ctx, tx, tenant, change.Evidence)
+	var byTurn map[uuid.UUID]sqlcgen.ConversationTurn
+	var err error
+	if change.Evidence.SummaryDigest != "" {
+		if id != uuid.Nil {
+			return id, errors.New("summary review cannot replace a model")
+		}
+		err = checkSummaries(ctx, tx, tenant, change)
+	} else {
+		byTurn, err = checkedEvidenceTurns(ctx, tx, tenant, change.Evidence)
+	}
 	if err != nil {
 		return id, err
 	}

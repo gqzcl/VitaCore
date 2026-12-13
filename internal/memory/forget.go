@@ -43,6 +43,7 @@ func (s *Service) forget(ctx context.Context, expectedKind string, req core.Forg
 		}
 		err = s.pool.QueryRow(ctx, `SELECT scope_domain, summary_text, 'episode' FROM memory_episodes
 			WHERE tenant_id = $1 AND episode_id = $2
+   UNION ALL SELECT scope_domain,process_text,'episode' FROM experience_events WHERE tenant_id=$1 AND event_id=$2
 			UNION ALL SELECT scope_domain, fact_sentence, 'fact' FROM kg_edges
 			WHERE tenant_id = $1 AND edge_id = $2 LIMIT 1`, tenant, id).Scan(&scope, &claim, &kind)
 		if err != nil {
@@ -60,6 +61,8 @@ func (s *Service) forget(ctx context.Context, expectedKind string, req core.Forg
 	if claim == "" && id == uuid.Nil {
 		return core.ForgetResult{}, errors.New("a session ID, memory ID or claim is required")
 	}
+	names := readNames(ctx, s.pool, tenant)
+	canonical := names.encode(claim)
 	vector := s.embed(ctx, claim)
 	tombstone := sqlcgen.InsertTombstoneParams{
 		TenantID: tenant, ScopeDomain: scope, TargetKind: kind, CanonicalKeyHash: canonicalHash(claim),
@@ -91,6 +94,34 @@ func (s *Service) forget(ctx context.Context, expectedKind string, req core.Forg
 		}
 		if err != nil {
 			return err
+		}
+		if err := removeEvents(ctx, tx, tenant, scope, "", claim, id); err != nil {
+			return err
+		}
+		if canonical != claim {
+			// Keep legacy claims effective on newly templated summaries.
+			if id == uuid.Nil {
+				literal := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(canonical)
+				n, err := q.ForgetEpisodesByClaim(ctx, sqlcgen.ForgetEpisodesByClaimParams{TenantID: tenant, ScopeDomain: scope, Column3: literal})
+				if err != nil {
+					return err
+				}
+				result.EpisodesForgotten += n
+				n, err = q.RejectEdgesByClaim(ctx, sqlcgen.RejectEdgesByClaimParams{TenantID: tenant, ScopeDomain: scope, Column3: literal})
+				if err != nil {
+					return err
+				}
+				result.EdgesRejected += n
+				if err := removeEvents(ctx, tx, tenant, scope, "", canonical, id); err != nil {
+					return err
+				}
+			}
+			alt := tombstone
+			alt.CanonicalKeyHash = canonicalHash(canonical)
+			alt.RejectedClaim = canonical
+			if _, err := q.InsertTombstone(ctx, alt); err != nil {
+				return err
+			}
 		}
 		if err := invalidateReflections(ctx, tx, tenant, nil); err != nil {
 			return err
@@ -147,6 +178,13 @@ func (s *Service) forgetSession(ctx context.Context, tenant, session, reason str
 		}
 		result.JobsCancelled, err = q.CancelJobsBySession(ctx, sqlcgen.CancelJobsBySessionParams{TenantID: tenant, SessionID: session})
 		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE kb_write_proposals SET status='rejected',proposed_payload='{}'::jsonb,decided_at=now(),review_note='来源会话已遗忘'
+    WHERE tenant_id=$1 AND proposer_actor='vitacore-capture' AND status='pending' AND proposed_payload->'metadata'->>'capture_session'=$2`, tenant, session); err != nil {
+			return err
+		}
+		if err := removeEvents(ctx, tx, tenant, "", session, "", uuid.Nil); err != nil {
 			return err
 		}
 		if err := forgetSessionDerivations(ctx, tx, tenant, session, &result); err != nil {
@@ -226,4 +264,11 @@ func forgetSessionDerivations(ctx context.Context, tx pgx.Tx, tenant, session st
 		return fmt.Errorf("sanitize session-derived dream runs: %w", err)
 	}
 	return nil
+}
+
+func removeEvents(ctx context.Context, tx pgx.Tx, tenant, scope, session, claim string, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `WITH removed AS (DELETE FROM experience_events WHERE tenant_id=$1 AND
+ (($3<>'' AND source_session_id=$3) OR (scope_domain=$2 AND (event_id=$5 OR ($5='00000000-0000-0000-0000-000000000000'::uuid AND $4<>'' AND strpos(lower(process_text),lower($4))>0)))) RETURNING event_id)
+ DELETE FROM memory_links WHERE tenant_id=$1 AND (from_id IN (SELECT event_id FROM removed) OR to_id IN (SELECT event_id FROM removed) OR from_id=$5 OR to_id=$5)`, tenant, scope, session, claim, id)
+	return err
 }

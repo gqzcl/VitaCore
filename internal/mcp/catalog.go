@@ -28,6 +28,8 @@ type actionSpec struct {
 }
 
 var agentActions = map[string]actionSpec{
+	"memory_timeline":   {readTool, `{"query":"昨天我们一起做了什么","limit":12}`},
+	"link_memory":       {writeTool, `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"derived_from"}`},
 	"bootstrap_session": {"", `{}`},
 	"recall_memory":     {"", `{"query":"上次部署决定","include_graveyard":true}`},
 	"record_insight":    {"", `{"summary":"用户希望部署后检查健康端点。","scope_domain":"work"}`},

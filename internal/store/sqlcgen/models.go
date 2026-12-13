@@ -331,6 +331,18 @@ type DreamRun struct {
 	DecidedAt        pgtype.Timestamptz `json:"decided_at"`
 }
 
+type ExperienceEvent struct {
+	EventID         uuid.UUID          `json:"event_id"`
+	TenantID        string             `json:"tenant_id"`
+	ScopeDomain     string             `json:"scope_domain"`
+	SourceSessionID string             `json:"source_session_id"`
+	SourceTurnIds   []uuid.UUID        `json:"source_turn_ids"`
+	ProcessText     string             `json:"process_text"`
+	OccurredAt      pgtype.Timestamptz `json:"occurred_at"`
+	RecordedAt      pgtype.Timestamptz `json:"recorded_at"`
+	TimeBasis       string             `json:"time_basis"`
+}
+
 type ExperienceRule struct {
 	RuleID             uuid.UUID               `json:"rule_id"`
 	TenantID           string                  `json:"tenant_id"`
@@ -547,6 +559,17 @@ type McpToolOverride struct {
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MemoryChainNode struct {
+	TenantID    string             `json:"tenant_id"`
+	ID          uuid.UUID          `json:"id"`
+	Kind        string             `json:"kind"`
+	ScopeDomain string             `json:"scope_domain"`
+	Summary     string             `json:"summary"`
+	OccurredAt  pgtype.Timestamptz `json:"occurred_at"`
+	RecordedAt  pgtype.Timestamptz `json:"recorded_at"`
+	Policy      string             `json:"policy"`
+}
+
 type MemoryEditProposal struct {
 	ProposalID      uuid.UUID           `json:"proposal_id"`
 	TenantID        string              `json:"tenant_id"`
@@ -606,6 +629,14 @@ type MemoryJob struct {
 	LastError      pgtype.Text        `json:"last_error"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+}
+
+type MemoryLink struct {
+	TenantID  string             `json:"tenant_id"`
+	FromID    uuid.UUID          `json:"from_id"`
+	ToID      uuid.UUID          `json:"to_id"`
+	Relation  string             `json:"relation"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
 type MemoryTombstone struct {
