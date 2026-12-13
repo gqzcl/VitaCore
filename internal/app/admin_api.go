@@ -64,6 +64,16 @@ func (a *App) adminAPIHandler() http.Handler {
 		}
 
 		switch r.URL.Path {
+		case "/admin/api/masks", "/admin/api/mask-lessons":
+			if a.Cfg.AdminAPIKey == "" || a.Pool == nil {
+				writeAdminError(w, 403, "假面管理需要管理员密钥与数据库")
+				return
+			}
+			if r.URL.Path == "/admin/api/masks" {
+				a.adminMasks(w, r)
+			} else {
+				a.adminMaskLessons(w, r)
+			}
 		case "/admin/api/persona":
 			a.handleAdminPersona(w, r)
 		case "/admin/api/persona/overview":

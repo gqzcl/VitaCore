@@ -28,6 +28,10 @@ import {
   type KBSearchResult,
   type KBTaxonomyResult,
   type KBWritePolicy,
+  type MaskLessonReviewRequest,
+  type MaskLessonReviewResponse,
+  type MaskLessonsResponse,
+  type MasksConfig,
   type McpResourceContent,
   type McpToolCatalog,
   type McpToolTestResult,
@@ -59,6 +63,7 @@ import {
 } from '../data/specimen';
 import { SpecimenAdminStore } from '../data/specimenAdmin';
 import { SpecimenKBStore, type KBSearchReq } from '../data/specimenKB';
+import { normalizeMaskLessonsResponse, normalizeMasksConfig } from '../lib/masks';
 import { lifeState, retention, strengthDays, type LifeState } from '../lib/forgetting';
 
 export type SourceKind = 'live' | 'specimen';
@@ -239,6 +244,10 @@ export interface VitaSource {
   getMcpToolCatalog(): Promise<McpToolCatalog>;
   setMcpToolOverride(targetKey: string, description: string): Promise<McpToolCatalog>;
   resetMcpToolOverride(targetKey: string): Promise<McpToolCatalog>;
+  getMasks(): Promise<MasksConfig>;
+  saveMasks(payload: MasksConfig): Promise<MasksConfig>;
+  getMaskLessons(): Promise<MaskLessonsResponse>;
+  reviewMaskLesson(payload: MaskLessonReviewRequest): Promise<MaskLessonReviewResponse>;
   callToolRaw(name: string, args: Record<string, unknown>): Promise<McpToolTestResult>;
 
   // 记忆流水与待审队列 (/admin/api/memories*)
@@ -762,6 +771,22 @@ export class LiveSource implements VitaSource {
 
   async resetMcpToolOverride(targetKey: string) {
     return this.client.resetMcpToolOverride(targetKey);
+  }
+
+  async getMasks() {
+    return normalizeMasksConfig(await this.client.getMasks());
+  }
+
+  async saveMasks(payload: MasksConfig) {
+    return normalizeMasksConfig(await this.client.saveMasks(payload));
+  }
+
+  async getMaskLessons() {
+    return normalizeMaskLessonsResponse(await this.client.getMaskLessons());
+  }
+
+  async reviewMaskLesson(payload: MaskLessonReviewRequest) {
+    return this.client.reviewMaskLesson(payload);
   }
 
   async callToolRaw(name: string, args: Record<string, unknown>) {
@@ -1488,6 +1513,26 @@ export class SpecimenSource implements VitaSource {
   async resetMcpToolOverride(targetKey: string) {
     await sleep(80);
     return this.admin.resetMcpToolOverride(targetKey);
+  }
+
+  async getMasks() {
+    await sleep(60);
+    return this.admin.getMasks();
+  }
+
+  async saveMasks(payload: MasksConfig) {
+    await sleep(80);
+    return this.admin.saveMasks(payload);
+  }
+
+  async getMaskLessons() {
+    await sleep(60);
+    return this.admin.getMaskLessons();
+  }
+
+  async reviewMaskLesson(payload: MaskLessonReviewRequest) {
+    await sleep(80);
+    return this.admin.reviewMaskLesson(payload);
   }
 
   async adminMemories(

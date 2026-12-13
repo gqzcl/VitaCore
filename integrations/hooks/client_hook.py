@@ -20,7 +20,7 @@ def recall(event):
     if event.get("hookEventName") != "PreInvocation" or event.get("invocationNum") != 0:
         return {}
     prompt = event.get("lastUserInput")
-    if not nonempty(prompt):
+    if not nonempty(prompt) or "qq-cat-sandbox" in prompt:
         return {}
     result = subprocess.run(
         [str(HOOKS / "pavo_recall.sh")], input=json.dumps({"prompt": prompt}),

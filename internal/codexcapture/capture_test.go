@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+func TestProjectBoundary(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	nested := filepath.Join(project, "src")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "outside")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{Root: root, Project: true}
+	if !store.Accepts(project) || store.Accepts(nested) || store.Accepts(link) || store.Accepts(root) || Matches(root, project) {
+		t.Fatal("invalid project capture boundary")
+	}
+}
+
 func fixture(t *testing.T) (Store, Event) {
 	t.Helper()
 	root := t.TempDir()

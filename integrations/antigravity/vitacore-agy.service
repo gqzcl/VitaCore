@@ -1,0 +1,9 @@
+[Unit]
+Description=Capture completed Antigravity exchanges for VitaCore
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/workspace/code/VitaCore/integrations/antigravity/capture.py
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=120

@@ -1,5 +1,7 @@
 # VitaCore (`pavo`) 系统总体架构与详细功能设计
 
+[假面管理](MASKS.md) 通过 runtime_settings 保存身份与绑定，mask_spaces 登记主人与来源假面，mask_lessons 记录额外提炼的审核结果。QQ 私聊沿用主租户的个人记忆、抽取和召回链路。mask_autobiography_sources 按来源会话匹配提炼素材，桌面个人记忆不会因共享而进入 QQ 提炼队列。
+
 ## 1. 设计目标与五条工程铁律
 
 **VitaCore** 的核心架构命题是反转传统对话系统的主从关系：**长期记忆、双时态关系图谱、避坑经验与不可变人格宪法是 Agent 的本体；底层大语言模型（Claude、GPT、Gemini、DeepSeek、Qwen 及本地模型）仅是可热插拔的无状态推理引擎（CPU）。**

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -168,6 +169,12 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	}
 
 	items := rankRecall(rows, req, vector != nil)
+	origins := make(map[string]string)
+	for _, row := range rows {
+		if strings.HasPrefix(row.SourceSessionID, "qq:") {
+			origins[row.ItemID.String()] = row.SourceSessionID
+		}
+	}
 	for i := range items {
 		items[i].Content = names.render(items[i].Content, items[i].ScopeDomain)
 	}
@@ -188,7 +195,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		if req.TimeWindow != nil {
 			lo, hi = &req.TimeWindow.Start, &req.TimeWindow.End
 		}
-		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis FROM experience_events
+		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis,source_session_id FROM experience_events
    WHERE tenant_id=$1 AND scope_domain=ANY($2::text[]) AND ($3::timestamptz IS NULL OR occurred_at>=$3 AND occurred_at<$4)
    AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10)
    ORDER BY occurred_at DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search)
@@ -196,9 +203,9 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 			var events []core.MemoryItem
 			for ev.Next() {
 				var id uuid.UUID
-				var scope, text, basis string
+				var scope, text, basis, source string
 				var at time.Time
-				if ev.Scan(&id, &scope, &text, &at, &basis) != nil {
+				if ev.Scan(&id, &scope, &text, &at, &basis, &source) != nil {
 					break
 				}
 				text = names.render(text, scope)
@@ -212,10 +219,16 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 				if basis == "recorded" {
 					text = "（按记录时间索引）" + text
 				}
+				origins[id.String()] = source
 				events = append(events, core.MemoryItem{ID: id.String(), Kind: "event", ScopeDomain: scope, DisclosureChannel: core.ChannelExplicit, MentionPolicy: "explicit_ask_only", Content: text, OccurredAt: &at})
 			}
 			ev.Close()
 			items = append(events, items...)
+		}
+	}
+	for i := range items {
+		if match := qqOrigin.FindStringSubmatch(origins[items[i].ID]); match != nil {
+			items[i].Content = "〔QQ 私聊 · " + match[1] + " / " + match[2] + "〕" + items[i].Content
 		}
 	}
 	packet, included := packRecall(req, scopes, items, warnings, pinned, rules, relevant)
@@ -616,3 +629,5 @@ func timestamp(t time.Time) pgtype.Timestamptz {
 func optionalText(s string) pgtype.Text {
 	return pgtype.Text{String: s, Valid: s != ""}
 }
+
+var qqOrigin = regexp.MustCompile(`^qq:([a-z][a-z0-9_-]{1,31}):(aurabot|hakimipara):mask:[0-9a-f]{64}:[0-9a-f]{64}$`)

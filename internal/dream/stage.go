@@ -148,6 +148,9 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 		writeDiff(&diff, row.ProposalID, p, after)
 	}
 	*summary = summarizeDiary(light, rem, deep, dropped)
+	if err := stageMaskLessons(ctx, tx, run); err != nil {
+		return fmt.Errorf("stage mask lessons: %w", err)
+	}
 	return q.UpdateDreamRunStaged(ctx, sqlcgen.UpdateDreamRunStagedParams{
 		TenantID: run.TenantID, DreamRunID: run.DreamRunID,
 		NarrativeDiary: optionalText(summary.template()), UnifiedDiffMd: pgtype.Text{String: diff.String(), Valid: true},

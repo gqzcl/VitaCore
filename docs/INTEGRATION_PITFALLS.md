@@ -1,5 +1,7 @@
 # VitaCore (`pavo`) 跨平台接入与防踩坑工程规范
 
+QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密钥或桌面 MCP 凭据。主人私聊须跳过桌面自动采集，避免写入默认空间。
+
 本文档说明如何将 VitaCore 接入 Antigravity、Claude Code、Codex CLI、Remote MCP 云端助手、浏览器脚本或移动端快捷指令，保护 L0 只读边界、多端隔离、KV-Cache 稳定性和公网安全。
 
 ---
@@ -44,7 +46,7 @@
 - **工程铁律**：
   - 所有注入链路统一使用 `<vitacore_ephemeral>...</vitacore_ephemeral>` 包裹（其中 `explicit_facts` 与 `graveyard_warnings` 附带 `<item id kind scope>` 可操作属性以便修正/遗忘，而 `subconscious_context` 不透出 ID）；`/internal/ingest`、`pavo ingest` 与后台 `MemoryDefense` 在清洗阶段强制调用 `StripEphemeralBlocks` 剥离全部瞬态标签后再做链式去重哈希与抽取，确保**零回环再摄入**。
   - 浏览器前端代理优先拦截请求载荷而非污染可见输入框 DOM；本地 Agent Hooks（`pavo_recall.sh`）强制 200ms 硬超时熔断并在异常或超时时静默返回空字符串且退出码为 `0`，推荐设置 `PAVO_URL` 走常驻 `/internal/recall` 避免冷启动超时，并可设 `PAVO_HOOK_DEBUG=1` 排查问题。
-  - 注意客户端回写边界：Claude Code（`Stop` hook）与 Codex（`notify`）支持自动回写；Antigravity 的 `Stop` 事件暂不提供助手回复正文，需依赖 MCP `ServerOptions.Instructions` 引导模型主动调用 `record_insight` / `commit_memory` 或显式 `pavo ingest`。
+  - Claude Code（`Stop`）与 Codex（`notify`）支持自动回写；Antigravity 的 `Stop` 不含回复正文，可单独启用[本机增量采集](../integrations/hooks/README.md#agy-capture)，与召回 Hook 相互独立。
 
 ---
 

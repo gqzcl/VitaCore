@@ -5,6 +5,10 @@ import {
   type ForgetResult,
   HealthCheckResult,
   HealthStatus,
+  type MaskLessonReviewRequest,
+  type MaskLessonReviewResponse,
+  type MaskLessonsResponse,
+  type MasksConfig,
   McpClientError,
   McpInitializeResult,
   McpResourceContent,
@@ -394,6 +398,33 @@ export class VitaCoreMcpClient {
     return this.adminJson<McpToolCatalog>(
       `/admin/api/mcp-tools?${qs.toString()}`,
       { method: 'DELETE' },
+      options
+    );
+  }
+
+  async getMasks(options?: McpRequestOptions): Promise<MasksConfig> {
+    return this.adminJson<MasksConfig>('/admin/api/masks', { method: 'GET' }, options);
+  }
+
+  async saveMasks(payload: MasksConfig, options?: McpRequestOptions): Promise<MasksConfig> {
+    return this.adminJson<MasksConfig>(
+      '/admin/api/masks',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      options
+    );
+  }
+
+  async getMaskLessons(options?: McpRequestOptions): Promise<MaskLessonsResponse> {
+    return this.adminJson<MaskLessonsResponse>('/admin/api/mask-lessons', { method: 'GET' }, options);
+  }
+
+  async reviewMaskLesson(
+    payload: MaskLessonReviewRequest,
+    options?: McpRequestOptions
+  ): Promise<MaskLessonReviewResponse> {
+    return this.adminJson<MaskLessonReviewResponse>(
+      '/admin/api/mask-lessons',
+      { method: 'PUT', body: JSON.stringify(payload) },
       options
     );
   }

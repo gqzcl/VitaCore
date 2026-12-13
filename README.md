@@ -1,5 +1,7 @@
 # VitaCore (`pavo`)
 
+[假面管理、QQ 插件配对与梦境审核](docs/MASKS.md)
+
 > **PostgreSQL 18 单库驱动的跨模型个人 Agent 记忆、共享知识档案库与不可变人格内核**
 
 ![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)

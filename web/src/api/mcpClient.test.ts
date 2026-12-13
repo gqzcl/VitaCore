@@ -421,4 +421,85 @@ describe('VitaCoreMcpClient', () => {
     expect(specRes.synced).toBe(true);
     expect(specRes.state.disk_out_of_sync).toBe(false);
   });
+
+  it('calls /admin/api/masks and /admin/api/mask-lessons with X-Admin-Api-Key and normalizes payloads', async () => {
+    const calls: Array<{ url: string; method?: string; body?: unknown; adminKey?: string }> = [];
+    const sampleMasks = {
+      revision: 'rev-1',
+      masks: [
+        { id: 'vita', name: '薇塔', style: '核心假面', enabled: true, capture: true, dream: true },
+        { id: 'dafeiyu', name: '大肥鱼', style: '群聊假面', enabled: true, capture: false, dream: false },
+        { id: 'hakimi', name: '哈基米', style: '猫系假面', enabled: true, capture: false, dream: false },
+      ],
+      bindings: { aurabot: 'dafeiyu', hakimipara: 'hakimi' },
+    };
+    const client = new VitaCoreMcpClient({
+      fetchImpl: vi.fn(async (input, init) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({
+          url,
+          method: init?.method,
+          body,
+          adminKey: (init?.headers as Record<string, string>)?.['X-Admin-Api-Key'],
+        });
+        if (url === '/admin/api/masks') {
+          return jsonResponse(init?.method === 'PUT' ? { ...sampleMasks, revision: 'rev-2' } : sampleMasks);
+        }
+        if (url === '/admin/api/mask-lessons') {
+          return jsonResponse(
+            init?.method === 'PUT'
+              ? { ok: true }
+              : {
+                  items: [
+                    {
+                      id: 'lesson-1',
+                      mask_id: 'vita',
+                      kind: 'preference',
+                      summary: '私聊原文',
+                      status: 'pending',
+                      lesson: '',
+                    },
+                  ],
+                }
+          );
+        }
+        throw new Error(`unexpected path: ${url}`);
+      }),
+    });
+
+    client.setApiKey('admin-key-masks');
+    const source = new LiveSource(client);
+
+    const got = await source.getMasks();
+    expect(got).toEqual(sampleMasks);
+
+    const saved = await source.saveMasks(sampleMasks);
+    expect(saved.revision).toBe('rev-2');
+
+    const lessons = await source.getMaskLessons();
+    expect(lessons.items).toHaveLength(1);
+
+    const reviewed = await source.reviewMaskLesson({
+      id: 'lesson-1',
+      status: 'approved',
+      lesson: '在架构讨论时优先呈现结论与风险提示，减少铺垫。',
+    });
+    expect(reviewed).toEqual({ ok: true });
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET /admin/api/masks',
+      'PUT /admin/api/masks',
+      'GET /admin/api/mask-lessons',
+      'PUT /admin/api/mask-lessons',
+    ]);
+    expect(calls.every((c) => c.adminKey === 'admin-key-masks')).toBe(true);
+    expect(calls[1].body).toEqual(sampleMasks);
+    expect(calls[3].body).toEqual({
+      id: 'lesson-1',
+      status: 'approved',
+      lesson: '在架构讨论时优先呈现结论与风险提示，减少铺垫。',
+    });
+    client.clearApiKey();
+  });
 });

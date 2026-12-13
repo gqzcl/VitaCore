@@ -215,6 +215,8 @@ func (a *App) HTTPHandler() http.Handler {
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/legacy", mcpHandler)
 	if a.InternalAPI != nil {
+		mux.HandleFunc("POST /internal/masks/context", a.maskRequest)
+		mux.HandleFunc("POST /internal/masks/ingest", a.maskRequest)
 		mux.Handle("/internal/recall", a.InternalAPI)
 		mux.Handle("/internal/ingest", a.InternalAPI)
 	}

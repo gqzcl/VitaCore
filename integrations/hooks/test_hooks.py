@@ -258,6 +258,13 @@ print(status)
         self.assertEqual(json.loads(result.stdout), {})
         self.assertFalse(self.receipt.exists())
 
+    def test_qq_sandbox_skips_desktop_recall(self):
+        event = {"hookEventName": "PreInvocation", "invocationNum": 0,
+                 "lastUserInput": "<!-- qq-cat-sandbox --> hello"}
+        result = self.run_hook("client_hook.py", "antigravity-recall", data=json.dumps(event))
+        self.assertEqual(json.loads(result.stdout), {})
+        self.assertFalse(self.receipt.exists())
+
     def test_claude_stop_skips_tool_results_in_transcript(self):
         transcript = self.scratch / "transcript.jsonl"
         rows = [{"type": "user", "message": {"role": "user", "content": content}}

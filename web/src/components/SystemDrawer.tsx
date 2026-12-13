@@ -33,7 +33,7 @@ interface SystemDrawerProps {
   onConnectLive: (key: string, remember: boolean) => Promise<void>;
   onSwitchSpecimen: () => void;
   onRefreshHealth: () => void;
-  onOpenCanon?: (tab: 'overview' | 'persona' | 'tools') => void;
+  onOpenCanon?: (tab: 'masks' | 'overview' | 'persona' | 'tools') => void;
   onClose: () => void;
 }
 
@@ -286,6 +286,9 @@ export function SystemDrawer(props: SystemDrawerProps) {
 
           {onOpenCanon && (
             <div className="drawer-canon-links">
+              <button type="button" className="btn-link-pill" onClick={() => onOpenCanon('masks')}>
+                假面管理 →
+              </button>
               <button type="button" className="btn-link-pill" onClick={() => onOpenCanon('persona')}>
                 编辑人格与宪法 →
               </button>

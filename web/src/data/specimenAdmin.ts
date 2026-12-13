@@ -1,5 +1,10 @@
 import type {
   ImmutableRuleView,
+  MaskLessonItem,
+  MaskLessonReviewRequest,
+  MaskLessonReviewResponse,
+  MaskLessonsResponse,
+  MasksConfig,
   McpToolCatalog,
   McpToolDescriptor,
   PersonaAnchorView,
@@ -12,6 +17,14 @@ import type {
   RuntimeModeState,
   SavePersonaResult,
 } from '../api/types';
+import {
+  buildMasksSavePayload,
+  cloneMasksConfig,
+  DEFAULT_MASK_LESSONS,
+  DEFAULT_MASKS_CONFIG,
+  validateMaskLessonApproval,
+  validateMasksDraft,
+} from '../lib/masks';
 import { parseYamlDoc } from '../lib/yamlLite';
 import {
   VITA_ANCHORS_YAML,
@@ -654,6 +667,9 @@ export class SpecimenAdminStore {
   private canonicalHash = 'baf517518a890435e8167242cff78f6cba8485faa4e81e9efc229e5677d34920';
   private runtimeDefaultMode = '';
   private overrides = new Map<string, { description: string; updatedAt: string }>();
+  private masksConfig: MasksConfig = cloneMasksConfig(DEFAULT_MASKS_CONFIG);
+  private masksRevisionSeq = 1;
+  private maskLessons: MaskLessonItem[] = DEFAULT_MASK_LESSONS.items.map((item) => ({ ...item }));
 
   getPersonaOverview(): PersonaOverview {
     const ir = parseYamlDoc(this.fileMap['persona.ir.yaml'] ?? '');
@@ -923,5 +939,54 @@ export class SpecimenAdminStore {
   resetMcpToolOverride(targetKey: string): McpToolCatalog {
     this.overrides.delete(targetKey);
     return this.getMcpToolCatalog();
+  }
+
+  getMasks(): MasksConfig {
+    return cloneMasksConfig(this.masksConfig);
+  }
+
+  saveMasks(payload: MasksConfig): MasksConfig {
+    const clean = buildMasksSavePayload(payload);
+    const check = validateMasksDraft(clean, this.masksConfig);
+    if (!check.valid) {
+      throw new Error(check.errors[0] || '假面配置校验失败');
+    }
+    this.masksRevisionSeq += 1;
+    this.masksConfig = {
+      ...clean,
+      revision: `specimen-${this.masksRevisionSeq}`,
+    };
+    return cloneMasksConfig(this.masksConfig);
+  }
+
+  getMaskLessons(): MaskLessonsResponse {
+    return {
+      items: this.maskLessons.map((item) => ({ ...item })),
+    };
+  }
+
+  reviewMaskLesson(payload: MaskLessonReviewRequest): MaskLessonReviewResponse {
+    const idx = this.maskLessons.findIndex((item) => item.id === payload.id);
+    if (idx < 0) {
+      throw new Error(`未找到提炼提案 ${payload.id}`);
+    }
+    const target = this.maskLessons[idx];
+    if (payload.status === 'approved' && target.status !== 'pending') {
+      throw new Error('仅待审状态的提案可以采纳');
+    }
+    if (payload.status === 'rejected' && target.status !== 'pending' && target.status !== 'approved') {
+      throw new Error('该提案已处于已驳回状态');
+    }
+    const cleanLesson = payload.lesson.trim();
+    if (payload.status === 'approved') {
+      const err = validateMaskLessonApproval(cleanLesson, target.summary);
+      if (err) throw new Error(err);
+    }
+    this.maskLessons[idx] = {
+      ...target,
+      status: payload.status,
+      lesson: payload.status === 'approved' ? cleanLesson : '',
+    };
+    return { ok: true };
   }
 }

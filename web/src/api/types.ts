@@ -864,3 +864,48 @@ export interface Participants {
   people: Participant[];
   revision: number;
 }
+
+export interface MaskItem {
+  id: string;
+  name: string;
+  style: string;
+  enabled: boolean;
+  capture: boolean;
+  dream: boolean;
+}
+
+export interface MaskBindings {
+  aurabot: string;
+  hakimipara: string;
+}
+
+export interface MasksConfig {
+  revision: string;
+  masks: MaskItem[];
+  bindings: MaskBindings;
+}
+
+export type MaskLessonStatus = 'pending' | 'approved' | 'rejected';
+
+export interface MaskLessonItem {
+  id: string;
+  mask_id: string;
+  kind: string;
+  summary: string;
+  status: MaskLessonStatus | string;
+  lesson: string;
+}
+
+export interface MaskLessonsResponse {
+  items: MaskLessonItem[];
+}
+
+export interface MaskLessonReviewRequest {
+  id: string;
+  status: 'approved' | 'rejected';
+  lesson: string;
+}
+
+export interface MaskLessonReviewResponse {
+  ok: boolean;
+}

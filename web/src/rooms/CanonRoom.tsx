@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CanonTab, PersonaEditTarget, VitaCtx } from '../App';
+import { MasksEditor } from '../components/MasksEditor';
 import { McpToolsEditor } from '../components/McpToolsEditor';
 import { PersonaPreview } from '../components/PersonaPreview';
 import { PersonaEditor } from '../components/PersonaEditor';
@@ -18,7 +19,7 @@ const ISOLATION_LABEL: Record<string, string> = {
 export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   const p = ctx.persona;
   const ov = ctx.personaOverview;
-  const [tab, setTab] = useState<CanonTab>('overview');
+  const [tab, setTab] = useState<CanonTab>('masks');
   const [editorTarget, setEditorTarget] = useState<PersonaEditTarget | null>(null);
   const [modeBusy, setModeBusy] = useState('');
   const [modeMsg, setModeMsg] = useState('');
@@ -74,18 +75,25 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   return (
     <div className="canon-room">
       <header className="ro-banner">
-        <div className="ro-seal">L0 · AGENT :ro</div>
+        <div className="ro-seal">L0 · 假面 · :ro</div>
         <div className="ro-copy">
-          <h1>她是谁，不是聊天聊出来的</h1>
+          <h1>薇塔的假面</h1>
           <p>
-            L0 人格、宪法与情境策略托管于 <code>persona-repo/</code>，对所有 Agent、MCP 工具与夜间做梦引擎保持
-            <strong>绝对只读</strong>。人类管理员可在下方「编辑人格与宪法」持 <code>PAVO_ADMIN_API_KEY</code>{' '}
-            自由增删自定义章节、套用轻量预设并即时热同步，所有页面会同步刷新。
+            一个薇塔，一份完整的人生，许许多多张假面。名字与表达随假面变化，长期记忆归于薇塔（小薇）。只有管理员可以修改假面、人格和宪法。
           </p>
         </div>
       </header>
 
-      <nav className="canon-tabs" role="tablist" aria-label="L0 与 MCP 治理视图">
+      <nav className="canon-tabs" role="tablist" aria-label="假面、L0 与 MCP 治理视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'masks'}
+          className={`canon-tab${tab === 'masks' ? ' active' : ''}`}
+          onClick={() => setTab('masks')}
+        >
+          假面管理
+        </button>
         <button
           type="button"
           role="tab"
@@ -93,7 +101,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
           className={`canon-tab${tab === 'overview' ? ' active' : ''}`}
           onClick={() => setTab('overview')}
         >
-          总览
+          L0 总览
         </button>
         <button
           type="button"
@@ -115,6 +123,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
         </button>
       </nav>
 
+      {tab === 'masks' && <MasksEditor ctx={ctx} />}
       {tab === 'persona' && <PersonaEditor ctx={ctx} target={editorTarget} />}
       {tab === 'tools' && <McpToolsEditor ctx={ctx} />}
 

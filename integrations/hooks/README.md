@@ -24,6 +24,24 @@ Keep the persona shell in a `<!-- VITACORE:BEGIN -->` / `<!-- VITACORE:END -->` 
 
 ## Google Antigravity App and CLI
 
+### AGY capture
+
+Optional Linux desktop capture, separate from recall: from the repository root with a built `bin/pavo`, configured `.env` and running worker, install the user units (adjust the service checkout path if not `~/workspace/code/VitaCore`):
+
+```sh
+mkdir -p ~/.config/systemd/user
+install -m644 integrations/antigravity/vitacore-agy.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now vitacore-agy.timer
+journalctl --user -u vitacore-agy.service -n 10
+```
+
+First run sets a start time, without backfill. Every 30 seconds, changed `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript_full.jsonl` files are checked for new explicit requests and completed model answers. Only text pairs go to `pavo ingest` (work scope, antigravity channel, session `agy:<UUID>`); the configured extraction worker may use an external model. Tool steps, thinking, metadata, QQ sandbox requests and common opt-out phrases are excluded. This is file-based across workspaces, not aware of MCP mode switches. Stop with `systemctl --user disable --now vitacore-agy.timer`; remove `~/.local/state/vitacore/antigravity.json` while stopped to skip the paused interval on restart. Otherwise checkpoints resume, including retries.
+
+The activation boundary uses the final response timestamp, so a request already running at activation can still finish. The reader checks the desktop summary database read-only and waits for an idle top-level conversation and matching transcript step count. Only the last completed answer before the next request or end of log is eligible. Missing or out-of-sync summaries defer capture.
+
+### Recall
+
 Merge this into `.agents/hooks.json`. `PreInvocation` recalls at invocation 0 and returns Antigravity's `injectSteps`. Antigravity retains injected steps in its history. Its `Stop` event has no documented final assistant text field, so Antigravity does **not** perform automatic conversation writeback via hooks; either invoke `pavo ingest` manually with normalized JSON or rely on VitaCore's MCP `Instructions` / `AGENTS.md` triggers so the agent proactively calls `record_insight` or `commit_memory` when the user states durable preferences or decisions. Check the CLI configuration with `/hooks` or the App's Hooks customization panel. [Antigravity hook reference](https://antigravity.google/docs/hooks)
 
 ```json
@@ -127,9 +145,11 @@ Omit `mode` in tool calls unless switching explicitly.
 <!-- VITACORE:END -->
 ```
 
-## Codex 桌面日常聊天自动采集
+## Codex 桌面自动采集
 
-`pavo hook codex` 接收 Codex 原生的 UserPromptSubmit、Stop 和 Interrupt 事件。仅当工作目录真实路径是 `$PAVO_CODEX_CHAT_ROOT/YYYY-MM-DD/<chat>` 且服务端默认情境为允许个人记忆的 casual_chat 时启用。不要在同一目录再启用旧的 notify 或 Companion 写回。该入口不扫描聊天历史。
+`pavo hook codex` 接收 Codex 原生的 UserPromptSubmit、Stop 和 Interrupt 事件。日常聊天仅匹配真实路径 `$PAVO_CODEX_CHAT_ROOT/YYYY-MM-DD/<chat>` 且服务端默认情境为允许个人记忆的 casual_chat。不要在同一目录再启用旧的 notify 或 Companion 写回。该入口不扫描聊天历史。
+
+**项目采集**默认关闭。可在绝对路径 PAVO_CONFIG 指向的配置文件中设置 `PAVO_CODEX_PROJECT_ROOT=/home/user/workspace/code`。只匹配其直属项目目录，不含更深子目录和指向外部的符号链接。沿用下列钩子及聊天根目录参数，但使用独立的 -work 队列，写入 work 而非 personal_life，不执行个人召回。允许 casual_chat、work_engineering、work_analysis；无痕模式禁止采集。仅在 UserPromptSubmit 成功暂存后由同轮 Stop 提交，修改配置前已开始的轮次不会自动回补。
 
 1. 构建 pavo。为这三个事件各配置一个 command hook，分别给 3、4、2 秒超时。以下给出默认布局的命令，在 hooks.json 中使用展开后的绝对路径。保留现有 hooks 并按 Codex 的提示审核新命令。
 2. 在 Codex 的 vitacore stdio MCP 环境也配置相同的 PAVO_CODEX_CHAT_ROOT 与 PAVO_CONFIG。bootstrap_session 返回的 capture_status 为 client_managed 时，实际是否已暂存以本轮 UserPromptSubmit 的提示为准。其他客户端默认为 unconfirmed。无痕模式为 disabled，不提供记忆指引。

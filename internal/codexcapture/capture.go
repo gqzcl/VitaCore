@@ -62,6 +62,7 @@ type Pair struct {
 }
 
 type Store struct {
+	Project   bool
 	Recall    func(context.Context, string, bool) (string, []string)
 	Root, Dir string
 	// Allow rechecks the server's current privacy policy before staging or delivering.
@@ -143,8 +144,23 @@ func validID(id string) bool {
 	return true
 }
 
+func (s Store) Accepts(cwd string) bool {
+	if !s.Project {
+		return Matches(s.Root, cwd)
+	}
+	if !filepath.IsAbs(s.Root) || !filepath.IsAbs(cwd) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(s.Root)
+	if err != nil || root == "/" {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(cwd)
+	return err == nil && filepath.Dir(dir) == root
+}
+
 func (s Store) Handle(ctx context.Context, e Event) Output {
-	if !Matches(s.Root, e.CWD) || !validID(e.Session) || !validID(e.Turn) || e.Agent != "" {
+	if !s.Accepts(e.CWD) || !validID(e.Session) || !validID(e.Turn) || e.Agent != "" {
 		return Output{}
 	}
 	id := "codex:" + e.Session + ":" + e.Turn
@@ -239,7 +255,7 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 }
 
 func (s Store) deliver(ctx context.Context, path string, p Pair) bool {
-	if p.Answer == "" || !Matches(s.Root, p.CWD) {
+	if p.Answer == "" || !s.Accepts(p.CWD) {
 		return false
 	}
 	if allowed, err := s.Allow(); err != nil {

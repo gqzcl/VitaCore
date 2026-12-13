@@ -20,7 +20,7 @@ import (
 
 func newCodexCaptureCmd() *cobra.Command {
 	var retry bool
-	cmd := &cobra.Command{Use: "codex", Short: "Capture opted-in projectless Codex chat events", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "codex", Short: "Capture opted-in Codex chat and project events", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		root := os.Getenv("PAVO_CODEX_CHAT_ROOT")
 		if !filepath.IsAbs(root) || !filepath.IsAbs(os.Getenv("PAVO_CONFIG")) {
 			return errors.New("absolute PAVO_CODEX_CHAT_ROOT and PAVO_CONFIG required")
@@ -29,9 +29,6 @@ func newCodexCaptureCmd() *cobra.Command {
 		if !retry {
 			if err := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), 8<<20)).Decode(&event); err != nil {
 				return err
-			}
-			if !codexcapture.Matches(root, event.CWD) {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(codexcapture.Output{})
 			}
 		}
 		home, err := os.UserHomeDir()
@@ -55,36 +52,55 @@ func newCodexCaptureCmd() *cobra.Command {
 				a.Close()
 			}
 		}()
-		store := codexcapture.Store{Root: root, Dir: filepath.Join(state, "pavo", "codex", fmt.Sprintf("%x", captureTarget(cfg, root)))}
-		store.Allow = func() (bool, error) {
-			if a == nil {
-				if _, err := os.Stat(cfg.ConfigPath); err != nil {
-					return false, err
+		var remaining int
+		for index, base := range []string{root, cfg.CodexProjectRoot} {
+			if !filepath.IsAbs(base) {
+				continue
+			}
+			store := codexcapture.Store{Root: base, Project: index == 1, Dir: filepath.Join(state, "pavo", "codex", fmt.Sprintf("%x", captureTarget(cfg, base)))}
+			if store.Project {
+				store.Dir += "-work"
+			}
+			if !retry && !store.Accepts(event.CWD) {
+				continue
+			}
+			store.Allow = func() (bool, error) {
+				if a == nil {
+					if _, err := os.Stat(cfg.ConfigPath); err != nil {
+						return false, err
+					}
+					a, err = app.New(ctx, cfg, app.Options{StdioTrustTier: core.TrustAssistantDerived})
+					if err != nil {
+						return false, err
+					}
 				}
-				a, err = app.New(ctx, cfg, app.Options{StdioTrustTier: core.TrustAssistantDerived})
-				if err != nil {
-					return false, err
+				return a.MCPStdio.AllowsCodexScope(ctx, store.Project)
+			}
+			if !store.Project {
+				store.Recall = func(ctx context.Context, text string, review bool) (string, []string) {
+					return a.CodexContext(ctx, text, review)
 				}
 			}
-			return a.MCPStdio.AllowsCodexCapture(ctx)
+			store.Send = func(ctx context.Context, p codexcapture.Pair) (int, error) {
+				return a.MCPStdio.CaptureCodexTurn(ctx, p.Session, p.Prompt, p.Answer, store.Project)
+			}
+			if retry {
+				left, err := store.Retry(ctx)
+				if err != nil {
+					return err
+				}
+				remaining += left
+				continue
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(store.Handle(ctx, event))
 		}
-		store.Recall = func(ctx context.Context, text string, review bool) (string, []string) {
-			return a.CodexContext(ctx, text, review)
-		}
-		store.Send = func(ctx context.Context, p codexcapture.Pair) (int, error) {
-			return a.MCPStdio.CaptureCodexPair(ctx, p.Session, p.Prompt, p.Answer)
+		if remaining > 0 {
+			return fmt.Errorf("%d turns still pending", remaining)
 		}
 		if retry {
-			left, err := store.Retry(ctx)
-			if err != nil {
-				return err
-			}
-			if left > 0 {
-				return fmt.Errorf("%d turns still pending", left)
-			}
 			return nil
 		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(store.Handle(ctx, event))
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(codexcapture.Output{})
 	}}
 	cmd.Flags().BoolVar(&retry, "retry", false, "Retry local pending deliveries and expire old spool files")
 	return cmd

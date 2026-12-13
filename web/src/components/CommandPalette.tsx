@@ -15,7 +15,7 @@ const ROOM_ENTRIES: RoomEntry[] = [
   { id: 'time', n: '02', zh: '时间', desc: '双时态图谱、心智模型与记忆治理动作' },
   { id: 'dream', n: '03', zh: '梦', desc: 'Light → REM → Deep 做梦日记与 Diff 审阅' },
   { id: 'graveyard', n: '04', zh: '墓园', desc: '死胡同四元组避坑碑文预检' },
-  { id: 'canon', n: '05', zh: '宪法', desc: 'L0 :ro 不可变人格底座与声线锚点' },
+  { id: 'canon', n: '05', zh: '假面', desc: '假面管理与受众隔离、L0 :ro 薇塔核心宪法与声线锚点' },
   { id: 'archive', n: '06', zh: '档案', desc: '个人与 Agent 共享知识档案库 (kb)' },
 ];
 

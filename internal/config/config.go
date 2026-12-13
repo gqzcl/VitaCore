@@ -11,6 +11,7 @@ import (
 // Config holds runtime configuration loaded from environment variables (and optional .env fallback).
 type Config struct {
 	ConfigPath               string
+	CodexProjectRoot         string
 	PostgresDB               string
 	PostgresUser             string
 	PostgresPassword         string
@@ -124,6 +125,7 @@ func Load() Config {
 
 	return Config{
 		ConfigPath:               configPath,
+		CodexProjectRoot:         get("PAVO_CODEX_PROJECT_ROOT", ""),
 		PostgresDB:               pgDB,
 		PostgresUser:             pgUser,
 		PostgresPassword:         pgPass,

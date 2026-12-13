@@ -27,7 +27,7 @@ import { RecallRoom } from './rooms/RecallRoom';
 import { TimeRoom } from './rooms/TimeRoom';
 
 export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
-export type CanonTab = 'overview' | 'persona' | 'tools';
+export type CanonTab = 'masks' | 'overview' | 'persona' | 'tools';
 export type RecallTab = 'recall' | 'reflect' | 'stream' | 'pending';
 
 export interface PersonaEditTarget {
@@ -42,7 +42,7 @@ const ROOMS: { id: RoomId; n: string; zh: string; en: string }[] = [
   { id: 'time', n: '02', zh: '时间', en: 'Bi-temporal' },
   { id: 'dream', n: '03', zh: '梦', en: 'Dream' },
   { id: 'graveyard', n: '04', zh: '墓园', en: 'Dead ends' },
-  { id: 'canon', n: '05', zh: '宪法', en: 'L0' },
+  { id: 'canon', n: '05', zh: '假面', en: 'Masks' },
   { id: 'archive', n: '06', zh: '档案', en: 'Archive' },
 ];
 

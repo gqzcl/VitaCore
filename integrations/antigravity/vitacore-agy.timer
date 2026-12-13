@@ -1,0 +1,10 @@
+[Unit]
+Description=Check local Antigravity transcripts for VitaCore
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

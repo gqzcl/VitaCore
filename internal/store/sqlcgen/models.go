@@ -552,6 +552,54 @@ type KgPredicateRegistry struct {
 	Description   pgtype.Text       `json:"description"`
 }
 
+type MaskAutobiographySource struct {
+	SourceSpace string             `json:"source_space"`
+	MaskID      string             `json:"mask_id"`
+	OwnerHash   string             `json:"owner_hash"`
+	TenantID    string             `json:"tenant_id"`
+	ID          uuid.UUID          `json:"id"`
+	Kind        string             `json:"kind"`
+	ScopeDomain string             `json:"scope_domain"`
+	Summary     string             `json:"summary"`
+	OccurredAt  pgtype.Timestamptz `json:"occurred_at"`
+	RecordedAt  pgtype.Timestamptz `json:"recorded_at"`
+	Policy      string             `json:"policy"`
+	SourceHash  []byte             `json:"source_hash"`
+}
+
+type MaskLesson struct {
+	ID         uuid.UUID `json:"id"`
+	Space      string    `json:"space"`
+	DreamRunID uuid.UUID `json:"dream_run_id"`
+	NodeID     uuid.UUID `json:"node_id"`
+	SourceHash []byte    `json:"source_hash"`
+	Status     string    `json:"status"`
+	Lesson     string    `json:"lesson"`
+}
+
+type MaskSource struct {
+	RootID      string             `json:"root_id"`
+	MaskID      string             `json:"mask_id"`
+	OwnerHash   string             `json:"owner_hash"`
+	TenantID    string             `json:"tenant_id"`
+	ID          uuid.UUID          `json:"id"`
+	Kind        string             `json:"kind"`
+	ScopeDomain string             `json:"scope_domain"`
+	Summary     string             `json:"summary"`
+	OccurredAt  pgtype.Timestamptz `json:"occurred_at"`
+	RecordedAt  pgtype.Timestamptz `json:"recorded_at"`
+	Policy      string             `json:"policy"`
+	SourceHash  []byte             `json:"source_hash"`
+}
+
+type MaskSpace struct {
+	ID        uuid.UUID `json:"id"`
+	TenantID  string    `json:"tenant_id"`
+	MaskID    string    `json:"mask_id"`
+	OwnerHash string    `json:"owner_hash"`
+	Space     string    `json:"space"`
+}
+
 type McpToolOverride struct {
 	TenantID          string             `json:"tenant_id"`
 	TargetKey         string             `json:"target_key"`
