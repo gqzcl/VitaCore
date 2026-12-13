@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Input-only validation. No DB access, embedding, or side effects. Forward the
@@ -82,6 +84,15 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 			return errors.New("L0 persona and immutable rules are read-only")
 		}
 		return checkForgetTarget(str("memory_id"), str("claim"), str("session_id"))
+	case "link_memory":
+		fromID, err := uuid.Parse(str("from"))
+		if err != nil {
+			return errors.New("two different valid UUIDs required")
+		}
+		toID, err := uuid.Parse(str("to"))
+		if err != nil || fromID == toID {
+			return errors.New("two different valid UUIDs required")
+		}
 	case "commit_memory":
 		if protectedEditTarget.MatchString(str("session_id")) || protectedEditTarget.MatchString(str("scope_domain")) {
 			return errors.New("L0 persona and immutable rules are read-only")

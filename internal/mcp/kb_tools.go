@@ -21,6 +21,22 @@ Distinguish confirmed facts, historical observations, design proposals, inferenc
 
 Choose the structure to fit the category: projects — purpose, architecture or capabilities, decisions, current status and verification, open work; tech — context, concepts or diagnosis, confirmed findings, applicable conditions and evidence; sop — goal, prerequisites, concrete steps, verification and relevant recovery; events — time, participants, what happened, decisions, outcomes and follow-up; people — identity and relationship, relevant background, confirmed preferences or interactions and source; notes — the idea, context, evidence and open questions. Include only supported, relevant sections. Update the main body when the current understanding changes; use timeline entries for meaningful dated developments. Use record_insight for an individual durable preference and commit_memory for conversation extraction.`
 
+var (
+	kbStatusValues             = []any{"draft", "active", "archived", "deprecated"}
+	kbSortByValues             = []any{"relevance", "updated_desc", "created_desc", "code_asc"}
+	kbProposalStatusValues     = []any{"pending", "approved", "rejected"}
+	kbExportFormatValues       = []any{"json", "markdown"}
+	deprecatedActiveModeProp   = enumProperty{description: "Deprecated alias for mode. Prefer mode; omit to use the server-configured mode."}
+	kbWorkToolsProp            = enumProperty{description: "Set true when the session has code/ops tools to isolate personal_life (stateless per call)."}
+)
+
+func coalesceKBMode(mode, activeMode core.PersonaMode) core.PersonaMode {
+	if strings.TrimSpace(string(mode)) != "" {
+		return mode
+	}
+	return activeMode
+}
+
 func (s *Server) registerKBTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_list_categories",
@@ -41,6 +57,8 @@ func (s *Server) registerKBTools() {
 			"mode":         modeProperty,
 			"search_mode":  {description: "Choose combined, text-only, meaning-based, or exact archive-code lookup.", values: []any{"hybrid", "lexical", "semantic", "exact_code"}},
 			"deleted_mode": {description: "Show live records (default), trash only, or both.", values: []any{"active", "only_deleted", "all"}},
+			"status":       {description: "Filter by record status.", values: kbStatusValues},
+			"sort_by":      {description: "Sort order.", values: kbSortByValues},
 		}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBSearchResult](&jsonschema.Schema{}),
@@ -58,7 +76,10 @@ func (s *Server) registerKBTools() {
 		Name:         "kb_create_record",
 		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record.\n\n" + kbWritingGuidance,
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
-		InputSchema:  rawJSONSchema[kbCreateInput](&jsonschema.Schema{}),
+		InputSchema: applyEnumProps(rawJSONSchema[kbCreateInput](&jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}), map[string]enumProperty{
+			"status":       {description: "Record status (default active).", values: kbStatusValues},
+			"scope_domain": {description: "Domain (general, work, project, knowledge, personal_life)."},
+		}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
 	}, s.kbCreateRecord)
 
@@ -66,7 +87,10 @@ func (s *Server) registerKBTools() {
 		Name:         "kb_update_record",
 		Description:  "Revise an existing archive record and save a version snapshot. Read the current record first and supply expected_version to avoid overwriting concurrent changes. Use kb_append_entry for timeline events.\n\n" + kbWritingGuidance,
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
-		InputSchema:  rawJSONSchema[kbUpdateInput](&jsonschema.Schema{}),
+		InputSchema: applyEnumProps(rawJSONSchema[kbUpdateInput](&jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}), map[string]enumProperty{
+			"status":       {description: "Optional new record status.", values: kbStatusValues},
+			"scope_domain": {description: "Optional new domain (general, work, project, knowledge, personal_life)."},
+		}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
 	}, s.kbUpdateRecord)
 
@@ -89,7 +113,8 @@ func (s *Server) registerKBTools() {
 		Name:        "kb_manage_links",
 		Description: "Add or remove a directed relationship between two archive records. Use kb_link_graph to inspect relationships without changing them.",
 		InputSchema: enumSchema[kbManageLinksInput](map[string]enumProperty{
-			"action": {description: "Add or remove the directed relation from src_code to dst_code.", values: []any{"add", "remove"}},
+			"action":        {description: "Add or remove the directed relation from src_code to dst_code.", values: []any{"add", "remove"}},
+			"relation_type": {description: "Link relation (default related; common: related, references, depends_on, supersedes, part_of). Omit on remove to delete all links between src and dst."},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.kbManageLinks)
@@ -105,7 +130,7 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_delete_record",
-		Description: "Move an archive record to trash when removal is requested. Reserve hard_delete for authorized permanent erasure. Use kb_update_record for revisions.",
+		Description: "Move an archive record to trash (recoverable soft delete) when removal is requested. Permanent purge is admin-only. Use kb_update_record for revisions.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}, s.kbDeleteRecord)
 
@@ -118,8 +143,13 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:         "kb_list_proposals",
-		Description:  "List staged archive writes by review status when checking pending changes. Use kb_review_proposal to apply an administrator decision.",
-		InputSchema:  enumSchema[core.KBListProposalsRequest](map[string]enumProperty{"active_mode": modeProperty}),
+		Description:  "List staged archive writes by review status when checking pending changes. Approval or rejection requires an administrator.",
+		InputSchema:  enumSchema[kbListProposalsInput](map[string]enumProperty{
+			"mode":           modeProperty,
+			"active_mode":    deprecatedActiveModeProp,
+			"has_work_tools": kbWorkToolsProp,
+			"status":         {description: "Filter proposals by review status.", values: kbProposalStatusValues},
+		}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBListProposalsResult](&jsonschema.Schema{}),
 	}, s.kbListProposals)
@@ -143,14 +173,24 @@ func (s *Server) registerKBTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_link_graph",
 		Description: "Explore linked archive records around a code or within a category. Use kb_get_record for a single record and its immediate links.",
-		InputSchema: enumSchema[core.KBGraphRequest](map[string]enumProperty{"active_mode": modeProperty}),
+		InputSchema: enumSchema[kbGraphInput](map[string]enumProperty{
+			"mode":           modeProperty,
+			"active_mode":    deprecatedActiveModeProp,
+			"has_work_tools": kbWorkToolsProp,
+		}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.kbLinkGraph)
 
 	registerTool(s, &mcp.Tool{
 		Name:         "kb_export_bundle",
 		Description:  "Export a scoped archive bundle with categories, records, timeline entries, and links for transfer. Use kb_get_record to read one record.",
-		InputSchema:  enumSchema[core.KBExportRequest](map[string]enumProperty{"active_mode": modeProperty}),
+		InputSchema:  enumSchema[kbExportInput](map[string]enumProperty{
+			"mode":           modeProperty,
+			"active_mode":    deprecatedActiveModeProp,
+			"has_work_tools": kbWorkToolsProp,
+			"status":         {description: "Optional record status filter.", values: kbStatusValues},
+			"format":         {description: "Export format (default json).", values: kbExportFormatValues},
+		}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBExportBundle](&jsonschema.Schema{}),
 	}, s.kbExportBundle)
@@ -202,12 +242,12 @@ type kbSearchInput struct {
 	CategorySlug    string            `json:"category_slug,omitempty"`
 	Tags            []string          `json:"tags,omitempty"`
 	Status          string            `json:"status,omitempty" jsonschema:"draft, active, archived, or deprecated"`
-	ScopeDomain     string            `json:"scope_domain,omitempty"`
+	ScopeDomain     string            `json:"scope_domain,omitempty" jsonschema:"Filter by domain (general, work, project, knowledge, personal_life)."`
 	MetadataFilters map[string]string `json:"metadata_filters,omitempty"`
 	DeletedMode     string            `json:"deleted_mode,omitempty"`
 	IncludeBody     bool              `json:"include_body,omitempty"`
 	Mode            core.PersonaMode  `json:"mode,omitempty"`
-	HasWorkTools    bool              `json:"has_work_tools,omitempty"`
+	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
 	UpdatedAfter    *time.Time        `json:"updated_after,omitempty"`
 	UpdatedBefore   *time.Time        `json:"updated_before,omitempty"`
 	SortBy          string            `json:"sort_by,omitempty" jsonschema:"relevance, updated_desc, created_desc, or code_asc"`
@@ -260,7 +300,7 @@ type kbGetRecordInput struct {
 	IncludeLinks    *bool            `json:"include_links,omitempty"`
 	IncludeVersions bool             `json:"include_versions,omitempty"`
 	Mode            core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools    bool             `json:"has_work_tools,omitempty"`
+	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
 }
 
 func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbGetRecordInput) (*mcp.CallToolResult, core.KBRecordDetail, error) {
@@ -407,7 +447,7 @@ type kbHistoryInput struct {
 	CompareFromVersion int32            `json:"compare_from_version,omitempty"`
 	CompareToVersion   int32            `json:"compare_to_version,omitempty"`
 	Mode               core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools       bool             `json:"has_work_tools,omitempty"`
+	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
 }
 
 func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in kbHistoryInput) (*mcp.CallToolResult, core.KBRecordHistoryResult, error) {
@@ -569,15 +609,27 @@ func (s *Server) kbRestoreRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	return textResult(fmt.Sprintf("Restored %s from trash.", res.RecordCode)), res, nil
 }
 
-func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in core.KBListProposalsRequest) (*mcp.CallToolResult, core.KBListProposalsResult, error) {
+type kbListProposalsInput struct {
+	TenantID     string           `json:"tenant_id,omitempty"`
+	Status       string           `json:"status,omitempty"`
+	Limit        int              `json:"limit,omitempty"`
+	Mode         core.PersonaMode `json:"mode,omitempty"`
+	ActiveMode   core.PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools bool             `json:"has_work_tools,omitempty"`
+}
+
+func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in kbListProposalsInput) (*mcp.CallToolResult, core.KBListProposalsResult, error) {
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBListProposalsResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(ctx, in.TenantID)
-	resolved := s.resolveMode(ctx, in.ActiveMode)
-	in.ActiveMode = s.effectivePolicyMode(resolved)
-	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved)
-	res, err := s.deps.KnowledgeBase.ListProposals(ctx, in)
+	resolved := s.resolveMode(ctx, coalesceKBMode(in.Mode, in.ActiveMode))
+	res, err := s.deps.KnowledgeBase.ListProposals(ctx, core.KBListProposalsRequest{
+		TenantID:     s.tenant(ctx, in.TenantID),
+		Status:       in.Status,
+		Limit:        in.Limit,
+		ActiveMode:   s.effectivePolicyMode(resolved),
+		HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved),
+	})
 	if err != nil {
 		return nil, res, err
 	}
@@ -626,30 +678,60 @@ func (s *Server) kbDeleteCategory(ctx context.Context, _ *mcp.CallToolRequest, i
 	return textResult(fmt.Sprintf("Deleted category %s (%d records moved, %d aliases created).", res.DeletedSlug, res.MigratedRecords, res.AliasesCreated)), res, nil
 }
 
-func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in core.KBGraphRequest) (*mcp.CallToolResult, core.KBGraphResult, error) {
+type kbGraphInput struct {
+	TenantID     string           `json:"tenant_id,omitempty"`
+	CenterCode   string           `json:"center_code,omitempty"`
+	CategorySlug string           `json:"category_slug,omitempty"`
+	Mode         core.PersonaMode `json:"mode,omitempty"`
+	ActiveMode   core.PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools bool             `json:"has_work_tools,omitempty"`
+	MaxNodes     int              `json:"max_nodes,omitempty"`
+}
+
+func (s *Server) kbLinkGraph(ctx context.Context, _ *mcp.CallToolRequest, in kbGraphInput) (*mcp.CallToolResult, core.KBGraphResult, error) {
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBGraphResult{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(ctx, in.TenantID)
-	resolved := s.resolveMode(ctx, in.ActiveMode)
-	in.ActiveMode = s.effectivePolicyMode(resolved)
-	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved)
-	res, err := s.deps.KnowledgeBase.GetLinkGraph(ctx, in)
+	resolved := s.resolveMode(ctx, coalesceKBMode(in.Mode, in.ActiveMode))
+	res, err := s.deps.KnowledgeBase.GetLinkGraph(ctx, core.KBGraphRequest{
+		TenantID:     s.tenant(ctx, in.TenantID),
+		CenterCode:   in.CenterCode,
+		CategorySlug: in.CategorySlug,
+		ActiveMode:   s.effectivePolicyMode(resolved),
+		HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved),
+		MaxNodes:     in.MaxNodes,
+	})
 	if err != nil {
 		return nil, res, err
 	}
 	return textResult(formatKBGraphText(res)), res, nil
 }
 
-func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in core.KBExportRequest) (*mcp.CallToolResult, core.KBExportBundle, error) {
+type kbExportInput struct {
+	TenantID       string           `json:"tenant_id,omitempty"`
+	CategorySlug   string           `json:"category_slug,omitempty"`
+	Status         string           `json:"status,omitempty"`
+	Format         string           `json:"format,omitempty"`
+	IncludeDeleted bool             `json:"include_deleted,omitempty"`
+	Mode           core.PersonaMode `json:"mode,omitempty"`
+	ActiveMode     core.PersonaMode `json:"active_mode,omitempty"`
+	HasWorkTools   bool             `json:"has_work_tools,omitempty"`
+}
+
+func (s *Server) kbExportBundle(ctx context.Context, _ *mcp.CallToolRequest, in kbExportInput) (*mcp.CallToolResult, core.KBExportBundle, error) {
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBExportBundle{}, errKBUnavailable
 	}
-	in.TenantID = s.tenant(ctx, in.TenantID)
-	resolved := s.resolveMode(ctx, in.ActiveMode)
-	in.ActiveMode = s.effectivePolicyMode(resolved)
-	in.HasWorkTools = s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved)
-	res, err := s.deps.KnowledgeBase.ExportBundle(ctx, in)
+	resolved := s.resolveMode(ctx, coalesceKBMode(in.Mode, in.ActiveMode))
+	res, err := s.deps.KnowledgeBase.ExportBundle(ctx, core.KBExportRequest{
+		TenantID:       s.tenant(ctx, in.TenantID),
+		CategorySlug:   in.CategorySlug,
+		Status:         in.Status,
+		Format:         in.Format,
+		IncludeDeleted: in.IncludeDeleted,
+		ActiveMode:     s.effectivePolicyMode(resolved),
+		HasWorkTools:   s.effectiveWorkForMode(ctx, in.HasWorkTools, resolved),
+	})
 	if err != nil {
 		return nil, res, err
 	}

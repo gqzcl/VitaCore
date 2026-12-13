@@ -32,7 +32,7 @@ var agentActions = map[string]actionSpec{
 	"link_memory":       {writeTool, `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"derived_from"}`},
 	"bootstrap_session": {"", `{}`},
 	"recall_memory":     {"", `{"query":"上次部署决定","include_graveyard":true}`},
-	"record_insight":    {"", `{"summary":"用户希望部署后检查健康端点。","scope_domain":"work"}`},
+	"record_insight":    {"", `{"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"}`},
 	"update_memory":     {"", `{"memory_id":"<recalled-id>","new_content":"部署后同时验证网关和后台任务。"}`},
 	"commit_memory":     {"", `{"session_id":"<stable-session-id>","turns":[{"role":"user","content":"<original message>"}]}`},
 	"memory_forget":     {"", `{"memory_id":"<recalled-id>","reason":"用户明确要求永久遗忘"}`},
@@ -87,7 +87,7 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 	// compatibility for clients using the original named tools.
 	schema := *t.InputSchema.(*jsonschema.Schema)
 	schema.Properties = maps.Clone(schema.Properties)
-	for _, key := range []string{"tenant_id", "trust_tier", "source_trust_tier", "include_human_diary", "hard_delete", "editor_actor", "author_actor"} {
+	for _, key := range []string{"tenant_id", "trust_tier", "source_trust_tier", "include_human_diary", "hard_delete", "editor_actor", "author_actor", "active_mode"} {
 		delete(schema.Properties, key)
 	}
 	if t.Name == "kb_create_record" || t.Name == "kb_update_record" {

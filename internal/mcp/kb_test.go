@@ -488,6 +488,14 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 		t.Errorf("kb_link_graph returned %+v", graph)
 	}
 
+	callTool[core.KBGraphResult](t, ctx, session, "kb_link_graph", map[string]any{
+		"center_code": "TECH-0001", "mode": core.ModeWorkAnalysis,
+	})
+	checkForwarded(t, kb.graphs, core.KBGraphRequest{
+		TenantID: tenant, CenterCode: "TECH-0001",
+		ActiveMode: core.ModeWorkAnalysis, HasWorkTools: true,
+	})
+
 	exported := callTool[core.KBExportBundle](t, ctx, session, "kb_export_bundle", map[string]any{
 		"format": "json", "category_slug": "tech", "status": core.KBStatusArchived, "include_deleted": true,
 	})

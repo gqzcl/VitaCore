@@ -27,7 +27,7 @@ func TestAgentCatalogCoverageAndExamples(t *testing.T) {
 	if len(raw) > 15000 {
 		t.Fatalf("compact catalog exceeds discovery budget: %d bytes", len(raw))
 	}
-	for _, secret := range []string{"tenant_id", "source_trust_tier", "outputSchema", "hard_delete", "include_human_diary"} {
+	for _, secret := range []string{"tenant_id", "source_trust_tier", "outputSchema", "hard_delete", "include_human_diary", "active_mode"} {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("unexpected field %s", secret)
 		}
@@ -83,6 +83,14 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{writeTool, "kb_append_entry", `{"entry_text":"x","entry_kind":"bad"}`, "entry_kind"},
 		{writeTool, "kb_create_record", `{"title":"x","body_markdown":"y"}`, "category_slug"},
 		{guideTool, "record_insight", `{"summary":"x","predicate":"likes"}`, "subject_entity"},
+		{guideTool, "record_insight", `{"summary":"x","mention_policy":"always"}`, "mention_policy"},
+		{guideTool, "link_memory", `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"causes"}`, "relation"},
+		{writeTool, "link_memory", `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"causes"}`, "relation"},
+		{guideTool, "link_memory", `{"from":"not-a-uuid","to":"00000000-0000-4000-8000-000000000002","relation":"related"}`, "UUID"},
+		{guideTool, "link_memory", `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000001","relation":"related"}`, "UUID"},
+		{guideTool, "kb_create_record", `{"category_slug":"tech","title":"x","body_markdown":"y","status":"unknown"}`, "status"},
+		{guideTool, "kb_update_record", `{"record_code":"TECH-0001","expected_version":1,"status":"unknown"}`, "status"},
+		{readTool, "kb_list_proposals", `{"active_mode":"casual_chat"}`, "active_mode"},
 		{guideTool, "kb_update_record", `{"record_code":"x","summary":"new"}`, "expected_version"},
 	} {
 		expectToolError(t, ctx, session, tc.tool, map[string]any{"action": tc.action, "params": json.RawMessage(tc.params)}, tc.want)
@@ -104,6 +112,21 @@ func TestAgentGroupedCalls(t *testing.T) {
 	callTool[core.KBRecordHistoryResult](t, ctx, session, readTool, map[string]any{"action": "kb_record_history", "params": map[string]any{"record_code": "TECH-0001", "mode": "casual_chat"}})
 	if !received(t, kb.histories).HasWorkTools {
 		t.Fatal("grouped read lowered isolation")
+	}
+	callTool[core.KBListProposalsResult](t, ctx, session, readTool, map[string]any{"action": "kb_list_proposals", "params": map[string]any{"status": "pending", "mode": "work_analysis"}})
+	if got := received(t, kb.proposals); got.ActiveMode != core.ModeWorkAnalysis || !got.HasWorkTools {
+		t.Fatalf("kb_list_proposals grouped mode = %+v", got)
+	}
+	callTool[core.KBGraphResult](t, ctx, session, readTool, map[string]any{"action": "kb_link_graph", "params": map[string]any{"center_code": "TECH-0001", "mode": "work_analysis"}})
+	if got := received(t, kb.graphs); got.ActiveMode != core.ModeWorkAnalysis || !got.HasWorkTools {
+		t.Fatalf("kb_link_graph grouped mode = %+v", got)
+	}
+	exportRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: readTool, Arguments: map[string]any{"action": "kb_export_bundle", "params": map[string]any{"category_slug": "tech", "format": "json", "mode": "work_analysis"}}})
+	if err != nil || exportRes.IsError {
+		t.Fatalf("kb_export_bundle grouped call failed: err=%v res=%+v", err, exportRes)
+	}
+	if got := received(t, kb.exports); got.ActiveMode != core.ModeWorkAnalysis || !got.HasWorkTools {
+		t.Fatalf("kb_export_bundle grouped mode = %+v", got)
 	}
 }
 

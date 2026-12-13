@@ -66,7 +66,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "write",
 		FunctionSummaryZH: "写入一条原子事实、长期偏好或关系三元组；内部会自动过 Memory Defense 脱敏与墓碑防回流检查。无排他冲突时默认直接生效（verified），排他事实冲突时暂存为 candidate。",
 		WhenToUseZH:       "用户明确要求「记住这个」「以后按这个习惯来」或沉淀单条确切决策时使用；若需更新/纠偏已有记忆请改用 update_memory，整段对话归纳请用 commit_memory，长文档请用 kb_create_record。",
-		ParamsSummaryZH:   "summary（必填）、disclosure_channel（explicit 可提及 / subconscious 静默校准）、scope_domain、subject/predicate/object（可选三元组）",
+		ParamsSummaryZH:   "summary（必填）、kind（memory / fact / event / lesson）、mention_policy（proactive_ok / implicit_only / explicit_ask_only / never_cross_domain）、disclosure_channel（explicit / subconscious）、scope_domain、occurred_at、importance_score / arousal_score（0.0–1.0）、subject/predicate/object（fact 必填三元组）",
 	},
 	"update_memory": {
 		TitleZH:           "直接修正/取代已有记忆",
@@ -208,7 +208,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		TitleZH:           "维护档案双向关联边",
 		Group:             "kb_write",
 		AccessMode:        "write",
-		FunctionSummaryZH: "在两篇已有知识档案之间添加或移除有向关联关系（如 depends_on / relates_to / supersedes），构成知识图谱骨架。",
+		FunctionSummaryZH: "在两篇已有知识档案之间添加或移除有向关联关系（如 related / references / depends_on / supersedes / part_of），构成知识图谱骨架。",
 		WhenToUseZH:       "建立或解绑两篇文档间的依赖、引用或替代关系时使用；仅查看关联拓扑请用 kb_link_graph。",
 		ParamsSummaryZH:   "action（add / remove）、src_code、dst_code、relation_type、note",
 	},
@@ -218,7 +218,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "围绕指定档案编号或在整个分类内展开关联节点与关系边（受当前情境域隔离规则约束）。",
 		WhenToUseZH:       "从全局视角梳理文档间引用依赖网络时使用；查看单篇详情自带的直接链接只需 kb_get_record。",
-		ParamsSummaryZH:   "center_code（中心节点编号）、category_slug（可选分类筛选）",
+		ParamsSummaryZH:   "center_code（中心节点编号）、category_slug（可选分类筛选）、mode",
 	},
 	"kb_delete_record": {
 		TitleZH:           "移入回收站或彻底删除档案",
@@ -242,7 +242,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "按状态（pending / approved / rejected）查询 Agent 针对受保护分类提交的档案变更提案。",
 		WhenToUseZH:       "检查是否有等待审批的知识库改写提案时使用；执行批准或驳回需管理员调 kb_review_proposal。",
-		ParamsSummaryZH:   "status（pending / approved / rejected）、limit",
+		ParamsSummaryZH:   "status（pending / approved / rejected）、limit、mode",
 	},
 	"kb_review_proposal": {
 		TitleZH:           "审批知识档案写入提案",
@@ -266,7 +266,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "按分类、状态与当前作用域导出包含分类定义、档案正文、时间线日志与链接关系的完整 JSON 或 Markdown 迁移包。",
 		WhenToUseZH:       "备份知识库、跨环境迁移或外部归档时使用；读取单篇档案只需 kb_get_record。",
-		ParamsSummaryZH:   "category_slug、status、format（json / markdown）、include_deleted",
+		ParamsSummaryZH:   "category_slug、status、format（json / markdown）、include_deleted、mode",
 	},
 	"kb_import_bundle": {
 		TitleZH:           "批量导入知识档案包",

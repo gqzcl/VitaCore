@@ -207,7 +207,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			from, to := testValidityWindow()
 			insight := callTool[core.InsightResult](t, ctx, session, "record_insight", map[string]any{
 				"summary": "A project detail", "scope_domain": "work", "thematic_scope": "planning",
-				"session_id": "session-1", "disclosure_channel": "explicit", "mention_policy": "allowed",
+				"session_id": "session-1", "disclosure_channel": "explicit", "mention_policy": "proactive_ok",
 				"importance_score": 0.75, "arousal_score": 0.5, "subject_entity": "VitaCore",
 				"predicate": "uses", "object_value": "PostgreSQL", "is_object_entity": true,
 				"source_trust_tier": spoofed,
@@ -216,7 +216,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			wantInsight := core.InsightInput{
 				TenantID: deps.Config.TenantID, Summary: "A project detail", ScopeDomain: "work",
 				ThematicScope: "planning", SessionID: "session-1", DisclosureChannel: core.ChannelExplicit,
-				MentionPolicy: "allowed", ImportanceScore: 0.75, ArousalScore: 0.5, SubjectEntity: "VitaCore",
+				MentionPolicy: "proactive_ok", ImportanceScore: 0.75, ArousalScore: 0.5, SubjectEntity: "VitaCore",
 				Predicate: "uses", ObjectValue: "PostgreSQL", IsObjectEntity: true, TrustTier: tier,
 				ValidFrom: &from, ValidTo: &to,
 			}
@@ -232,7 +232,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			if in := received(t, memory.insights); in.Summary != summary || in.ObjectValue != object {
 				t.Errorf("insight text was not preserved: %+v", in)
 			}
-			for _, field := range []string{"scope_domain", "thematic_scope", "session_id", "mention_policy", "subject_entity", "predicate"} {
+			for _, field := range []string{"scope_domain", "thematic_scope", "session_id", "subject_entity", "predicate"} {
 				expectToolError(t, ctx, session, "record_insight", map[string]any{
 					"summary": "A project detail", field: "persona-repo/persona.ir.yaml",
 				}, "read-only")
@@ -484,17 +484,31 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		"query_graph", "reflect_synthesis", "update_memory", "kb_search", "kb_get_record", "kb_record_history":
 		modeFields["mode"] = true
 	case "kb_link_graph", "kb_list_proposals", "kb_export_bundle":
+		modeFields["mode"] = true
 		modeFields["active_mode"] = true
 	case "record_insight":
+		want["kind"] = []string{"memory", "fact", "event", "lesson"}
+		want["mention_policy"] = []string{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}
 		want["disclosure_channel"] = []string{"explicit", "subconscious"}
+	case "link_memory":
+		want["relation"] = []string{"derived_from", "related", "corrects", "reported_cause"}
 	case "kb_append_entry":
 		want["entry_kind"] = []string{"log", "note", "milestone", "incident"}
 	case "kb_manage_links":
 		want["action"] = []string{"add", "remove"}
+	case "kb_create_record", "kb_update_record":
+		want["status"] = []string{"draft", "active", "archived", "deprecated"}
 	case "kb_review_proposal":
 		want["action"] = []string{"approve", "reject"}
 	case "dream_decide":
 		want["action"] = []string{"accept", "partial_accept", "reject"}
+	}
+	if tool.Name == "kb_list_proposals" {
+		want["status"] = []string{"pending", "approved", "rejected"}
+	}
+	if tool.Name == "kb_export_bundle" {
+		want["status"] = []string{"draft", "active", "archived", "deprecated"}
+		want["format"] = []string{"json", "markdown"}
 	}
 	if tool.Name == "update_memory" {
 		want["disclosure_channel"] = []string{"explicit", "subconscious"}
@@ -502,6 +516,8 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	if tool.Name == "kb_search" {
 		want["search_mode"] = []string{"hybrid", "lexical", "semantic", "exact_code"}
 		want["deleted_mode"] = []string{"active", "only_deleted", "all"}
+		want["status"] = []string{"draft", "active", "archived", "deprecated"}
+		want["sort_by"] = []string{"relevance", "updated_desc", "created_desc", "code_asc"}
 	}
 	if len(want) == 0 && len(modeFields) == 0 {
 		return

@@ -52,13 +52,13 @@ func (s *Server) registerExtendedTools() {
 	}, s.checkDeadEnds)
 	registerTool(s, &mcp.Tool{
 		Name:         "dream_inspect",
-		Description:  "Inspect a consolidation run and its staged proposals before review. Request the human diary only for human review and keep it out of model context.",
+		Description:  "Inspect a consolidation run and its staged proposals before review. Narrative human diaries are restricted to human administrator review.",
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.DreamInspectResult](&jsonschema.Schema{}),
 	}, s.dreamInspect)
 	registerTool(s, &mcp.Tool{
 		Name:        "propose_memory_edit",
-		Description: "Stage a correction to an existing memory for review using its source table and ID. Use memory_forget when the user requests erasure.",
+		Description: "Stage a high-sensitivity memory edit for administrator review using its source table and ID. For routine preference or fact corrections use update_memory; for explicit erasure use memory_forget.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[memoryEditInput](&jsonschema.Schema{Types: []string{"object", "string"}}),
 	}, s.proposeMemoryEdit)
@@ -103,18 +103,32 @@ var modeProperty = enumProperty{
 	description: "Optional mode override. Omit this field so the server applies the active configured mode and isolation policy automatically.",
 }
 
+func applyEnumProps(schema *jsonschema.Schema, properties map[string]enumProperty) *jsonschema.Schema {
+	for name, prop := range properties {
+		target := schema.Properties[name]
+		if target == nil {
+			continue
+		}
+		if len(prop.values) > 0 {
+			target.Enum = prop.values
+			if len(target.Types) > 0 {
+				target.Types = nil
+				target.Type = "string"
+			}
+		}
+		if prop.description != "" {
+			target.Description = prop.description
+		}
+	}
+	return schema
+}
+
 func enumSchema[T any](properties map[string]enumProperty) *jsonschema.Schema {
 	schema, err := jsonschema.For[T](nil)
 	if err != nil {
 		panic(err)
 	}
-	for name, enum := range properties {
-		if len(enum.values) > 0 {
-			schema.Properties[name].Enum = enum.values
-		}
-		schema.Properties[name].Description = enum.description
-	}
-	return schema
+	return applyEnumProps(schema, properties)
 }
 
 func (s *Server) tenant(ctx context.Context, override string) string {
@@ -128,9 +142,9 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 }
 
 type scopedInput struct {
-	Scopes       []string         `json:"scopes,omitempty"`
+	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
 	Mode         core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools bool             `json:"has_work_tools,omitempty"`
+	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
 	TenantID     string           `json:"tenant_id,omitempty"`
 }
 
@@ -223,7 +237,7 @@ type commitTurnInput struct {
 
 type commitMemoryInput struct {
 	SessionID   string            `json:"session_id,omitempty" jsonschema:"Reuse this ID when retrying a submission."`
-	ScopeDomain string            `json:"scope_domain,omitempty"`
+	ScopeDomain string            `json:"scope_domain,omitempty" jsonschema:"Domain (general, work, project, knowledge, personal_life; default general)."`
 	Summary     string            `json:"summary,omitempty" jsonschema:"Used when no turn has content."`
 	Turns       []commitTurnInput `json:"turns,omitempty"`
 	Channel     string            `json:"channel,omitempty"`
@@ -399,9 +413,9 @@ func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dr
 }
 
 type memoryEditInput struct {
-	TargetTable     string          `json:"target_table"`
+	TargetTable     string          `json:"target_table" jsonschema:"Target memory table, e.g. memory_episodes or kg_edges (never L0/persona tables)."`
 	TargetID        string          `json:"target_id,omitempty"`
-	ScopeDomain     string          `json:"scope_domain,omitempty"`
+	ScopeDomain     string          `json:"scope_domain,omitempty" jsonschema:"Optional domain (general, work, project, knowledge, personal_life)."`
 	ProposedChange  json.RawMessage `json:"proposed_change"`
 	Reason          string          `json:"reason"`
 	TenantID        string          `json:"tenant_id,omitempty"`

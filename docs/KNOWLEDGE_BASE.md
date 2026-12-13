@@ -83,7 +83,7 @@
 
 - **过滤字段**：`category_slug`、`status`、`scope_domain`、`tags`（`tags @> filter_tags`）、`metadata_filters`（SQL 侧与 Go 侧统一按 JSON 标量 `string` / `number` / `boolean` 精确匹配，拒绝 `null`/对象/数组）、`deleted_mode`、`updated_after` / `updated_before`。
 - **排序与分页**：`sort_by` 支持 `relevance`、`updated_desc`、`created_desc`、`code_asc`；`limit` 默认 `20`（最大 `100`）；结果附带 `total_count`、`total_is_exact` 与 `has_more`。
-- **全读路径 MemDrift 隔离与隐身模态**：不仅 `kb_search` 与 `kb_link_graph` 生效，**`kb_get_record`、`kb_record_history`、`kb_export_bundle`、`kb_list_proposals` 与 `kb://records/{code}` 全部强制校验模态**：`has_work_tools = true`、`active_mode` 为 `work_*`，或服务端开启 `PAVO_FORCE_WORK_MODE=true` / `X-Pavo-Force-Work-Mode: true`（调用方不可降级）时强制屏蔽 `personal_life` 档案、关联边与待审提案；`incognito` 模态直接拦截单条读取/历史/导出并清空搜索/图谱/提案列表。
+- **全读路径 MemDrift 隔离与隐身模态**：不仅 `kb_search` 与 `kb_link_graph` 生效，**`kb_get_record`、`kb_record_history`、`kb_export_bundle`、`kb_list_proposals` 与 `kb://records/{code}` 全部强制校验模态**：`has_work_tools = true`、`mode`（或兼容别名 `active_mode`）为 `work_*`，或服务端开启 `PAVO_FORCE_WORK_MODE=true` / `X-Pavo-Force-Work-Mode: true`（调用方不可降级）时强制屏蔽 `personal_life` 档案、关联边与待审提案；`incognito` 模态直接拦截单条读取/历史/导出并清空搜索/图谱/提案列表。
 
 ---
 
@@ -125,13 +125,13 @@
 | `kb_append_entry` | 写入（非破坏） | `record_code` / `record_id`, `entry_kind`, `entry_text`, `author_actor` | 向已有档案底部追加时间戳日志；受 `pending_review` 约束 |
 | `kb_delete_record` | 软删受策略 / 硬删仅人类管理员 (`DestructiveHint: true`) | `record_code` / `record_id`, `hard_delete` | 移入回收站（受保护分类入提案）或彻底物理清除（仅限管理员） |
 | `kb_restore_record` | 写入（受保护分类仅管理员） | `record_code` / `record_id` | 从回收站恢复软删除档案 |
-| `kb_list_proposals` | `ReadOnly` | `status`, `limit`, `active_mode`, `has_work_tools` | 查询待审或已决的写入提案队列（按模态隔离） |
+| `kb_list_proposals` | `ReadOnly` | `status`, `limit`, `mode`（兼容 `active_mode`）, `has_work_tools` | 查询待审或已决的写入提案队列（按模态隔离） |
 | `kb_review_proposal` | 仅人类管理员 (`user_explicit`) | `proposal_id`, `action` (`approve`/`reject`), `review_note` | 批准并执行暂存的 `create`/`update`/`append`/`rollback`/`delete`/`link` 提案，或驳回提案 |
 | `kb_record_history` | `ReadOnly` | `record_code` / `record_id`, `compare_from_version`, `compare_to_version`, `mode`, `has_work_tools` | 返回版本时间线与任意两版间 `unified_diff`（受工作/隐身隔离） |
 | `kb_rollback_record` | 写入（受安全阀、`DestructiveHint: true`） | `record_code` / `record_id`, `target_version`, `reason`, `editor_actor` | 无损恢复历史版本为 `v(N+1)`；受保护分类自动进入待审提案 |
-| `kb_manage_links` | 写入（受双端安全阀） | `action` (`add`/`remove`), `src_code`, `dst_code`, `relation_type`, `note` | 添加或移除两条档案之间的有向关联；任一端属受保护分类时进入待审提案 |
-| `kb_link_graph` | `ReadOnly` | `center_code`, `category_slug`, `active_mode`, `has_work_tools`, `max_nodes` | 查询档案关联网络节点与边（数据库递归 1–2 跳有界子图与 MemDrift 过滤） |
-| `kb_export_bundle` | `ReadOnly` | `category_slug`, `status`, `format` (`json`/`markdown`), `include_deleted`, `active_mode`, `has_work_tools` | 批量导出分类、档案、时间线日志与关联数据包（受工作/隐身隔离） |
+| `kb_manage_links` | 写入（受双端安全阀） | `action` (`add`/`remove`), `src_code`, `dst_code`, `relation_type`（默认 `related`）, `note` | 添加或移除两条档案之间的有向关联；任一端属受保护分类时进入待审提案 |
+| `kb_link_graph` | `ReadOnly` | `center_code`, `category_slug`, `mode`（兼容 `active_mode`）, `has_work_tools`, `max_nodes` | 查询档案关联网络节点与边（数据库递归 1–2 跳有界子图与 MemDrift 过滤） |
+| `kb_export_bundle` | `ReadOnly` | `category_slug`, `status`, `format` (`json`/`markdown`), `include_deleted`, `mode`（兼容 `active_mode`）, `has_work_tools` | 批量导出分类、档案、时间线日志与关联数据包（受工作/隐身隔离） |
 | `kb_import_bundle` | 仅人类管理员 (`user_explicit`) | `categories`, `items`, `on_conflict` (`skip`/`update`/`new_code`), `dry_run`, `actor` | 批量导入 JSON 或 Markdown+Frontmatter 档案包，支持 `dry_run` 预检 |
 
 ### 5.2 MCP 只读资源 ([resources.go](../internal/mcp/resources.go))
