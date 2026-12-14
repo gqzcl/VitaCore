@@ -271,6 +271,9 @@ func writeReviews(b *strings.Builder, reviews []core.ArchiveReview) {
 		return
 	}
 	b.WriteString("\n\n## 可整理的档案（按标签匹配，合并前核对正文与来源）\n")
+	// One source may support several dossiers. Keep each version's
+	// backfill flag local, but show the excerpt only once in the text.
+	numbers := make(map[string]int)
 	for _, r := range reviews {
 		fmt.Fprintf(b, "\n- %s · v%d · %s · 修订后有 %d 个相关会话", r.RecordCode, r.Version, r.ScopeDomain, r.Sessions)
 		if r.HasLesson {
@@ -294,7 +297,13 @@ func writeReviews(b *strings.Builder, reviews []core.ArchiveReview) {
 			if src.PredatesVersion {
 				kind += " · 早于本版，后补录"
 			}
-			fmt.Fprintf(b, "\n  - [%s · %s] %s %s", kind, src.ID, basis, src.OccurredAt.Format(time.RFC3339))
+			if n, seen := numbers[src.ID]; seen {
+				fmt.Fprintf(b, "\n  - %s · 见材料 %d", kind, n)
+				continue
+			}
+			n := len(numbers) + 1
+			numbers[src.ID] = n
+			fmt.Fprintf(b, "\n  - [材料 %d · %s · %s] %s %s", n, kind, src.ID, basis, src.OccurredAt.Format(time.RFC3339))
 			if src.TimeBasis != "recorded" {
 				fmt.Fprintf(b, " · 记录于 %s", src.RecordedAt.Format(time.RFC3339))
 			}

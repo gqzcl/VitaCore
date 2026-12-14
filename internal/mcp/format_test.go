@@ -64,3 +64,14 @@ func TestReviewBackfillAndDegradation(t *testing.T) {
 		t.Fatal("missing review error")
 	}
 }
+
+func TestSharedReviewSourceKeepsPerVersionTiming(t *testing.T) {
+	src := core.ArchiveSource{ID: "same", Kind: "event", Excerpt: "同一段经过"}
+	first := core.ArchiveReview{RecordCode: "NOTE-1", Sources: []core.ArchiveSource{src}}
+	src.PredatesVersion = true
+	second := core.ArchiveReview{RecordCode: "NOTE-2", Sources: []core.ArchiveSource{src}}
+	got := formatBriefingText(core.MemoryBriefing{Reviews: []core.ArchiveReview{first, second}})
+	if strings.Count(got, src.Excerpt) != 1 || !strings.Contains(got, "早于本版，后补录 · 见材料 1") || strings.Count(got, "早于本版") != 1 {
+		t.Fatal(got)
+	}
+}
