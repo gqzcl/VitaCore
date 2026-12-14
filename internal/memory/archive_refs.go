@@ -61,23 +61,30 @@ func (r *PGTRetriever) archiveRefs(ctx context.Context, req core.RecallRequest, 
 
 // Re-evaluate on read: a correction, erasure or dossier revision takes effect
 // immediately without leaving an unowned, stale copy in a second queue.
-func (s *Service) archiveReviews(ctx context.Context, tenant string, scopes []string, topic string) []core.ArchiveReview {
+func (s *Service) archiveReviews(ctx context.Context, tenant string, scopes []string, topic string, names Participants) ([]core.ArchiveReview, error) {
 	topic, _ = s.clean(strings.TrimSpace(topic))
 	if len(topic) > 512 {
-		return nil
+		return nil, nil
 	}
 	if _, window := resolveRecallTime(topic, core.RecallRequest{}, time.Now()); window != nil {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer cancel()
 	rows, err := sqlcgen.New(s.pool).ArchiveReviewHints(ctx, sqlcgen.ArchiveReviewHintsParams{TenantID: tenant, AllowedScopes: scopes, Topic: topic})
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []core.ArchiveReview
 	for _, v := range rows {
-		out = append(out, core.ArchiveReview{SampleID: v.SampleID, RecordCode: v.RecordCode, ScopeDomain: v.ScopeDomain, Version: v.CurrentVersion, Sessions: v.Sessions, HasLesson: v.HasLesson})
+		if len(out) == 0 || out[len(out)-1].RecordCode != v.RecordCode {
+			out = append(out, core.ArchiveReview{SampleID: v.SampleID, RecordCode: v.RecordCode, ScopeDomain: v.ScopeDomain, Version: v.CurrentVersion, Sessions: v.Sessions, HasLesson: v.HasLesson})
+		}
+		if topic == "" {
+			continue
+		}
+		r := &out[len(out)-1]
+		r.Sources = append(r.Sources, core.ArchiveSource{ID: v.SampleID, Kind: v.SourceKind, OccurredAt: v.OccurredAt.Time.In(time.Local), RecordedAt: v.RecordedAt.Time.In(time.Local), TimeBasis: v.TimeBasis, PredatesVersion: v.PredatesVersion, Excerpt: strings.Join(strings.Fields(names.render(v.Excerpt, v.ScopeDomain)), " ")})
 	}
-	return out
+	return out, nil
 }

@@ -52,3 +52,15 @@ func TestReviewAndCorrectionText(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestReviewBackfillAndDegradation(t *testing.T) {
+	got := formatBriefingText(core.MemoryBriefing{Reviews: []core.ArchiveReview{{RecordCode: "NOTE-1", Sources: []core.ArchiveSource{{ID: "older", Kind: "event", TimeBasis: "period", PredatesVersion: true, Excerpt: "周末整理过旧照片。"}}}}})
+	for _, want := range []string{"早于本版", "时段起点", "记录于", "older", "周末整理过旧照片"} {
+		if !strings.Contains(got, want) {
+			t.Fatal(got)
+		}
+	}
+	if !strings.Contains(formatBriefingText(core.MemoryBriefing{ReviewDegraded: true}), "整理线索暂不可用") {
+		t.Fatal("missing review error")
+	}
+}

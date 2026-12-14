@@ -149,24 +149,37 @@ type MentalModelPage struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
+// ArchiveSource separates when an event happened from when it was recorded.
+type ArchiveSource struct {
+	ID              string    `json:"id"`
+	Kind            string    `json:"kind"`
+	OccurredAt      time.Time `json:"occurred_at"`
+	RecordedAt      time.Time `json:"recorded_at"`
+	TimeBasis       string    `json:"time_basis,omitempty"`
+	PredatesVersion bool      `json:"predates_version"`
+	Excerpt         string    `json:"excerpt"`
+}
+
 // ArchiveReview is a suggestion to reconcile new sources, never a finding of fact.
 type ArchiveReview struct {
-	SampleID    string `json:"sample_id"`
-	RecordCode  string `json:"record_code"`
-	ScopeDomain string `json:"scope_domain"`
-	Version     int32  `json:"version"`
-	Sessions    int32  `json:"sessions"`
-	HasLesson   bool   `json:"has_lesson"`
+	Sources     []ArchiveSource `json:"sources,omitempty"`
+	SampleID    string          `json:"sample_id"`
+	RecordCode  string          `json:"record_code"`
+	ScopeDomain string          `json:"scope_domain"`
+	Version     int32           `json:"version"`
+	Sessions    int32           `json:"sessions"`
+	HasLesson   bool            `json:"has_lesson"`
 }
 
 // MemoryBriefing summarizes current context and optional review suggestions.
 type MemoryBriefing struct {
-	Reviews      []ArchiveReview   `json:"archive_reviews,omitempty"`
-	TenantID     string            `json:"tenant_id"`
-	ActiveScopes []string          `json:"active_scopes"`
-	MentalModels []MentalModelPage `json:"mental_models"`
-	KeyFacts     []MemoryItem      `json:"key_facts"`
-	DeadEnds     []GraveyardEntry  `json:"dead_ends"`
+	ReviewDegraded bool              `json:"review_degraded,omitempty"`
+	Reviews        []ArchiveReview   `json:"archive_reviews,omitempty"`
+	TenantID       string            `json:"tenant_id"`
+	ActiveScopes   []string          `json:"active_scopes"`
+	MentalModels   []MentalModelPage `json:"mental_models"`
+	KeyFacts       []MemoryItem      `json:"key_facts"`
+	DeadEnds       []GraveyardEntry  `json:"dead_ends"`
 }
 
 // MemoryEditProposalInput stages a controlled memory revision proposal for human review.

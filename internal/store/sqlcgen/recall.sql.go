@@ -14,59 +14,87 @@ import (
 )
 
 const archiveReviewHints = `-- name: ArchiveReviewHints :many
-WITH recent AS MATERIALIZED (
+WITH visible AS NOT MATERIALIZED (
  SELECT e.episode_id AS source_id,e.scope_domain,e.summary_text AS body,e.created_at AS recorded,
+        e.occurred_at AS happened, ''::text AS basis,
         e.source_session_id AS session_key,coalesce(e.thematic_scope='lesson',false) AS lesson
  FROM memory_episodes e
- WHERE e.tenant_id=$1 AND e.scope_domain=ANY($3::text[])
+ WHERE e.tenant_id=$1 AND e.scope_domain=ANY($2::text[])
  AND e.trust_state IN ('verified','corroborated') AND e.lifecycle_state='active'
  AND e.disclosure_channel='explicit' AND (e.mention_policy='proactive_ok' OR
-  (e.mention_policy='explicit_ask_only' AND length($2::text)>=2
-   AND strpos(lower(e.summary_text),lower($2::text))>0))
+  (e.mention_policy='explicit_ask_only' AND length($3::text)>=2
+   AND strpos(lower(e.summary_text),lower($3::text))>0))
+), recent AS MATERIALIZED (
+ SELECT a.source_id, a.scope_domain, a.body, a.recorded, a.happened, a.basis, a.session_key, a.lesson FROM visible a
+ WHERE ($3::text='' OR strpos(lower(a.body),lower($3::text))>0)
+ AND (NOT a.lesson OR NOT EXISTS (
+   SELECT 1 FROM memory_links l JOIN visible b ON b.source_id=l.from_id
+   WHERE l.tenant_id=$1 AND l.relation='corrects' AND l.to_id=a.source_id
+   AND b.scope_domain=a.scope_domain AND b.lesson))
  UNION ALL
- SELECT v.event_id,v.scope_domain,v.process_text,v.recorded_at,v.source_session_id,false
+ SELECT v.event_id,v.scope_domain,v.process_text,v.recorded_at,v.occurred_at,v.time_basis,v.source_session_id,false
  FROM experience_events v WHERE v.tenant_id=$1
- AND v.scope_domain=ANY($3::text[]) AND length($2::text)>=2
- AND strpos(lower(v.process_text),lower($2::text))>0
- ORDER BY recorded DESC LIMIT 160
+ AND v.scope_domain=ANY($2::text[]) AND length($3::text)>=2
+ AND strpos(lower(v.process_text),lower($3::text))>0
+ ORDER BY recorded DESC,source_id LIMIT 160
 ), grouped_sources AS (
- SELECT recent.source_id, recent.scope_domain, recent.body, recent.recorded, recent.session_key, recent.lesson, CASE WHEN session_key ~* '^codex:[a-z0-9_-]{1,100}:[a-z0-9_-]{1,100}$'
+ SELECT recent.source_id, recent.scope_domain, recent.body, recent.recorded, recent.happened, recent.basis, recent.session_key, recent.lesson, CASE WHEN session_key ~* '^codex:[a-z0-9_-]{1,100}:[a-z0-9_-]{1,100}$'
  THEN 'codex:' || split_part(session_key,':',2) ELSE session_key END AS conversation
  FROM recent
-)
-SELECT k.record_code,k.current_version,k.scope_domain,
- count(DISTINCT r.conversation)::int AS sessions, bool_or(r.lesson)::boolean AS has_lesson,
- (array_agg(r.source_id::text ORDER BY r.lesson DESC NULLS LAST,r.recorded DESC,r.source_id))[1]::text AS sample_id
-FROM kb_records k JOIN grouped_sources r ON r.scope_domain=k.scope_domain AND r.recorded>k.updated_at
+), matched AS MATERIALIZED (
+ SELECT k.record_code,k.current_version,k.updated_at,r.source_id, r.scope_domain, r.body, r.recorded, r.happened, r.basis, r.session_key, r.lesson, r.conversation,
+ row_number() OVER (PARTITION BY k.record_code,r.body ORDER BY r.lesson DESC,r.recorded DESC,r.source_id) AS duplicate_rank
+ FROM kb_records k JOIN grouped_sources r ON r.scope_domain=k.scope_domain AND r.recorded>k.updated_at
 WHERE k.tenant_id=$1 AND k.status='active' AND k.deleted_at IS NULL
- AND r.session_key<>'' AND ($2::text='' OR strpos(lower(r.body),lower($2::text))>0)
+ AND r.session_key<>''
  AND EXISTS (SELECT 1 FROM unnest(k.tags) AS tag(value)
   WHERE length(tag.value)>=2 AND strpos(lower(r.body),lower(tag.value))>0
-  AND (($2::text='' AND strpos(lower(k.title),lower(tag.value))>0)
-       OR strpos(lower($2::text),lower(tag.value))>0))
-GROUP BY k.record_code,k.current_version,k.scope_domain
-HAVING bool_or(r.lesson) OR (count(DISTINCT r.conversation)>=2 AND count(DISTINCT r.body)>=2)
-ORDER BY bool_or(r.lesson) DESC,count(DISTINCT r.conversation) DESC,k.record_code LIMIT 3
+  AND (($3::text='' AND strpos(lower(k.title),lower(tag.value))>0)
+       OR strpos(lower($3::text),lower(tag.value))>0))
+), candidates AS (
+ SELECT m.record_code, count(DISTINCT m.conversation)::int AS sessions, bool_or(m.lesson)::boolean AS has_lesson
+ FROM matched m
+ GROUP BY m.record_code
+ HAVING bool_or(m.lesson) OR (count(DISTINCT m.conversation)>=2 AND count(*) FILTER (WHERE m.duplicate_rank=1)>=2)
+ ORDER BY has_lesson DESC,sessions DESC,m.record_code LIMIT 3
+), samples AS (
+ SELECT m.record_code, m.current_version, m.updated_at, m.source_id, m.scope_domain, m.body, m.recorded, m.happened, m.basis, m.session_key, m.lesson, m.conversation, m.duplicate_rank, c.sessions,c.has_lesson,
+ row_number() OVER (PARTITION BY m.record_code ORDER BY m.lesson DESC,m.recorded DESC,m.source_id) AS sample_rank
+ FROM candidates c JOIN matched m USING(record_code) WHERE m.duplicate_rank=1
+)
+SELECT record_code,current_version,scope_domain,sessions,has_lesson,source_id::text AS sample_id,
+       recorded::timestamptz AS recorded_at,happened::timestamptz AS occurred_at,
+       (happened<updated_at)::boolean AS predates_version,basis::text AS time_basis,
+       (CASE WHEN lesson THEN 'lesson' WHEN basis<>'' THEN 'event' ELSE 'memory' END)::text AS source_kind,
+       (CASE WHEN length(body)>180 THEN left(body,180)||'…' ELSE body END)::text AS excerpt
+FROM samples WHERE sample_rank<=3
+ORDER BY has_lesson DESC,sessions DESC,record_code,sample_rank
 `
 
 type ArchiveReviewHintsParams struct {
 	TenantID      string   `json:"tenant_id"`
-	Topic         string   `json:"topic"`
 	AllowedScopes []string `json:"allowed_scopes"`
+	Topic         string   `json:"topic"`
 }
 
 type ArchiveReviewHintsRow struct {
-	RecordCode     string `json:"record_code"`
-	CurrentVersion int32  `json:"current_version"`
-	ScopeDomain    string `json:"scope_domain"`
-	Sessions       int32  `json:"sessions"`
-	HasLesson      bool   `json:"has_lesson"`
-	SampleID       string `json:"sample_id"`
+	RecordCode      string             `json:"record_code"`
+	CurrentVersion  int32              `json:"current_version"`
+	ScopeDomain     string             `json:"scope_domain"`
+	Sessions        int32              `json:"sessions"`
+	HasLesson       bool               `json:"has_lesson"`
+	SampleID        string             `json:"sample_id"`
+	RecordedAt      pgtype.Timestamptz `json:"recorded_at"`
+	OccurredAt      pgtype.Timestamptz `json:"occurred_at"`
+	PredatesVersion bool               `json:"predates_version"`
+	TimeBasis       string             `json:"time_basis"`
+	SourceKind      string             `json:"source_kind"`
+	Excerpt         string             `json:"excerpt"`
 }
 
 // Count independent, still-visible material. Never persist a second copy of a source.
 func (q *Queries) ArchiveReviewHints(ctx context.Context, arg ArchiveReviewHintsParams) ([]ArchiveReviewHintsRow, error) {
-	rows, err := q.db.Query(ctx, archiveReviewHints, arg.TenantID, arg.Topic, arg.AllowedScopes)
+	rows, err := q.db.Query(ctx, archiveReviewHints, arg.TenantID, arg.AllowedScopes, arg.Topic)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +109,12 @@ func (q *Queries) ArchiveReviewHints(ctx context.Context, arg ArchiveReviewHints
 			&i.Sessions,
 			&i.HasLesson,
 			&i.SampleID,
+			&i.RecordedAt,
+			&i.OccurredAt,
+			&i.PredatesVersion,
+			&i.TimeBasis,
+			&i.SourceKind,
+			&i.Excerpt,
 		); err != nil {
 			return nil, err
 		}

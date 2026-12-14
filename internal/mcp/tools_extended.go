@@ -199,6 +199,10 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 				result.MentalModels = brief.MentalModels
 				result.KeyFacts = brief.KeyFacts
 				result.DeadEnds = brief.DeadEnds
+				// Startup is a compact index. Excerpts belong only in an explicit topic briefing.
+				for i := range brief.Reviews {
+					brief.Reviews[i].Sources = nil
+				}
 				result.Reviews = brief.Reviews
 				result.BriefingDegraded = false
 			}

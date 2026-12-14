@@ -80,29 +80,78 @@ func TestMemoryDBTopicRecall(t *testing.T) {
 	if err != nil || len(anchor.Archives) != 1 || anchor.Archives[0].RecordCode != "NOTE-1" {
 		t.Fatal(anchor, err)
 	}
+	checkReviews := func(scopes []string, topic string) []core.ArchiveReview {
+		t.Helper()
+		brief, err := svc.Briefing(ctx, core.MemoryBriefingRequest{AllowedScopes: scopes, Topic: topic})
+		if err != nil || brief.ReviewDegraded {
+			t.Fatal(brief, err)
+		}
+		return brief.Reviews
+	}
 	brief, err := svc.Briefing(ctx, core.MemoryBriefingRequest{HasWorkTools: true})
-	if err != nil || len(brief.Reviews) != 1 || !brief.Reviews[0].HasLesson || brief.Reviews[0].Sessions != 1 || brief.Reviews[0].SampleID == "" {
+	if err != nil || len(brief.Reviews) != 1 || !brief.Reviews[0].HasLesson || brief.Reviews[0].Sessions != 1 || brief.Reviews[0].SampleID == "" || len(brief.Reviews[0].Sources) != 0 {
 		t.Fatal(brief, err)
 	}
 	// Another keyword appearing in the same text is not a reason to
 	// suggest the dossier when a different topic was explicitly requested.
-	if hints := svc.archiveReviews(ctx, tenant, []string{"project"}, "导出"); len(hints) != 0 {
+	if hints := checkReviews([]string{"project"}, "导出"); len(hints) != 0 {
 		t.Fatal(hints)
 	}
-	reviews := svc.archiveReviews(ctx, tenant, []string{"project"}, "蓝月")
+	reviews := checkReviews([]string{"project"}, "蓝月")
 	if len(reviews) != 1 || reviews[0].Sessions != 1 {
 		t.Fatal(reviews)
+	}
+	if src := reviews[0].Sources; len(src) != 3 || src[0].Kind != "lesson" || !src[0].PredatesVersion || !src[0].RecordedAt.After(src[0].OccurredAt) {
+		t.Fatal(src)
+	}
+	if hints := checkReviews([]string{"work"}, "蓝月"); len(hints) != 0 {
+		t.Fatal(hints)
+	}
+	if hints := checkReviews([]string{"project"}, "昨天 蓝月"); len(hints) != 0 {
+		t.Fatal(hints)
 	}
 	in.SessionID = "codex:another:turn"
 	in.Summary = "蓝月又有了新的进展。"
 	requireInsight(t, svc, in)
-	if reviews = svc.archiveReviews(ctx, tenant, []string{"project"}, "蓝月"); len(reviews) != 1 || reviews[0].Sessions != 2 {
+	if reviews = checkReviews([]string{"project"}, "蓝月"); len(reviews) != 1 || reviews[0].Sessions != 2 {
 		t.Fatal(reviews)
+	}
+	// A visible correction must replace the old guidance in review samples.
+	previous := reviews[0].SampleID
+	in.Kind = "lesson"
+	in.ThematicScope = "lesson"
+	in.OccurredAt = &now
+	in.SessionID = "new-method"
+	in.Summary = "蓝月导出已经自动刷新缓存。"
+	replacement := requireInsight(t, svc, in)
+	if err := svc.LinkMemory(ctx, scopes, Link{From: replacement.EpisodeID, To: previous, Relation: "corrects"}); err != nil {
+		t.Fatal(err)
+	}
+	in.SessionID = "duplicate-method"
+	requireInsight(t, svc, in)
+	if _, err := svc.Forget(ctx, core.ForgetRequest{SessionID: "codex:another:turn", Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	hints := checkReviews([]string{"project"}, "蓝月")
+	if len(hints) != 1 || len(hints[0].Sources) != 3 {
+		t.Fatal(hints)
+	}
+	lessons := 0
+	for _, src := range hints[0].Sources {
+		if src.ID == previous || src.Excerpt == "蓝月又有了新的进展。" {
+			t.Fatal(src)
+		}
+		if src.Kind == "lesson" {
+			lessons++
+		}
+	}
+	if lessons != 1 {
+		t.Fatal(hints)
 	}
 	if _, err = pool.Exec(ctx, "UPDATE kb_records SET updated_at=now() WHERE tenant_id=$1", tenant); err != nil {
 		t.Fatal(err)
 	}
-	if hints := svc.archiveReviews(ctx, tenant, scopes, "蓝月"); len(hints) > 0 {
+	if hints := checkReviews(scopes, "蓝月"); len(hints) > 0 {
 		t.Fatal(hints)
 	}
 	// Use identical vectors with two different model identifiers, no lexical overlap.

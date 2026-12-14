@@ -503,7 +503,9 @@ func (s *Service) Briefing(ctx context.Context, req core.MemoryBriefingRequest) 
 	}
 	result.DeadEnds, err = s.ListActiveGraveyard(ctx, result.TenantID, scopes, 10)
 	if err == nil {
-		result.Reviews = s.archiveReviews(ctx, result.TenantID, scopes, req.Topic)
+		reviews, reviewErr := s.archiveReviews(ctx, result.TenantID, scopes, req.Topic, names)
+		result.Reviews = reviews
+		result.ReviewDegraded = reviewErr != nil
 	}
 	return result, err
 }

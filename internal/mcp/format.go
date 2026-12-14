@@ -276,7 +276,30 @@ func writeReviews(b *strings.Builder, reviews []core.ArchiveReview) {
 		if r.HasLesson {
 			b.WriteString("，含经验")
 		}
-		fmt.Fprintf(b, " · 来源示例 %s", r.SampleID)
+		if len(r.Sources) == 0 {
+			fmt.Fprintf(b, " · 来源示例 %s", r.SampleID)
+			continue
+		}
+		for _, src := range r.Sources {
+			kind := map[string]string{"lesson": "经验", "event": "经历", "memory": "记忆"}[src.Kind]
+			basis := "时间"
+			switch src.TimeBasis {
+			case "recorded":
+				basis = "发生时间未知，按记录时间定位"
+			case "period":
+				basis = "时段起点"
+			case "explicit":
+				basis = "发生时间"
+			}
+			if src.PredatesVersion {
+				kind += " · 早于本版，后补录"
+			}
+			fmt.Fprintf(b, "\n  - [%s · %s] %s %s", kind, src.ID, basis, src.OccurredAt.Format(time.RFC3339))
+			if src.TimeBasis != "recorded" {
+				fmt.Fprintf(b, " · 记录于 %s", src.RecordedAt.Format(time.RFC3339))
+			}
+			fmt.Fprintf(b, " · %s", src.Excerpt)
+		}
 	}
 	b.WriteString("\n")
 }
@@ -289,6 +312,9 @@ func formatBriefingText(brief core.MemoryBriefing) string {
 	}
 	if !writeBriefingSections(&b, brief.MentalModels, brief.KeyFacts, brief.DeadEnds) {
 		b.WriteString("\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")
+	}
+	if brief.ReviewDegraded {
+		b.WriteString("\n\n整理线索暂不可用，不能据此判断没有新材料。")
 	}
 	writeReviews(&b, brief.Reviews)
 	return b.String()
