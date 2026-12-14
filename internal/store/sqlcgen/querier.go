@@ -128,6 +128,8 @@ type Querier interface {
 	QueryEdgesAsOf(ctx context.Context, arg QueryEdgesAsOfParams) ([]QueryEdgesAsOfRow, error)
 	QueryGraphNeighborhood(ctx context.Context, arg QueryGraphNeighborhoodParams) ([]QueryGraphNeighborhoodRow, error)
 	ReapExpiredLeases(ctx context.Context) (int64, error)
+	// Current reading suggestions only. Never traverse private memories to expand the query.
+	RecallArchiveRefs(ctx context.Context, arg RecallArchiveRefsParams) ([]RecallArchiveRefsRow, error)
 	ReflectionEvidence(ctx context.Context, arg ReflectionEvidenceParams) ([]ReflectionEvidenceRow, error)
 	RejectCandidateEdge(ctx context.Context, arg RejectCandidateEdgeParams) (int64, error)
 	RejectEdgeByID(ctx context.Context, arg RejectEdgeByIDParams) (int64, error)

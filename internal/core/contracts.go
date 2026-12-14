@@ -38,6 +38,7 @@ const (
 
 // MemoryItem 表示经四路混合检索与衰减调制后的统一召回单元。
 type MemoryItem struct {
+	IsLesson          bool              `json:"is_lesson,omitempty"`
 	ID                string            `json:"id"`
 	Kind              string            `json:"kind"` // "fact" | "episode" | "rule" | "graveyard" | "mental_model"
 	Content           string            `json:"content"`
@@ -102,6 +103,7 @@ func (item MemoryItem) DatedContent() string {
 
 // RecallRequest 约束 Scope Before Ranking 检索入参。
 type RecallRequest struct {
+	IncludeArchives  bool
 	Automatic        bool // Conservative relevance cutoff for proactive context.
 	TenantID         string
 	QueryText        string
@@ -121,8 +123,17 @@ type RecallRequest struct {
 	PrefixCacheKey   string
 }
 
+// ArchiveRef points to a current dossier, never to historical evidence.
+type ArchiveRef struct {
+	RecordCode  string `json:"record_code"`
+	Title       string `json:"title"`
+	ScopeDomain string `json:"scope_domain"`
+	Version     int32  `json:"version"`
+}
+
 // RecallPacket 包含双通道预算打包后的记忆结果与省略诊断。
 type RecallPacket struct {
+	Archives           []ArchiveRef   `json:"archives,omitempty"`
 	Observations       []Observation  `json:"observations,omitempty"`
 	TimeWindow         *RecallWindow  `json:"time_window,omitempty"`
 	ExplicitFacts      []MemoryItem   `json:"explicit_facts"`

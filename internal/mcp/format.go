@@ -188,12 +188,32 @@ func formatRecallText(packet core.RecallPacket) string {
 	wroteAny := false
 	if len(packet.ExplicitFacts) > 0 {
 		wroteAny = true
-		b.WriteString("## 可提及事实\n\n")
+		b.WriteString("## 可提及的记忆\n\n")
 		for _, item := range packet.ExplicitFacts {
-			writeLabeledItem(&b, item.ID, item.ScopeDomain, item.DatedContent())
+			label := "记忆"
+			switch {
+			case item.Kind == "event":
+				label = "经历"
+			case item.IsLesson:
+				label = "经验"
+			case item.Kind == "fact":
+				label = "事实"
+			case item.Kind == "rule":
+				label = "规则"
+			case item.Kind == "mental_model":
+				label = "心智模型"
+			}
+			writeLabeledItem(&b, item.ID, item.ScopeDomain, "〔"+label+"〕"+item.DatedContent())
 			if item.Trace != nil {
 				fmt.Fprintf(&b, "  - %s\n", item.Trace)
 			}
+		}
+	}
+	if len(packet.Archives) > 0 {
+		wroteAny = true
+		b.WriteString("\n## 相关档案（当前版本，按编号用 kb_get_record 查阅，标题仅作检索线索）\n\n")
+		for _, ref := range packet.Archives {
+			fmt.Fprintf(&b, "- %s · v%d · %s · %s\n", ref.RecordCode, ref.Version, ref.ScopeDomain, ref.Title)
 		}
 	}
 	if len(packet.Observations) > 0 {

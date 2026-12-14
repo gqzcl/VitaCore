@@ -35,6 +35,10 @@ type Timeline struct {
 // Keep links directional but support bounded traversal in either direction.
 // Never expand a hidden node and filter the entire graph before traversing.
 func (s *Service) Timeline(ctx context.Context, scopes []string, query, anchor string, limit int, admin bool, window *core.RecallWindow) (Timeline, error) {
+	return s.ReadTimeline(ctx, scopes, query, anchor, limit, admin, window, false)
+}
+
+func (s *Service) ReadTimeline(ctx context.Context, scopes []string, query, anchor string, limit int, admin bool, window *core.RecallWindow, eventsOnly bool) (Timeline, error) {
 	out := Timeline{Nodes: []Node{}, Links: []Link{}}
 	if len(scopes) == 0 {
 		return out, nil
@@ -65,6 +69,7 @@ func (s *Service) Timeline(ctx context.Context, scopes []string, query, anchor s
 	names := readNames(ctx, s.pool, tenant)
 	rows, err := s.pool.Query(ctx, `WITH RECURSIVE visible AS NOT MATERIALIZED (
  SELECT * FROM memory_chain_nodes WHERE tenant_id=$1 AND scope_domain=ANY($2::text[])
+ AND (NOT $10::boolean OR kind='event')
  AND ($6 OR policy='proactive_ok' OR (length($3)>=2 AND (strpos(lower(summary),lower($3))>0 OR strpos(lower(summary),lower($9))>0))
  OR (kind='event' AND ($7::timestamptz IS NOT NULL OR $4<>'')))
  AND ($7::timestamptz IS NULL OR (occurred_at >= $7 AND occurred_at<$8))
@@ -75,15 +80,15 @@ func (s *Service) Timeline(ctx context.Context, scopes []string, query, anchor s
  ), walk(id,scope_domain,depth) AS (
  SELECT id,scope_domain,0 FROM seeds UNION
  SELECT v.id,v.scope_domain,w.depth+1 FROM walk w JOIN memory_links l ON l.tenant_id=$1 AND (l.from_id=w.id OR l.to_id=w.id)
- JOIN visible v ON v.id=CASE WHEN l.from_id=w.id THEN l.to_id ELSE l.from_id END AND v.scope_domain=w.scope_domain WHERE w.depth<2
+ JOIN visible v ON v.id=CASE WHEN l.from_id=w.id THEN l.to_id ELSE l.from_id END AND v.scope_domain=w.scope_domain WHERE NOT $10 AND w.depth<2
  ), chosen AS (
  SELECT id,min(depth) depth FROM walk GROUP BY id
  ), result AS (
  SELECT v.*,c.depth FROM chosen c JOIN visible v USING(id) ORDER BY c.depth,v.occurred_at DESC,v.id LIMIT 100
  )
  SELECT r.id,r.kind,r.scope_domain,r.summary,r.occurred_at,r.recorded_at,coalesce(e.time_basis,''),coalesce((SELECT jsonb_agg(jsonb_build_object('from',l.from_id,'to',l.to_id,'relation',l.relation))
- FROM memory_links l JOIN result t ON t.id=l.to_id WHERE l.tenant_id=$1 AND l.from_id=r.id),'[]')
- FROM result r LEFT JOIN experience_events e ON e.tenant_id=$1 AND e.event_id=r.id ORDER BY r.depth,r.occurred_at DESC,r.id`, tenant, scopes, query, anchor, limit, admin, lo, hi, names.canonicalQuery(query, scopes))
+ FROM memory_links l JOIN result t ON t.id=l.to_id WHERE NOT $10 AND l.tenant_id=$1 AND l.from_id=r.id),'[]')
+ FROM result r LEFT JOIN experience_events e ON e.tenant_id=$1 AND e.event_id=r.id ORDER BY r.occurred_at,r.id`, tenant, scopes, query, anchor, limit, admin, lo, hi, names.canonicalQuery(query, scopes), eventsOnly)
 	if err != nil {
 		return out, err
 	}

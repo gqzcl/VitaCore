@@ -33,7 +33,7 @@ func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic
 		}
 		rrf := reciprocalRank(row.LexicalRank, lexical) + reciprocalRank(row.SemanticRank, vector) +
 			reciprocalRank(row.GraphRank, graph) + reciprocalRank(row.TemporalRank, 1)
-		item := core.MemoryItem{ID: row.ItemID.String(), Kind: row.ItemKind, Content: row.Content, ScopeDomain: row.ScopeDomain,
+		item := core.MemoryItem{ID: row.ItemID.String(), Kind: row.ItemKind, IsLesson: row.IsLesson, Content: row.Content, ScopeDomain: row.ScopeDomain,
 			DisclosureChannel: core.DisclosureChannel(row.DisclosureChannel), MentionPolicy: string(row.MentionPolicy), Score: rrf * row.Modulation}
 		if req.Trace {
 			item.Trace = &core.RecallTrace{LexicalRank: row.LexicalRank, SemanticRank: row.SemanticRank,

@@ -28,6 +28,8 @@ sqlc:
 tidy:
 	go mod tidy
 
+# GNU Make preserves the surrounding quotes from dotenv cron expressions.
+test: PAVO_DREAM_CRON := $(subst ",,$(PAVO_DREAM_CRON))
 test:
 	go test -v -race ./...
 

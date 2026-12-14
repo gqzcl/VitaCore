@@ -157,3 +157,9 @@
 - **全链路 MemDrift 强工作模式隔离**：满足 `work_*` / `isolation_policy: work_isolated` 模态、工具声明检测、请求头 `X-Pavo-Force-Work-Mode: true` 或环境变量 `PAVO_FORCE_WORK_MODE=true` 之一时，调用方不可降级；强制屏蔽 `personal_life` / `diary` 域的记忆召回、MCP 心智模型与墓地资源、`dream_inspect`/`latest-diary` 入口，以及 KB 搜索、图谱、提案、全 7 类写回执与版本历史快照（按每版自身 `scope_domain` 在同一 `REPEATABLE READ` 快照内过滤）。
 - **KB 8 路径安全阀**：`create`（含 `related_codes` 目标分类联动）、`update`、`append`、`rollback`、`delete`（含 `pending_review` 提案暂存）、`restore`、`manage_links`、`delete_category` 全部纳入权限与分类策略校验，受保护 `rollback` 暂存回执绝不泄露出目标正文。
 - **信任定级、幻觉拦截与遗忘血缘闭环**：无排他冲突的 `assistant_derived` / Worker 抽取默认 `verified` 直接可用，排他事实冲突自动进入 `candidate`；模型可通过 `update_memory` 在对话中直接自纠 L1/L2 记忆；`external_tool_untrusted` / `system_runtime` 来源始终隔离为 `quarantined`；`forgetSession` 同事务删除受影响 `mental_models` 并脱敏/置空 `dream_proposals` 与 `dream_runs` 快照；降级无库启动（`AllowDegradedDB`）下 Dream 全入口返回明确不可用错误，绝不击穿代理进程。
+
+### 经历、经验与当前档案的召回边界
+
+MCP 主动主题查询在时间解析和域过滤后，使用同一租户、有效域及清洗后的查询调用 `RecallArchiveRefs`。只取档案编号、标题、版本和域，不从静默线索扩展查询。档案查询占用原 200ms 内最多 20ms，剩余不足 30ms 时跳过，失败记入 `omitted_diagnostics.archives_unavailable`。引用条目至多占估算内容预算的六分之一。自动注入、代理和历史查询不启用此路径。
+
+经历保留独立的发生时间与记录时间。时间线先按关联深度选择有限节点，再按时间正序展示。仅看经历时关闭图扩展。经验沿用 episode 的检索、衰减和访问统计，通过 thematic_scope=lesson 标识。当前档案独立修订，不参与事实置信度或历史证据计算。

@@ -13,10 +13,11 @@ import (
 
 type timelineInput struct {
 	scopedInput
-	Query  string             `json:"query,omitempty"`
-	Anchor string             `json:"anchor_id,omitempty"`
-	Window *core.RecallWindow `json:"time_window,omitempty"`
-	Limit  int                `json:"limit,omitempty"`
+	EventsOnly bool               `json:"events_only,omitempty" jsonschema:"Only experiences in chronological order, without related nodes. Supply a date range or topic."`
+	Query      string             `json:"query,omitempty"`
+	Anchor     string             `json:"anchor_id,omitempty"`
+	Window     *core.RecallWindow `json:"time_window,omitempty"`
+	Limit      int                `json:"limit,omitempty"`
 }
 
 func (s *Server) registerTimeline() {
@@ -42,14 +43,27 @@ func (s *Server) timeline(ctx context.Context, _ *mcp.CallToolRequest, in timeli
 	scopes := core.ResolveEffectiveScopes(in.Scopes, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))
 	ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
-	out, err := svc.Timeline(ctx, scopes, in.Query, in.Anchor, in.Limit, s.isAdmin(ctx), in.Window)
+	out, err := svc.ReadTimeline(ctx, scopes, in.Query, in.Anchor, in.Limit, s.isAdmin(ctx), in.Window, in.EventsOnly)
 	if err != nil {
 		return nil, empty, err
 	}
 	var b strings.Builder
-	b.WriteString("经历与关联 · 先后不代表因果，reported_cause 仅表示有人明确陈述。时间区间按起点排序。\n")
+	if in.EventsOnly {
+		b.WriteString("经历时间线 · 按发生时间从早到晚排列，时间区间按起点排列。\n")
+	} else {
+		b.WriteString("经历与关联 · 按时间从早到晚排列，先后不代表因果，reported_cause 仅表示有人明确陈述。时间区间按起点排序。\n")
+	}
 	for _, n := range out.Nodes {
-		fmt.Fprintf(&b, "- %s %s [%s · %s] %s · %s\n", n.OccurredAt.In(time.Local).Format(time.RFC3339), n.Basis, n.Kind, n.Scope, n.ID, n.Summary)
+		basis := n.Basis
+		switch basis {
+		case "recorded":
+			basis = "发生时间未知，按记录时间"
+		case "period":
+			basis = "时段起点"
+		case "explicit":
+			basis = "发生时间"
+		}
+		fmt.Fprintf(&b, "- %s %s [%s · %s] %s · %s\n", n.OccurredAt.In(time.Local).Format(time.RFC3339), basis, n.Kind, n.Scope, n.ID, n.Summary)
 	}
 	for _, l := range out.Links {
 		fmt.Fprintf(&b, "- %s → %s → %s\n", l.From, l.Relation, l.To)

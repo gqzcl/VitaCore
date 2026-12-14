@@ -231,7 +231,15 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 			items[i].Content = "〔QQ 私聊 · " + match[1] + " / " + match[2] + "〕" + items[i].Content
 		}
 	}
-	packet, included := packRecall(req, scopes, items, warnings, pinned, rules, relevant)
+	refs, cost, archiveErr := r.archiveRefs(ctx, req, scopes)
+	packReq := req
+	packReq.BudgetTokens = recallBudget(req.BudgetTokens) - cost
+	packet, included := packRecall(packReq, scopes, items, warnings, pinned, rules, relevant)
+	packet.Archives = refs
+	packet.IncludedTokens += cost
+	if archiveErr != nil {
+		packet.OmittedDiagnostics["archives_unavailable"] = 1
+	}
 	observeRecall(&packet, rows, req.BudgetTokens)
 	if ctx.Err() != nil {
 		return degraded()
@@ -382,11 +390,7 @@ func mergeRules[L, V any](lexical []L, semantic []V, limit int, id func(L) uuid.
 func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem,
 	warnings []sqlcgen.SearchGraveyardLexicalRow, pinned []sqlcgen.ListPinnedMentalModelsRow,
 	rules []sqlcgen.SearchActiveRulesLexicalRow, models []sqlcgen.SearchRelevantMentalModelsRow) (core.RecallPacket, []uuid.UUID) {
-	budget := req.BudgetTokens
-	if budget <= 0 {
-		budget = 1500
-	}
-	budget = min(budget, 1800)
+	budget := recallBudget(req.BudgetTokens)
 	packet := core.RecallPacket{TimeWindow: req.TimeWindow, OmittedDiagnostics: make(map[string]int)}
 	var touched []uuid.UUID
 	appendItem := func(item core.MemoryItem, dst *[]core.MemoryItem, remaining *int) bool {

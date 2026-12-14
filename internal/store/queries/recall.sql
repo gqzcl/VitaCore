@@ -74,7 +74,7 @@ ranks AS (
 SELECT e.episode_id AS item_id, 'episode'::TEXT AS item_kind, e.scope_domain, e.summary_text AS content,
        e.disclosure_channel, e.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
        e.occurred_at AS time_start, NULL::TIMESTAMPTZ AS time_end,
-       e.source_session_id, e.source_trust_tier,
+       e.source_session_id, e.source_trust_tier, COALESCE(e.thematic_scope='lesson', false)::BOOLEAN AS is_lesson,
        ((1.0 + 0.35 * e.importance_score) * CASE WHEN sqlc.narg(window_start)::TIMESTAMPTZ IS NOT NULL THEN 1.0
         ELSE EXP(-GREATEST(EXTRACT(EPOCH FROM (sqlc.arg(as_of_ts)::TIMESTAMPTZ - e.last_accessed_at)) / 86400.0, 0.0)
             / GREATEST(7.0 * (1.0 + 1.5 * LN(1.0 + e.recall_count) + 2.5 * e.importance_score + e.arousal_score)
@@ -83,7 +83,7 @@ FROM ranks r JOIN eligible_episodes e ON r.kind = 'episode' AND r.id = e.episode
 UNION ALL
 SELECT g.edge_id, 'fact'::TEXT, g.scope_domain, g.fact_sentence,
        g.disclosure_channel, g.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
-       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier,
+       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier, false,
        (1.0 + 0.35 * g.confidence)::DOUBLE PRECISION
 FROM ranks r JOIN eligible_facts g ON r.kind = 'fact' AND r.id = g.edge_id;
 
@@ -183,3 +183,20 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   )
 ORDER BY similarity DESC, recurrence_sessions DESC, created_at DESC
 LIMIT sqlc.arg(max_results)::INT;
+
+-- name: RecallArchiveRefs :many
+-- Current reading suggestions only. Never traverse private memories to expand the query.
+WITH matches AS (
+ SELECT k.record_code, k.title, k.scope_domain, k.current_version, k.updated_at,
+ CASE WHEN lower(k.record_code) = lower(sqlc.arg(topic)::text) THEN 4
+      WHEN strpos(lower(k.title), lower(sqlc.arg(topic)::text)) > 0 THEN 3
+      WHEN EXISTS (SELECT FROM unnest(k.tags) AS t(tag)
+                   WHERE length(t.tag) >= 2 AND strpos(lower(sqlc.arg(topic)::text), lower(t.tag)) > 0) THEN 2
+      WHEN strpos(lower(k.summary), lower(sqlc.arg(topic)::text)) > 0 THEN 1
+      ELSE 0 END AS priority
+ FROM kb_records k
+ WHERE k.tenant_id=sqlc.arg(tenant_id) AND k.scope_domain=ANY(sqlc.arg(allowed_scopes)::text[])
+ AND k.status='active' AND k.deleted_at IS NULL
+)
+SELECT record_code, title, scope_domain, current_version FROM matches
+WHERE priority > 0 ORDER BY priority DESC, updated_at DESC, record_code LIMIT 3;

@@ -178,7 +178,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			wantRecall := core.RecallRequest{
 				TenantID: deps.Config.TenantID, QueryText: "项目", AllowedScopes: []string{"work"},
 				ActiveMode: core.ModeWorkEngineering, HasWorkTools: true, BudgetTokens: 256, IncludeGraveyard: true,
-				AccessTrack: "mcp",
+				AccessTrack: "mcp", IncludeArchives: deps.KnowledgeBase != nil,
 			}
 			in := received(t, memory.recalls)
 			requestID := in.RequestID
@@ -193,13 +193,13 @@ func TestToolsEndToEnd(t *testing.T) {
 				t.Errorf("recall result = %+v", recall)
 			}
 			callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
-				"query": "override tenant", "tenant_id": "alternate-tenant",
+				"query": "override tenant", "include_archives": false, "tenant_id": "alternate-tenant",
 			})
 			wantTenant := deps.Config.TenantID
 			if endpoint == "in-memory" {
 				wantTenant = "alternate-tenant"
 			}
-			if in := received(t, memory.recalls); in.TenantID != wantTenant ||
+			if in := received(t, memory.recalls); in.TenantID != wantTenant || in.IncludeArchives ||
 				in.AccessTrack != "mcp" || in.RequestID == "" || in.RequestID == requestID {
 				t.Errorf("unexpected second recall request: %+v", in)
 			}
@@ -830,7 +830,7 @@ func TestCleanMarkdownFormatting(t *testing.T) {
 		},
 		PinnedMentalModels: []string{"VitaCore architecture"},
 	})
-	if !strings.Contains(recallText, "[id:exp-1 | work] Uses PG18") ||
+	if !strings.Contains(recallText, "[id:exp-1 | work] 〔记忆〕Uses PG18") ||
 		!strings.Contains(recallText, "- Prefers concise replies") ||
 		!strings.Contains(recallText, "[id:grv-1 | work] Do not use infinity in tstzrange") ||
 		!strings.Contains(recallText, "- VitaCore architecture") {

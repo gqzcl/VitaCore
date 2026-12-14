@@ -199,6 +199,7 @@ func NewServer(deps Dependencies) *Server {
 }
 
 type recallInput struct {
+	IncludeArchives  *bool              `json:"include_archives,omitempty" jsonschema:"Suggest current dossier titles for undated topics (default true)."`
 	Query            string             `json:"query"`
 	TimeWindow       *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Filter episodes by occurrence and facts by validity overlap. Overrides date inference."`
 	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates including timezone offset."`
@@ -221,6 +222,7 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 	tenant := s.tenant(ctx, in.TenantID)
 	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
 	packet, err := s.deps.Memory.Recall(ctx, core.RecallRequest{
+		IncludeArchives:  s.deps.KnowledgeBase != nil && (in.IncludeArchives == nil || *in.IncludeArchives),
 		TenantID:         tenant,
 		QueryText:        in.Query,
 		TimeWindow:       in.TimeWindow,
