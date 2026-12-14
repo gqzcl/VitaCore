@@ -12,6 +12,8 @@ import (
 
 type Querier interface {
 	AllocateKBCategorySeq(ctx context.Context, arg AllocateKBCategorySeqParams) (AllocateKBCategorySeqRow, error)
+	// Count independent, still-visible material. Never persist a second copy of a source.
+	ArchiveReviewHints(ctx context.Context, arg ArchiveReviewHintsParams) ([]ArchiveReviewHintsRow, error)
 	BrowseKBRecords(ctx context.Context, arg BrowseKBRecordsParams) ([]BrowseKBRecordsRow, error)
 	CancelJobsBySession(ctx context.Context, arg CancelJobsBySessionParams) (int64, error)
 	CheckTombstoneByHash(ctx context.Context, arg CheckTombstoneByHashParams) (CheckTombstoneByHashRow, error)

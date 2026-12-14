@@ -13,6 +13,85 @@ import (
 	pgvector_go "github.com/pgvector/pgvector-go"
 )
 
+const archiveReviewHints = `-- name: ArchiveReviewHints :many
+WITH recent AS MATERIALIZED (
+ SELECT e.episode_id AS source_id,e.scope_domain,e.summary_text AS body,e.created_at AS recorded,
+        e.source_session_id AS session_key,coalesce(e.thematic_scope='lesson',false) AS lesson
+ FROM memory_episodes e
+ WHERE e.tenant_id=$1 AND e.scope_domain=ANY($3::text[])
+ AND e.trust_state IN ('verified','corroborated') AND e.lifecycle_state='active'
+ AND e.disclosure_channel='explicit' AND (e.mention_policy='proactive_ok' OR
+  (e.mention_policy='explicit_ask_only' AND length($2::text)>=2
+   AND strpos(lower(e.summary_text),lower($2::text))>0))
+ UNION ALL
+ SELECT v.event_id,v.scope_domain,v.process_text,v.recorded_at,v.source_session_id,false
+ FROM experience_events v WHERE v.tenant_id=$1
+ AND v.scope_domain=ANY($3::text[]) AND length($2::text)>=2
+ AND strpos(lower(v.process_text),lower($2::text))>0
+ ORDER BY recorded DESC LIMIT 160
+), grouped_sources AS (
+ SELECT recent.source_id, recent.scope_domain, recent.body, recent.recorded, recent.session_key, recent.lesson, CASE WHEN session_key ~* '^codex:[a-z0-9_-]{1,100}:[a-z0-9_-]{1,100}$'
+ THEN 'codex:' || split_part(session_key,':',2) ELSE session_key END AS conversation
+ FROM recent
+)
+SELECT k.record_code,k.current_version,k.scope_domain,
+ count(DISTINCT r.conversation)::int AS sessions, bool_or(r.lesson)::boolean AS has_lesson,
+ (array_agg(r.source_id::text ORDER BY r.lesson DESC NULLS LAST,r.recorded DESC,r.source_id))[1]::text AS sample_id
+FROM kb_records k JOIN grouped_sources r ON r.scope_domain=k.scope_domain AND r.recorded>k.updated_at
+WHERE k.tenant_id=$1 AND k.status='active' AND k.deleted_at IS NULL
+ AND r.session_key<>'' AND ($2::text='' OR strpos(lower(r.body),lower($2::text))>0)
+ AND EXISTS (SELECT 1 FROM unnest(k.tags) AS tag(value)
+  WHERE length(tag.value)>=2 AND strpos(lower(r.body),lower(tag.value))>0
+  AND (($2::text='' AND strpos(lower(k.title),lower(tag.value))>0)
+       OR strpos(lower($2::text),lower(tag.value))>0))
+GROUP BY k.record_code,k.current_version,k.scope_domain
+HAVING bool_or(r.lesson) OR (count(DISTINCT r.conversation)>=2 AND count(DISTINCT r.body)>=2)
+ORDER BY bool_or(r.lesson) DESC,count(DISTINCT r.conversation) DESC,k.record_code LIMIT 3
+`
+
+type ArchiveReviewHintsParams struct {
+	TenantID      string   `json:"tenant_id"`
+	Topic         string   `json:"topic"`
+	AllowedScopes []string `json:"allowed_scopes"`
+}
+
+type ArchiveReviewHintsRow struct {
+	RecordCode     string `json:"record_code"`
+	CurrentVersion int32  `json:"current_version"`
+	ScopeDomain    string `json:"scope_domain"`
+	Sessions       int32  `json:"sessions"`
+	HasLesson      bool   `json:"has_lesson"`
+	SampleID       string `json:"sample_id"`
+}
+
+// Count independent, still-visible material. Never persist a second copy of a source.
+func (q *Queries) ArchiveReviewHints(ctx context.Context, arg ArchiveReviewHintsParams) ([]ArchiveReviewHintsRow, error) {
+	rows, err := q.db.Query(ctx, archiveReviewHints, arg.TenantID, arg.Topic, arg.AllowedScopes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArchiveReviewHintsRow{}
+	for rows.Next() {
+		var i ArchiveReviewHintsRow
+		if err := rows.Scan(
+			&i.RecordCode,
+			&i.CurrentVersion,
+			&i.ScopeDomain,
+			&i.Sessions,
+			&i.HasLesson,
+			&i.SampleID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findSeedEntitiesByText = `-- name: FindSeedEntitiesByText :many
 SELECT entity_id
 FROM (
@@ -135,6 +214,15 @@ SELECT e.episode_id AS item_id, 'episode'::TEXT AS item_kind, e.scope_domain, e.
        e.disclosure_channel, e.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
        e.occurred_at AS time_start, NULL::TIMESTAMPTZ AS time_end,
        e.source_session_id, e.source_trust_tier, COALESCE(e.thematic_scope='lesson', false)::BOOLEAN AS is_lesson,
+       CASE WHEN e.thematic_scope='lesson' AND $3::timestamptz IS NULL
+       THEN EXISTS (
+          SELECT 1 FROM memory_links l JOIN eligible_episodes newer ON newer.episode_id=l.from_id
+          WHERE l.tenant_id=e.tenant_id AND l.to_id=e.episode_id AND l.relation='corrects'
+            AND newer.scope_domain=e.scope_domain AND newer.thematic_scope='lesson'
+            AND newer.disclosure_channel='explicit' AND (newer.mention_policy='proactive_ok'
+              OR (newer.mention_policy='explicit_ask_only' AND length($12::text)>=2
+                  AND strpos(lower(newer.summary_text),lower($12::text))>0))
+       ) ELSE false END::boolean AS has_correction,
        ((1.0 + 0.35 * e.importance_score) * CASE WHEN $3::TIMESTAMPTZ IS NOT NULL THEN 1.0
         ELSE EXP(-GREATEST(EXTRACT(EPOCH FROM ($5::TIMESTAMPTZ - e.last_accessed_at)) / 86400.0, 0.0)
             / GREATEST(7.0 * (1.0 + 1.5 * LN(1.0 + e.recall_count) + 2.5 * e.importance_score + e.arousal_score)
@@ -143,7 +231,7 @@ FROM ranks r JOIN eligible_episodes e ON r.kind = 'episode' AND r.id = e.episode
 UNION ALL
 SELECT g.edge_id, 'fact'::TEXT, g.scope_domain, g.fact_sentence,
        g.disclosure_channel, g.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
-       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier, false,
+       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier, false, false,
        (1.0 + 0.35 * g.confidence)::DOUBLE PRECISION
 FROM ranks r JOIN eligible_facts g ON r.kind = 'fact' AND r.id = g.edge_id
 `
@@ -160,6 +248,7 @@ type HybridRecallParams struct {
 	Overview       bool                    `json:"overview"`
 	LexEpisodes    []uuid.UUID             `json:"lex_episodes"`
 	LexFacts       []uuid.UUID             `json:"lex_facts"`
+	RecallTopic    string                  `json:"recall_topic"`
 }
 
 type HybridRecallRow struct {
@@ -178,6 +267,7 @@ type HybridRecallRow struct {
 	SourceSessionID   string                `json:"source_session_id"`
 	SourceTrustTier   SourceTrustTierEnum   `json:"source_trust_tier"`
 	IsLesson          bool                  `json:"is_lesson"`
+	HasCorrection     bool                  `json:"has_correction"`
 	Modulation        float64               `json:"modulation"`
 }
 
@@ -194,6 +284,7 @@ func (q *Queries) HybridRecall(ctx context.Context, arg HybridRecallParams) ([]H
 		arg.Overview,
 		arg.LexEpisodes,
 		arg.LexFacts,
+		arg.RecallTopic,
 	)
 	if err != nil {
 		return nil, err
@@ -218,6 +309,7 @@ func (q *Queries) HybridRecall(ctx context.Context, arg HybridRecallParams) ([]H
 			&i.SourceSessionID,
 			&i.SourceTrustTier,
 			&i.IsLesson,
+			&i.HasCorrection,
 			&i.Modulation,
 		); err != nil {
 			return nil, err
@@ -279,19 +371,29 @@ WITH matches AS (
       WHEN EXISTS (SELECT FROM unnest(k.tags) AS t(tag)
                    WHERE length(t.tag) >= 2 AND strpos(lower($1::text), lower(t.tag)) > 0) THEN 2
       WHEN strpos(lower(k.summary), lower($1::text)) > 0 THEN 1
-      ELSE 0 END AS priority
+      ELSE 0 END AS priority,
+ CASE WHEN $2::halfvec IS NOT NULL AND k.embedding IS NOT NULL
+           AND k.embedding_model=$3 AND k.embedding_dim=1024
+      THEN k.embedding::halfvec(1024) <=> $2::halfvec(1024)
+      ELSE 2.0 END AS distance
  FROM kb_records k
- WHERE k.tenant_id=$2 AND k.scope_domain=ANY($3::text[])
+ WHERE k.tenant_id=$4 AND k.scope_domain=ANY($5::text[])
  AND k.status='active' AND k.deleted_at IS NULL
+), ranked AS (
+ SELECT matches.record_code, matches.title, matches.scope_domain, matches.current_version, matches.updated_at, matches.priority, matches.distance,row_number() OVER (ORDER BY distance,record_code) AS pos,
+        lead(distance,1,2.0::float8) OVER (ORDER BY distance,record_code) AS runner_up
+ FROM matches
 )
-SELECT record_code, title, scope_domain, current_version FROM matches
-WHERE priority > 0 ORDER BY priority DESC, updated_at DESC, record_code LIMIT 3
+SELECT record_code, title, scope_domain, current_version, (priority=0)::boolean AS semantic FROM ranked
+WHERE priority > 0 OR (pos=1 AND distance<=0.42 AND (distance<=0.32 OR runner_up-distance>=0.04)) ORDER BY priority DESC, distance, updated_at DESC, record_code LIMIT 3
 `
 
 type RecallArchiveRefsParams struct {
-	Topic         string   `json:"topic"`
-	TenantID      string   `json:"tenant_id"`
-	AllowedScopes []string `json:"allowed_scopes"`
+	Topic          string                  `json:"topic"`
+	QVec           *pgvector_go.HalfVector `json:"q_vec"`
+	EmbeddingModel string                  `json:"embedding_model"`
+	TenantID       string                  `json:"tenant_id"`
+	AllowedScopes  []string                `json:"allowed_scopes"`
 }
 
 type RecallArchiveRefsRow struct {
@@ -299,11 +401,18 @@ type RecallArchiveRefsRow struct {
 	Title          string `json:"title"`
 	ScopeDomain    string `json:"scope_domain"`
 	CurrentVersion int32  `json:"current_version"`
+	Semantic       bool   `json:"semantic"`
 }
 
 // Current reading suggestions only. Never traverse private memories to expand the query.
 func (q *Queries) RecallArchiveRefs(ctx context.Context, arg RecallArchiveRefsParams) ([]RecallArchiveRefsRow, error) {
-	rows, err := q.db.Query(ctx, recallArchiveRefs, arg.Topic, arg.TenantID, arg.AllowedScopes)
+	rows, err := q.db.Query(ctx, recallArchiveRefs,
+		arg.Topic,
+		arg.QVec,
+		arg.EmbeddingModel,
+		arg.TenantID,
+		arg.AllowedScopes,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -316,6 +425,7 @@ func (q *Queries) RecallArchiveRefs(ctx context.Context, arg RecallArchiveRefsPa
 			&i.Title,
 			&i.ScopeDomain,
 			&i.CurrentVersion,
+			&i.Semantic,
 		); err != nil {
 			return nil, err
 		}

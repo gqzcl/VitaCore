@@ -118,3 +118,20 @@ func TestMemoryDBLateExperience(t *testing.T) {
 		t.Fatal(tl, err)
 	}
 }
+
+func TestEverydayMoment(t *testing.T) {
+	for _, s := range []string{"今天看到了彩虹", "昨晚我们一起听了雨", "今早喝了茶"} {
+		turns := []sqlcgen.ConversationTurn{{Role: "user", Channel: "codex", CleanContent: s}}
+		if !AMACFilter(turns) || disposition(turns, ExtractedBatch{Summary: s}).Kind != routeEvent {
+			t.Fatal(s)
+		}
+		if disposition(turns, ExtractedBatch{Kind: routeSkip}).Kind != routeSkip {
+			t.Fatal("skip overridden")
+		}
+	}
+	for _, s := range []string{"今天看到了什么？", "如果今天看到了彩虹", "明天打算去散步", "帮我查一下今天有没有下雨"} {
+		if everydayMoment(s) {
+			t.Fatal(s)
+		}
+	}
+}

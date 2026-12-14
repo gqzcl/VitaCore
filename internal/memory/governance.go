@@ -502,6 +502,9 @@ func (s *Service) Briefing(ctx context.Context, req core.MemoryBriefingRequest) 
 		result.MentalModels[i].MarkdownContent = names.render(v.MarkdownContent, v.ScopeDomain)
 	}
 	result.DeadEnds, err = s.ListActiveGraveyard(ctx, result.TenantID, scopes, 10)
+	if err == nil {
+		result.Reviews = s.archiveReviews(ctx, result.TenantID, scopes, req.Topic)
+	}
 	return result, err
 }
 

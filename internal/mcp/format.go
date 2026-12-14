@@ -150,6 +150,7 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 		b.WriteString("\n\n## 记忆简报\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")
 	}
 
+	writeReviews(&b, result.Reviews)
 	if result.ArchiveDegraded {
 		b.WriteString("\n\n档案索引暂不可用，可稍后用 kb_search 查询。")
 	}
@@ -194,6 +195,8 @@ func formatRecallText(packet core.RecallPacket) string {
 			switch {
 			case item.Kind == "event":
 				label = "经历"
+			case item.HasCorrection:
+				label = "旧经验，已有修正，请沿时间线核对"
 			case item.IsLesson:
 				label = "经验"
 			case item.Kind == "fact":
@@ -211,10 +214,7 @@ func formatRecallText(packet core.RecallPacket) string {
 	}
 	if len(packet.Archives) > 0 {
 		wroteAny = true
-		b.WriteString("\n## 相关档案（当前版本，按编号用 kb_get_record 查阅，标题仅作检索线索）\n\n")
-		for _, ref := range packet.Archives {
-			fmt.Fprintf(&b, "- %s · v%d · %s · %s\n", ref.RecordCode, ref.Version, ref.ScopeDomain, ref.Title)
-		}
+		writeArchiveRefs(&b, packet.Archives)
 	}
 	if len(packet.Observations) > 0 {
 		b.WriteString("\n## 跨会话观察（非规则）\n\n")
@@ -266,6 +266,21 @@ func formatRecallText(packet core.RecallPacket) string {
 	return b.String()
 }
 
+func writeReviews(b *strings.Builder, reviews []core.ArchiveReview) {
+	if len(reviews) == 0 {
+		return
+	}
+	b.WriteString("\n\n## 可整理的档案（按标签匹配，合并前核对正文与来源）\n")
+	for _, r := range reviews {
+		fmt.Fprintf(b, "\n- %s · v%d · %s · 修订后有 %d 个相关会话", r.RecordCode, r.Version, r.ScopeDomain, r.Sessions)
+		if r.HasLesson {
+			b.WriteString("，含经验")
+		}
+		fmt.Fprintf(b, " · 来源示例 %s", r.SampleID)
+	}
+	b.WriteString("\n")
+}
+
 func formatBriefingText(brief core.MemoryBriefing) string {
 	var b strings.Builder
 	b.WriteString("# 主题记忆简报")
@@ -275,5 +290,19 @@ func formatBriefingText(brief core.MemoryBriefing) string {
 	if !writeBriefingSections(&b, brief.MentalModels, brief.KeyFacts, brief.DeadEnds) {
 		b.WriteString("\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")
 	}
+	writeReviews(&b, brief.Reviews)
 	return b.String()
+}
+
+func writeArchiveRefs(b *strings.Builder, refs []core.ArchiveRef) {
+	if len(refs) > 0 {
+		b.WriteString("\n## 相关档案（当前版本，按编号用 kb_get_record 查阅，标题仅作检索线索）\n\n")
+		for _, ref := range refs {
+			fmt.Fprintf(b, "- %s · v%d · %s · %s", ref.RecordCode, ref.Version, ref.ScopeDomain, ref.Title)
+			if ref.Semantic {
+				b.WriteString("（语义相近）")
+			}
+			b.WriteString("\n")
+		}
+	}
 }

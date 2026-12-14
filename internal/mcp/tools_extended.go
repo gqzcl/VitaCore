@@ -199,6 +199,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 				result.MentalModels = brief.MentalModels
 				result.KeyFacts = brief.KeyFacts
 				result.DeadEnds = brief.DeadEnds
+				result.Reviews = brief.Reviews
 				result.BriefingDegraded = false
 			}
 		}

@@ -28,8 +28,9 @@ type Link struct {
 	Relation string `json:"relation"`
 }
 type Timeline struct {
-	Nodes []Node `json:"nodes"`
-	Links []Link `json:"links"`
+	Archives []core.ArchiveRef `json:"archives,omitempty"`
+	Nodes    []Node            `json:"nodes"`
+	Links    []Link            `json:"links"`
 }
 
 // Keep links directional but support bounded traversal in either direction.
@@ -105,7 +106,22 @@ func (s *Service) ReadTimeline(ctx context.Context, scopes []string, query, anch
 		out.Nodes = append(out.Nodes, n)
 		out.Links = append(out.Links, links...)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	// Only an explicitly selected and visible anchor can suggest current reading.
+	if anchor != "" && !eventsOnly && window == nil {
+		for _, n := range out.Nodes {
+			if n.ID != anchor {
+				continue
+			}
+			topic := []rune(n.Summary)
+			req := core.RecallRequest{TenantID: tenant, QueryText: string(topic[:min(160, len(topic))]), IncludeArchives: true}
+			out.Archives, _, _ = s.archiveRefs(ctx, req, []string{n.Scope}, nil)
+			break
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) LinkMemory(ctx context.Context, scopes []string, link Link) error {

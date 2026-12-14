@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/core"
 )
 
@@ -30,7 +31,7 @@ func TestMemoryDBTopicRecall(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	earlier := now.Add(-time.Hour)
 	in := core.InsightInput{SessionID: "codex:test:blue", ScopeDomain: "project", Kind: "event", OccurredAt: &now, Summary: "蓝月导出失败，刷新缓存后重试成功。", TrustTier: core.TrustAssistantDerived, MentionPolicy: "proactive_ok"}
-	requireInsight(t, svc, in)
+	first := requireInsight(t, svc, in)
 	in.Kind = "lesson"
 	in.ThematicScope = "lesson"
 	in.Summary = "蓝月导出前应检查缓存有效期。"
@@ -73,5 +74,104 @@ func TestMemoryDBTopicRecall(t *testing.T) {
 	tl, err := svc.ReadTimeline(ctx, scopes, "", "", 30, false, win, true)
 	if err != nil || len(tl.Nodes) != 2 || len(tl.Links) != 0 || !tl.Nodes[0].OccurredAt.Equal(earlier) || !tl.Nodes[1].OccurredAt.Equal(now) {
 		t.Fatal(tl, err)
+	}
+
+	anchor, err := svc.ReadTimeline(ctx, scopes, "", first.EventID, 10, false, nil, false)
+	if err != nil || len(anchor.Archives) != 1 || anchor.Archives[0].RecordCode != "NOTE-1" {
+		t.Fatal(anchor, err)
+	}
+	brief, err := svc.Briefing(ctx, core.MemoryBriefingRequest{HasWorkTools: true})
+	if err != nil || len(brief.Reviews) != 1 || !brief.Reviews[0].HasLesson || brief.Reviews[0].Sessions != 1 || brief.Reviews[0].SampleID == "" {
+		t.Fatal(brief, err)
+	}
+	// Another keyword appearing in the same text is not a reason to
+	// suggest the dossier when a different topic was explicitly requested.
+	if hints := svc.archiveReviews(ctx, tenant, []string{"project"}, "导出"); len(hints) != 0 {
+		t.Fatal(hints)
+	}
+	reviews := svc.archiveReviews(ctx, tenant, []string{"project"}, "蓝月")
+	if len(reviews) != 1 || reviews[0].Sessions != 1 {
+		t.Fatal(reviews)
+	}
+	in.SessionID = "codex:another:turn"
+	in.Summary = "蓝月又有了新的进展。"
+	requireInsight(t, svc, in)
+	if reviews = svc.archiveReviews(ctx, tenant, []string{"project"}, "蓝月"); len(reviews) != 1 || reviews[0].Sessions != 2 {
+		t.Fatal(reviews)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE kb_records SET updated_at=now() WHERE tenant_id=$1", tenant); err != nil {
+		t.Fatal(err)
+	}
+	if hints := svc.archiveReviews(ctx, tenant, scopes, "蓝月"); len(hints) > 0 {
+		t.Fatal(hints)
+	}
+	// Use identical vectors with two different model identifiers, no lexical overlap.
+	_, err = pool.Exec(ctx, `UPDATE kb_records SET embedding=('[1'||repeat(',0',1023)||']')::halfvec,embedding_model='bge-m3-int8' WHERE tenant_id=$1`, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emb := &phase2Embedder{model: "bge-m3-int8"}
+	svc.embedder = emb
+	req.QueryText = "文件输出故障"
+	semantic, err := svc.Recall(ctx, req)
+	if err != nil || len(semantic.Archives) != 1 || !semantic.Archives[0].Semantic || semantic.Archives[0].RecordCode != "NOTE-1" || emb.calls != 1 {
+		t.Fatal(semantic, err, emb.calls)
+	}
+	svc.embedder = &phase2Embedder{model: "bge-m3"}
+	other, err := svc.Recall(ctx, req)
+	if err != nil || other.Degraded || len(other.Archives) != 0 {
+		t.Fatal(other, err)
+	}
+}
+
+func TestMemoryDBLessonCorrection(t *testing.T) {
+	_, svc, _ := integrationMemory(t)
+	ctx := t.Context()
+	in := core.InsightInput{Kind: "lesson", ThematicScope: "lesson", SessionID: "old", ScopeDomain: "project", Summary: "蓝月导出需要先手工刷新缓存。", TrustTier: core.TrustAssistantDerived, MentionPolicy: "proactive_ok"}
+	old := requireInsight(t, svc, in)
+	in.SessionID = "new"
+	in.Summary = "蓝月导出已经会自动刷新缓存，重复刷新反而会失败。"
+	newer := requireInsight(t, svc, in)
+	scopes := []string{"project"}
+	if err := svc.LinkMemory(ctx, scopes, Link{From: newer.EpisodeID, To: old.EpisodeID, Relation: "corrects"}); err != nil {
+		t.Fatal(err)
+	}
+	req := core.RecallRequest{QueryText: "蓝月导出", AccessTrack: "mcp", AllowedScopes: scopes}
+	got, err := svc.Recall(ctx, req)
+	if err != nil || len(got.ExplicitFacts) != 2 || got.ExplicitFacts[0].ID != newer.EpisodeID || !got.ExplicitFacts[1].HasCorrection {
+		t.Fatal(got, err)
+	}
+	req.Automatic = true
+	got, err = svc.Recall(ctx, req)
+	if err != nil || len(got.ExplicitFacts) != 1 || got.ExplicitFacts[0].ID != newer.EpisodeID {
+		t.Fatal(got, err)
+	}
+	if _, err := svc.Forget(ctx, core.ForgetRequest{SessionID: "new", Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = svc.Recall(ctx, req)
+	if err != nil || len(got.ExplicitFacts) != 1 || got.ExplicitFacts[0].ID != old.EpisodeID || got.ExplicitFacts[0].HasCorrection {
+		t.Fatal(got, err)
+	}
+}
+
+func TestTopicPackingKeepsOriginalEvidence(t *testing.T) {
+	var items []core.MemoryItem
+	for i := 0; i < 2; i++ {
+		for _, kind := range []string{"episode", "event"} {
+			items = append(items, core.MemoryItem{ID: uuid.NewString(), Kind: kind, ScopeDomain: "project", Content: "同一段摘要", DisclosureChannel: core.ChannelExplicit})
+		}
+	}
+	pack := func(req core.RecallRequest) core.RecallPacket {
+		packet, _ := packRecall(req, []string{"project"}, items, nil, nil, nil, nil)
+		return packet
+	}
+	if p := pack(core.RecallRequest{}); len(p.ExplicitFacts) != 3 || p.OmittedDiagnostics["duplicate_summary"] != 1 {
+		t.Fatal(p)
+	}
+	for _, req := range []core.RecallRequest{{Trace: true}, {TimeWindow: &core.RecallWindow{Start: time.Now().Add(-time.Hour), End: time.Now()}}} {
+		if p := pack(req); len(p.ExplicitFacts) != 4 {
+			t.Fatal(p)
+		}
 	}
 }

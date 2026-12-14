@@ -100,7 +100,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		rows, warnings, pinned, relevant, rules = nil, nil, nil, nil, nil
 		params := sqlcgen.HybridRecallParams{
 			TenantID: req.TenantID, AllowedScopes: scopes, AsOfTs: timestamp(start),
-			QVec: vector, EmbeddingModel: embeddingSpace(r.embedder),
+			RecallTopic: query, QVec: vector, EmbeddingModel: embeddingSpace(r.embedder),
 		}
 		if req.AsOfTime != nil {
 			params.AsOfTs = timestamp(*req.AsOfTime)
@@ -169,6 +169,10 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	}
 
 	items := rankRecall(rows, req, vector != nil)
+	// A superseded lesson can be inspected, but must not become automatic guidance.
+	if req.Automatic || req.AccessTrack != "mcp" {
+		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return item.HasCorrection })
+	}
 	origins := make(map[string]string)
 	for _, row := range rows {
 		if strings.HasPrefix(row.SourceSessionID, "qq:") {
@@ -231,7 +235,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 			items[i].Content = "〔QQ 私聊 · " + match[1] + " / " + match[2] + "〕" + items[i].Content
 		}
 	}
-	refs, cost, archiveErr := r.archiveRefs(ctx, req, scopes)
+	refs, cost, archiveErr := r.archiveRefs(ctx, req, scopes, vector)
 	packReq := req
 	packReq.BudgetTokens = recallBudget(req.BudgetTokens) - cost
 	packet, included := packRecall(packReq, scopes, items, warnings, pinned, rules, relevant)
@@ -270,7 +274,7 @@ func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, bu
 	}
 	var sources []insight.Source
 	for _, item := range packet.ExplicitFacts {
-		if session := sessions[item.ID]; session != "" && item.Kind == "episode" {
+		if session := sessions[item.ID]; session != "" && item.Kind == "episode" && !item.HasCorrection {
 			sources = append(sources, insight.Source{ID: item.ID, Session: session, Scope: item.ScopeDomain, Text: item.Content})
 		}
 	}
@@ -429,6 +433,11 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		}
 		return &packet.SubconsciousHints, &subconsciousBudget, "subconscious"
 	}
+	type summaryKey struct {
+		scope, content    string
+		lesson, corrected bool
+	}
+	summaries := make(map[summaryKey]bool)
 	seen := make(map[string]bool)
 	silentCount := 0
 	pack := func(item core.MemoryItem) {
@@ -461,6 +470,16 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 			}
 			silentCount++
 			item.Trace, item.OccurredAt, item.ValidFrom, item.ValidTo = nil, nil, nil, nil
+		}
+		// Collapse only identical explicit summaries in topical recall. Retain
+		// individual experiences, dated evidence and retrieval traces.
+		if req.TimeWindow == nil && req.AsOfTime == nil && !req.Trace && item.Kind == "episode" && item.DisclosureChannel == core.ChannelExplicit {
+			key := summaryKey{item.ScopeDomain, item.Content, item.IsLesson, item.HasCorrection}
+			if summaries[key] {
+				packet.OmittedDiagnostics["duplicate_summary"]++
+				return
+			}
+			summaries[key] = true
 		}
 		dst, remaining, _ := channel(item)
 		if !appendItem(item, dst, remaining) {

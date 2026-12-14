@@ -191,6 +191,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 - **直接调用** · `bootstrap_session`、`recall_memory`、`record_insight`、`update_memory`、`commit_memory`、`memory_forget`、`kb_search`、`kb_get_record`。
 - **回顾一个主题** · `recall_memory` 会提示相关的当前档案，`memory_timeline` 支持 `events_only` 单看经历。参见[从一次回忆找到共同成果](docs/KNOWLEDGE_BASE.md#从一次回忆找到共同成果)。
 - **按需调用** · `vitacore_guide` 查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
+- **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查询。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
 - **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 27 个完整定义。管理员保留 32 个工具。人类日记限管理员在非工作情境读取。
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
 

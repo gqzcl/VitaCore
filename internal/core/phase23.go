@@ -149,8 +149,19 @@ type MentalModelPage struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
-// MemoryBriefing summarizes current context across mental models, verified facts, and dead ends.
+// ArchiveReview is a suggestion to reconcile new sources, never a finding of fact.
+type ArchiveReview struct {
+	SampleID    string `json:"sample_id"`
+	RecordCode  string `json:"record_code"`
+	ScopeDomain string `json:"scope_domain"`
+	Version     int32  `json:"version"`
+	Sessions    int32  `json:"sessions"`
+	HasLesson   bool   `json:"has_lesson"`
+}
+
+// MemoryBriefing summarizes current context and optional review suggestions.
 type MemoryBriefing struct {
+	Reviews      []ArchiveReview   `json:"archive_reviews,omitempty"`
 	TenantID     string            `json:"tenant_id"`
 	ActiveScopes []string          `json:"active_scopes"`
 	MentalModels []MentalModelPage `json:"mental_models"`
@@ -403,6 +414,7 @@ type PersonaExporter interface {
 
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
+	Reviews          []ArchiveReview   `json:"archive_reviews,omitempty"`
 	CaptureStatus    string            `json:"capture_status,omitempty"`
 	Persona          PersonaContext    `json:"persona"`
 	CompiledShell    string            `json:"compiled_shell"` // Persona text scoped to the active mode.

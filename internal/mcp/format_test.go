@@ -40,3 +40,15 @@ func TestArchiveFormattingPreservesChineseAndPagination(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReviewAndCorrectionText(t *testing.T) {
+	review := core.ArchiveReview{RecordCode: "NOTE-9", ScopeDomain: "project", Version: 4, Sessions: 2, HasLesson: true, SampleID: "source-id"}
+	b := formatBootstrapText(core.BootstrapSessionResult{Reviews: []core.ArchiveReview{review}}, true, nil)
+	if !strings.Contains(b, "NOTE-9 · v4") || !strings.Contains(b, "source-id") {
+		t.Fatal(b)
+	}
+	s := formatRecallText(core.RecallPacket{ExplicitFacts: []core.MemoryItem{{IsLesson: true, HasCorrection: true, Content: "old"}}, Archives: []core.ArchiveRef{{Title: "手册", Semantic: true}}})
+	if !strings.Contains(s, "已有修正") || !strings.Contains(s, "手册（语义相近）") {
+		t.Fatal(s)
+	}
+}

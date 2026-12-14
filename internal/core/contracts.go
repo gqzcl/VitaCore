@@ -38,6 +38,7 @@ const (
 
 // MemoryItem 表示经四路混合检索与衰减调制后的统一召回单元。
 type MemoryItem struct {
+	HasCorrection     bool              `json:"has_correction,omitempty"`
 	IsLesson          bool              `json:"is_lesson,omitempty"`
 	ID                string            `json:"id"`
 	Kind              string            `json:"kind"` // "fact" | "episode" | "rule" | "graveyard" | "mental_model"
@@ -125,6 +126,7 @@ type RecallRequest struct {
 
 // ArchiveRef points to a current dossier, never to historical evidence.
 type ArchiveRef struct {
+	Semantic    bool   `json:"semantic,omitempty"`
 	RecordCode  string `json:"record_code"`
 	Title       string `json:"title"`
 	ScopeDomain string `json:"scope_domain"`

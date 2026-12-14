@@ -75,6 +75,15 @@ SELECT e.episode_id AS item_id, 'episode'::TEXT AS item_kind, e.scope_domain, e.
        e.disclosure_channel, e.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
        e.occurred_at AS time_start, NULL::TIMESTAMPTZ AS time_end,
        e.source_session_id, e.source_trust_tier, COALESCE(e.thematic_scope='lesson', false)::BOOLEAN AS is_lesson,
+       CASE WHEN e.thematic_scope='lesson' AND sqlc.narg(window_start)::timestamptz IS NULL
+       THEN EXISTS (
+          SELECT 1 FROM memory_links l JOIN eligible_episodes newer ON newer.episode_id=l.from_id
+          WHERE l.tenant_id=e.tenant_id AND l.to_id=e.episode_id AND l.relation='corrects'
+            AND newer.scope_domain=e.scope_domain AND newer.thematic_scope='lesson'
+            AND newer.disclosure_channel='explicit' AND (newer.mention_policy='proactive_ok'
+              OR (newer.mention_policy='explicit_ask_only' AND length(sqlc.arg(recall_topic)::text)>=2
+                  AND strpos(lower(newer.summary_text),lower(sqlc.arg(recall_topic)::text))>0))
+       ) ELSE false END::boolean AS has_correction,
        ((1.0 + 0.35 * e.importance_score) * CASE WHEN sqlc.narg(window_start)::TIMESTAMPTZ IS NOT NULL THEN 1.0
         ELSE EXP(-GREATEST(EXTRACT(EPOCH FROM (sqlc.arg(as_of_ts)::TIMESTAMPTZ - e.last_accessed_at)) / 86400.0, 0.0)
             / GREATEST(7.0 * (1.0 + 1.5 * LN(1.0 + e.recall_count) + 2.5 * e.importance_score + e.arousal_score)
@@ -83,7 +92,7 @@ FROM ranks r JOIN eligible_episodes e ON r.kind = 'episode' AND r.id = e.episode
 UNION ALL
 SELECT g.edge_id, 'fact'::TEXT, g.scope_domain, g.fact_sentence,
        g.disclosure_channel, g.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
-       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier, false,
+       lower(g.valid_period), upper(g.valid_period), g.source_session_id, g.source_trust_tier, false, false,
        (1.0 + 0.35 * g.confidence)::DOUBLE PRECISION
 FROM ranks r JOIN eligible_facts g ON r.kind = 'fact' AND r.id = g.edge_id;
 
@@ -193,10 +202,54 @@ WITH matches AS (
       WHEN EXISTS (SELECT FROM unnest(k.tags) AS t(tag)
                    WHERE length(t.tag) >= 2 AND strpos(lower(sqlc.arg(topic)::text), lower(t.tag)) > 0) THEN 2
       WHEN strpos(lower(k.summary), lower(sqlc.arg(topic)::text)) > 0 THEN 1
-      ELSE 0 END AS priority
+      ELSE 0 END AS priority,
+ CASE WHEN sqlc.narg(q_vec)::halfvec IS NOT NULL AND k.embedding IS NOT NULL
+           AND k.embedding_model=sqlc.arg(embedding_model) AND k.embedding_dim=1024
+      THEN k.embedding::halfvec(1024) <=> sqlc.narg(q_vec)::halfvec(1024)
+      ELSE 2.0 END AS distance
  FROM kb_records k
  WHERE k.tenant_id=sqlc.arg(tenant_id) AND k.scope_domain=ANY(sqlc.arg(allowed_scopes)::text[])
  AND k.status='active' AND k.deleted_at IS NULL
+), ranked AS (
+ SELECT matches.*,row_number() OVER (ORDER BY distance,record_code) AS pos,
+        lead(distance,1,2.0::float8) OVER (ORDER BY distance,record_code) AS runner_up
+ FROM matches
 )
-SELECT record_code, title, scope_domain, current_version FROM matches
-WHERE priority > 0 ORDER BY priority DESC, updated_at DESC, record_code LIMIT 3;
+SELECT record_code, title, scope_domain, current_version, (priority=0)::boolean AS semantic FROM ranked
+WHERE priority > 0 OR (pos=1 AND distance<=0.42 AND (distance<=0.32 OR runner_up-distance>=0.04)) ORDER BY priority DESC, distance, updated_at DESC, record_code LIMIT 3;
+
+-- name: ArchiveReviewHints :many
+-- Count independent, still-visible material. Never persist a second copy of a source.
+WITH recent AS MATERIALIZED (
+ SELECT e.episode_id AS source_id,e.scope_domain,e.summary_text AS body,e.created_at AS recorded,
+        e.source_session_id AS session_key,coalesce(e.thematic_scope='lesson',false) AS lesson
+ FROM memory_episodes e
+ WHERE e.tenant_id=sqlc.arg(tenant_id) AND e.scope_domain=ANY(sqlc.arg(allowed_scopes)::text[])
+ AND e.trust_state IN ('verified','corroborated') AND e.lifecycle_state='active'
+ AND e.disclosure_channel='explicit' AND (e.mention_policy='proactive_ok' OR
+  (e.mention_policy='explicit_ask_only' AND length(sqlc.arg(topic)::text)>=2
+   AND strpos(lower(e.summary_text),lower(sqlc.arg(topic)::text))>0))
+ UNION ALL
+ SELECT v.event_id,v.scope_domain,v.process_text,v.recorded_at,v.source_session_id,false
+ FROM experience_events v WHERE v.tenant_id=sqlc.arg(tenant_id)
+ AND v.scope_domain=ANY(sqlc.arg(allowed_scopes)::text[]) AND length(sqlc.arg(topic)::text)>=2
+ AND strpos(lower(v.process_text),lower(sqlc.arg(topic)::text))>0
+ ORDER BY recorded DESC LIMIT 160
+), grouped_sources AS (
+ SELECT recent.*, CASE WHEN session_key ~* '^codex:[a-z0-9_-]{1,100}:[a-z0-9_-]{1,100}$'
+ THEN 'codex:' || split_part(session_key,':',2) ELSE session_key END AS conversation
+ FROM recent
+)
+SELECT k.record_code,k.current_version,k.scope_domain,
+ count(DISTINCT r.conversation)::int AS sessions, bool_or(r.lesson)::boolean AS has_lesson,
+ (array_agg(r.source_id::text ORDER BY r.lesson DESC NULLS LAST,r.recorded DESC,r.source_id))[1]::text AS sample_id
+FROM kb_records k JOIN grouped_sources r ON r.scope_domain=k.scope_domain AND r.recorded>k.updated_at
+WHERE k.tenant_id=sqlc.arg(tenant_id) AND k.status='active' AND k.deleted_at IS NULL
+ AND r.session_key<>'' AND (sqlc.arg(topic)::text='' OR strpos(lower(r.body),lower(sqlc.arg(topic)::text))>0)
+ AND EXISTS (SELECT 1 FROM unnest(k.tags) AS tag(value)
+  WHERE length(tag.value)>=2 AND strpos(lower(r.body),lower(tag.value))>0
+  AND ((sqlc.arg(topic)::text='' AND strpos(lower(k.title),lower(tag.value))>0)
+       OR strpos(lower(sqlc.arg(topic)::text),lower(tag.value))>0))
+GROUP BY k.record_code,k.current_version,k.scope_domain
+HAVING bool_or(r.lesson) OR (count(DISTINCT r.conversation)>=2 AND count(DISTINCT r.body)>=2)
+ORDER BY bool_or(r.lesson) DESC,count(DISTINCT r.conversation) DESC,k.record_code LIMIT 3;

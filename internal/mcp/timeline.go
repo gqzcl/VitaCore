@@ -68,6 +68,7 @@ func (s *Server) timeline(ctx context.Context, _ *mcp.CallToolRequest, in timeli
 	for _, l := range out.Links {
 		fmt.Fprintf(&b, "- %s → %s → %s\n", l.From, l.Relation, l.To)
 	}
+	writeArchiveRefs(&b, out.Archives)
 	return textResult(b.String()), out, nil
 }
 func (s *Server) linkMemory(ctx context.Context, _ *mcp.CallToolRequest, in memory.Link) (*mcp.CallToolResult, memory.Link, error) {

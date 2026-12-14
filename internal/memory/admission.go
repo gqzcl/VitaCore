@@ -15,6 +15,7 @@ var (
 	transient   = regexp.MustCompile(`(?i)^(?:小薇[，, ]*)?(?:(?:请|麻烦你)?帮我|能不能帮我|请你|could you |can you |please )(?:看|查|检查|读|执行|跑|搜索|找|打开|解释|总结|整理|测试|重启|给|run|check|open|read|search|explain)`)
 	archiveCue  = regexp.MustCompile(`(?i)(?:写入|记入|收录到|更新|存入|保存到|整理成|加入|补充到|归入).{0,12}(?:知识库|档案|操作手册|SOP)|(?:请|帮我|需要)归档|(?:add|save|update).{0,20}(?:knowledge base|archive|runbook)`)
 	lessonCue   = regexp.MustCompile(`(?i)经验是|教训是|解决办法是|有效的做法|修复方法|解决了|验证有效|这次踩坑|失败后改用|以后遇到|重试前|下次遇到|worked after|the fix was|lesson learned`)
+	everydayCue = regexp.MustCompile(`^(?:小薇[，, ]*)?(?:我(?:们)?|咱们)?(?:刚才|刚刚|今天|昨天|昨晚|今晚|今早|下午|傍晚|早上)(?:我(?:们)?|咱们)?(?:和你|跟你|又|一起|刚|终于|在.{1,8}?)?(?:散了步|散步回来了|看到了|看见了|遇到了|聊了|听了|吃了|喝了|做了|拍到了|捡到了|陪.{1,8}了|笑了)`)
 	eventCue    = regexp.MustCompile(`(?i)我们.{0,16}(一起|完成|做了|解决|去了)|我.{0,16}(完成了|做了|去了|参加了|通过了|拿到|很开心|很难过|终于|决定了)|成功了|已经.{0,12}(好|完成|解决)了|我们约定|we (?:finished|visited|agreed|fixed)|i (?:went|finished|visited)`)
 	durableCue  = regexp.MustCompile(`(?i)以后都|今后都|我的习惯|我希望以后|我(?:更)?喜欢|请记住|我习惯|我偏好|我决定|我住在|我搬到|我使用|我改用|I (?:live|moved|prefer|use|like|decided)|remember that`)
 )
@@ -56,6 +57,10 @@ func userMaterial(turns []sqlcgen.ConversationTurn) string {
 	return strings.Join(texts, "\n")
 }
 
+func everydayMoment(text string) bool {
+	return !strings.ContainsAny(text, "?？") && !strings.Contains(text, "如果") && everydayCue.MatchString(text)
+}
+
 func disposition(turns []sqlcgen.ConversationTurn, b ExtractedBatch) ExtractedBatch {
 	text := userMaterial(turns)
 	if b.Method == "" {
@@ -94,7 +99,7 @@ func disposition(turns []sqlcgen.ConversationTurn, b ExtractedBatch) ExtractedBa
 	}
 	if b.Kind == routeLesson || lessonCue.MatchString(text) {
 		b.Kind, b.Reason = routeLesson, "含处理条件和结果的经验，尚未晋升为规则"
-	} else if b.Kind == routeEvent || eventCue.MatchString(text) || durableCue.MatchString(text) {
+	} else if b.Kind == routeEvent || everydayMoment(text) || eventCue.MatchString(text) || durableCue.MatchString(text) {
 		b.Kind, b.Reason = routeEvent, "发生过的事情、反馈或约定"
 	} else {
 		for _, t := range turns {
