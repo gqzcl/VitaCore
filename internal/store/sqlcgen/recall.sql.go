@@ -20,7 +20,7 @@ WITH visible AS NOT MATERIALIZED (
         e.source_session_id AS session_key,coalesce(e.thematic_scope='lesson',false) AS lesson
  FROM memory_episodes e
  WHERE e.tenant_id=$1 AND e.scope_domain=ANY($2::text[])
- AND e.trust_state IN ('verified','corroborated') AND e.lifecycle_state='active'
+ AND e.trust_state IN ('verified','corroborated') AND e.lifecycle_state='active' AND e.thematic_scope<>'impression'
  AND e.disclosure_channel='explicit' AND (e.mention_policy='proactive_ok' OR
   (e.mention_policy='explicit_ask_only' AND length($3::text)>=2
    AND strpos(lower(e.summary_text),lower($3::text))>0))
@@ -257,7 +257,7 @@ ranks AS (
         COALESCE(min(rnk) FILTER (WHERE arm = 'temporal'), 0)::INT AS temporal_rank
     FROM arm_hits GROUP BY kind, id
 )
-SELECT e.episode_id AS item_id, 'episode'::TEXT AS item_kind, e.scope_domain, e.summary_text AS content,
+SELECT e.episode_id AS item_id, (CASE WHEN e.thematic_scope='impression' THEN 'impression' ELSE 'episode' END)::TEXT AS item_kind, e.scope_domain, e.summary_text AS content,
        e.disclosure_channel, e.mention_policy, r.lexical_rank, r.semantic_rank, r.graph_rank, r.temporal_rank,
        e.occurred_at AS time_start, NULL::TIMESTAMPTZ AS time_end,
        e.source_session_id, e.source_trust_tier, COALESCE(e.thematic_scope='lesson', false)::BOOLEAN AS is_lesson,

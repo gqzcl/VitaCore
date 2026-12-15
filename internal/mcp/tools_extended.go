@@ -24,7 +24,7 @@ var (
 func (s *Server) registerExtendedTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
-		Description: "Proactively call bootstrap_session({}) once at the start of every new conversation, before the first reply. Loads the active persona and scoped memory briefing. Optional model_id selects voice calibration. Omit mode unless the user explicitly requests a mode.",
+		Description: "Proactively call bootstrap_session({}) once at the start of every new conversation, before the first reply. Loads the active persona, recent memories, impressions and habit trials in scope. Optional model_id selects voice calibration. Omit mode unless the user explicitly requests a mode.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.bootstrapSession)
@@ -35,7 +35,7 @@ func (s *Server) registerExtendedTools() {
 	}, s.commitMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "memory_briefing",
-		Description: "Read pinned mental models, verified facts, and active dead ends for orientation on a topic. Use recall_memory for a specific remembered detail.",
+		Description: "Read recent memories, tentative impressions, habit trials, pinned models, verified facts and dead ends for orientation on a topic. Use recall_memory for a specific remembered detail.",
 		InputSchema: enumSchema[briefingInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.memoryBriefing)
@@ -195,6 +195,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		result.BriefingDegraded = true
 		if s.deps.Governance != nil {
 			if brief, err := s.loadBriefing(budget, in.briefingInput); err == nil {
+				result.Continuity = brief.Continuity
 				result.Practices = brief.Practices
 				result.PracticeDegraded = brief.PracticeDegraded
 				result.ActiveScopes = brief.ActiveScopes
@@ -232,7 +233,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 			result.CaptureStatus = "client_managed"
 			note = "本目录由 Codex 管理采集，以本轮钩子信号为准。已暂存勿重复提交，无信号时用 commit_memory 补交重要内容。"
 		}
-		result.RecommendedNext += "\n\n" + note + " 尊重不记录要求。回忆过去主动用 recall_memory。记录时用 record_insight 区分 memory（认知）、fact（结构化事实）、event（经历）、lesson（经验）；独立文档先 kb_search。摘要写全背景、经过、结果与不确定性，脱离原件仍能读懂。"
+		result.RecommendedNext += "\n\n" + note + " 尊重不记录要求。回忆过去主动用 recall_memory。记录时用 record_insight 区分 memory（认知）、fact（结构化事实）、event（经历）、lesson（经验）、impression（可修正印象）；独立文档先 kb_search。摘要写全背景、经过、结果与不确定性，脱离原件仍能读懂。"
 	}
 	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }

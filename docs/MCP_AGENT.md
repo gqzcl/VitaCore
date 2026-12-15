@@ -6,7 +6,7 @@
 
 - 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 12 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表。返回的 `content` 可直接阅读，`structuredContent.routes` 可供程序使用。
-- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出30 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 35 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
+- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 31 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 35 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
 ## 人格预览
@@ -101,3 +101,23 @@
 先用 `memory_timeline` 找到可见节点。调用 `link_memory` 时，`continues` 从后一次经历指向同一件事的前一次经历。只有确定是延续时才关联。`supports` 和 `challenges` 从记录实际条件和结果的经历指向受检验的经验。同一对节点只能记录一种结果。出现反例时，先复核适用条件，确认原经验需要修正再用新经验 `corrects` 旧经验。
 
 显式主题召回最多展示四条两端均已展示的实践关联，优先展示反例。以 `anchor_id` 查看时间线可追溯两跳，按需带上原主题来匹配需明确询问的经验。支持和反例数只覆盖当前返回的节点，受窗口、权限和条数限制。`events_only` 不展开关联。
+
+## 近期记忆和印象
+
+`bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 按发生时间选最近 7 天的三条热记忆，以及 7 到 30 天内优先级最高的一条温记忆。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 150 字的节选。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。无痕、纯人格预览和带历史时段的主题不附这组三类当前内容。
+
+用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实，不用于自动代理指导。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
+
+## 试用新的习惯
+
+先读 `memory_briefing`，查看 `practice_trials`。`vitacore_guide` 预检后通过 `vitacore_write` 提交。下例试用七天。
+
+```json
+{"action":"practice_trial","params":{"operation":"start","scope_domain":"general","occasion":"correction","method":"review_impression","days":7,"expected_revision":0}}
+```
+
+可从 `resume`、`decision`、`finish`、`correction` 选择触发场景，从 `check_context`、`verify_result`、`seek_exception`、`review_impression`、`find_thread` 选择方法。每个域同时最多两项，包含待复核与已保留项目。时长 1 到 30 天。后续操作带原 `scope_domain`、`trial_id` 和最新 `expected_revision`。版本冲突时先重读。
+
+- `observe` 需要 `result` 和 `evidence_id`。实际执行后，把条件、做法与效果记为同域 `memory` 或 `lesson`，仅使用适合主动提及的材料。结果选 `helpful`、`mixed` 或 `unhelpful`。没有实际结果就不登记。回执含有效计数和最多四个近期依据 ID，可按 ID 回查时间线。
+- `trying` 到期后变为 `review`，暂停方法提示。核对效果和反例后可用 `keep` 保留，需要至少一条仍然可见且有帮助的本轮依据。依据失效后可能回到 `review`。
+- `adjust` 重新指定场景、方法、天数，新一轮单独统计。`drop` 放弃并退出简报。不会自动晋升或修改人格。

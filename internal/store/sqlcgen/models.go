@@ -746,12 +746,34 @@ type PersonaRevision struct {
 	SyncedAt        pgtype.Timestamptz `json:"synced_at"`
 }
 
+type PracticeFeedback struct {
+	TrialID     uuid.UUID `json:"trial_id"`
+	RoundNo     int32     `json:"round_no"`
+	EpisodeID   uuid.UUID `json:"episode_id"`
+	Result      string    `json:"result"`
+	ContentHash []byte    `json:"content_hash"`
+}
+
 type PracticeSetting struct {
 	TenantID  string             `json:"tenant_id"`
 	Habit     string             `json:"habit"`
 	Intensity string             `json:"intensity"`
 	Revision  int32              `json:"revision"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PracticeTrial struct {
+	TrialID     uuid.UUID          `json:"trial_id"`
+	TenantID    string             `json:"tenant_id"`
+	ScopeDomain string             `json:"scope_domain"`
+	Occasion    string             `json:"occasion"`
+	Method      string             `json:"method"`
+	Status      string             `json:"status"`
+	Revision    int32              `json:"revision"`
+	RoundNo     int32              `json:"round_no"`
+	StartedAt   pgtype.Timestamptz `json:"started_at"`
+	EndsAt      pgtype.Timestamptz `json:"ends_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type ProxyBypassFingerprint struct {

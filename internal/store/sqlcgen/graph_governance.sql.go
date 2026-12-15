@@ -945,6 +945,7 @@ WHERE g.tenant_id = $1
   AND g.trust_state IN ('verified', 'corroborated')
   AND g.valid_period @> now()
   AND upper_inf(g.system_period)
+  AND g.disclosure_channel='explicit' AND g.mention_policy='proactive_ok'
 ORDER BY g.confidence DESC, g.proof_count DESC, g.created_at DESC
 LIMIT $3
 `

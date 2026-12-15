@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vitacore/vitacore/internal/memory"
 )
 
 // Input-only validation. No DB access, embedding, or side effects. Forward the
@@ -84,6 +85,12 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 			return errors.New("L0 persona and immutable rules are read-only")
 		}
 		return checkForgetTarget(str("memory_id"), str("claim"), str("session_id"))
+	case "practice_trial":
+		var in memory.TrialInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.Validate()
 	case "set_practice":
 		if v, ok := p["expected_revision"].(float64); !ok || v < 0 {
 			return errors.New("expected_revision must be nonnegative")

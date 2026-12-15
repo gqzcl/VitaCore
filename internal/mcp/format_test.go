@@ -86,3 +86,22 @@ func TestPracticePromptBoundaries(t *testing.T) {
 		t.Fatal("missing revision for disabled habit")
 	}
 }
+
+func TestContinuitySections(t *testing.T) {
+	c := core.Continuity{Recent: []core.BriefMemory{{Summary: "最近一起做的事", Tier: "hot"}}, Impressions: []core.BriefMemory{{Summary: "有待核对的看法"}}, Trials: []core.Trial{{Status: "review", ID: "review-id"}}}
+	r := core.BootstrapSessionResult{Continuity: c, CompiledShell: "静态人格"}
+	for _, s := range []string{formatBootstrapText(r, true, nil), formatBriefingText(core.MemoryBriefing{Continuity: c})} {
+		for _, want := range []string{"最近一起做的事", "暂时判断", "有待核对的看法", "暂停待复核", "review-id"} {
+			if !strings.Contains(s, want) {
+				t.Fatal(s)
+			}
+		}
+	}
+	if s := formatBootstrapText(r, false, nil); strings.Contains(s, "最近一起") || strings.Contains(s, "有待核对") || strings.Contains(s, "review-id") {
+		t.Fatal(s)
+	}
+	in := insightInput{Kind: "impression"}
+	if err := in.normalizeKind(); err != nil || in.ThematicScope != "impression" || in.MentionPolicy != "explicit_ask_only" {
+		t.Fatal(in, err)
+	}
+}

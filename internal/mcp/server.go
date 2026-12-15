@@ -169,7 +169,7 @@ func NewServer(deps Dependencies) *Server {
 		Name:        "record_insight",
 		Description: "Remember a grounded fact, experience or lesson. Recall first to avoid duplicates. Fact conflicts require review. Use KB tools for standalone reference documents.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
-			"kind":               {description: "memory (standalone conclusion), fact (grounded triple), event (shared experience), or lesson (reusable method). For documents use kb_search/KB tools.", values: []any{"memory", "fact", "event", "lesson"}},
+			"kind":               {description: "memory (standalone conclusion), fact (grounded triple), event (shared experience), lesson (reusable method), or impression (tentative view of owner, include basis and limits). For documents use kb_search/KB tools.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
 			"mention_policy":     {description: "Default explicit_ask_only. Use proactive_ok if safe to bring up unprompted; implicit_only for silent use.", values: []any{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}},
 		}),
@@ -247,11 +247,11 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 }
 
 type insightInput struct {
-	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method. For documents use kb_search and KB tools."`
+	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method; impression for a tentative view of the owner. For documents use kb_search and KB tools."`
 	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
 	Summary           string     `json:"summary" jsonschema:"Self-contained account. Include context, stated reason, outcome and caveats. Never depend on a file path."`
 	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Domain (general, work, project, knowledge, personal_life; default general)."`
-	ThematicScope     string     `json:"thematic_scope,omitempty" jsonschema:"Optional sub-topic (auto-set when kind is memory, event, or lesson)."`
+	ThematicScope     string     `json:"thematic_scope,omitempty" jsonschema:"Optional sub-topic (auto-set for memory, impression, event or lesson)."`
 	SessionID         string     `json:"session_id,omitempty" jsonschema:"Optional stable session ID for grouping and cross-session synthesis."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
 	MentionPolicy     string     `json:"mention_policy,omitempty"`
@@ -276,12 +276,12 @@ func (in *insightInput) normalizeKind() error {
 		if strings.TrimSpace(in.SubjectEntity) == "" || strings.TrimSpace(in.Predicate) == "" || strings.TrimSpace(in.ObjectValue) == "" {
 			return errors.New("kind=fact requires subject_entity, predicate and object_value")
 		}
-	case "memory", "event", "lesson":
+	case "memory", "event", "lesson", "impression":
 		if in.SubjectEntity != "" || in.Predicate != "" || in.ObjectValue != "" || in.ValidFrom != nil || in.ValidTo != nil {
-			return errors.New("memory/event/lesson uses occurred_at, not fact fields")
+			return errors.New("memory/event/lesson/impression uses occurred_at, not fact fields")
 		}
-		if in.Kind == "memory" {
-			in.ThematicScope = "memory"
+		if in.Kind == "memory" || in.Kind == "impression" {
+			in.ThematicScope = in.Kind
 		} else if in.Kind == "event" {
 			in.ThematicScope = "shared_experience"
 		} else {
@@ -291,7 +291,7 @@ func (in *insightInput) normalizeKind() error {
 			in.MentionPolicy = "explicit_ask_only"
 		}
 	default:
-		return errors.New("use memory, fact, event or lesson; for an archive start with kb_search")
+		return errors.New("use memory, fact, event, impression or lesson; for an archive start with kb_search")
 	}
 	if in.OccurredAt != nil && in.Predicate != "" {
 		return errors.New("use valid_from and valid_to for facts")

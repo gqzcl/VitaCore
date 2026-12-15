@@ -54,7 +54,7 @@ func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic
 				stamp := value.Time.In(loc)
 				return &stamp
 			}
-			if item.Kind == "episode" {
+			if item.Kind == "episode" || item.Kind == "impression" {
 				item.OccurredAt = local(row.TimeStart)
 			} else {
 				item.ValidFrom, item.ValidTo = local(row.TimeStart), local(row.TimeEnd)

@@ -181,6 +181,7 @@ type Practice struct {
 
 // MemoryBriefing summarizes current context and optional review suggestions.
 type MemoryBriefing struct {
+	Continuity
 	Practices        []Practice        `json:"practices,omitempty"`
 	PracticeDegraded bool              `json:"practice_degraded,omitempty"`
 	ReviewDegraded   bool              `json:"review_degraded,omitempty"`
@@ -437,6 +438,7 @@ type PersonaExporter interface {
 
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
+	Continuity
 	Practices        []Practice        `json:"practices,omitempty"`
 	PracticeDegraded bool              `json:"practice_degraded,omitempty"`
 	Reviews          []ArchiveReview   `json:"archive_reviews,omitempty"`

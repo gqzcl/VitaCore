@@ -13,6 +13,7 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
+	"practice_trial":  {TitleZH: "试用新习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "组合触发情境与方法，限期试用并复核实际效果", WhenToUseZH: "先读 memory_briefing。observe 关联本轮新记录，keep 须到期且有正向依据。", ParamsSummaryZH: "operation、scope_domain、expected_revision、trial_id、occasion、method、days、result、evidence_id"},
 	"set_practice":    {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对版本，首次设置用 0", ParamsSummaryZH: "habit、intensity、expected_revision"},
 	"memory_timeline": {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "回顾经过和追溯记忆来源", ParamsSummaryZH: "query、anchor_id、time_window、limit"},
 	"link_memory":     {TitleZH: "关联记忆", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "关联同域的经历、记忆和经验", WhenToUseZH: "补充已有资料之间的关系，不凭先后推断因果", ParamsSummaryZH: "from、to、relation (derived_from、related、corrects、reported_cause、continues、supports、challenges)"},
@@ -67,7 +68,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "write",
 		FunctionSummaryZH: "写入一条原子事实、长期偏好或关系三元组；内部会自动过 Memory Defense 脱敏与墓碑防回流检查。无排他冲突时默认直接生效（verified），排他事实冲突时暂存为 candidate。",
 		WhenToUseZH:       "用户明确要求「记住这个」「以后按这个习惯来」或沉淀单条确切决策时使用；若需更新/纠偏已有记忆请改用 update_memory，整段对话归纳请用 commit_memory，长文档请用 kb_create_record。",
-		ParamsSummaryZH:   "summary（必填）、kind（memory / fact / event / lesson）、mention_policy（proactive_ok / implicit_only / explicit_ask_only / never_cross_domain）、disclosure_channel（explicit / subconscious）、scope_domain、occurred_at、importance_score / arousal_score（0.0–1.0）、subject/predicate/object（fact 必填三元组）",
+		ParamsSummaryZH:   "summary（必填）、kind（memory / fact / event / lesson / impression）、mention_policy（proactive_ok / implicit_only / explicit_ask_only / never_cross_domain）、disclosure_channel（explicit / subconscious）、scope_domain、occurred_at、importance_score / arousal_score（0.0–1.0）、subject/predicate/object（fact 必填三元组）",
 	},
 	"update_memory": {
 		TitleZH:           "直接修正/取代已有记忆",

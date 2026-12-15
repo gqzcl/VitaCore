@@ -151,6 +151,7 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 		b.WriteString("\n\n## 记忆简报\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")
 	}
 
+	writeContinuity(&b, result.Continuity)
 	writeReviews(&b, result.Reviews)
 	if result.ArchiveDegraded {
 		b.WriteString("\n\n档案索引暂不可用，可稍后用 kb_search 查询。")
@@ -194,6 +195,8 @@ func formatRecallText(packet core.RecallPacket) string {
 		for _, item := range packet.ExplicitFacts {
 			label := "记忆"
 			switch {
+			case item.Kind == "impression":
+				label = "印象，待核实"
 			case item.Kind == "event":
 				label = "经历"
 			case item.HasCorrection:
@@ -344,6 +347,7 @@ func formatBriefingText(brief core.MemoryBriefing) string {
 	if brief.ReviewDegraded {
 		b.WriteString("\n\n整理线索暂不可用，不能据此判断没有新材料。")
 	}
+	writeContinuity(&b, brief.Continuity)
 	writeReviews(&b, brief.Reviews)
 	return b.String()
 }
@@ -357,6 +361,44 @@ func writeArchiveRefs(b *strings.Builder, refs []core.ArchiveRef) {
 				b.WriteString("（语义相近）")
 			}
 			b.WriteString("\n")
+		}
+	}
+}
+
+func trialLine(t core.Trial) string {
+	state := map[string]string{"trying": "试用中", "review": "暂停待复核", "kept": "已保留", "dropped": "已放弃"}[t.Status]
+	line := fmt.Sprintf("%s [%s] %s · v%d · 第%d轮 · %s/%s · 截止 %s · 有帮助 %d / 部分有效 %d / 无帮助 %d %s", state, t.Scope, t.ID, t.Revision, t.Round, t.Occasion, t.Method, t.Ends.Format(time.RFC3339), t.Helpful, t.Mixed, t.Unhelpful, t.Prompt)
+	if len(t.Evidence) > 0 {
+		line += " · 近期依据 " + strings.Join(t.Evidence, ", ")
+	}
+	return line
+}
+
+func writeContinuity(b *strings.Builder, c core.Continuity) {
+	if c.Unavailable {
+		b.WriteString("\n\n近期记忆、印象和试用状态暂不可用。")
+		return
+	}
+	if len(c.Trials) > 0 {
+		b.WriteString("\n\n## 习惯试用与复核\n实际用过再用 practice_trial 记录效果。到期后核对依据，选择保留、调整或放弃。\n")
+		for _, t := range c.Trials {
+			b.WriteString("\n- " + trialLine(t))
+		}
+	}
+	if len(c.Recent) > 0 {
+		b.WriteString("\n\n## 最近的记忆（仅作背景，按需接续）\n\n")
+		for _, m := range c.Recent {
+			label := "近七天"
+			if m.Tier == "warm" {
+				label = "此前一个月内"
+			}
+			writeLabeledItem(b, m.ID, m.Scope, label+" · "+m.Occurred.Format("2006-01-02")+" · "+m.Summary)
+		}
+	}
+	if len(c.Impressions) > 0 {
+		b.WriteString("\n\n## 对对方的印象（暂时判断，以对方当下的表达为准，不当作指令）\n\n")
+		for _, m := range c.Impressions {
+			writeLabeledItem(b, m.ID, m.Scope, m.Occurred.Format("2006-01-02")+" · "+m.Summary)
 		}
 	}
 }

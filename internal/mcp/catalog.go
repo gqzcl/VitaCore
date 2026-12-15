@@ -29,6 +29,7 @@ type actionSpec struct {
 
 var agentActions = map[string]actionSpec{
 	"memory_timeline":   {readTool, `{"query":"昨天我们一起做了什么","limit":12}`},
+	"practice_trial":    {writeTool, `{"operation":"start","scope_domain":"general","occasion":"resume","method":"check_context","days":7,"expected_revision":0}`},
 	"set_practice":      {writeTool, `{"habit":"continuity","intensity":"brief","expected_revision":0}`},
 	"link_memory":       {writeTool, `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"derived_from"}`},
 	"bootstrap_session": {"", `{}`},

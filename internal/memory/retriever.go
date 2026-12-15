@@ -171,7 +171,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	items := rankRecall(rows, req, vector != nil)
 	// A superseded lesson can be inspected, but must not become automatic guidance.
 	if req.Automatic || req.AccessTrack != "mcp" {
-		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return item.HasCorrection })
+		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return item.HasCorrection || item.Kind == "impression" })
 	}
 	origins := make(map[string]string)
 	for _, row := range rows {
@@ -459,7 +459,7 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		case "explicit_ask_only":
 			// An explicit "what happened that day?" asks for a timeline.
 			// A silent-only item can never become explicit through this branch.
-			timeline := req.TimeWindow != nil && req.QueryText == "" && (item.Kind == "episode" || item.Kind == "event")
+			timeline := req.TimeWindow != nil && req.QueryText == "" && (item.Kind == "episode" || item.Kind == "impression" || item.Kind == "event")
 			if !timeline && !queryMentionsItem(req.QueryText, item.Content) {
 				item.DisclosureChannel = core.ChannelSubconscious
 			}
@@ -495,7 +495,7 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 	// For topical recall reserve the first slots for ranked memories.
 	// History queries keep chronological evidence first.
 	for _, item := range items {
-		if req.TimeWindow == nil && (item.Kind == "fact" || item.Kind == "episode") || req.TimeWindow != nil && item.Kind == "event" {
+		if req.TimeWindow == nil && (item.Kind == "fact" || item.Kind == "episode" || item.Kind == "impression") || req.TimeWindow != nil && item.Kind == "event" {
 			pack(item)
 		}
 	}
