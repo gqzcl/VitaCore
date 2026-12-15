@@ -195,6 +195,8 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		result.BriefingDegraded = true
 		if s.deps.Governance != nil {
 			if brief, err := s.loadBriefing(budget, in.briefingInput); err == nil {
+				result.Practices = brief.Practices
+				result.PracticeDegraded = brief.PracticeDegraded
 				result.ActiveScopes = brief.ActiveScopes
 				result.MentalModels = brief.MentalModels
 				result.KeyFacts = brief.KeyFacts

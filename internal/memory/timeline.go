@@ -14,6 +14,8 @@ import (
 )
 
 type Node struct {
+	Supports   int       `json:"supporting_events,omitempty"`
+	Challenges int       `json:"challenging_events,omitempty"`
 	ID         string    `json:"id"`
 	Kind       string    `json:"kind"`
 	Scope      string    `json:"scope"`
@@ -22,11 +24,8 @@ type Node struct {
 	RecordedAt time.Time `json:"recorded_at"`
 	Basis      string    `json:"time_basis,omitempty"`
 }
-type Link struct {
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Relation string `json:"relation"`
-}
+type Link = core.MemoryLink
+
 type Timeline struct {
 	Archives []core.ArchiveRef `json:"archives,omitempty"`
 	Nodes    []Node            `json:"nodes"`
@@ -109,6 +108,24 @@ func (s *Service) ReadTimeline(ctx context.Context, scopes []string, query, anch
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
+	// Count only evidence visible in this particular result, never hidden or out-of-window events.
+	for i := range out.Nodes {
+		n := &out.Nodes[i]
+		if n.Kind != "lesson" {
+			continue
+		}
+		for _, l := range out.Links {
+			if l.To != n.ID {
+				continue
+			}
+			switch l.Relation {
+			case "supports":
+				n.Supports++
+			case "challenges":
+				n.Challenges++
+			}
+		}
+	}
 	// Only an explicitly selected and visible anchor can suggest current reading.
 	if anchor != "" && !eventsOnly && window == nil {
 		for _, n := range out.Nodes {
@@ -137,7 +154,7 @@ func (s *Service) LinkMemory(ctx context.Context, scopes []string, link Link) er
 		return errors.New("two different IDs required")
 	}
 	switch link.Relation {
-	case "derived_from", "related", "corrects", "reported_cause":
+	case "derived_from", "related", "corrects", "reported_cause", "continues", "supports", "challenges":
 	default:
 		return errors.New("invalid relation")
 	}
@@ -148,13 +165,26 @@ func (s *Service) LinkMemory(ctx context.Context, scopes []string, link Link) er
 		}
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memory_chain_nodes x JOIN memory_chain_nodes y USING(tenant_id,scope_domain)
- WHERE x.tenant_id=$1 AND x.id=$2 AND y.id=$3 AND x.scope_domain=ANY($4::text[]))`, tenant, a, b, scopes).Scan(&ok); err != nil {
+ WHERE x.tenant_id=$1 AND x.id=$2 AND y.id=$3 AND x.scope_domain=ANY($4::text[])
+ AND CASE WHEN $5='continues' THEN x.kind='event' AND y.kind='event' AND x.occurred_at>=y.occurred_at
+ WHEN $5 IN ('supports','challenges') THEN x.kind='event' AND y.kind='lesson'
+ ELSE true END)`, tenant, a, b, scopes, link.Relation).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {
-			return errors.New("both endpoints must be active in the same allowed scope")
+			return errors.New("both endpoints must be active in the same allowed scope with valid kinds and chronology")
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO memory_links(tenant_id,from_id,to_id,relation) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, tenant, a, b, link.Relation)
+		if link.Relation == "continues" {
+			// Equal timestamps are common for coarse dates. Reject cycles even on ties.
+			var cycle bool
+			if err := tx.QueryRow(ctx, `WITH RECURSIVE prior(id) AS (SELECT $2::uuid UNION SELECT l.to_id FROM prior p JOIN memory_links l ON l.tenant_id=$1 AND l.from_id=p.id AND l.relation='continues') SELECT EXISTS(SELECT FROM prior WHERE id=$3)`, tenant, b, a).Scan(&cycle); err != nil {
+				return err
+			}
+			if cycle {
+				return errors.New("continuation would create a cycle")
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO memory_links(tenant_id,from_id,to_id,relation) VALUES($1,$2,$3,$4) ON CONFLICT (tenant_id,from_id,to_id,relation) DO NOTHING`, tenant, a, b, link.Relation)
 		return err
 	})
 }

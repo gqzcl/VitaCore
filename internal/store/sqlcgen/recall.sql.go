@@ -51,12 +51,19 @@ WHERE k.tenant_id=$1 AND k.status='active' AND k.deleted_at IS NULL
   WHERE length(tag.value)>=2 AND strpos(lower(r.body),lower(tag.value))>0
   AND (($3::text='' AND strpos(lower(k.title),lower(tag.value))>0)
        OR strpos(lower($3::text),lower(tag.value))>0))
-), candidates AS (
+), eligible_reviews AS (
  SELECT m.record_code, count(DISTINCT m.conversation)::int AS sessions, bool_or(m.lesson)::boolean AS has_lesson
  FROM matched m
  GROUP BY m.record_code
  HAVING bool_or(m.lesson) OR (count(DISTINCT m.conversation)>=2 AND count(*) FILTER (WHERE m.duplicate_rank=1)>=2)
- ORDER BY has_lesson DESC,sessions DESC,m.record_code LIMIT 3
+), review_order AS (
+ SELECT e.record_code, e.sessions, e.has_lesson, row_number() OVER (ORDER BY e.has_lesson DESC,e.sessions DESC,e.record_code) AS position_no,
+ count(*) OVER () AS total_reviews FROM eligible_reviews e
+), candidates AS (
+ -- Preserve the strongest two; rotate the remaining slot daily on untargeted reads.
+ SELECT record_code,sessions,has_lesson FROM review_order
+ WHERE position_no<=2 OR position_no=3+CASE WHEN $3::text=''
+ THEN (CAST($4 AS date) - DATE '2000-01-01') % greatest(total_reviews-2,1) ELSE 0 END
 ), samples AS (
  SELECT m.record_code, m.current_version, m.updated_at, m.source_id, m.scope_domain, m.body, m.recorded, m.happened, m.basis, m.session_key, m.lesson, m.conversation, m.duplicate_rank, c.sessions,c.has_lesson,
  row_number() OVER (PARTITION BY m.record_code ORDER BY m.lesson DESC,m.recorded DESC,m.source_id) AS sample_rank
@@ -72,9 +79,10 @@ ORDER BY has_lesson DESC,sessions DESC,record_code,sample_rank
 `
 
 type ArchiveReviewHintsParams struct {
-	TenantID      string   `json:"tenant_id"`
-	AllowedScopes []string `json:"allowed_scopes"`
-	Topic         string   `json:"topic"`
+	TenantID      string      `json:"tenant_id"`
+	AllowedScopes []string    `json:"allowed_scopes"`
+	Topic         string      `json:"topic"`
+	ReviewDay     pgtype.Date `json:"review_day"`
 }
 
 type ArchiveReviewHintsRow struct {
@@ -94,7 +102,12 @@ type ArchiveReviewHintsRow struct {
 
 // Count independent, still-visible material. Never persist a second copy of a source.
 func (q *Queries) ArchiveReviewHints(ctx context.Context, arg ArchiveReviewHintsParams) ([]ArchiveReviewHintsRow, error) {
-	rows, err := q.db.Query(ctx, archiveReviewHints, arg.TenantID, arg.AllowedScopes, arg.Topic)
+	rows, err := q.db.Query(ctx, archiveReviewHints,
+		arg.TenantID,
+		arg.AllowedScopes,
+		arg.Topic,
+		arg.ReviewDay,
+	)
 	if err != nil {
 		return nil, err
 	}

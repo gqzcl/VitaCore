@@ -244,6 +244,7 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	if archiveErr != nil {
 		packet.OmittedDiagnostics["archives_unavailable"] = 1
 	}
+	r.attachPracticeLinks(ctx, req, &packet)
 	observeRecall(&packet, rows, req.BudgetTokens)
 	if ctx.Err() != nil {
 		return degraded()

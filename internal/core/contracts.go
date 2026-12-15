@@ -133,8 +133,15 @@ type ArchiveRef struct {
 	Version     int32  `json:"version"`
 }
 
+type MemoryLink struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Relation string `json:"relation"`
+}
+
 // RecallPacket 包含双通道预算打包后的记忆结果与省略诊断。
 type RecallPacket struct {
+	PracticeLinks      []MemoryLink   `json:"practice_links,omitempty"`
 	Archives           []ArchiveRef   `json:"archives,omitempty"`
 	Observations       []Observation  `json:"observations,omitempty"`
 	TimeWindow         *RecallWindow  `json:"time_window,omitempty"`

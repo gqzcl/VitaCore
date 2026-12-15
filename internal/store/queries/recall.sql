@@ -257,12 +257,19 @@ WHERE k.tenant_id=sqlc.arg(tenant_id) AND k.status='active' AND k.deleted_at IS 
   WHERE length(tag.value)>=2 AND strpos(lower(r.body),lower(tag.value))>0
   AND ((sqlc.arg(topic)::text='' AND strpos(lower(k.title),lower(tag.value))>0)
        OR strpos(lower(sqlc.arg(topic)::text),lower(tag.value))>0))
-), candidates AS (
+), eligible_reviews AS (
  SELECT m.record_code, count(DISTINCT m.conversation)::int AS sessions, bool_or(m.lesson)::boolean AS has_lesson
  FROM matched m
  GROUP BY m.record_code
  HAVING bool_or(m.lesson) OR (count(DISTINCT m.conversation)>=2 AND count(*) FILTER (WHERE m.duplicate_rank=1)>=2)
- ORDER BY has_lesson DESC,sessions DESC,m.record_code LIMIT 3
+), review_order AS (
+ SELECT e.*, row_number() OVER (ORDER BY e.has_lesson DESC,e.sessions DESC,e.record_code) AS position_no,
+ count(*) OVER () AS total_reviews FROM eligible_reviews e
+), candidates AS (
+ -- Preserve the strongest two; rotate the remaining slot daily on untargeted reads.
+ SELECT record_code,sessions,has_lesson FROM review_order
+ WHERE position_no<=2 OR position_no=3+CASE WHEN sqlc.arg(topic)::text=''
+ THEN (CAST(sqlc.arg(review_day) AS date) - DATE '2000-01-01') % greatest(total_reviews-2,1) ELSE 0 END
 ), samples AS (
  SELECT m.*, c.sessions,c.has_lesson,
  row_number() OVER (PARTITION BY m.record_code ORDER BY m.lesson DESC,m.recorded DESC,m.source_id) AS sample_rank

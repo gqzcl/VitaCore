@@ -171,15 +171,25 @@ type ArchiveReview struct {
 	HasLesson   bool            `json:"has_lesson"`
 }
 
+// Practice is a versioned selection from the fixed method catalog.
+type Practice struct {
+	Habit     string `json:"habit"`
+	Intensity string `json:"intensity"`
+	Revision  int    `json:"revision"`
+	Prompt    string `json:"prompt,omitempty"`
+}
+
 // MemoryBriefing summarizes current context and optional review suggestions.
 type MemoryBriefing struct {
-	ReviewDegraded bool              `json:"review_degraded,omitempty"`
-	Reviews        []ArchiveReview   `json:"archive_reviews,omitempty"`
-	TenantID       string            `json:"tenant_id"`
-	ActiveScopes   []string          `json:"active_scopes"`
-	MentalModels   []MentalModelPage `json:"mental_models"`
-	KeyFacts       []MemoryItem      `json:"key_facts"`
-	DeadEnds       []GraveyardEntry  `json:"dead_ends"`
+	Practices        []Practice        `json:"practices,omitempty"`
+	PracticeDegraded bool              `json:"practice_degraded,omitempty"`
+	ReviewDegraded   bool              `json:"review_degraded,omitempty"`
+	Reviews          []ArchiveReview   `json:"archive_reviews,omitempty"`
+	TenantID         string            `json:"tenant_id"`
+	ActiveScopes     []string          `json:"active_scopes"`
+	MentalModels     []MentalModelPage `json:"mental_models"`
+	KeyFacts         []MemoryItem      `json:"key_facts"`
+	DeadEnds         []GraveyardEntry  `json:"dead_ends"`
 }
 
 // MemoryEditProposalInput stages a controlled memory revision proposal for human review.
@@ -427,6 +437,8 @@ type PersonaExporter interface {
 
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
+	Practices        []Practice        `json:"practices,omitempty"`
+	PracticeDegraded bool              `json:"practice_degraded,omitempty"`
 	Reviews          []ArchiveReview   `json:"archive_reviews,omitempty"`
 	CaptureStatus    string            `json:"capture_status,omitempty"`
 	Persona          PersonaContext    `json:"persona"`

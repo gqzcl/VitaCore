@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/pgvector/pgvector-go"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/store"
@@ -71,7 +72,7 @@ func (s *Service) archiveReviews(ctx context.Context, tenant string, scopes []st
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer cancel()
-	rows, err := sqlcgen.New(s.pool).ArchiveReviewHints(ctx, sqlcgen.ArchiveReviewHintsParams{TenantID: tenant, AllowedScopes: scopes, Topic: topic})
+	rows, err := sqlcgen.New(s.pool).ArchiveReviewHints(ctx, sqlcgen.ArchiveReviewHintsParams{TenantID: tenant, AllowedScopes: scopes, Topic: topic, ReviewDay: pgtype.Date{Time: time.Now(), Valid: true}})
 	if err != nil {
 		return nil, err
 	}

@@ -141,6 +141,7 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 	if !includeMemory {
 		return b.String()
 	}
+	writePractices(&b, result.Practices, false, result.PracticeDegraded)
 	if len(result.ActiveScopes) > 0 {
 		b.WriteString("\n\n当前记忆范围 · " + strings.Join(result.ActiveScopes, ", "))
 	}
@@ -212,6 +213,9 @@ func formatRecallText(packet core.RecallPacket) string {
 			}
 		}
 	}
+	for _, l := range packet.PracticeLinks {
+		fmt.Fprintf(&b, "- %s → %s → %s\n", l.From, l.Relation, l.To)
+	}
 	if len(packet.Archives) > 0 {
 		wroteAny = true
 		writeArchiveRefs(&b, packet.Archives)
@@ -266,6 +270,20 @@ func formatRecallText(packet core.RecallPacket) string {
 	return b.String()
 }
 
+func writePractices(b *strings.Builder, settings []core.Practice, details, degraded bool) {
+	if degraded {
+		b.WriteString("\n\n习惯设置暂不可用。")
+		return
+	}
+	for _, p := range settings {
+		if details {
+			fmt.Fprintf(b, "\n\n习惯 %s · %s · v%d %s", p.Habit, p.Intensity, p.Revision, p.Prompt)
+		} else if p.Prompt != "" {
+			b.WriteString("\n\n日常习惯 · " + p.Prompt)
+		}
+	}
+}
+
 func writeReviews(b *strings.Builder, reviews []core.ArchiveReview) {
 	if len(reviews) == 0 {
 		return
@@ -316,6 +334,7 @@ func writeReviews(b *strings.Builder, reviews []core.ArchiveReview) {
 func formatBriefingText(brief core.MemoryBriefing) string {
 	var b strings.Builder
 	b.WriteString("# 主题记忆简报")
+	writePractices(&b, brief.Practices, true, brief.PracticeDegraded)
 	if len(brief.ActiveScopes) > 0 {
 		fmt.Fprintf(&b, "\n\n生效域：%s", strings.Join(brief.ActiveScopes, ", "))
 	}

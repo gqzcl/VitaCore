@@ -13,8 +13,9 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
+	"set_practice":    {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对版本，首次设置用 0", ParamsSummaryZH: "habit、intensity、expected_revision"},
 	"memory_timeline": {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "回顾经过和追溯记忆来源", ParamsSummaryZH: "query、anchor_id、time_window、limit"},
-	"link_memory":     {TitleZH: "关联记忆", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "关联同域的经历、记忆和经验", WhenToUseZH: "补充已有资料之间的关系，不凭先后推断因果", ParamsSummaryZH: "from、to、relation (derived_from、related、corrects、reported_cause)"},
+	"link_memory":     {TitleZH: "关联记忆", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "关联同域的经历、记忆和经验", WhenToUseZH: "补充已有资料之间的关系，不凭先后推断因果", ParamsSummaryZH: "from、to、relation (derived_from、related、corrects、reported_cause、continues、supports、challenges)"},
 	guideTool:         {TitleZH: "操作指南与参数预检", Group: "session", AccessMode: "read", FunctionSummaryZH: "按操作返回真实输入结构、调用示例与写入规范，预检不执行操作。", WhenToUseZH: "首次使用某项操作或检查草稿时调用。", ParamsSummaryZH: "留空列出操作，action 查询用法，另传 params 检查输入。"},
 	readTool:          {TitleZH: "扩展查询", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "查询图谱、避坑记录、档案分类、版本与提案。", WhenToUseZH: "常规召回与档案搜索不足时调用。", ParamsSummaryZH: "action 选择只读操作，params 为参数对象。"},
 	writeTool:         {TitleZH: "档案写入与记忆整理", Group: "kb_write", AccessMode: "write", FunctionSummaryZH: "创建或更新档案、追加时间线、提交记忆提案与整理任务。", WhenToUseZH: "先搜索和阅读相关档案，按主题整理后写入。", ParamsSummaryZH: "action 和 params。创建指定 category_slug，更新提供 expected_version。"},

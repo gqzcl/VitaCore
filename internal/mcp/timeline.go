@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/memory"
-	"strings"
-	"time"
 )
 
 type timelineInput struct {
@@ -21,14 +22,15 @@ type timelineInput struct {
 }
 
 func (s *Server) registerTimeline() {
+	s.registerPractice()
 	registerTool(s, &mcp.Tool{Name: "memory_timeline", Description: "Read dated experiences and links to memories and lessons. Supply a topic, date, time_window or anchor_id. Reported causes are claims.", InputSchema: enumSchema[timelineInput](map[string]enumProperty{"mode": modeProperty}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}}, s.timeline)
 	registerTool(s, &mcp.Tool{
 		Name:        "link_memory",
-		Description: "Connect two live nodes in one scope with relation derived_from, related, corrects, or reported_cause. Direction: derived/correction/stated-cause to source/old/effect. Never infer causation from sequence.",
+		Description: "Connect live nodes in one scope. continues: later event to prior event. supports/challenges: observed event to tested lesson. derived_from/corrects/reported_cause: conclusion/new/cause to source/old/effect. related for association. Never infer causation from sequence.",
 		InputSchema: enumSchema[memory.Link](map[string]enumProperty{
 			"from":     {description: "UUID of source node (derived item, correction, or stated cause)."},
 			"to":       {description: "UUID of target node (origin/source, old item, or effect)."},
-			"relation": {description: "Relationship type: derived_from (conclusion->source), related, corrects (new->old), or reported_cause (stated cause->effect).", values: []any{"derived_from", "related", "corrects", "reported_cause"}},
+			"relation": {description: "Relationship type: derived_from (conclusion->source), related, corrects (new->old), reported_cause (stated cause->effect), continues (event->previous event), supports/challenges (event->lesson).", values: []any{"derived_from", "related", "corrects", "reported_cause", "continues", "supports", "challenges"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.linkMemory)
@@ -64,6 +66,9 @@ func (s *Server) timeline(ctx context.Context, _ *mcp.CallToolRequest, in timeli
 			basis = "发生时间"
 		}
 		fmt.Fprintf(&b, "- %s %s [%s · %s] %s · %s\n", n.OccurredAt.In(time.Local).Format(time.RFC3339), basis, n.Kind, n.Scope, n.ID, n.Summary)
+		if n.Supports+n.Challenges > 0 {
+			fmt.Fprintf(&b, "  本次可见实践中有 %d 条支持，%d 条反例。核对条件和结果，不能按票数认定经验有效。\n", n.Supports, n.Challenges)
+		}
 	}
 	for _, l := range out.Links {
 		fmt.Fprintf(&b, "- %s → %s → %s\n", l.From, l.Relation, l.To)

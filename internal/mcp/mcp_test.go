@@ -423,9 +423,9 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	}
 	want := map[string]struct{ readOnly, destructive bool }{
 		"recall_memory": {true, false}, "record_insight": {false, false},
-		"update_memory":   {false, false},
-		"memory_forget":   {false, true},
-		"memory_timeline": {true, false}, "link_memory": {false, false},
+		"update_memory": {false, false},
+		"memory_forget": {false, true},
+		"set_practice":  {false, false}, "memory_timeline": {true, false}, "link_memory": {false, false},
 		"memory_briefing": {true, false}, "query_graph": {true, false},
 		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
@@ -490,8 +490,11 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		want["kind"] = []string{"memory", "fact", "event", "lesson"}
 		want["mention_policy"] = []string{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}
 		want["disclosure_channel"] = []string{"explicit", "subconscious"}
+	case "set_practice":
+		want["habit"] = []string{"continuity", "evidence", "curation"}
+		want["intensity"] = []string{"off", "brief", "guided"}
 	case "link_memory":
-		want["relation"] = []string{"derived_from", "related", "corrects", "reported_cause"}
+		want["relation"] = []string{"derived_from", "related", "corrects", "reported_cause", "continues", "supports", "challenges"}
 	case "kb_append_entry":
 		want["entry_kind"] = []string{"log", "note", "milestone", "incident"}
 	case "kb_manage_links":
@@ -757,8 +760,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 38 {
-		t.Fatalf("catalog.Tools = %d, want 38", len(catalog.Tools))
+	if len(catalog.Tools) != 39 {
+		t.Fatalf("catalog.Tools = %d, want 39", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

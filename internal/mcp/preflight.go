@@ -84,6 +84,10 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 			return errors.New("L0 persona and immutable rules are read-only")
 		}
 		return checkForgetTarget(str("memory_id"), str("claim"), str("session_id"))
+	case "set_practice":
+		if v, ok := p["expected_revision"].(float64); !ok || v < 0 {
+			return errors.New("expected_revision must be nonnegative")
+		}
 	case "link_memory":
 		fromID, err := uuid.Parse(str("from"))
 		if err != nil {

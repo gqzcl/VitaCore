@@ -75,3 +75,14 @@ func TestSharedReviewSourceKeepsPerVersionTiming(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPracticePromptBoundaries(t *testing.T) {
+	r := core.BootstrapSessionResult{CompiledShell: "静态人格", Practices: []core.Practice{{Habit: "curation", Intensity: "brief", Revision: 1, Prompt: "有空复核档案"}, {Habit: "evidence", Intensity: "off", Revision: 2}}}
+	s := formatBootstrapText(r, true, nil)
+	if !strings.Contains(s, "有空复核档案") || strings.Contains(s, "evidence") || strings.Contains(formatBootstrapText(r, false, nil), "复核档案") {
+		t.Fatal(s)
+	}
+	if !strings.Contains(formatBriefingText(core.MemoryBriefing{Practices: r.Practices}), "evidence · off · v2") {
+		t.Fatal("missing revision for disabled habit")
+	}
+}

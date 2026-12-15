@@ -192,7 +192,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 - **回顾一个主题** · `recall_memory` 会提示相关的当前档案，`memory_timeline` 支持 `events_only` 单看经历。参见[从一次回忆找到共同成果](docs/KNOWLEDGE_BASE.md#从一次回忆找到共同成果)。
 - **按需调用** · `vitacore_guide` 查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
-- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 27 个完整定义。管理员保留 32 个工具。人类日记限管理员在非工作情境读取。
+- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 30 个完整定义。管理员保留 35 个工具。人类日记限管理员在非工作情境读取。
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
 
 ### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台
@@ -275,3 +275,7 @@ make check-hygiene    # 检查文档与迁移卫生约束
 make test             # 运行全量 Go 测试（含 -race 竞态检测）
 make build-with-web   # 构建前端并生成内嵌 Web 管理台的单一静态二进制 bin/pavo
 ```
+
+### 会话习惯与实践回顾
+
+迁移至 0014 后，MCP 可用 `set_practice` 逐项调整接续经历、检验经验和复核档案的启动提示。初始未启用。`link_memory` 支持记录经历的延续、实践支持与反例。无主题简报每天轮换一个档案复核位置。详见 [MCP 使用指南](docs/MCP_AGENT.md#逐步养成习惯)。

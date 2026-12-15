@@ -746,6 +746,14 @@ type PersonaRevision struct {
 	SyncedAt        pgtype.Timestamptz `json:"synced_at"`
 }
 
+type PracticeSetting struct {
+	TenantID  string             `json:"tenant_id"`
+	Habit     string             `json:"habit"`
+	Intensity string             `json:"intensity"`
+	Revision  int32              `json:"revision"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ProxyBypassFingerprint struct {
 	TenantID        string             `json:"tenant_id"`
 	SessionID       string             `json:"session_id"`
