@@ -175,6 +175,8 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 
 ### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
 
+需要 OAuth 的远程客户端请参阅 [MCP OAuth 2.1 授权、接入和撤销](docs/OAUTH.md)。
+
 普通 Agent 默认看到 **12 个工具**，覆盖原有 27 项操作。先用 `bootstrap_session({})` 启动，再用 `vitacore_guide({})` 选操作。完整参数、预检与兼容接入示例见 [Agent 接入与写入指南](docs/MCP_AGENT.md)。
 
 - **服务端默认情境与客户端绑定（模型免猜 `mode`）**：`mode` / `active_mode` 参数对模型均为可选项。未传时，服务端自动按「客户端连接绑定（`X-Pavo-Mode` 请求头、`/mcp?mode=<id>` 查询参数或 `pavo mcp-stdio --mode`） → 管理员持久化服务端默认情境（`PUT /admin/api/runtime-mode` / Web `#/canon`） → `modes.yaml` `default_mode`」顺序解析，并在 `work_isolated` 或工作工具下强制隔离私域数据。

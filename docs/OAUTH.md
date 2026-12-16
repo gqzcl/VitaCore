@@ -1,0 +1,59 @@
+# VitaCore MCP 的 OAuth 2.1 接入
+
+仅作用于无状态 `/mcp`。一个实例对应一个所有者、一个租户和一个 HTTPS 来源。默认关闭。原有服务端密钥、stdio、legacy 保持原来的认证方式。OAuth 不授予后台、代理或内部接口权限。
+
+## 部署
+
+1. 在 PostgreSQL 18 实例上运行 `make migrate`（0016），为网关和本地 CLI 配置相同的租户、数据库和 `PAVO_OAUTH_ISSUER=https://vita.example.org`。来源只含协议、主机及可选端口。配置不同的强随机 `PAVO_MEMORY_API_KEY` 和 `PAVO_ADMIN_API_KEY`。仅在本机启动网关。
+2. 如已知应用官方回调，用 `PAVO_OAUTH_REDIRECT_URIS` 配置逗号分隔的完整 HTTPS 回调清单。留空允许客户端自助登记 HTTPS 回调，每次授权仍需核对完整地址。任何人都能注册，注册身份未经认证。不要仅凭应用名批准。改变清单前请撤销不再信任的已授权客户端。
+3. 反代示例见 [Nginx 配置](../deploy/oauth-relay.nginx.example)。将 DEVICE_KEY 替换为设备独有的随机 base64url 密钥，AGENT_KEY 替换为服务端记忆密钥，按实际网络修改监听地址。渲染文件仅允许所有者读取，禁止提交。仅用 OAuth 时删除设备密钥匹配块。公网强制 HTTPS，源站保持私有，不记录请求头、表单、查询串，不缓存授权页或令牌响应。不要在这些路径前再加会跳转到网页登录的网关。
+4. 隧道按路径匹配时可使用以下正则。反代仍需独立限制路径，不能把整个网关对外发布。
+
+```text
+^/(mcp|[.]well-known/oauth-(authorization-server|protected-resource(/mcp)?)|oauth/(register|authorize|token|revoke))$
+```
+
+5. 重启网关。检查无凭据 POST /mcp 返回 401 和 WWW-Authenticate，发现地址返回 200，公网 /admin/ 和 /internal/ 不可达。
+
+## 用 Gemini 或其他客户端连接
+
+在 Gemini 网页端 Connected Apps 中添加自定义应用，输入 `https://vita.example.org/mcp`。支持动态注册的客户端无须填写 Mac 密钥。Google 会自行决定账号和地区可用性，参见 [Gemini 自定义应用说明](https://support.google.com/gemini/answer/17209137) 和 [OAuth 接入说明](https://developers.google.com/connected-apps/mcp/oauth)。
+
+看到 VitaCore 同意页后，检查浏览器地址为你自己的 HTTPS 来源，回调地址和应用提供方公布的地址完全一致。确认应用可接收个人数据并操作记忆后，在服务器项目目录用本人终端运行：
+
+```sh
+bin/pavo oauth pin
+```
+
+将输出仅粘贴到 VitaCore 同意页。验证码十分钟有效，仅能用一次。不要发给客户端、聊天机器人或其他人。未主动发起或无法核实回调时点拒绝。授权后可让应用调用 bootstrap_session 验证。客户端是否自动加载人格、自动采集对话取决于客户端实现。
+
+```sh
+bin/pavo oauth list
+bin/pavo oauth revoke CLIENT_ID
+```
+
+list 列出有未过期授权码或授权的客户端。revoke 删除该客户端及其所有授权，无须重启，不影响其他客户端。请限制主机和数据库访问权，能使用该 CLI 的人具备发放验证码的能力。
+
+## API 与授权边界
+
+| 路径 | 行为 |
+|---|---|
+| GET /.well-known/oauth-protected-resource 或同路径追加 /mcp | MCP 资源及授权服务器发现 |
+| GET /.well-known/oauth-authorization-server | 授权端点、认证方式、S256、授权类型 |
+| POST /oauth/register | JSON 动态注册，redirect_uris 必填，最多 8 个 HTTPS 回调。支持 none、client_secret_basic（默认）、client_secret_post。机密客户端的密钥仅返回一次 |
+| GET、POST /oauth/authorize | 仅授权码模式，S256 强制，精确匹配 redirect_uri。同意页需要安全 Cookie 和同源表单提交。授权码 90 秒有效 |
+| POST /oauth/token | 表单提交 authorization_code 和 code_verifier，或 refresh_token。访问令牌 15 分钟，授权最长 30 天，届时重新授权 |
+| POST /oauth/revoke | 以注册时的认证方式提交 token，撤销对应的一组令牌 |
+| POST /mcp | Authorization Bearer，固定 mcp 范围，Agent 权限，沿用现有情境和隐私隔离 |
+
+唯一资源为签发来源加 /mcp。客户端应在授权和换令牌时提供 resource，缺省绑定到本实例的唯一资源；不接受其他目标。令牌仅存摘要。每次刷新立即替换访问和刷新令牌，重复提交旧刷新令牌会撤销该组授权，客户端应串行刷新。无活跃授权且注册超过七天的客户端可能在后续注册时清理。动态注册有限流。
+
+该实现不提供隐式流、密码流、OIDC 身份断言或任意权限范围。设计参考 [MCP 授权规范](https://modelcontextprotocol.io/specification/latest/basic/authorization)。
+
+## 验证与停用
+
+```sh
+PAVO_CONFIG="$PWD/.env" PAVO_TEST_OAUTH_PG=1 go test -race ./internal/oauth ./internal/mcp
+```
+
+PG 测试需有创建 schema 权限，使用随机 schema 验证迁移和回滚。停用时先撤销授权，恢复仅 /mcp 的隧道和原有设备认证，再清空签发来源并重启。仅关闭功能不会删除未过期授权。

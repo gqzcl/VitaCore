@@ -121,6 +121,9 @@ func (s *Server) HTTPHandler() http.Handler {
 		}
 		_, _, principal, ok := s.resolveHTTPAuth(req.Header)
 		if !ok {
+			if issuer := s.deps.Config.OAuthIssuer; issuer != "" && !isLegacy {
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+`/.well-known/oauth-protected-resource/mcp", scope="mcp"`)
+			}
 			http.Error(w, unauthorizedMessage, http.StatusUnauthorized)
 			return
 		}

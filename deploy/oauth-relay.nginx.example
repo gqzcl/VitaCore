@@ -1,0 +1,42 @@
+# Include in the http block. Render placeholders locally, protect file as 0600.
+# Values for the two keys must be different; device key is base64url.
+limit_req_zone $binary_remote_addr zone=vita_oauth:1m rate=10r/s;
+server {
+    listen 172.18.0.1:18443;
+    access_log off;
+    server_tokens off;
+    location = /mcp {
+        if ($request_method != POST) { return 405; }
+        if ($args != "") { return 400; }
+        set $credential "";
+        if ($http_authorization ~ "^Bearer vc_at_[A-Za-z0-9_-]{43}$") {
+            set $credential $http_authorization;
+        }
+        if ($http_authorization = "Bearer DEVICE_KEY") {
+            set $credential "Bearer AGENT_KEY";
+        }
+        proxy_pass_request_headers off;
+        proxy_set_header Authorization $credential;
+        proxy_set_header Accept "application/json, text/event-stream";
+        proxy_set_header Content-Type "application/json";
+        proxy_set_header Mcp-Protocol-Version $http_mcp_protocol_version;
+        proxy_set_header Mcp-Method $http_mcp_method;
+        proxy_set_header Mcp-Name $http_mcp_name;
+        proxy_set_header X-Pavo-Force-Work-Mode $http_x_pavo_force_work_mode;
+        proxy_set_header Origin $http_origin;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_pass http://127.0.0.1:8080/mcp;
+    }
+    location ~ ^/([.]well-known/oauth-(authorization-server|protected-resource(/mcp)?)|oauth/(register|authorize|token|revoke))$ {
+        limit_req zone=vita_oauth burst=30 nodelay;
+        client_max_body_size 16k;
+        proxy_pass_request_headers off;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Origin $http_origin;
+        proxy_pass http://127.0.0.1:8080$uri$is_args$args;
+    }
+    location / { return 404; }
+}

@@ -73,6 +73,7 @@ func testConfig(t *testing.T, tenantID, upstreamURL string) config.Config {
 	cfg.PersonaRepoDir = filepath.Join(root, "persona-repo")
 	cfg.UpstreamOpenAIBaseURL = upstreamURL
 	cfg.MemoryAPIKey = ""
+	cfg.OAuthIssuer = "" // Exercise the local keyless transport independently of host OAuth settings.
 	cfg.AdminAPIKey = ""
 	cfg.ForceWorkMode = false
 	cfg.EmbeddingBaseURL = "" // ensure deterministic fast local recall without a live embedding service
@@ -470,6 +471,7 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 		"PAVO_PERSONA_REPO_DIR="+filepath.Join(root, "persona-repo"),
 		"PAVO_UPSTREAM_OPENAI_BASE_URL="+upstream.URL,
 		"PAVO_MEMORY_API_KEY=",
+		"PAVO_OAUTH_ISSUER=",
 		"PAVO_EMBEDDING_BASE_URL=",
 		"PAVO_EXTRACTION_BASE_URL=",
 		"PAVO_EXTRACTION_API_KEY=",

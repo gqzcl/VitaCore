@@ -16,6 +16,7 @@ import (
 	"github.com/vitacore/vitacore/internal/kb"
 	"github.com/vitacore/vitacore/internal/mcp"
 	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/oauth"
 	"github.com/vitacore/vitacore/internal/persona"
 	"github.com/vitacore/vitacore/internal/proxy"
 	"github.com/vitacore/vitacore/internal/store"
@@ -212,7 +213,7 @@ func (a *App) HTTPHandler() http.Handler {
 	mux.Handle("/anthropic/v1/messages", a.Proxy)
 	mux.Handle("/healthz", a.Proxy)
 	mcpHandler := a.MCPHTTP.HTTPHandler()
-	mux.Handle("/mcp", mcpHandler)
+	mux.Handle("/mcp", oauth.Mount(mux, a.Cfg, a.Pool, mcpHandler))
 	mux.Handle("/mcp/legacy", mcpHandler)
 	if a.InternalAPI != nil {
 		mux.HandleFunc("POST /internal/masks/context", a.maskRequest)

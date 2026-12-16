@@ -1,0 +1,208 @@
+package oauth
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vitacore/vitacore/internal/config"
+)
+
+const issuer = "https://vita.example"
+const callback = "https://client.example/callback"
+
+func testConfig() config.Config {
+	return config.Config{TenantID: "test", OAuthIssuer: issuer, OAuthRedirects: callback, MemoryAPIKey: "agent", AdminAPIKey: "owner"}
+}
+func testMux(c config.Config, db *pgxpool.Pool) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", Mount(mux, c, db, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer agent" {
+			w.WriteHeader(401)
+			return
+		}
+		w.WriteHeader(204)
+	})))
+	return mux
+}
+func TestMetadata(t *testing.T) {
+	c := testConfig()
+	for _, bad := range []string{"http://vita.example", issuer + "/sub", issuer + "?x=1", "https://user@vita.example"} {
+		c.OAuthIssuer = bad
+		if Validate(c) == nil {
+			t.Fatal(bad)
+		}
+	}
+	c = testConfig()
+	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"} {
+		w := httptest.NewRecorder()
+		testMux(c, nil).ServeHTTP(w, httptest.NewRequest("GET", p, nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), issuer) {
+			t.Fatal(p)
+		}
+	}
+	c.OAuthIssuer = ""
+	w := httptest.NewRecorder()
+	testMux(c, nil).ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/oauth-authorization-server", nil))
+	if w.Code != 404 {
+		t.Fatal("disabled discovery")
+	}
+}
+
+// Exercise the migration in a fresh schema. Never use the application's tables.
+func TestPGFlow(t *testing.T) {
+	if os.Getenv("PAVO_TEST_OAUTH_PG") != "1" {
+		t.Skip("set PAVO_TEST_OAUTH_PG=1 to test against PG18")
+	}
+	ctx := t.Context()
+	pc, e := pgxpool.ParseConfig(config.Load().DatabaseURL)
+	if e != nil {
+		t.Fatal(e)
+	}
+	schema := "oauth_test_" + digest(random())[:12]
+	schema = `"` + schema + `"`
+	pc.ConnConfig.RuntimeParams["search_path"] = schema
+	db, e := pgxpool.NewWithConfig(ctx, pc)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	run := func(sql string) {
+		t.Helper()
+		if _, e := db.Exec(ctx, sql); e != nil {
+			t.Fatal(e)
+		}
+	}
+	run("CREATE SCHEMA " + schema)
+	defer run("DROP SCHEMA " + schema + " CASCADE")
+	b, e := os.ReadFile("../store/migrations/0016_mcp_oauth.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	up, down, _ := strings.Cut(string(b), "-- +goose Down")
+	run(up)
+	c := testConfig()
+	mux := testMux(c, db)
+	send := func(r *http.Request, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got %d want %d", r.URL.Path, w.Code, status)
+		}
+		return w
+	}
+	mcp := func(token string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/mcp", nil)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		return send(r, status)
+	}
+	mcp("", 401)
+	mcp("agent", 204)
+	post := func(path string, v url.Values) *http.Request {
+		r := httptest.NewRequest("POST", path, strings.NewReader(v.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return r
+	}
+	read := func(w *httptest.ResponseRecorder) object {
+		var o object
+		if e := json.Unmarshal(w.Body.Bytes(), &o); e != nil {
+			t.Fatal(e)
+		}
+		return o
+	}
+	register := func(uri, method string, status int) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(object{"redirect_uris": []string{uri}, "token_endpoint_auth_method": method})
+		return send(httptest.NewRequest("POST", "/oauth/register", strings.NewReader(string(data))), status)
+	}
+	register("https://other.example/", "none", 400)
+	for _, method := range methods {
+		t.Run(method, func(t *testing.T) {
+			reg := read(register(callback, method, 201))
+			id := reg["client_id"].(string)
+			client := func(path string, v url.Values, status int) *httptest.ResponseRecorder {
+				v.Set("client_id", id)
+				if method == "client_secret_post" {
+					v.Set("client_secret", reg["client_secret"].(string))
+				}
+				r := post(path, v)
+				if method == "client_secret_basic" {
+					r.SetBasicAuth(id, reg["client_secret"].(string))
+				}
+				return send(r, status)
+			}
+			verifier := random()
+			q := url.Values{"client_id": {id}, "redirect_uri": {callback}, "response_type": {"code"}, "code_challenge": {digest(verifier)}, "code_challenge_method": {"S256"}, "state": {"abc"}, "resource": {issuer + "/mcp"}}
+			start := func(status int) *httptest.ResponseRecorder {
+				return send(httptest.NewRequest("GET", "/oauth/authorize?"+q.Encode(), nil), status)
+			}
+			q.Set("code_challenge_method", "plain")
+			start(400)
+			q.Set("code_challenge_method", "S256")
+			q.Set("resource", "https://other.example")
+			start(400)
+			q.Set("resource", issuer+"/mcp")
+			approve := func() url.Values {
+				w := start(200)
+				nonce := regexp.MustCompile(`name="nonce" value="([^"]+)"`).FindStringSubmatch(w.Body.String())[1]
+				pin, e := IssuePIN(ctx, db, c)
+				if e != nil {
+					t.Fatal(e)
+				}
+				form := url.Values{"pin": {pin}, "nonce": {nonce}, "request": {q.Encode()}, "decision": {"yes"}}
+				submit := func(origin string, status int) *httptest.ResponseRecorder {
+					r := post("/oauth/authorize", form)
+					r.AddCookie(w.Result().Cookies()[0])
+					r.Header.Set("Origin", origin)
+					return send(r, status)
+				}
+				submit("https://bad.example", 400)
+				loc, e := url.Parse(submit(issuer, 303).Header().Get("Location"))
+				if e != nil || loc.Query().Get("state") != "abc" || loc.Query().Get("iss") != issuer {
+					t.Fatal("redirect")
+				}
+				submit(issuer, 403)
+				return url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")}, "redirect_uri": {callback}, "code_verifier": {verifier}}
+			}
+			v := approve()
+			v.Set("code_verifier", random())
+			client("/oauth/token", v, 400)
+			v.Set("code_verifier", verifier)
+			pair := read(client("/oauth/token", v, 200))
+			client("/oauth/token", v, 400)
+			at := pair["access_token"].(string)
+			mcp(at, 204)
+			r := httptest.NewRequest("POST", "/mcp", nil)
+			r.Header.Set("Authorization", "Bearer "+at)
+			r.Header.Set("X-Admin-Api-Key", "owner")
+			send(r, 401)
+			refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {pair["refresh_token"].(string)}}
+			rotated := read(client("/oauth/token", refresh, 200))
+			mcp(at, 401)
+			mcp(rotated["access_token"].(string), 204)
+			client("/oauth/token", refresh, 400)
+			mcp(rotated["access_token"].(string), 401)
+			pair = read(client("/oauth/token", approve(), 200))
+			client("/oauth/revoke", url.Values{"token": {pair["refresh_token"].(string)}}, 200)
+			mcp(pair["access_token"].(string), 401)
+			pair = read(client("/oauth/token", approve(), 200))
+			if a, e := Active(ctx, db, c); e != nil || len(a) != 1 {
+				t.Fatal(a, e)
+			}
+			if ok, e := Revoke(ctx, db, c, id); !ok || e != nil {
+				t.Fatal(e)
+			}
+			mcp(pair["access_token"].(string), 401)
+		})
+	}
+	run(down)
+}

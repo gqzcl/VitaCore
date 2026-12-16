@@ -23,6 +23,7 @@ import (
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/internalapi"
 	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/oauth"
 	"github.com/vitacore/vitacore/internal/persona"
 )
 
@@ -47,6 +48,7 @@ func main() {
 
 	rootCmd.AddCommand(
 		newServeCmd(loadCfg),
+		newOAuthCmd(loadCfg),
 		newWorkerCmd(loadCfg),
 		newMCPStdioCmd(loadCfg),
 		newDoctorCmd(loadCfg),
@@ -94,6 +96,9 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 			}
 			if anthropicUpstreamURL != "" {
 				cfg.UpstreamAnthropicBaseURL = anthropicUpstreamURL
+			}
+			if err := oauth.Validate(cfg); err != nil {
+				return err
 			}
 			if err := validateListenSecurity(cfg.ListenAddr, cfg.MemoryAPIKey, cfg.AdminAPIKey); err != nil {
 				return err

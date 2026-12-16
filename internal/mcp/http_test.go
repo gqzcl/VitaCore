@@ -428,3 +428,17 @@ func TestHTTPForceWorkModeAndTenantLock(t *testing.T) {
 		t.Fatalf("force work mode header was not honored: status=%d body=%s", resp.Code, resp.Body.String())
 	}
 }
+
+func TestOAuthChallengeOnlyForStatelessMCP(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey = "agent"
+	deps.Config.OAuthIssuer = "https://vita.example"
+	handler := NewServer(deps).HTTPHandler()
+	for _, p := range []string{"/mcp", "/mcp/legacy"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, p, nil))
+		if w.Code != 401 || strings.Contains(w.Header().Get("WWW-Authenticate"), "https://vita.example/.well-known/oauth-protected-resource/mcp") != (p == "/mcp") {
+			t.Fatalf("%s: %d %v", p, w.Code, w.Header())
+		}
+	}
+}

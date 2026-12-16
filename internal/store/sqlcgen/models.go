@@ -732,6 +732,41 @@ type ModelCalibrationPatch struct {
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OauthClient struct {
+	ID         uuid.UUID          `json:"id"`
+	Realm      string             `json:"realm"`
+	ClientID   string             `json:"client_id"`
+	AuthMethod string             `json:"auth_method"`
+	SecretHash string             `json:"secret_hash"`
+	Redirects  []string           `json:"redirects"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type OauthGrant struct {
+	ID          uuid.UUID          `json:"id"`
+	ClientID    string             `json:"client_id"`
+	RedirectUri string             `json:"redirect_uri"`
+	Challenge   string             `json:"challenge"`
+	CodeHash    pgtype.Text        `json:"code_hash"`
+	AccessHash  pgtype.Text        `json:"access_hash"`
+	RefreshHash pgtype.Text        `json:"refresh_hash"`
+	AccessUntil pgtype.Timestamptz `json:"access_until"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+}
+
+type OauthPin struct {
+	ID        uuid.UUID          `json:"id"`
+	Realm     string             `json:"realm"`
+	PinHash   string             `json:"pin_hash"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+}
+
+type OauthSpentRefresh struct {
+	ID        uuid.UUID `json:"id"`
+	GrantID   uuid.UUID `json:"grant_id"`
+	TokenHash string    `json:"token_hash"`
+}
+
 type PersonaRevision struct {
 	RevisionID      uuid.UUID          `json:"revision_id"`
 	TenantID        string             `json:"tenant_id"`

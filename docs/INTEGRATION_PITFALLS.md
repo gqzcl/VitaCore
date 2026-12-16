@@ -57,3 +57,7 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 - **查上周的事件**：普通召回能识别「上周 连接失败」。复盘会把整个 `topic` 当作字面短语，不解析相对日期。把主题写成「连接失败」，另传 `time_window`；CLI 用成对的 `--from`、`--to`（含起点，不含终点）。
 - **复盘只返回一轮**：若 `rounds[0].strategy` 为 `topic` 且 `added` 为 `0`，说明首轮没有可用于扩展的显式证据，并非超时。先检查允许的域和时间窗口，再用原记录中连续出现的短语查询。普通召回的语义命中或静默线索不保证能进入复盘。
 - **核对排名**：单独运行 `pavo recall --scope work --trace '上周 连接失败'`。`--reflect` 不可与 `--trace`、`--query-timestamp`、`--graveyard`、`--budget` 或 `--format ephemeral` 同用。
+
+## 远程 MCP 客户端
+
+需要 OAuth 的客户端请见 [OAuth 接入与排错](OAUTH.md)。静态设备密钥不能用作 OAuth 客户端密钥。
