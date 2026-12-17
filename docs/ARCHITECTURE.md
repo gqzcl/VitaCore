@@ -60,11 +60,12 @@
   - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格正文与作用域内的记忆简报，传入可选 `model_id` 时按家族校准。原始编译壳可通过 `persona://l0/{mode}` 查看。简报和档案索引在 200 ms 共享预算内独立标记降级。
   - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 8 个直接工具加指南和 3 个分组，完整目录 27 项，管理员 32 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
-- **工具与资源集（零 L0 写权限，完整目录 32 工具 + 6 资源/模板）**：
+- **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 32 工具 + 7 资源/模板 + `io.modelcontextprotocol/skills`）**：
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`query_graph`、`check_dead_ends`、`dream_inspect`（强工作模式下屏蔽）
   - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
   - 知识档案库工具（18 个）：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
-  - 只读资源：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
+  - 只读资源与模板：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`
+  - **Skills over MCP（SEP-2640 Beta）**：`skills.go` 声明 `io.modelcontextprotocol/skills`（`directoryRead: true`），实现 `skills/list`、`skills/get` 与 `resources/directory/read`，内嵌 3 份 VitaCore 工作流技能（带完整 SHA-256 摘要清单与 `references/` 文档），并可选从人类只读目录 `PAVO_SKILLS_DIR` 安全加载扩展技能。
 
 ### 4.2 轨道 B：多协议透明反向代理网关
 - **协议入口**：`POST /v1/chat/completions`、`POST /v1/responses`（默认注入 `store: false`，带 `previous_response_id` 时每轮重发 `instructions`）、`POST /anthropic/v1/messages`（均强制 `Origin` 白名单与 16 MiB 请求体上限）。

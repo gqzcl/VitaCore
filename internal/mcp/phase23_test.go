@@ -189,13 +189,14 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		t.Errorf("latest dream diary annotations = %+v", annotations)
 	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
-	if err != nil || len(templates.ResourceTemplates) != 3 {
+	if err != nil || len(templates.ResourceTemplates) != 4 {
 		t.Fatalf("resources/templates/list = %+v (%v)", templates, err)
 	}
 	for _, template := range templates.ResourceTemplates {
 		if template.URITemplate != "persona://l0/{mode}" &&
 			template.URITemplate != "memory://mental-models/{slug}" &&
-			template.URITemplate != "kb://records/{code}" {
+			template.URITemplate != "kb://records/{code}" &&
+			template.URITemplate != "skill://{+path}" {
 			t.Errorf("unexpected template %s", template.URITemplate)
 		}
 	}

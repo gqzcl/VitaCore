@@ -37,6 +37,7 @@ type Server struct {
 	overrideMu          sync.RWMutex
 	defaultDescriptions map[string]string
 	agent               agentCatalog
+	skills              *skillCatalog
 	overrides           map[string]overrideEntry
 	runtimeDefaultMode  core.PersonaMode
 }
@@ -150,10 +151,23 @@ func NewServer(deps Dependencies) *Server {
 			Name: "vitacore-pavo", Version: "0.1.0",
 		}, &mcp.ServerOptions{
 			Instructions: serverInstructions,
+			Capabilities: &mcp.ServerCapabilities{
+				Logging: &mcp.LoggingCapabilities{},
+				Extensions: map[string]any{
+					skillsExtensionID: map[string]any{
+						"directoryRead": true,
+					},
+				},
+			},
 			SetCacheable: func(_ context.Context, req mcp.Request, cache *mcp.Cacheable) {
-				switch req.(type) {
+				switch r := req.(type) {
 				case *mcp.ListToolsRequest, *mcp.ServerRequest[*mcp.DiscoverParams]:
 					cache.CacheScope = "private"
+				case *mcp.ReadResourceRequest:
+					if r.Params != nil && strings.HasPrefix(r.Params.URI, skillURIScheme) {
+						cache.CacheScope = skillCacheScope
+						cache.TTLMs = skillCacheTTLMs
+					}
 				}
 			},
 		}),
@@ -195,6 +209,7 @@ func NewServer(deps Dependencies) *Server {
 	s.registerVault()
 	s.registerAgentCatalog()
 	s.registerResources()
+	s.registerSkills()
 	s.loadOverrides(context.Background())
 	return s
 }

@@ -30,7 +30,7 @@
   - **跨会话归纳与只读复盘**：自动标出多次出现的做法或结果。用 `pavo recall --reflect` 沿同一会话、图谱和明确因果陈述查找前后证据，区分先后、变化和矛盾。详情见[复盘示例](docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
 - **双轨统一接入（MCP + 透明网关 + Hooks）**
-  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **12 个入口使用 27 项操作**，另有 5 项管理员操作和 6 类只读资源/模板。
+  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **12 个入口使用 27 项操作**，另有 5 项管理员操作、7 类只读资源/模板，并原生支持 **Skills over MCP**（`io.modelcontextprotocol/skills`）。
   - **轨道 B（透明反向代理）**：原生转发 OpenAI `/v1/chat/completions`、`/v1/responses`（支持 `store: false` 与 `previous_response_id`）及 Anthropic `/anthropic/v1/messages`，SSE 全程 `X-Accel-Buffering: no` 零缓冲逐包 Flush，并按历史哈希树去重分支回放。
   - **轨道 C（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
 
@@ -195,7 +195,8 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 - **按需调用** · `vitacore_guide` 查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
 - **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 32 个完整定义。管理员保留 37 个工具。人类日记限管理员在非工作情境读取。
-- **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
+- **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`
+- **Skills over MCP（`io.modelcontextprotocol/skills`）**：默认随服务端发布 `vitacore-memory`、`vitacore-kb`、`vitacore-practices` 3 份可校验工作流技能（支持 `skills/list`、`skills/get`、`resources/directory/read` 与 `resources/read`），并可通过 `PAVO_SKILLS_DIR` 挂载人类只读自定义技能目录。详情见 [Agent 接入与写入指南](docs/MCP_AGENT.md#skills-over-mcpio-modelcontextprotocolskills)。
 
 ### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台
 

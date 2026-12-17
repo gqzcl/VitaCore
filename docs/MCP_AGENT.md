@@ -123,3 +123,18 @@
 - `observe` 需要 `result` 和 `evidence_id`。实际执行后，把条件、做法与效果记为同域 `memory` 或 `lesson`，仅使用适合主动提及的材料。结果选 `helpful`、`mixed` 或 `unhelpful`。没有实际结果就不登记。回执含有效计数和最多四个近期依据 ID，可按 ID 回查时间线。
 - `trying` 到期后变为 `review`，暂停方法提示。核对效果和反例后可用 `keep` 保留，需要至少一条仍然可见且有帮助的本轮依据。依据失效后可能回到 `review`。
 - `adjust` 重新指定场景、方法、天数，新一轮单独统计。`drop` 放弃并退出简报。不会自动晋升或修改人格。
+
+## Skills over MCP（`io.modelcontextprotocol/skills`）
+
+服务端默认实现 MCP **Skills 扩展**（SEP-2640 Beta，`io.modelcontextprotocol/skills`），并在 `initialize` 与 `server/discover` 的 `capabilities.extensions` 中声明 `{"io.modelcontextprotocol/skills":{"directoryRead":true}}`。`/mcp`、`/mcp/legacy` 与 `pavo mcp-stdio` 均受同一套鉴权与只读边界保护：
+
+- **扩展方法**：
+  - `skills/list`：按游标分页列出所有可用技能的完整清单（`uri`、原样 YAML `frontmatter` 与每个文件的 SHA-256 `digest` 及字节 `size`），返回 `resultType: "complete"`、`ttlMs: 300000`、`cacheScope: "private"`。
+  - `skills/get`：按 `SKILL.md` 的 `uri` 精确获取单个技能条目；未知 URI 返回标准 JSON-RPC `-32602`。
+  - `resources/directory/read`：按目录 URI（不含末尾斜杠，如 `skill://vitacore`、`skill://vitacore/vitacore-memory`）非递归列出直接子项，子目录以 `mimeType: "inode/directory"` 标出；非目录或未知 URI 返回 `-32602`。
+  - `resources/read`：通过资源模板 `skill://{+path}` 按需读取任意技能正文与参考文件，返回字节与清单 `size` / `digest` 逐字节一致。
+- **内置技能**：随二进制内嵌 3 份可验证静态技能（均附 `references/` 参考文档）：
+  - `skill://vitacore/vitacore-memory/SKILL.md`：记忆启动、时间/语义召回、分类写入、自纠验证、复盘与遗忘流程。
+  - `skill://vitacore/vitacore-kb/SKILL.md`：知识档案检索、预检、乐观锁更新、追加进展与回滚流程。
+  - `skill://vitacore/vitacore-practices/SKILL.md`：习惯调整、限时试用与密匣安全录入流程。
+- **人类自管扩展目录（只读）**：可选配置 `PAVO_SKILLS_DIR` 指向本机人类维护的 Agent Skills 目录（相对路径按配置文件目录解析）。服务启动时通过 `os.OpenRoot` 安全扫描有效子目录（要求 `frontmatter.name` 与父目录名一致，跳过隐藏文件与符号链接，单技能上限 512 文件 / 16 MiB），支持嵌套技能与同名 URI 覆写。Agent 与 MCP 均无技能写入权限。

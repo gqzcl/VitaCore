@@ -314,8 +314,11 @@ func (e routingEnvelope) matches(headers http.Header) bool {
 			expected = e.Method
 		case "mcp-name":
 			expected = e.Params.Name
-			if e.Method != nil && *e.Method == "resources/read" {
-				expected = e.Params.URI
+			if e.Method != nil {
+				switch *e.Method {
+				case "resources/read", "skills/get", "resources/directory/read":
+					expected = e.Params.URI
+				}
 			}
 		default:
 			expected = e.argumentHeader(strings.TrimPrefix(name, "mcp-param-"))

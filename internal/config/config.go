@@ -27,6 +27,7 @@ type Config struct {
 	AdminAPIKey              string
 	ForceWorkMode            bool
 	PersonaRepoDir           string
+	SkillsDir                string
 	LexicalBackend           string
 	EmbeddingProvider        string
 	EmbeddingBaseURL         string
@@ -111,6 +112,14 @@ func Load() Config {
 		}
 	}
 
+	skillsDir := strings.TrimSpace(get("PAVO_SKILLS_DIR", ""))
+	if envSkills, ok := os.LookupEnv("PAVO_SKILLS_DIR"); (!ok || strings.TrimSpace(envSkills) == "") &&
+		skillsDir != "" && !filepath.IsAbs(skillsDir) && configPath != "" {
+		if dir := filepath.Dir(configPath); dir != "" && dir != "." {
+			skillsDir = filepath.Clean(filepath.Join(dir, skillsDir))
+		}
+	}
+
 	stdioTrust := strings.ToLower(strings.TrimSpace(get("PAVO_STDIO_TRUST", "agent")))
 	if stdioTrust == "" {
 		stdioTrust = "agent"
@@ -143,6 +152,7 @@ func Load() Config {
 		AdminAPIKey:              getOptional("PAVO_ADMIN_API_KEY", ""),
 		ForceWorkMode:            forceWorkMode,
 		PersonaRepoDir:           personaDir,
+		SkillsDir:                skillsDir,
 		LexicalBackend:           get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
 		EmbeddingProvider:        embeddingProvider,
 		EmbeddingBaseURL:         getOptional("PAVO_EMBEDDING_BASE_URL", embeddingBaseURL),

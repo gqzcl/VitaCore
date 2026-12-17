@@ -42,7 +42,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/store/`：Goose 迁移（`0001–0010`）、sqlc 查询与生成代码
 - `internal/persona/`：Git IR 同步、数据驱动自定义章节与 1..N 情境、跨模型编译器、多目标导出与 marker 合并、滞回切档、压缩重锚定与 A-Anchor
 - `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 `update_memory`、18 个 `kb_*` 工具及中文文档目录）、6 只读资源/模板（含 `kb://categories` 与 `kb://records/{code}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 `update_memory`、18 个 `kb_*` 工具及中文文档目录）、7 只读资源/模板（含 `kb://categories`、`kb://records/{code}` 与 `skill://{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚
 - `internal/dream/`：Light → REM → Deep 三阶段离线做梦引擎、门控、Diff/日记与单事务回滚

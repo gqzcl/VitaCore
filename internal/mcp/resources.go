@@ -36,6 +36,11 @@ func (s *Server) registerResources() {
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
 		Name: "Knowledge archive record", URITemplate: kbRecordResourcePrefix + "{code}", MIMEType: "text/markdown",
 	}, s.kbRecordResource)
+	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
+		Name:        "Agent skill file",
+		Description: "Files belonging to Agent Skills served via io.modelcontextprotocol/skills.",
+		URITemplate: skillURIScheme + "{+path}",
+	}, s.skillResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name: "Latest dream diary", URI: latestDiaryResourceURI, MIMEType: "text/markdown",
 		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},

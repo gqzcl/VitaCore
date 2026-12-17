@@ -24,7 +24,7 @@ func TestLoadConfigSearchOrderAndRelativePersonaDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	explicitCfg := filepath.Join(explicitDir, "custom.env")
-	if err := os.WriteFile(explicitCfg, []byte("PAVO_TENANT_ID=from-explicit\nPAVO_PERSONA_REPO_DIR=./custom-persona\n"), 0o600); err != nil {
+	if err := os.WriteFile(explicitCfg, []byte("PAVO_TENANT_ID=from-explicit\nPAVO_PERSONA_REPO_DIR=./custom-persona\nPAVO_SKILLS_DIR=./custom-skills\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -32,6 +32,7 @@ func TestLoadConfigSearchOrderAndRelativePersonaDir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("PAVO_TENANT_ID", "")
 	t.Setenv("PAVO_PERSONA_REPO_DIR", "")
+	t.Setenv("PAVO_SKILLS_DIR", "")
 	t.Setenv("PAVO_DEFAULT_MODE", "")
 	t.Setenv("PAVO_STDIO_TRUST", "")
 	t.Setenv("PAVO_CONFIG", explicitCfg)
@@ -45,6 +46,10 @@ func TestLoadConfigSearchOrderAndRelativePersonaDir(t *testing.T) {
 	wantPersona := filepath.Join(explicitDir, "custom-persona")
 	if cfg.PersonaRepoDir != wantPersona {
 		t.Fatalf("persona dir = %q, want %q", cfg.PersonaRepoDir, wantPersona)
+	}
+	wantSkills := filepath.Join(explicitDir, "custom-skills")
+	if cfg.SkillsDir != wantSkills {
+		t.Fatalf("skills dir = %q, want %q", cfg.SkillsDir, wantSkills)
 	}
 	if cfg.StdioTrust != "agent" {
 		t.Fatalf("default stdio trust = %q, want agent", cfg.StdioTrust)
