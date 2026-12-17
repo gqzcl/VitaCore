@@ -693,11 +693,20 @@ export interface PersonaOverview {
   banned_slop: string[];
 }
 
+export interface RecallFuseTelemetry {
+  limit_ms: number;
+  last_latency_ms?: number;
+  last_degraded?: boolean;
+  last_observed_at?: string;
+  last_access_track?: string;
+}
+
 export interface RuntimeModeState {
   configured_mode: string;
   effective_mode: string;
   modes: PersonaModeView[];
   overview: PersonaOverview;
+  recall_fuse?: RecallFuseTelemetry;
 }
 
 export interface PersonaRepoState {

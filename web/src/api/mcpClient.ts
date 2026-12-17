@@ -354,8 +354,12 @@ export class VitaCoreMcpClient {
     );
   }
 
-  async getRuntimeMode(options?: McpRequestOptions): Promise<RuntimeModeState> {
-    return this.adminJson<RuntimeModeState>('/admin/api/runtime-mode', { method: 'GET' }, options);
+  async getRuntimeMode(options?: McpRequestOptions, tenantId?: string): Promise<RuntimeModeState> {
+    const cleanTenant = tenantId?.trim();
+    const path = cleanTenant
+      ? `/admin/api/runtime-mode?tenant_id=${encodeURIComponent(cleanTenant)}`
+      : '/admin/api/runtime-mode';
+    return this.adminJson<RuntimeModeState>(path, { method: 'GET' }, options);
   }
 
   async setRuntimeMode(mode: string, options?: McpRequestOptions): Promise<RuntimeModeState> {

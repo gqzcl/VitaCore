@@ -6,7 +6,7 @@
 
 | 路径 | 房间 | 对应能力与 MCP 接口 |
 | --- | --- | --- |
-| `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、`/healthz` 200ms 熔断仪表、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
+| `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-mode` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
 | `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
 | `#/time` | **02 时间** | `query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
 | `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide` |

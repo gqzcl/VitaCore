@@ -14,7 +14,7 @@ import {
 } from './api/localCredential';
 import { VitaCoreMcpClient } from './api/mcpClient';
 import { LiveSource, SpecimenSource, type CoreSnapshot, type VitaSource } from './api/source';
-import type { PersonaContext, PersonaMode, PersonaOverview } from './api/types';
+import type { PersonaContext, PersonaMode, PersonaOverview, RecallFuseTelemetry, RecallPacket } from './api/types';
 import { CommandPalette } from './components/CommandPalette';
 import { Mark } from './components/Mark';
 import { SystemDrawer, type McpCapabilities } from './components/SystemDrawer';
@@ -62,6 +62,8 @@ export interface VitaCtx {
   setServerDefaultMode: (modeId: string) => Promise<void>;
   core: CoreSnapshot | null;
   health: { ok: boolean; latencyMs: number } | null;
+  recallFuse: RecallFuseTelemetry | null;
+  reportRecallTelemetry: (packet: RecallPacket) => void;
   theme: 'day' | 'dream';
   capabilities: McpCapabilities;
   refreshCapabilities: () => Promise<void>;
@@ -117,6 +119,7 @@ export default function App() {
   const [personaOverview, setPersonaOverview] = useState<PersonaOverview | null>(null);
   const [core, setCore] = useState<CoreSnapshot | null>(null);
   const [health, setHealth] = useState<{ ok: boolean; latencyMs: number } | null>(null);
+  const [recallFuse, setRecallFuse] = useState<RecallFuseTelemetry | null>(null);
   const [capabilities, setCapabilities] = useState<McpCapabilities>(EMPTY_CAPS);
   const [themePref, setThemePref] = useState<ThemePref>(() => loadThemePref());
   const [clockDream, setClockDream] = useState(isDreamHour());
@@ -211,26 +214,51 @@ export default function App() {
       const res = await source.setRuntimeMode(modeId);
       setPersonaOverview(res.overview);
       setMode(res.effective_mode || modeId);
+      if (res.recall_fuse) setRecallFuse(res.recall_fuse);
       setCoreTick((x) => x + 1);
     },
     [source]
   );
 
+  const reportRecallTelemetry = useCallback((packet: RecallPacket) => {
+    setRecallFuse((prev) => ({
+      limit_ms: prev?.limit_ms && prev.limit_ms > 0 ? prev.limit_ms : 200,
+      last_latency_ms: packet.latency_ms,
+      last_degraded: packet.degraded,
+      last_observed_at: new Date().toISOString(),
+      last_access_track: 'mcp',
+    }));
+  }, []);
+
   const refreshHealth = useCallback(() => {
     source.health().then(setHealth).catch(() => setHealth({ ok: false, latencyMs: 0 }));
+    source
+      .getRuntimeMode()
+      .then((rt) => setRecallFuse(rt.recall_fuse ?? null))
+      .catch(() => {});
+  }, [source]);
+
+  useEffect(() => {
+    setRecallFuse(null);
   }, [source]);
 
   useEffect(() => {
     if (bootstrapping) return;
     let alive = true;
-    const ping = () => source.health().then((h) => alive && setHealth(h)).catch(() => alive && setHealth({ ok: false, latencyMs: 0 }));
+    const ping = () => {
+      source.health().then((h) => alive && setHealth(h)).catch(() => alive && setHealth({ ok: false, latencyMs: 0 }));
+      source
+        .getRuntimeMode()
+        .then((rt) => alive && setRecallFuse(rt.recall_fuse ?? null))
+        .catch(() => {});
+    };
     ping();
     const t = setInterval(ping, 15_000);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [source, bootstrapping]);
+  }, [source, bootstrapping, coreTick]);
 
   const loadCapabilities = useCallback(async () => {
     const [initRes, toolsRes, resRes, tplRes] = await Promise.allSettled([
@@ -325,6 +353,8 @@ export default function App() {
     setServerDefaultMode,
     core,
     health,
+    recallFuse,
+    reportRecallTelemetry,
     theme,
     capabilities,
     refreshCapabilities,
@@ -456,6 +486,7 @@ export default function App() {
           client.clearApiKey();
           setLiveMode(false);
           setTenantOverride('');
+          setRecallFuse(null);
           setCapabilities(EMPTY_CAPS);
           setDrawerOpen(false);
         }}

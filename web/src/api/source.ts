@@ -742,7 +742,7 @@ export class LiveSource implements VitaSource {
   }
 
   async getRuntimeMode() {
-    return this.client.getRuntimeMode();
+    return this.client.getRuntimeMode(undefined, this.t);
   }
 
   async setRuntimeMode(mode: string) {

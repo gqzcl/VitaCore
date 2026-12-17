@@ -50,3 +50,23 @@
   color: var(--ink-2);
   font-style: italic;
 }
+
+.core-fuse-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.core-fuse-meta b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.g-read.idle em {
+  color: var(--ink-2);
+}

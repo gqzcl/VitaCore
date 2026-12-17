@@ -18,7 +18,7 @@ import './CoreRoom.css';
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
 export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
-  const { core, persona, personaOverview, mode, setMode, health, source } = ctx;
+  const { core, persona, personaOverview, mode, setMode, health, recallFuse, source } = ctx;
   const [selected, setSelected] = useState<Mote | null>(null);
   const faces = modesFromOverview(personaOverview);
   const engines = enginesFromOverview(personaOverview);
@@ -107,6 +107,9 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const pendingTotal = memCounts
     ? memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals
     : 0;
+  const fuseLimit = recallFuse?.limit_ms && recallFuse.limit_ms > 0 ? recallFuse.limit_ms : 200;
+  const serverRecallMs = typeof recallFuse?.last_latency_ms === 'number' ? recallFuse.last_latency_ms : null;
+  const serverDegraded = Boolean(recallFuse?.last_degraded);
   const sealText = ` L0 · ${persona?.persona_id ?? 'persona'} @ ${(persona?.git_commit_sha ?? '').slice(0, 7)} · READ-ONLY · 仅人类可改 ·`;
   const eng = engines.find((e) => e.id === engine) ?? engines[0];
 
@@ -227,10 +230,29 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
 
       <aside className="core-right">
         <div className="card">
-          <div className="card-h">召回熔断<span>200 ms</span></div>
-          <FuseGauge latency={health?.latencyMs ?? null} ok={health?.ok ?? false} />
+          <div className="card-h">召回熔断<span>{fuseLimit} ms</span></div>
+          <FuseGauge
+            latency={serverRecallMs}
+            ok={health?.ok ?? false}
+            limit={fuseLimit}
+            degraded={serverDegraded}
+            waiting={health === null}
+            idleLabel="待首次召回采样"
+          />
+          <div className="core-fuse-meta">
+            <span>
+              服务端召回 <b>{serverRecallMs !== null ? `${serverRecallMs}ms` : '待采样'}</b>
+              {recallFuse?.last_access_track ? ` · ${recallFuse.last_access_track}` : ''}
+            </span>
+            <span>
+              连接往返 <b>{health === null ? '探测中' : health.ok ? `${health.latencyMs}ms` : '不可达'}</b>
+            </span>
+          </div>
           <p className="small">
-            {source.kind === 'live' ? '实测 /healthz 往返。' : '样本延迟。'}超过 200ms 时，召回被切断，她仍带着 L0 壳继续说话——绝不吞掉对话。
+            {source.kind === 'live'
+              ? '仪表仅计服务端内部召回耗时，不含外网/代理到 /healthz 的连接往返。'
+              : '样本服务端召回延迟。'}
+            服务端超过 {fuseLimit}ms 时切断召回，她仍带着 L0 壳继续说话——绝不吞掉对话。
           </p>
         </div>
 

@@ -2,11 +2,22 @@ interface Props {
   latency: number | null;
   ok: boolean;
   limit?: number;
+  degraded?: boolean;
+  waiting?: boolean;
+  idleLabel?: string;
 }
 
-/** 半圆仪表：指针为实测延迟，红色扇区为 200ms 之后的熔断区。 */
-export function FuseGauge({ latency, ok, limit = 200 }: Props) {
-  const max = limit * 1.5;
+/** 半圆仪表：指针为服务端实测召回延迟，红色扇区为熔断阈值之后的熔断区。 */
+export function FuseGauge({
+  latency,
+  ok,
+  limit = 200,
+  degraded = false,
+  waiting = false,
+  idleLabel = '尚无召回采样',
+}: Props) {
+  const safeLimit = Math.max(1, limit);
+  const max = safeLimit * 1.5;
   const W = 220;
   const H = 124;
   const cx = W / 2;
@@ -21,13 +32,27 @@ export function FuseGauge({ latency, ok, limit = 200 }: Props) {
   };
   const v = latency ?? 0;
   const [nx, ny] = pt(ang(v), r - 14);
-  const ticks = [0, 50, 100, 150, 200, 250, 300];
-  const tripped = latency !== null && latency > limit;
+  const ticks = Array.from({ length: 7 }, (_, i) => (max * i) / 6);
+  const tripped = Boolean(degraded) || (latency !== null && latency > safeLimit);
+  const statusText = waiting
+    ? '探测中'
+    : !ok
+      ? '不可达 · 透传 L0 壳'
+      : tripped
+        ? '已熔断 · 降级'
+        : latency === null
+          ? idleLabel
+          : '在线内';
+  const readClass = tripped || (!waiting && !ok) ? 'tripped' : latency === null ? 'idle' : '';
   return (
     <div className="gauge">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`召回延迟 ${latency ?? '未知'} 毫秒，熔断阈值 ${limit} 毫秒`}>
-        <path d={arc(0, limit)} className="g-track" />
-        <path d={arc(limit, max)} className="g-fuse" />
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`服务端召回延迟 ${latency ?? '暂无采样'} 毫秒，熔断阈值 ${safeLimit} 毫秒`}
+      >
+        <path d={arc(0, safeLimit)} className="g-track" />
+        <path d={arc(safeLimit, max)} className="g-fuse" />
         {latency !== null && <path d={arc(0, v)} className="g-val" />}
         {ticks.map((t) => {
           const [x0, y0] = pt(ang(t), r + 6);
@@ -37,10 +62,10 @@ export function FuseGauge({ latency, ok, limit = 200 }: Props) {
         <line x1={cx} y1={cy} x2={nx} y2={ny} className="g-needle" />
         <circle cx={cx} cy={cy} r={4} className="g-hub" />
       </svg>
-      <div className={`g-read ${tripped ? 'tripped' : ''}`}>
+      <div className={`g-read ${readClass}`.trim()}>
         <b>{latency ?? '—'}</b>
         <span>ms</span>
-        <em>{latency === null ? '探测中' : !ok ? '不可达 · 透传 L0 壳' : tripped ? '已熔断 · 降级' : '在线内'}</em>
+        <em>{statusText}</em>
       </div>
     </div>
   );

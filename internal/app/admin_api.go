@@ -218,18 +218,34 @@ type runtimeModeResponse struct {
 	EffectiveMode  string                    `json:"effective_mode"`
 	Modes          []persona.PersonaModeView `json:"modes"`
 	Overview       persona.PersonaOverview   `json:"overview"`
+	RecallFuse     *core.RecallTelemetry     `json:"recall_fuse,omitempty"`
 }
 
-func (a *App) buildRuntimeModeResponse() runtimeModeResponse {
+func (a *App) buildRuntimeModeResponse(r *http.Request) runtimeModeResponse {
 	var configured string
 	if a.MCPHTTP != nil {
 		configured = string(a.MCPHTTP.RuntimeDefaultMode())
+	}
+	tenant := a.Cfg.TenantID
+	if reqTenant := strings.TrimSpace(r.URL.Query().Get("tenant_id")); reqTenant != "" {
+		if status, _ := a.authorizeAdminAPI(r); status == http.StatusOK {
+			tenant = reqTenant
+		}
+	}
+	var fuse *core.RecallTelemetry
+	if a.Memory != nil {
+		t := a.Memory.LatestRecallTelemetry(r.Context(), tenant)
+		if ms := int64(a.Cfg.RecallTimeoutMS); ms > 0 && ms < t.LimitMS {
+			t.LimitMS = ms
+		}
+		fuse = &t
 	}
 	return runtimeModeResponse{
 		ConfiguredMode: configured,
 		EffectiveMode:  string(a.Persona.ActiveDefaultMode()),
 		Modes:          a.Persona.Overview().Modes,
 		Overview:       a.Persona.Overview(),
+		RecallFuse:     fuse,
 	}
 }
 
@@ -240,7 +256,7 @@ func (a *App) handleAdminRuntimeMode(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		writeAdminJSON(w, http.StatusOK, a.buildRuntimeModeResponse())
+		writeAdminJSON(w, http.StatusOK, a.buildRuntimeModeResponse(r))
 	case http.MethodPut:
 		var req struct {
 			Mode string `json:"mode"`
@@ -261,7 +277,7 @@ func (a *App) handleAdminRuntimeMode(w http.ResponseWriter, r *http.Request) {
 		if a.MCPStdio != nil {
 			a.MCPStdio.SyncRuntimeDefaultMode(mode)
 		}
-		writeAdminJSON(w, http.StatusOK, a.buildRuntimeModeResponse())
+		writeAdminJSON(w, http.StatusOK, a.buildRuntimeModeResponse(r))
 	default:
 		w.Header().Set("Allow", "GET, PUT")
 		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")

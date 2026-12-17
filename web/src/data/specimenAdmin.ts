@@ -879,6 +879,12 @@ export class SpecimenAdminStore {
       effective_mode: ov.active_default_mode,
       modes: ov.modes,
       overview: ov,
+      recall_fuse: {
+        limit_ms: 200,
+        last_latency_ms: 32,
+        last_degraded: false,
+        last_access_track: 'mcp',
+      },
     };
   }
 

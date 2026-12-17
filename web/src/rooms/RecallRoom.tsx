@@ -73,6 +73,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       const res = await ctx.source.recall(text, ctx.mode, { ...searchOptions(fields), trace, budget_tokens: budget });
       if (seq !== reqSeqRef.current) return;
       setPacket(res);
+      ctx.reportRecallTelemetry(res);
     } catch (e) {
       if (seq !== reqSeqRef.current) return;
       setErr(e instanceof Error ? e.message : String(e));
@@ -252,10 +253,19 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
           />
           <aside className="recall-side">
             <div className="metric">
-              <span>召回耗时</span>
-              <b className={packet.latency_ms > 200 ? 'red' : ''}>{packet.latency_ms}<small>ms</small></b>
-              <div className="fuse-bar"><i style={{ width: `${Math.min(100, (packet.latency_ms / 200) * 100)}%` }} /></div>
-              <small>{packet.degraded ? '已降级：仅透传 L0 壳' : '200ms 熔断线内 · 零外部 LLM 调用'}</small>
+              <span>服务端召回耗时</span>
+              <b className={packet.degraded || packet.latency_ms > (ctx.recallFuse?.limit_ms ?? 200) ? 'red' : ''}>
+                {packet.latency_ms}
+                <small>ms</small>
+              </b>
+              <div className="fuse-bar">
+                <i style={{ width: `${Math.min(100, (packet.latency_ms / (ctx.recallFuse?.limit_ms ?? 200)) * 100)}%` }} />
+              </div>
+              <small>
+                {packet.degraded
+                  ? '已降级：仅透传 L0 壳'
+                  : `${ctx.recallFuse?.limit_ms ?? 200}ms 熔断线内 · 零外部 LLM 调用`}
+              </small>
             </div>
             <div className="metric">
               <span>被挡在门外</span>

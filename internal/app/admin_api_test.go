@@ -425,3 +425,65 @@ func TestAdminMemoryFilterValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeModeReportsRecallFuseTelemetry(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	cfg := config.Config{
+		TenantID:        "default",
+		PersonaRepoDir:  repoDir,
+		AdminAPIKey:     "admin-secret",
+		MemoryAPIKey:    "agent-secret",
+		RecallTimeoutMS: 200,
+		AllowedOrigins:  []string{"http://127.0.0.1"},
+	}
+	application, err := New(t.Context(), cfg, Options{SkipDB: true})
+	if err != nil {
+		t.Fatalf("New app: %v", err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	readFuse := func(apiKey, query string) *core.RecallTelemetry {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/runtime-mode"+query, nil)
+		req.Header.Set("X-Admin-Api-Key", apiKey)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /admin/api/runtime-mode%s = %d (%s)", query, rec.Code, rec.Body.String())
+		}
+		var out runtimeModeResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode runtime-mode: %v", err)
+		}
+		return out.RecallFuse
+	}
+
+	// Before any recall has happened, limit is reported and last_latency_ms is absent.
+	before := readFuse("admin-secret", "")
+	if before == nil || before.LimitMS != 200 || before.LatencyMS != nil || before.Degraded {
+		t.Fatalf("unexpected initial recall_fuse: %+v", before)
+	}
+
+	// Trigger a degraded recall (DB skipped) and verify server-side recall_fuse records it.
+	packet, err := application.Memory.Recall(t.Context(), core.RecallRequest{
+		TenantID:      "default",
+		QueryText:     "PostgreSQL",
+		AllowedScopes: []string{"work"},
+		AccessTrack:   "mcp",
+	})
+	if err != nil || !packet.Degraded {
+		t.Fatalf("expected degraded recall with SkipDB, got packet=%+v err=%v", packet, err)
+	}
+
+	after := readFuse("admin-secret", "")
+	if after == nil || after.LatencyMS == nil || !after.Degraded || after.AccessTrack != "mcp" || after.ObservedAt == nil {
+		t.Fatalf("unexpected recall_fuse after degraded recall: %+v", after)
+	}
+
+	// Querying another tenant as admin should not leak the default tenant's observation.
+	other := readFuse("admin-secret", "?tenant_id=other")
+	if other == nil || other.LatencyMS != nil || other.Degraded {
+		t.Fatalf("other tenant should have no observation yet: %+v", other)
+	}
+}

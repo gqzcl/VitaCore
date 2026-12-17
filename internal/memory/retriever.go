@@ -25,9 +25,18 @@ import (
 
 const recallTimeout = 200 * time.Millisecond
 
+type recallObservation struct {
+	tenantID    string
+	latencyMS   int64
+	degraded    bool
+	observedAt  time.Time
+	accessTrack string
+}
+
 type PGTRetriever struct {
 	lexicalBackend    atomic.Pointer[LexicalBackend]
 	lexicalValidation atomic.Pointer[lexicalValidation]
+	lastRecall        atomic.Pointer[recallObservation]
 	pendingAudits     sync.Map
 	pool              *pgxpool.Pool
 	embedder          Embedder
@@ -58,18 +67,20 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout-time.Since(start))
 	defer cancel()
-	degraded := func() (core.RecallPacket, error) {
-		return core.RecallPacket{Degraded: true, LatencyMS: time.Since(start).Milliseconds(),
-			OmittedDiagnostics: map[string]int{"degraded_timeout_or_db": 1}}, nil
-	}
-	if r.pool == nil || ctx.Err() != nil {
-		return degraded()
-	}
 	if req.TenantID == "" {
 		req.TenantID = r.tenantID
 	}
 	if req.TenantID == "" {
 		req.TenantID = core.DefaultTenantID
+	}
+	degraded := func() (core.RecallPacket, error) {
+		packet := core.RecallPacket{Degraded: true, LatencyMS: time.Since(start).Milliseconds(),
+			OmittedDiagnostics: map[string]int{"degraded_timeout_or_db": 1}}
+		r.recordRecallObservation(req, packet)
+		return packet, nil
+	}
+	if r.pool == nil || ctx.Err() != nil {
+		return degraded()
 	}
 
 	query, _ := (Defense{}).clean(req.QueryText)
@@ -256,8 +267,91 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		packet.OmittedDiagnostics[embedReason] = 1
 	}
 	packet.LatencyMS = time.Since(start).Milliseconds()
+	r.recordRecallObservation(req, packet)
 	r.auditRecall(req, scopes, packet, included)
 	return packet, nil
+}
+
+func (r *PGTRetriever) recordRecallObservation(req core.RecallRequest, packet core.RecallPacket) {
+	if r == nil {
+		return
+	}
+	tenant := req.TenantID
+	if tenant == "" {
+		tenant = r.tenantID
+	}
+	if tenant == "" {
+		tenant = core.DefaultTenantID
+	}
+	track := req.AccessTrack
+	if track == "" {
+		track = "mcp"
+	}
+	r.lastRecall.Store(&recallObservation{
+		tenantID:    tenant,
+		latencyMS:   packet.LatencyMS,
+		degraded:    packet.Degraded,
+		observedAt:  time.Now().UTC(),
+		accessTrack: track,
+	})
+}
+
+// LatestRecallTelemetry returns the latest server-side recall latency and fuse state for tenantID,
+// combining in-process observations (including degraded calls) with persisted retrieval_audit_logs.
+func (r *PGTRetriever) LatestRecallTelemetry(ctx context.Context, tenantID string) core.RecallTelemetry {
+	limit := recallTimeout
+	if r != nil && r.timeout > 0 {
+		limit = r.timeout
+	}
+	out := core.RecallTelemetry{LimitMS: limit.Milliseconds()}
+	if r == nil {
+		return out
+	}
+	tenant := strings.TrimSpace(tenantID)
+	if tenant == "" {
+		tenant = r.tenantID
+	}
+	if tenant == "" {
+		tenant = core.DefaultTenantID
+	}
+	var best *recallObservation
+	if mem := r.lastRecall.Load(); mem != nil && mem.tenantID == tenant {
+		copyObs := *mem
+		best = &copyObs
+	}
+	if r.pool != nil {
+		qCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		var latency int32
+		var track string
+		var createdAt time.Time
+		err := r.pool.QueryRow(qCtx, `SELECT latency_ms, access_track, created_at
+			FROM retrieval_audit_logs
+			WHERE tenant_id = $1
+			ORDER BY created_at DESC
+			LIMIT 1`, tenant).Scan(&latency, &track, &createdAt)
+		if err == nil {
+			dbObs := &recallObservation{
+				tenantID:    tenant,
+				latencyMS:   int64(latency),
+				degraded:    int64(latency) > out.LimitMS,
+				observedAt:  createdAt.UTC(),
+				accessTrack: track,
+			}
+			if best == nil || dbObs.observedAt.After(best.observedAt) {
+				best = dbObs
+			}
+		}
+	}
+	if best != nil {
+		ms := best.latencyMS
+		ts := best.observedAt
+		out.LatencyMS = &ms
+		out.Degraded = best.degraded
+		out.ObservedAt = &ts
+		out.AccessTrack = best.accessTrack
+	}
+	return out
 }
 
 func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, budget int) {

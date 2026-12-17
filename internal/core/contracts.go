@@ -155,6 +155,15 @@ type RecallPacket struct {
 	Degraded           bool           `json:"degraded"` // 200ms 熔断降级标记
 }
 
+// RecallTelemetry 记录服务端最近一次真实召回的内部耗时与熔断降级状态（不含客户端网络往返）。
+type RecallTelemetry struct {
+	LimitMS     int64      `json:"limit_ms"`
+	LatencyMS   *int64     `json:"last_latency_ms,omitempty"`
+	Degraded    bool       `json:"last_degraded,omitempty"`
+	ObservedAt  *time.Time `json:"last_observed_at,omitempty"`
+	AccessTrack string     `json:"last_access_track,omitempty"`
+}
+
 // CompiledPrompt 表示 Split-Prefix + Ephemeral-Tail 编译产物。
 type CompiledPrompt struct {
 	TargetModelFamily string          `json:"target_model_family"`
