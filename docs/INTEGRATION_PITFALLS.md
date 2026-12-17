@@ -61,3 +61,13 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 ## 远程 MCP 客户端
 
 需要 OAuth 的客户端请见 [OAuth 接入与排错](OAUTH.md)。静态设备密钥不能用作 OAuth 客户端密钥。
+
+## 独立管理域名与 Cloudflare Access
+
+管理台使用专用域名和独立反代端口。MCP 和密匣原有域名继续拒绝管理路径。部署参考 [管理台反代示例](../deploy/admin-relay.nginx.example)。
+
+1. 先在 Cloudflare Access 新建 Self-hosted 应用，覆盖整个管理域名，不填路径。只选 GitHub 登录。Allow 策略同时要求 GitHub 登录方式和所有者邮箱，按策略 ID 核实，避免同名策略混用。不要添加仅邮箱或 Everyone 的放行规则。
+2. 保持 pavo 监听回环，配置不同的强随机管理员密钥和记忆密钥。向原有 `PAVO_ALLOWED_ORIGINS` 追加精确 HTTPS 管理来源并重启网关。浏览器通过 Access 后仍需在顶栏「样本记忆」中输入管理员密钥。远程页面不持久化该密钥。
+3. 在宿主机网络的 Nginx 中加载示例，替换管理域名、来源正则、密匣跳转域名、网桥及 cloudflared 容器地址。测试配置并重载。不要向浏览器注入密钥。原站 Host 固定为本地网关，保留浏览器 Origin 供二次校验。管理 API 采用白名单，OAuth 所有者设置、密匣初始化和恢复留在本机。
+4. 在 Tunnel 里添加管理域名，转发到专用网桥监听端口。开启 [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access)，指定团队名和该应用唯一的 AUD。签名和受众验证由 cloudflared 执行，Nginx 仅检查断言存在及来源地址。容器 IP 变化后需同步更新 allow，否则会拒绝请求。
+5. 未登录时检查根路径、静态资源、管理接口、健康检查和 MCP 均经 Access。登录后验证管理页和密钥鉴权。回退时先删除管理域名的 Tunnel 路由及对应 DNS，再撤掉端口、允许来源和 Access 应用。
