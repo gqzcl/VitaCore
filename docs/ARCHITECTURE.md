@@ -65,7 +65,7 @@
   - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
   - 知识档案库工具（18 个）：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
   - 只读资源与模板：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`
-  - **Skills over MCP（SEP-2640 Beta）**：`skills.go` 声明 `io.modelcontextprotocol/skills`（`directoryRead: true`），实现 `skills/list`、`skills/get` 与 `resources/directory/read`，内嵌 3 份 VitaCore 工作流技能（带完整 SHA-256 摘要清单与 `references/` 文档），并可选从人类只读目录 `PAVO_SKILLS_DIR` 安全加载扩展技能。
+  - **Skills over MCP（SEP-2640 Beta）**：`skills.go` 声明 `io.modelcontextprotocol/skills`（`directoryRead: true`），实现 `skills/list`、`skills/get` 与 `resources/directory/read`，内嵌 3 份 VitaCore 工作流技能（带完整 SHA-256 摘要清单与 `references/` 文档），并可选从人类只读目录 `PAVO_SKILLS_DIR` 安全加载并按元数据指纹自动热更新扩展技能。
 
 ### 4.2 轨道 B：多协议透明反向代理网关
 - **协议入口**：`POST /v1/chat/completions`、`POST /v1/responses`（默认注入 `store: false`，带 `previous_response_id` 时每轮重发 `instructions`）、`POST /anthropic/v1/messages`（均强制 `Origin` 白名单与 16 MiB 请求体上限）。

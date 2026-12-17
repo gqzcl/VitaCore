@@ -13,7 +13,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -393,7 +395,8 @@ func TestSkillsPaginationAndExternalDirectory(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustAssistantDerived)
 	deps.Config.SkillsDir = dir
 	s := NewServer(deps)
-	s.skills.pageSize = 2 // Exercise multi-page pagination.
+	s.skillsPageSize = 2 // Exercise multi-page pagination.
+	s.skills.pageSize = 2
 
 	ctx, session := connectSkillsClient(t, s)
 
@@ -491,5 +494,116 @@ func TestSkillsPaginationAndExternalDirectory(t *testing.T) {
 	}
 	if dirPages != 2 || len(dirChildren) != 3 {
 		t.Fatalf("directory pagination: pages=%d children=%d", dirPages, len(dirChildren))
+	}
+}
+
+func TestSkillsHotReloadWithoutRestart(t *testing.T) {
+	skillsDir := filepath.Join(t.TempDir(), "hot-skills") // Does not exist yet at startup.
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.SkillsDir = skillsDir
+	s := NewServer(deps)
+	ctx, session := connectSkillsClient(t, s)
+
+	// 1. Starts cleanly with only the 3 built-in skills even when PAVO_SKILLS_DIR doesn't exist yet.
+	listRes, err := mcp.CallCustomMethod[*ListSkillsParams, *ListSkillsResult](ctx, session, "skills/list", &ListSkillsParams{})
+	if err != nil || len(listRes.Skills) != 3 {
+		t.Fatalf("initial skills/list = %d (%v), want 3", len(listRes.Skills), err)
+	}
+
+	// 2. Create directory and add a new custom skill — picked up immediately with no restart.
+	helperDir := filepath.Join(skillsDir, "my-helper")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v1 := "---\nname: my-helper\ndescription: First version\n---\n\n# V1\n"
+	helperFile := filepath.Join(helperDir, "SKILL.md")
+	if err := os.WriteFile(helperFile, []byte(v1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	getV1, err := mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{URI: "skill://my-helper/SKILL.md"})
+	if err != nil {
+		t.Fatalf("skills/get after add failed: %v", err)
+	}
+	if getV1.Skill.Frontmatter["description"] != "First version" || getV1.Skill.Resources[0].Size != int64(len(v1)) {
+		t.Fatalf("unexpected v1 skill: %+v", getV1.Skill)
+	}
+	readV1, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://my-helper/SKILL.md"})
+	if err != nil || readV1.Contents[0].Text != v1 {
+		t.Fatalf("resources/read v1 = %+v (%v)", readV1, err)
+	}
+
+	// 3. Edit the skill in place — digest, frontmatter, and read bytes update automatically.
+	v2 := "---\nname: my-helper\ndescription: Second version updated\n---\n\n# V2 updated body\n"
+	if err := os.WriteFile(helperFile, []byte(v2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(helperFile, future, future)
+
+	getV2, err := mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{URI: "skill://my-helper/SKILL.md"})
+	if err != nil {
+		t.Fatalf("skills/get after edit failed: %v", err)
+	}
+	if getV2.Skill.Frontmatter["description"] != "Second version updated" || getV2.Skill.Resources[0].Digest == getV1.Skill.Resources[0].Digest {
+		t.Fatalf("skill did not hot-reload on edit: v1=%+v v2=%+v", getV1.Skill, getV2.Skill)
+	}
+	readV2, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://my-helper/SKILL.md"})
+	if err != nil || readV2.Contents[0].Text != v2 {
+		t.Fatalf("resources/read v2 = %+v (%v)", readV2, err)
+	}
+	sumV2 := sha256.Sum256([]byte(v2))
+	if getV2.Skill.Resources[0].Digest != "sha256:"+hex.EncodeToString(sumV2[:]) {
+		t.Fatalf("v2 digest mismatch: %+v", getV2.Skill.Resources[0])
+	}
+
+	// 4. Override a built-in skill, then remove the override to confirm clean fallback to built-in.
+	overrideDir := filepath.Join(skillsDir, "vitacore", "vitacore-memory")
+	if err := os.MkdirAll(overrideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	overrideMD := "---\nname: vitacore-memory\ndescription: Custom local memory workflow\n---\n\n# Custom\n"
+	if err := os.WriteFile(filepath.Join(overrideDir, "SKILL.md"), []byte(overrideMD), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overridden, err := mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{URI: "skill://vitacore/vitacore-memory/SKILL.md"})
+	if err != nil || overridden.Skill.Frontmatter["description"] != "Custom local memory workflow" || len(overridden.Skill.Resources) != 1 {
+		t.Fatalf("override not applied cleanly: %+v (%v)", overridden, err)
+	}
+	if err := os.RemoveAll(filepath.Join(skillsDir, "vitacore")); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{URI: "skill://vitacore/vitacore-memory/SKILL.md"})
+	if err != nil || len(restored.Skill.Resources) != 2 || restored.Skill.Frontmatter["description"] == "Custom local memory workflow" {
+		t.Fatalf("built-in skill not restored after removing override: %+v (%v)", restored, err)
+	}
+
+	// 5. Concurrent reads during writes must be race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				_, _ = mcp.CallCustomMethod[*ListSkillsParams, *ListSkillsResult](ctx, session, "skills/list", &ListSkillsParams{})
+				_, _ = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://my-helper/SKILL.md"})
+			}
+		}()
+	}
+	for i := 0; i < 5; i++ {
+		body := "---\nname: my-helper\ndescription: Concurrent update\n---\n\n# " + strings.Repeat("x", i+1) + "\n"
+		_ = os.WriteFile(helperFile, []byte(body), 0o644)
+	}
+	wg.Wait()
+
+	// 6. Delete custom skill — disappears immediately.
+	if err := os.RemoveAll(helperDir); err != nil {
+		t.Fatal(err)
+	}
+	_, err = mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{URI: "skill://my-helper/SKILL.md"})
+	assertInvalidParams(t, err, "skills/get after delete")
+	finalList, err := mcp.CallCustomMethod[*ListSkillsParams, *ListSkillsResult](ctx, session, "skills/list", &ListSkillsParams{})
+	if err != nil || len(finalList.Skills) != 3 {
+		t.Fatalf("final skills/list = %d (%v), want 3", len(finalList.Skills), err)
 	}
 }

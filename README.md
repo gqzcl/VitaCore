@@ -196,7 +196,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
 - **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 32 个完整定义。管理员保留 37 个工具。人类日记限管理员在非工作情境读取。
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`
-- **Skills over MCP（`io.modelcontextprotocol/skills`）**：默认随服务端发布 `vitacore-memory`、`vitacore-kb`、`vitacore-practices` 3 份可校验工作流技能（支持 `skills/list`、`skills/get`、`resources/directory/read` 与 `resources/read`），并可通过 `PAVO_SKILLS_DIR` 挂载人类只读自定义技能目录。详情见 [Agent 接入与写入指南](docs/MCP_AGENT.md#skills-over-mcpio-modelcontextprotocolskills)。
+- **Skills over MCP（`io.modelcontextprotocol/skills`）**：默认随服务端发布 `vitacore-memory`、`vitacore-kb`、`vitacore-practices` 3 份可校验工作流技能（支持 `skills/list`、`skills/get`、`resources/directory/read` 与 `resources/read`），并可通过 `PAVO_SKILLS_DIR` 挂载人类只读自定义技能目录（增删改自动热更新，无需重启）。详情见 [Agent 接入与写入指南](docs/MCP_AGENT.md#skills-over-mcpio-modelcontextprotocolskills)。
 
 ### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台
 

@@ -134,7 +134,10 @@ type skillCatalog struct {
 }
 
 func (s *Server) registerSkills() {
-	s.skills = loadSkillCatalog(s.deps.Config.SkillsDir)
+	s.builtinSkills = loadBuiltinSkills()
+	s.skillsDir = strings.TrimSpace(s.deps.Config.SkillsDir)
+	s.skillsPageSize = defaultSkillPage
+	s.skills, s.skillsFingerprint = s.buildSkillCatalog(s.skillsDir)
 	if err := mcp.AddReceivingCustomMethod(s.mcpServer, "skills/list", s.listSkills); err != nil {
 		panic(err)
 	}
@@ -146,32 +149,117 @@ func (s *Server) registerSkills() {
 	}
 }
 
-func (s *Server) skillCatalog() *skillCatalog {
-	if s.skills == nil {
-		return newSkillCatalog(nil)
+func (s *Server) skillCacheTTL() int {
+	if s.skillsDir != "" {
+		return 0
 	}
-	return s.skills
+	return skillCacheTTLMs
 }
 
-func loadSkillCatalog(extraDir string) *skillCatalog {
-	merged := make(map[string]loadedSkill)
-	if sub, err := fs.Sub(builtinSkillsFS, "skillsdata"); err == nil {
-		for uri, sk := range scanSkillsFS(sub) {
-			merged[uri] = sk
+func (s *Server) skillCatalog() *skillCatalog {
+	s.skillsMu.RLock()
+	dir := s.skillsDir
+	cached := s.skills
+	cachedFP := s.skillsFingerprint
+	s.skillsMu.RUnlock()
+
+	if dir == "" {
+		if cached == nil {
+			return newSkillCatalog(nil, defaultSkillPage)
 		}
+		return cached
 	}
-	if dir := strings.TrimSpace(extraDir); dir != "" {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
+
+	fp := fingerprintSkillsDir(dir)
+	if cached != nil && fp == cachedFP {
+		return cached
+	}
+
+	s.skillsMu.Lock()
+	defer s.skillsMu.Unlock()
+	if s.skills != nil && fp == s.skillsFingerprint {
+		return s.skills
+	}
+	next, builtFP := s.buildSkillCatalog(dir)
+	s.skills = next
+	s.skillsFingerprint = builtFP
+	return next
+}
+
+func loadBuiltinSkills() map[string]loadedSkill {
+	sub, err := fs.Sub(builtinSkillsFS, "skillsdata")
+	if err != nil {
+		return map[string]loadedSkill{}
+	}
+	return scanSkillsFS(sub)
+}
+
+func (s *Server) buildSkillCatalog(extraDir string) (*skillCatalog, string) {
+	merged := make(map[string]loadedSkill, len(s.builtinSkills))
+	maps.Copy(merged, s.builtinSkills)
+	fp := ""
+	if extraDir != "" {
+		var extra map[string]loadedSkill
+		extra, fp = scanExternalSkillsDir(extraDir)
+		maps.Copy(merged, extra)
+	}
+	pageSize := s.skillsPageSize
+	if pageSize <= 0 {
+		pageSize = defaultSkillPage
+	}
+	return newSkillCatalog(merged, pageSize), fp
+}
+
+func fingerprintSkillsDir(dir string) string {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "unreadable:" + err.Error()
+	}
+	defer root.Close()
+	return hashDirMetadata(root.FS())
+}
+
+func scanExternalSkillsDir(dir string) (map[string]loadedSkill, string) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("skipping PAVO_SKILLS_DIR: unable to open directory", "dir", dir, "err", err)
-		} else {
-			defer root.Close()
-			for uri, sk := range scanSkillsFS(root.FS()) {
-				merged[uri] = sk
-			}
 		}
+		return nil, "unreadable:" + err.Error()
 	}
-	return newSkillCatalog(merged)
+	defer root.Close()
+	rfs := root.FS()
+	// Hash metadata before and after scanning so any concurrent write forces a refresh on the next read.
+	fpBefore := hashDirMetadata(rfs)
+	loaded := scanSkillsFS(rfs)
+	fpAfter := hashDirMetadata(rfs)
+	if fpBefore != fpAfter {
+		return loaded, "dirty:" + fpAfter
+	}
+	return loaded, fpBefore
+}
+
+func hashDirMetadata(root fs.FS) string {
+	h := sha256.New()
+	_ = fs.WalkDir(root, ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil || rel == "." {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") || d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return nil
+		}
+		fmt.Fprintf(h, "%s|%t|%d|%d\n", rel, d.IsDir(), info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func scanSkillsFS(root fs.FS) map[string]loadedSkill {
@@ -332,13 +420,16 @@ func loadOneSkill(root fs.FS, skillDir string) (loadedSkill, error) {
 	}, nil
 }
 
-func newSkillCatalog(merged map[string]loadedSkill) *skillCatalog {
+func newSkillCatalog(merged map[string]loadedSkill, pageSize int) *skillCatalog {
+	if pageSize <= 0 {
+		pageSize = defaultSkillPage
+	}
 	cat := &skillCatalog{
 		skills:     make([]Skill, 0, len(merged)),
 		skillsByID: make(map[string]Skill, len(merged)),
 		filesByURI: make(map[string]skillFile),
 		dirsByURI:  make(map[string][]*mcp.Resource),
-		pageSize:   defaultSkillPage,
+		pageSize:   pageSize,
 	}
 
 	dirEntries := make(map[string]map[string]*mcp.Resource)
@@ -596,7 +687,7 @@ func (s *Server) listSkills(_ context.Context, _ *mcp.ServerSession, params *Lis
 		ResultType: "complete",
 		Skills:     items,
 		NextCursor: nextCursor,
-		TTLMs:      skillCacheTTLMs,
+		TTLMs:      s.skillCacheTTL(),
 		CacheScope: skillCacheScope,
 	}, nil
 }
@@ -616,7 +707,7 @@ func (s *Server) getSkill(_ context.Context, _ *mcp.ServerSession, params *GetSk
 	return &GetSkillResult{
 		ResultType: "complete",
 		Skill:      cloneSkill(sk),
-		TTLMs:      skillCacheTTLMs,
+		TTLMs:      s.skillCacheTTL(),
 		CacheScope: skillCacheScope,
 	}, nil
 }
@@ -658,7 +749,7 @@ func (s *Server) readResourceDirectory(_ context.Context, _ *mcp.ServerSession, 
 		ResultType: "complete",
 		Resources:  items,
 		NextCursor: nextCursor,
-		TTLMs:      skillCacheTTLMs,
+		TTLMs:      s.skillCacheTTL(),
 		CacheScope: skillCacheScope,
 	}, nil
 }

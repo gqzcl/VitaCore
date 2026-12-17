@@ -137,4 +137,4 @@
   - `skill://vitacore/vitacore-memory/SKILL.md`：记忆启动、时间/语义召回、分类写入、自纠验证、复盘与遗忘流程。
   - `skill://vitacore/vitacore-kb/SKILL.md`：知识档案检索、预检、乐观锁更新、追加进展与回滚流程。
   - `skill://vitacore/vitacore-practices/SKILL.md`：习惯调整、限时试用与密匣安全录入流程。
-- **人类自管扩展目录（只读）**：可选配置 `PAVO_SKILLS_DIR` 指向本机人类维护的 Agent Skills 目录（相对路径按配置文件目录解析）。服务启动时通过 `os.OpenRoot` 安全扫描有效子目录（要求 `frontmatter.name` 与父目录名一致，跳过隐藏文件与符号链接，单技能上限 512 文件 / 16 MiB），支持嵌套技能与同名 URI 覆写。Agent 与 MCP 均无技能写入权限。
+- **人类自管扩展目录（只读、自动热更新）**：可选配置 `PAVO_SKILLS_DIR` 指向本机人类维护的 Agent Skills 目录（相对路径按配置文件目录解析）。每次访问时通过 `os.OpenRoot` 按目录元数据指纹增量检测变更，增删改技能文件或后续新建该目录均自动热更新、无需重启服务（要求 `frontmatter.name` 与父目录名一致，跳过隐藏文件与符号链接，单技能上限 512 文件 / 16 MiB，支持嵌套技能与同名 URI 覆写）。Agent 与 MCP 均无技能写入权限。

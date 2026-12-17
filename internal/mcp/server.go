@@ -37,6 +37,11 @@ type Server struct {
 	overrideMu          sync.RWMutex
 	defaultDescriptions map[string]string
 	agent               agentCatalog
+	skillsMu            sync.RWMutex
+	builtinSkills       map[string]loadedSkill
+	skillsDir           string
+	skillsFingerprint   string
+	skillsPageSize      int
 	skills              *skillCatalog
 	overrides           map[string]overrideEntry
 	runtimeDefaultMode  core.PersonaMode
@@ -145,6 +150,10 @@ func (s *Server) effectiveWorkForMode(ctx context.Context, requested bool, resol
 }
 
 func NewServer(deps Dependencies) *Server {
+	skillsTTL := skillCacheTTLMs
+	if strings.TrimSpace(deps.Config.SkillsDir) != "" {
+		skillsTTL = 0
+	}
 	s := &Server{
 		deps: deps,
 		mcpServer: mcp.NewServer(&mcp.Implementation{
@@ -166,7 +175,7 @@ func NewServer(deps Dependencies) *Server {
 				case *mcp.ReadResourceRequest:
 					if r.Params != nil && strings.HasPrefix(r.Params.URI, skillURIScheme) {
 						cache.CacheScope = skillCacheScope
-						cache.TTLMs = skillCacheTTLMs
+						cache.TTLMs = skillsTTL
 					}
 				}
 			},
