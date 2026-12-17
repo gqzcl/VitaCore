@@ -34,6 +34,10 @@ bin/pavo oauth revoke CLIENT_ID
 
 list 列出有未过期授权码或授权的客户端。revoke 删除该客户端及其所有授权，无须重启，不影响其他客户端。请限制主机和数据库访问权，能使用该 CLI 的人具备发放验证码的能力。
 
+## 浏览器提交后返回 invalid_request
+
+重新从客户端发起连接，避免使用浏览器缓存的旧授权页。同意页 GET 应返回 `Referrer-Policy: strict-origin`，反代应保留浏览器的 Origin 和 Cookie。覆盖为 `no-referrer` 会让浏览器原生表单提交携带 `Origin: null`，在验证码校验前被拒绝。不要放宽来源检查或在代理中伪造 Origin。测试时用浏览器提交无效测试值，预期显示验证码错误。
+
 ## API 与授权边界
 
 | 路径 | 行为 |

@@ -153,6 +153,9 @@ func TestPGFlow(t *testing.T) {
 			q.Set("resource", issuer+"/mcp")
 			approve := func() url.Values {
 				w := start(200)
+				if policy := w.Header().Get("Referrer-Policy"); policy != "strict-origin" {
+					t.Fatalf("consent form must preserve POST Origin without query, got %q", policy)
+				}
 				nonce := regexp.MustCompile(`name="nonce" value="([^"]+)"`).FindStringSubmatch(w.Body.String())[1]
 				pin, e := IssuePIN(ctx, db, c)
 				if e != nil {
@@ -166,6 +169,8 @@ func TestPGFlow(t *testing.T) {
 					return send(r, status)
 				}
 				submit("https://bad.example", 400)
+				submit("null", 400)
+				submit("", 400)
 				loc, e := url.Parse(submit(issuer, 303).Header().Get("Location"))
 				if e != nil || loc.Query().Get("state") != "abc" || loc.Query().Get("iss") != issuer {
 					t.Fatal("redirect")

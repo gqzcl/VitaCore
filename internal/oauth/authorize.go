@@ -137,6 +137,9 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	cookie := &http.Cookie{Name: cookieName, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 600}
 	if r.Method == "GET" {
+		// no-referrer makes browsers send Origin: null on native form POSTs.
+		// Preserve the origin without disclosing the authorization query.
+		w.Header().Set("Referrer-Policy", "strict-origin")
 		nonce := random()
 		cookie.Value = digest(nonce + "|" + raw)
 		http.SetCookie(w, cookie)
