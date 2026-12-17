@@ -377,6 +377,12 @@ export class VitaCoreMcpClient {
     );
   }
 
+  async oauthOwner(change?: {username: string; password: string} | null) {
+    return this.adminJson<{username: string; issuer: string}>('/admin/api/oauth-owner',
+      change === undefined ? {method: 'GET'} : change === null ? {method: 'DELETE'} :
+      {method: 'PUT', body: JSON.stringify(change)});
+  }
+
   async getMcpToolCatalog(options?: McpRequestOptions): Promise<McpToolCatalog> {
     return this.adminJson<McpToolCatalog>('/admin/api/mcp-tools', { method: 'GET' }, options);
   }

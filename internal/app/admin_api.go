@@ -17,6 +17,7 @@ import (
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/mcp"
 	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/oauth"
 	"github.com/vitacore/vitacore/internal/persona"
 )
 
@@ -64,6 +65,8 @@ func (a *App) adminAPIHandler() http.Handler {
 		}
 
 		switch r.URL.Path {
+		case "/admin/api/oauth-owner":
+			a.oauthOwner(w, r)
 		case "/admin/api/masks", "/admin/api/mask-lessons":
 			if a.Cfg.AdminAPIKey == "" || a.Pool == nil {
 				writeAdminError(w, 403, "假面管理需要管理员密钥与数据库")
@@ -602,4 +605,42 @@ func adminOriginAllowed(origin string, allowedOrigins []string) bool {
 		}
 	}
 	return false
+}
+
+func (a *App) oauthOwner(w http.ResponseWriter, r *http.Request) {
+	if a.Cfg.AdminAPIKey == "" || a.Cfg.OAuthIssuer == "" || a.Pool == nil || !isLoopbackRemote(r.RemoteAddr) {
+		writeAdminError(w, 403, "需要本机管理员密钥、数据库及已启用的 OAuth")
+		return
+	}
+	var err error
+	switch r.Method {
+	case "GET":
+	case "PUT":
+		var body struct{ Username, Password string }
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if decodeAdminJSON(w, r, &body) != nil {
+			writeAdminError(w, 400, "请求格式错误")
+			return
+		}
+		err = oauth.ConfigureLogin(r.Context(), a.Pool, a.Cfg, body.Username, body.Password)
+		if errors.Is(err, oauth.ErrCredentials) {
+			writeAdminError(w, 400, err.Error())
+			return
+		}
+	case "DELETE":
+		err = oauth.DisableLogin(r.Context(), a.Pool, a.Cfg)
+	default:
+		writeAdminError(w, 405, "GET, PUT, DELETE")
+		return
+	}
+	if err != nil {
+		writeAdminError(w, 503, "账号设置失败")
+		return
+	}
+	name, err := oauth.Username(r.Context(), a.Pool, a.Cfg)
+	if err != nil {
+		writeAdminError(w, 503, "无法读取账号设置")
+		return
+	}
+	writeAdminJSON(w, 200, map[string]string{"username": name, "issuer": a.Cfg.OAuthIssuer})
 }

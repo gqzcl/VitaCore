@@ -4,7 +4,7 @@
 
 ## 部署
 
-1. 在 PostgreSQL 18 实例上运行 `make migrate`（至 0017），为网关和本地 CLI 配置相同的租户、数据库和 `PAVO_OAUTH_ISSUER=https://vita.example.org`。来源只含协议、主机及可选端口。配置不同的强随机 `PAVO_MEMORY_API_KEY` 和 `PAVO_ADMIN_API_KEY`。仅在本机启动网关。
+1. 在 PostgreSQL 18 实例上运行 `make migrate`（至 0018），为网关和本地 CLI 配置相同的租户、数据库和 `PAVO_OAUTH_ISSUER=https://vita.example.org`。来源只含协议、主机及可选端口。配置不同的强随机 `PAVO_MEMORY_API_KEY` 和 `PAVO_ADMIN_API_KEY`。仅在本机启动网关。
 2. 如已知应用官方回调，用 `PAVO_OAUTH_REDIRECT_URIS` 配置逗号分隔的完整 HTTPS 回调清单。留空允许客户端自助登记 HTTPS 回调，每次授权仍需核对完整地址。任何人都能注册，注册身份未经认证。不要仅凭应用名批准。改变清单前请撤销不再信任的已授权客户端。
 3. 反代示例见 [Nginx 配置](../deploy/oauth-relay.nginx.example)。将 DEVICE_KEY 替换为设备独有的随机 base64url 密钥，AGENT_KEY 替换为服务端记忆密钥，按实际网络修改监听地址。渲染文件仅允许所有者读取，禁止提交。仅用 OAuth 时删除设备密钥匹配块。公网强制 HTTPS，源站保持私有，不记录请求头、表单、查询串，不缓存授权页或令牌响应。不要在这些路径前再加会跳转到网页登录的网关。
 4. 隧道按路径匹配时可使用以下正则。反代仍需独立限制路径，不能把整个网关对外发布。
@@ -15,11 +15,17 @@
 
 5. 重启网关。检查无凭据 POST /mcp 返回 401 和 WWW-Authenticate，发现地址返回 200，公网 /admin/ 和 /internal/ 不可达。
 
+## 设置固定账号
+
+在服务器本机管理台打开「假面 → OAuth 登录」，使用现有管理员凭据设置一个独立的账号和 15–128 个字符的密码。没有默认密码。管理接口 `/admin/api/oauth-owner` 要求回环来源及管理员密钥。GET 仅读取账号名和签发来源，PUT 接受 username、password，DELETE 关闭密码登录。重设和关闭密码不撤销已发出的令牌，可另用下方撤销命令处理。
+
+每个租户和签发来源共用一个所有者账号，PG 仅保存随机盐及 Argon2id 密码摘要。密码校验限制频率与并发。Android、Windows、macOS 等平台只需客户端能打开浏览器完成 OAuth 授权码与 PKCE 流程。密码仅提交给自己的 VitaCore 授权页，不能作为客户端密钥或直接向令牌接口换取令牌。
+
 ## 用 Gemini 或其他客户端连接
 
 在 Gemini 网页端 Connected Apps 中添加自定义应用，输入 `https://vita.example.org/mcp`。支持动态注册的客户端无须填写 Mac 密钥。Google 会自行决定账号和地区可用性，参见 [Gemini 自定义应用说明](https://support.google.com/gemini/answer/17209137) 和 [OAuth 接入说明](https://developers.google.com/connected-apps/mcp/oauth)。
 
-看到 VitaCore 同意页后，检查浏览器地址为你自己的 HTTPS 来源，回调地址和应用提供方公布的地址完全一致。确认应用可接收个人数据并操作记忆后，在服务器项目目录用本人终端运行：
+看到 VitaCore 同意页后，检查浏览器地址为你自己的 HTTPS 来源，回调地址和应用提供方公布的地址完全一致。确认应用可接收个人数据并操作记忆后，输入 VitaCore 账号密码并确认。未设置密码或需要备用登录时，可在服务器项目目录用本人终端运行以下命令获取验证码。
 
 ```sh
 bin/pavo oauth pin
@@ -36,9 +42,9 @@ list 列出有未过期授权码或授权的客户端。revoke 删除该客户�
 
 ## Gemini 保持连接
 
-根据 [Google Connected Apps 的持久连接要求](https://developers.google.com/connected-apps/mcp/oauth)，使用密钥认证并实际授权到 Google 自定义 MCP 回调的客户端在刷新时会收到原刷新令牌。新旧访问令牌在各自的 15 分钟有效期内可并行使用，撤销授权会同时使它们失效。公开客户端仍执行单次刷新令牌轮换。
+根据 [Google Connected Apps 的持久连接要求](https://developers.google.com/connected-apps/mcp/oauth)，使用密钥认证并实际授权到 Google 自定义 MCP 回调的客户端在刷新时会收到原刷新令牌。新旧访问令牌在各自的 2 小时有效期内可并行使用，撤销授权会同时使它们失效。公开客户端仍执行单次刷新令牌轮换。
 
-新授权可在同意页勾选「保持连接」，每次成功刷新后有效期延长至 30 天。即使没有主动聊天，平台后台刷新也可让连接持续有效。未勾选和升级前已授权的连接维持原到期日。若 Google 仅保存了升级前已轮换失效的旧令牌，需要重新连接一次。通过 `pavo oauth list` 查看有效期，使用 `pavo oauth revoke CLIENT_ID` 停止续期。
+新授权在同意页默认勾选「保持连接」，每次成功刷新后有效期延长至 90 天。即使没有主动聊天，平台后台刷新也可让连接持续有效。取消勾选后本次授权固定 90 天。升级不会改写已有连接的到期日，已有的滚动授权在下次成功刷新时按新期限续期。若 Google 仅保存了升级前已轮换失效的旧令牌，需要重新连接一次。通过 `pavo oauth list` 查看有效期，使用 `pavo oauth revoke CLIENT_ID` 停止续期。
 
 网关日志中的 `oauth refreshed` 仅标记是否固定刷新令牌和是否滚动续期，`oauth refresh rejected` 标记旧令牌重放是否导致撤销。不记录令牌或验证码。
 
@@ -54,7 +60,7 @@ list 列出有未过期授权码或授权的客户端。revoke 删除该客户�
 | GET /.well-known/oauth-authorization-server | 授权端点、认证方式、S256、授权类型 |
 | POST /oauth/register | JSON 动态注册，redirect_uris 必填，最多 8 个 HTTPS 回调。支持 none、client_secret_basic（默认）、client_secret_post。机密客户端的密钥仅返回一次 |
 | GET、POST /oauth/authorize | 仅授权码模式，S256 强制，精确匹配 redirect_uri。同意页需要安全 Cookie 和同源表单提交。授权码 90 秒有效 |
-| POST /oauth/token | 表单提交 authorization_code 和 code_verifier，或 refresh_token。访问令牌 15 分钟，默认授权 30 天，Google 可选择滚动续期 |
+| POST /oauth/token | 表单提交 authorization_code 和 code_verifier，或 refresh_token。访问令牌 2 小时，默认授权 90 天，可选择滚动续期 |
 | POST /oauth/revoke | 以注册时的认证方式提交 token，撤销对应的一组令牌 |
 | POST /mcp | Authorization Bearer，固定 mcp 范围，Agent 权限，沿用现有情境和隐私隔离 |
 

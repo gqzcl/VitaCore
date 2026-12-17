@@ -27,7 +27,7 @@ import { RecallRoom } from './rooms/RecallRoom';
 import { TimeRoom } from './rooms/TimeRoom';
 
 export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
-export type CanonTab = 'masks' | 'overview' | 'persona' | 'tools';
+export type CanonTab = 'masks' | 'overview' | 'persona' | 'tools' | 'oauth';
 export type RecallTab = 'recall' | 'reflect' | 'stream' | 'pending';
 
 export interface PersonaEditTarget {

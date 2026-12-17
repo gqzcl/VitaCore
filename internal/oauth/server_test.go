@@ -93,6 +93,12 @@ func TestPGFlow(t *testing.T) {
 	}
 	up17, down17, _ := strings.Cut(string(b), "-- +goose Down")
 	run(up17)
+	b, e = os.ReadFile("../store/migrations/0018_oauth_owner.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	up18, down18, _ := strings.Cut(string(b), "-- +goose Down")
+	run(up18)
 	c := testConfig()
 	mux := testMux(c, db)
 	send := func(r *http.Request, status int) *httptest.ResponseRecorder {
@@ -180,7 +186,7 @@ func TestPGFlow(t *testing.T) {
 				if tc.persistent {
 					form.Set("persistent", "yes")
 				}
-				if strings.Contains(w.Body.String(), `name="persistent"`) != googleLink(method, callback) {
+				if !strings.Contains(w.Body.String(), `type="checkbox" checked`) {
 					t.Fatal("unexpected consent options")
 				}
 				submit := func(origin string, status int) *httptest.ResponseRecorder {
@@ -199,12 +205,52 @@ func TestPGFlow(t *testing.T) {
 				submit(issuer, 403)
 				return url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")}, "redirect_uri": {callback}, "code_verifier": {verifier}}
 			}
+			if tc.persistent {
+				password := random()
+				if ConfigureLogin(ctx, db, c, "owner", "short") != ErrCredentials {
+					t.Fatal("weak password")
+				}
+				if e := ConfigureLogin(ctx, db, c, "owner", password); e != nil {
+					t.Fatal(e)
+				}
+				w := start(200)
+				if !strings.Contains(w.Body.String(), `autocomplete="current-password"`) {
+					t.Fatal("login unavailable")
+				}
+				nonce := regexp.MustCompile(`name="nonce" value="([^"]+)"`).FindStringSubmatch(w.Body.String())[1]
+				login := func(user, pw string, status int) *httptest.ResponseRecorder {
+					r := post("/oauth/authorize", url.Values{"username": {user}, "password": {pw}, "nonce": {nonce}, "request": {q.Encode()}, "decision": {"yes"}, "persistent": {"yes"}})
+					r.AddCookie(w.Result().Cookies()[0])
+					r.Header.Set("Origin", issuer)
+					return send(r, status)
+				}
+				login("other", password, 403)
+				login("owner", "wrong", 403)
+				loc, e := url.Parse(login("owner", password, 303).Header().Get("Location"))
+				if e != nil || loc.Query().Get("code") == "" || strings.Contains(loc.String(), password) {
+					t.Fatal("password approval")
+				}
+				creds := read(client("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")}, "redirect_uri": {callback}, "code_verifier": {verifier}}, 200))
+				mcp(creds["access_token"].(string), 204)
+				client("/oauth/revoke", url.Values{"token": {creds["refresh_token"].(string)}}, 200)
+				if e := DisableLogin(ctx, db, c); e != nil {
+					t.Fatal(e)
+				}
+				login("owner", password, 403)
+			}
 			v := approve()
 			v.Set("code_verifier", random())
 			client("/oauth/token", v, 400)
 			v.Set("code_verifier", verifier)
 			pair := read(client("/oauth/token", v, 200))
 			client("/oauth/token", v, 400)
+			if pair["expires_in"] != float64(7200) {
+				t.Fatal("expected two hour token")
+			}
+			var ok bool
+			if err := db.QueryRow(ctx, `SELECT expires_at>now()+interval '89 days' FROM oauth_grants WHERE client_id=$1`, id).Scan(&ok); err != nil || !ok {
+				t.Fatal("expected 90 day grant", err)
+			}
 			at := pair["access_token"].(string)
 			mcp(at, 204)
 			r := httptest.NewRequest("POST", "/mcp", nil)
@@ -222,7 +268,7 @@ func TestPGFlow(t *testing.T) {
 					t.Fatal("Google must keep its refresh token")
 				}
 				var extended bool
-				if e := db.QueryRow(ctx, `SELECT expires_at>now()+interval '29 days' FROM oauth_grants WHERE client_id=$1`, id).Scan(&extended); e != nil || extended != tc.persistent {
+				if e := db.QueryRow(ctx, `SELECT expires_at>now()+interval '89 days' FROM oauth_grants WHERE client_id=$1`, id).Scan(&extended); e != nil || extended != tc.persistent {
 					t.Fatal("expiry policy", e)
 				}
 				mcp(at, 204)
@@ -252,6 +298,7 @@ func TestPGFlow(t *testing.T) {
 			mcp(pair["access_token"].(string), 401)
 		})
 	}
+	run(down18)
 	run(down17)
 	run(down)
 }

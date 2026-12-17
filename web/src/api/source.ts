@@ -241,6 +241,7 @@ export interface VitaSource {
     git_commit: boolean;
     commit_message?: string;
   }): Promise<SavePersonaResult>;
+  oauthOwner?(change?: {username: string; password: string} | null): Promise<{username: string; issuer: string}>;
   getMcpToolCatalog(): Promise<McpToolCatalog>;
   setMcpToolOverride(targetKey: string, description: string): Promise<McpToolCatalog>;
   resetMcpToolOverride(targetKey: string): Promise<McpToolCatalog>;
@@ -759,6 +760,10 @@ export class LiveSource implements VitaSource {
     commit_message?: string;
   }) {
     return this.client.savePersonaRepo(payload);
+  }
+
+  oauthOwner(change?: {username: string; password: string} | null) {
+    return this.client.oauthOwner(change);
   }
 
   async getMcpToolCatalog() {

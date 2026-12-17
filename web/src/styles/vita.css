@@ -6530,3 +6530,12 @@ p {
     grid-template-columns: 1fr;
   }
 }
+
+.oauth-owner {max-width: 640px; padding: 12px 4px; color: var(--ink);}
+.oauth-owner p {color: var(--ink-2); line-height: 1.7; overflow-wrap: anywhere;}
+.oauth-owner form {display: grid; gap: 16px; margin: 22px 0;}
+.oauth-owner label {display: grid; gap: 7px; font-weight: 500;}
+.oauth-owner input {padding: 12px; width: 100%; background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink); font: inherit;}
+.oauth-owner input:focus {outline: 2px solid var(--accent);}
+.oauth-owner form div {display: flex; gap: 10px; flex-wrap: wrap;}
+.oauth-owner [role=status] {color: var(--accent);}

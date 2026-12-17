@@ -762,6 +762,14 @@ type OauthOverlapAccess struct {
 	AccessUntil pgtype.Timestamptz `json:"access_until"`
 }
 
+type OauthOwner struct {
+	ID           uuid.UUID `json:"id"`
+	Realm        string    `json:"realm"`
+	Username     string    `json:"username"`
+	Salt         []byte    `json:"salt"`
+	PasswordHash []byte    `json:"password_hash"`
+}
+
 type OauthPin struct {
 	ID        uuid.UUID          `json:"id"`
 	Realm     string             `json:"realm"`

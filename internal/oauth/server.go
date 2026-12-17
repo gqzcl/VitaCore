@@ -19,10 +19,10 @@ import (
 )
 
 type server struct {
-	db                      *pgxpool.Pool
-	issuer, realm, agentKey string
-	allowed                 []string
-	registrations           *rate.Limiter
+	db                              *pgxpool.Pool
+	issuer, realm, agentKey         string
+	allowed                         []string
+	registrations, passwordAttempts *rate.Limiter
 }
 
 func digest(v string) string {
@@ -77,7 +77,7 @@ func Mount(mux *http.ServeMux, c config.Config, db *pgxpool.Pool, next http.Hand
 	if Validate(c) != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { unavailable(w) })
 	}
-	s := &server{db: db, issuer: c.OAuthIssuer, realm: realm(c), agentKey: c.MemoryAPIKey, registrations: rate.NewLimiter(rate.Every(5*time.Second), 20)}
+	s := &server{db: db, issuer: c.OAuthIssuer, realm: realm(c), agentKey: c.MemoryAPIKey, passwordAttempts: rate.NewLimiter(rate.Every(15*time.Second), 6), registrations: rate.NewLimiter(rate.Every(5*time.Second), 20)}
 	if c.OAuthRedirects != "" {
 		for _, u := range strings.Split(c.OAuthRedirects, ",") {
 			s.allowed = append(s.allowed, strings.TrimSpace(u))

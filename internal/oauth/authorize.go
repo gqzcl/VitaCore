@@ -92,11 +92,15 @@ var consent = template.Must(template.New("consent").Parse(`<!doctype html><html 
 <main><strong>VitaCore · MCP</strong><h1>允许这个应用访问记忆？</h1>
 <p>请核对回调地址。只有你刚刚主动连接的可信应用才应获得授权。</p>
 <code dir="ltr">{{.Redirect}}</code>
-<p>应用将获得 Agent 权限，可读取个人记忆和档案、写入、修正或遗忘记忆。不能管理人格和系统设置。默认授权 30 天，可随时撤销。</p>
+<p>应用将获得 Agent 权限，可读取个人记忆和档案、写入、修正或遗忘记忆。不能管理人格和系统设置。授权期 90 天，可随时撤销。</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="request" value="{{.Query}}"><input type="hidden" name="nonce" value="{{.Nonce}}">
-{{if .Google}}<p><label><input type="checkbox" style="width:auto" name="persistent" value="yes"> 保持连接，每次成功刷新后续期 30 天，持续使用可长期有效。</label></p>{{end}}
-<label>本机运行 pavo oauth pin 获取一次性验证码<input name="pin" type="password" autocomplete="off" maxlength="64"></label>
+<p><label><input type="checkbox" checked style="width:auto" name="persistent" value="yes"> 保持连接，每次刷新后续期 90 天，持续使用可长期有效。</label></p>
+{{if .Login}}<label>VitaCore 账号<input name="username" autocomplete="username" maxlength="64" autocapitalize="none" spellcheck="false"></label>
+<label>密码<input name="password" type="password" autocomplete="current-password" maxlength="256"></label>
+<details><summary>改用一次性验证码</summary>{{end}}
+<label>本机运行 pavo oauth pin 获取一次性验证码<input name="pin" type="password" autocomplete="one-time-code" maxlength="64"></label>
+{{if .Login}}</details>{{end}}
 <button name="decision" value="yes">确认授权</button><button name="decision" value="no">拒绝</button></form></main></html>`))
 
 func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
@@ -126,8 +130,8 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uri, id := q.Get("redirect_uri"), q.Get("client_id")
-	var method string
-	err := s.db.QueryRow(r.Context(), `SELECT auth_method FROM oauth_clients WHERE realm=$1 AND client_id=$2 AND $3=ANY(redirects)`, s.realm, id, uri).Scan(&method)
+	var login bool
+	err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM oauth_owner WHERE realm=$1) FROM oauth_clients WHERE realm=$1 AND client_id=$2 AND $3=ANY(redirects)`, s.realm, id, uri).Scan(&login)
 	if err == pgx.ErrNoRows {
 		fail(w, "invalid_request")
 		return
@@ -149,7 +153,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		cookie.Value = digest(nonce + "|" + raw)
 		http.SetCookie(w, cookie)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		consent.Execute(w, object{"Redirect": uri, "Query": raw, "Nonce": nonce, "Google": googleLink(method, uri)})
+		consent.Execute(w, object{"Redirect": uri, "Query": raw, "Nonce": nonce, "Login": login})
 		return
 	}
 	to, _ := url.Parse(uri)
@@ -162,15 +166,36 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		out.Set("error", "access_denied")
 	} else {
 		code := random()
-		// Consume the human PIN and issue the code atomically.
+		pin := strings.TrimSpace(r.PostForm.Get("pin"))
+		sliding := r.PostForm.Get("persistent") == "yes"
 		var issued string
-		err = s.db.QueryRow(r.Context(), `WITH approved AS (
+		if pin != "" || !login {
+			// Consume the human PIN and issue the code atomically.
+			err = s.db.QueryRow(r.Context(), `WITH approved AS (
  DELETE FROM oauth_pins WHERE realm=$1 AND pin_hash=$2 AND expires_at>now() RETURNING id)
  INSERT INTO oauth_grants(client_id,redirect_uri,challenge,code_hash,sliding_expiry)
- SELECT $3,$4,$5,$6,$7 FROM approved RETURNING client_id`, s.realm, digest(strings.TrimSpace(r.PostForm.Get("pin"))), id, uri, challenge, digest(code), googleLink(method, uri) && r.PostForm.Get("persistent") == "yes").Scan(&issued)
-		if err == pgx.ErrNoRows {
-			http.Error(w, "验证码无效或已使用，请返回重试。", 403)
-			return
+ SELECT $3,$4,$5,$6,$7 FROM approved RETURNING client_id`, s.realm, digest(pin), id, uri, challenge, digest(code), sliding).Scan(&issued)
+			if err == pgx.ErrNoRows {
+				http.Error(w, "验证码无效或已使用，请返回重试。", 403)
+				return
+			}
+		} else {
+			var salt []byte
+			salt, err = s.verifyPassword(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"))
+			if err == errBusy {
+				w.Header().Set("Retry-After", "15")
+				http.Error(w, "尝试过于频繁，请稍后再试。", 429)
+				return
+			}
+			if err == nil {
+				// Recheck the account version in case an administrator reset the password.
+				err = s.db.QueryRow(r.Context(), `INSERT INTO oauth_grants(client_id,redirect_uri,challenge,code_hash,sliding_expiry)
+ SELECT $3,$4,$5,$6,$7 FROM oauth_owner WHERE realm=$1 AND salt=$2 RETURNING client_id`, s.realm, salt, id, uri, challenge, digest(code), sliding).Scan(&issued)
+			}
+			if err == pgx.ErrNoRows {
+				http.Error(w, "账号或密码错误，请返回重试。", 403)
+				return
+			}
 		}
 		if err != nil {
 			unavailable(w)

@@ -83,7 +83,7 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 			fail(w, "invalid_grant")
 			return
 		}
-		err = tx.QueryRow(ctx, `UPDATE oauth_grants SET code_hash=NULL,expires_at=now()+interval '30 days'
+		err = tx.QueryRow(ctx, `UPDATE oauth_grants SET code_hash=NULL,expires_at=now()+interval '90 days'
  WHERE client_id=$1 AND code_hash=$2 AND redirect_uri=$3 AND challenge=$4 AND expires_at>now() RETURNING id`,
 			id, digest(p.Get("code")), p.Get("redirect_uri"), digest(verifier)).Scan(&grant)
 	case "refresh_token":
@@ -112,11 +112,11 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 				_, err = tx.Exec(ctx, `INSERT INTO oauth_overlap_access(grant_id,access_hash,access_until)
  SELECT id,access_hash,access_until FROM oauth_grants WHERE id=$1 AND access_until>now()`, grant)
 			}
-			if err == nil && sliding {
-				_, err = tx.Exec(ctx, `UPDATE oauth_grants SET expires_at=greatest(expires_at,now()+interval '30 days') WHERE id=$1`, grant)
-			}
 		} else if err == nil {
 			_, err = tx.Exec(ctx, `INSERT INTO oauth_spent_refresh(grant_id,token_hash) VALUES ($1,$2)`, grant, old)
+		}
+		if err == nil && sliding {
+			_, err = tx.Exec(ctx, `UPDATE oauth_grants SET expires_at=greatest(expires_at,now()+interval '90 days') WHERE id=$1`, grant)
 		}
 	default:
 		fail(w, "unsupported_grant_type")
@@ -131,14 +131,14 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ttl int
-	err = tx.QueryRow(ctx, `UPDATE oauth_grants SET access_hash=$2,refresh_hash=$3,access_until=least(now()+interval '15 minutes',expires_at)
+	err = tx.QueryRow(ctx, `UPDATE oauth_grants SET access_hash=$2,refresh_hash=$3,access_until=least(now()+interval '2 hours',expires_at)
  WHERE id=$1 RETURNING floor(extract(epoch FROM access_until-now()))::integer`, grant, digest(access), digest(refresh)).Scan(&ttl)
 	if err != nil || tx.Commit(ctx) != nil {
 		unavailable(w)
 		return
 	}
 	if p.Get("grant_type") == "refresh_token" {
-		slog.Info("oauth refreshed", "stable", stable, "sliding", stable && sliding)
+		slog.Info("oauth refreshed", "stable", stable, "sliding", sliding)
 	}
 	reply(w, 200, object{"access_token": access, "token_type": "Bearer", "expires_in": ttl, "refresh_token": refresh, "scope": "mcp"})
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CanonTab, PersonaEditTarget, VitaCtx } from '../App';
+import { OAuthOwner } from '../components/OAuthOwner';
 import { MasksEditor } from '../components/MasksEditor';
 import { McpToolsEditor } from '../components/McpToolsEditor';
 import { PersonaPreview } from '../components/PersonaPreview';
@@ -121,7 +122,13 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
         >
           MCP 工具管理
         </button>
+        <button type="button" role="tab" aria-selected={tab === 'oauth'}
+          className={tab === 'oauth' ? 'canon-tab active' : 'canon-tab'} onClick={() => setTab('oauth')}>
+          OAuth 登录
+        </button>
       </nav>
+
+      {tab === 'oauth' && <OAuthOwner ctx={ctx} />}
 
       {tab === 'masks' && <MasksEditor ctx={ctx} />}
       {tab === 'persona' && <PersonaEditor ctx={ctx} target={editorTarget} />}
