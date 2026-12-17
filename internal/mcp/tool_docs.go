@@ -13,6 +13,7 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
+	"vault_request":   {TitleZH: "密匣安全请求", Group: "session", AccessMode: "write", FunctionSummaryZH: "仅返回安全入口、已共享别名或请求状态", WhenToUseZH: "请本人在浏览器独立输入，不要在对话或工具参数中提交凭据。", ParamsSummaryZH: "operation、alias、ticket、has_work_tools"},
 	"practice_trial":  {TitleZH: "试用新习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "组合触发情境与方法，限期试用并复核实际效果", WhenToUseZH: "先读 memory_briefing。observe 关联本轮新记录，keep 须到期且有正向依据。", ParamsSummaryZH: "operation、scope_domain、expected_revision、trial_id、occasion、method、days、result、evidence_id"},
 	"set_practice":    {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对版本，首次设置用 0", ParamsSummaryZH: "habit、intensity、expected_revision"},
 	"memory_timeline": {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "回顾经过和追溯记忆来源", ParamsSummaryZH: "query、anchor_id、time_window、limit"},

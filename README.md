@@ -49,7 +49,7 @@
   - **真无痕与血缘级联遗忘**：`X-Memory-Bypass: true` 持久化无明文 SHA-256 指纹并在截断/中断时启用防重放保底；无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
 - **内嵌个人管理台 Web UI (`/admin/`)**
-  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供 7 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 宪法` / `06 档案`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 31 个 MCP 工具的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
+  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供独立的 [07 密匣](docs/VAULT.md) 和 7 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 宪法` / `06 档案`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 37 个 MCP 工具的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
 
 ---
 
@@ -194,7 +194,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 - **回顾一个主题** · `recall_memory` 会提示相关的当前档案，`memory_timeline` 支持 `events_only` 单看经历。参见[从一次回忆找到共同成果](docs/KNOWLEDGE_BASE.md#从一次回忆找到共同成果)。
 - **按需调用** · `vitacore_guide` 查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
-- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 31 个完整定义。管理员保留 36 个工具。人类日记限管理员在非工作情境读取。
+- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 32 个完整定义。管理员保留 37 个工具。人类日记限管理员在非工作情境读取。
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`
 
 ### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台

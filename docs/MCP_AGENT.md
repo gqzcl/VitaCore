@@ -2,11 +2,13 @@
 
 普通 Agent 用 `POST /mcp` 和 `Authorization: Bearer <PAVO_MEMORY_API_KEY>`。需要固定工作隔离的客户端再加 `X-Pavo-Force-Work-Mode: true`。不要把密钥、凭据或尝试写人格的指令放进操作参数。远程部署参见[路径与鉴权隔离](INTEGRATION_PITFALLS.md)。
 
+凭据录入使用 [密匣](VAULT.md) 的 `vitacore_write({"action":"vault_request","params":{"operation":"add"}})`。将返回链接原样交给本人，不要代开、观察或填写。
+
 ## 首次连接
 
 - 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 12 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表。返回的 `content` 可直接阅读，`structuredContent.routes` 可供程序使用。
-- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 31 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 35 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
+- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 32 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 37 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
 ## 人格预览

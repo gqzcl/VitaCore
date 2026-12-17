@@ -28,6 +28,7 @@ type actionSpec struct {
 }
 
 var agentActions = map[string]actionSpec{
+	"vault_request":     {writeTool, `{"operation":"add"}`},
 	"memory_timeline":   {readTool, `{"query":"昨天我们一起做了什么","limit":12}`},
 	"practice_trial":    {writeTool, `{"operation":"start","scope_domain":"general","occasion":"resume","method":"check_context","days":7,"expected_revision":0}`},
 	"set_practice":      {writeTool, `{"habit":"continuity","intensity":"brief","expected_revision":0}`},
@@ -139,7 +140,7 @@ func (s *Server) registerAgentCatalog() {
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
 		readTool:   "Inspect memory graphs, past failures, consolidation, archive categories, history, links, proposals or exports. Use vitacore_guide({action}) for params.",
-		writeTool:  "Search and read before writing a self-contained archive. Create a distinct topic, update with expected_version or append a dated milestone. For schema, evidence rules and examples call vitacore_guide({action}). Also stages edits, synthesis or consolidation.",
+		writeTool:  "Use vault_request to get a private input link. Never collect credentials in chat. Search and read before writing a self-contained archive. Create a distinct topic, update with expected_version or append a dated milestone. For schema, evidence rules and examples call vitacore_guide({action}). Also stages edits, synthesis or consolidation.",
 		manageTool: "Change archive links, trash, restore or roll back a record on request. Inspect history before rollback. Check vitacore_guide({action}) for params.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})

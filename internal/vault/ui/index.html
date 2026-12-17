@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>密匣 · VitaCore</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="module" src="./app.js"></script>
+  <header>
+    <b>Vita <small> / 密匣</small></b
+    ><a hidden id="home" href="/admin/">返回管理台</a
+    ><button hidden id="lock">立即锁定</button>
+  </header>
+  <main>
+    <p role="status" id="message">正在检查密匣…</p>
+    <section id="gate" hidden>
+      <div class="art">
+        <svg
+          viewBox="0 0 240 186"
+          width="220"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+        >
+          <g opacity=".6">
+            <ellipse
+              cx="120"
+              cy="96"
+              rx="105"
+              ry="42"
+              transform="rotate(-30 120 96)"
+            />
+            <ellipse
+              cx="120"
+              cy="96"
+              rx="105"
+              ry="42"
+              transform="rotate(30 120 96)"
+            />
+            <circle cx="120" cy="96" r="78" stroke-dasharray="2 6" />
+          </g>
+          <path stroke-width="4" d="M97 85V66a23 23 0 0 1 46 0v19" />
+          <rect
+            x="81"
+            y="80"
+            width="78"
+            height="61"
+            rx="15"
+            stroke-width="3"
+            fill="#163f49"
+          />
+          <circle cx="120" cy="106" r="6" fill="currentColor" />
+          <path d="M120 109v12" stroke-width="4" />
+          <path d="m179 30 3 9 9 3-9 3-3 9-3-9-9-3 9-3z" fill="currentColor" />
+        </svg>
+        <h1>密匣</h1>
+        <p>凭据在当前浏览器加密。<br />主密码和条目内容不会交给模型。</p>
+      </div>
+      <div class="panel">
+        <h2 id="heading"></h2>
+        <p id="hint"></p>
+        <form id="access" autocomplete="off" hidden>
+          <div id="backup" hidden>
+            <label
+              >加密备份文件（留空使用主机当前数据）<input
+                type="file"
+                id="file"
+                accept=".json" /></label
+            ><label
+              >恢复码<input type="password" id="code" autocomplete="off"
+            /></label>
+          </div>
+          <label
+            ><span id="passwordLabel">主密码</span
+            ><input type="password" id="master" required autocomplete="off"
+          /></label>
+          <div id="setup" hidden>
+            <label
+              >再次输入主密码<input
+                type="password"
+                id="again"
+                autocomplete="new-password" /></label
+            ><label id="adminLabel"
+              >本机管理员密钥<input
+                type="password"
+                id="admin"
+                autocomplete="off"
+            /></label>
+          </div>
+          <button id="enter" class="primary"></button>
+        </form>
+        <button hidden id="restore">从备份恢复</button>
+      </div>
+    </section>
+    <section hidden id="receipt">
+      <h2>请分开保管恢复码和备份</h2>
+      <p>
+        恢复码只显示这一次。忘记主密码时，它能解开同一密匣的备份。新增或修改后请重新下载备份。
+      </p>
+      <code id="recovery"></code>
+      <div class="bar">
+        <button id="download">下载加密备份</button
+        ><button class="primary" id="done">已保存，去解锁</button>
+      </div>
+    </section>
+    <section hidden id="desk">
+      <div id="request" hidden>
+        <h2>待确认的 MCP 请求</h2>
+        <p id="purpose"></p>
+        <div class="bar">
+          <button class="primary" id="allow">同意一次</button
+          ><button id="deny">拒绝</button>
+        </div>
+      </div>
+      <div class="bar">
+        <button class="primary" id="add">＋ 新增凭据</button
+        ><button id="export">下载加密备份</button
+        ><button id="audit">操作记录</button>
+      </div>
+      <input
+        id="search"
+        type="search"
+        placeholder="搜索名称、账号、分类或档案编号"
+        aria-label="搜索凭据"
+        autocomplete="off"
+      />
+      <div id="list"></div>
+      <p>切到后台或闲置 5 分钟后自动锁定。</p>
+    </section>
+    <dialog id="editor">
+      <form id="entry" autocomplete="off">
+        <h2 id="caption"></h2>
+        <div class="pair">
+          <label>名称<input id="title" required maxlength="120" /></label
+          ><label
+            >类型<select id="kind">
+              <option>网站密码</option>
+              <option>API 密钥</option>
+              <option>SSH 私钥</option>
+              <option>GitHub Token</option>
+              <option>其他</option>
+            </select></label
+          >
+        </div>
+        <label>账号<input id="username" autocomplete="off" /></label>
+        <label
+          >密码或密钥<input
+            id="masked"
+            type="password"
+            autocomplete="new-password"
+          /><textarea
+            hidden
+            id="secret"
+            rows="3"
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+          ></textarea>
+        </label>
+        <div class="bar">
+          <button type="button" id="generate">生成随机密码</button
+          ><button type="button" id="show">显示</button
+          ><button type="button" id="copy">复制</button>
+        </div>
+        <label>网址或服务<input id="site" /></label>
+        <div class="pair">
+          <label>分类<input id="category" /></label
+          ><label>关联档案编号<input id="record" /></label>
+        </div>
+        <label>备注<textarea id="notes" rows="2"></textarea></label>
+        <label
+          >共享给 MCP 的别名（可选）<input
+            id="alias"
+            maxlength="40"
+            placeholder="留空即私有"
+        /></label>
+        <p>别名会明文存储，模型可见。请勿填写账号、密码或密钥。</p>
+        <div class="bar">
+          <button class="primary">保存</button
+          ><button type="button" id="cancel">取消</button
+          ><button type="button" class="danger" id="remove">删除</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="history">
+      <button id="close">关闭</button>
+      <h2>最近 100 次操作</h2>
+      <div id="events"></div>
+    </dialog>
+  </main>
+</html>

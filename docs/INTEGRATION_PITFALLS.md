@@ -32,7 +32,7 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 
 - **问题风险**：本机 `pavo serve` 单二进制同时挂载了代理网关（`/v1/*`、`/anthropic/*`）、轻量记忆接口（`/internal/*`）、个人管理台（`/admin/`）和 MCP（`/mcp`、`/mcp/legacy`）。若通过 Cloudflare Tunnel、Tailscale Funnel 或反向代理把整个 `127.0.0.1:8080` 直接暴露到公网，会把管理台、代理通道和局部内网接口一并暴露。
 - **工程铁律**：
-  - **路径白名单**：任何公网反代/隧道层**仅允许转发 `/mcp`**（及按需 `/mcp/legacy`）；**严禁暴露 `/admin/`、`/admin/api/*`、`/internal/recall`、`/internal/ingest`、`/v1/*` 与 `/anthropic/*`**。
+  - **路径白名单**：按需逐条增加 [OAuth](OAUTH.md) 和[密匣](VAULT.md) 的限定路径。基础 MCP 公网反代/隧道层**仅允许转发 `/mcp`**（及按需 `/mcp/legacy`）；**严禁暴露 `/admin/`、`/admin/api/*`、`/internal/recall`、`/internal/ingest`、`/v1/*` 与 `/anthropic/*`**。
   - **强制鉴权**：只要开启公网转发，服务端必须配置强随机 `PAVO_MEMORY_API_KEY`（绝不裸奔无鉴权开放个人记忆库），使用 HTTPS 传输，且客户端凭据只能填入平台安全凭据配置栏（禁止发进对话内容）。
   - **严格 CORS 白名单**：`/mcp` 与 `/internal/*` 的 CORS `Access-Control-Allow-Origin` **禁止使用通配符 `*`**，仅精确回显 `PAVO_ALLOWED_ORIGINS` 白名单内匹配的 Origin。
 

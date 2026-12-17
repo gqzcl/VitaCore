@@ -20,6 +20,7 @@ import (
 	"github.com/vitacore/vitacore/internal/persona"
 	"github.com/vitacore/vitacore/internal/proxy"
 	"github.com/vitacore/vitacore/internal/store"
+	"github.com/vitacore/vitacore/internal/vault"
 	"github.com/vitacore/vitacore/web"
 )
 
@@ -208,6 +209,7 @@ func (a *App) Close() {
 // HTTPHandler routes the proxy, MCP, health check and admin console.
 func (a *App) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/vault/", vault.New(a.Pool, a.Cfg.TenantID, a.Cfg.OAuthIssuer, a.Cfg.AdminAPIKey))
 	mux.Handle("/v1/chat/completions", a.Proxy)
 	mux.Handle("/v1/responses", a.Proxy)
 	mux.Handle("/anthropic/v1/messages", a.Proxy)

@@ -441,6 +441,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"kb_review_proposal": {false, false}, "kb_delete_category": {false, true},
 		"kb_link_graph": {true, false}, "kb_export_bundle": {true, false},
 		"kb_import_bundle": {false, false},
+		"vault_request":    {false, false},
 	}
 	if !admin {
 		for _, name := range []string{"dream_decide", "kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
@@ -760,8 +761,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 40 {
-		t.Fatalf("catalog.Tools = %d, want 40", len(catalog.Tools))
+	if len(catalog.Tools) != 41 {
+		t.Fatalf("catalog.Tools = %d, want 41", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

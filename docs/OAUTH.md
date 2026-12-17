@@ -4,10 +4,10 @@
 
 ## 部署
 
-1. 在 PostgreSQL 18 实例上运行 `make migrate`（至 0018），为网关和本地 CLI 配置相同的租户、数据库和 `PAVO_OAUTH_ISSUER=https://vita.example.org`。来源只含协议、主机及可选端口。配置不同的强随机 `PAVO_MEMORY_API_KEY` 和 `PAVO_ADMIN_API_KEY`。仅在本机启动网关。
+1. 在 PostgreSQL 18 实例上运行 `make migrate`（至 0019），为网关和本地 CLI 配置相同的租户、数据库和 `PAVO_OAUTH_ISSUER=https://vita.example.org`。来源只含协议、主机及可选端口。配置不同的强随机 `PAVO_MEMORY_API_KEY` 和 `PAVO_ADMIN_API_KEY`。仅在本机启动网关。
 2. 如已知应用官方回调，用 `PAVO_OAUTH_REDIRECT_URIS` 配置逗号分隔的完整 HTTPS 回调清单。留空允许客户端自助登记 HTTPS 回调，每次授权仍需核对完整地址。任何人都能注册，注册身份未经认证。不要仅凭应用名批准。改变清单前请撤销不再信任的已授权客户端。
 3. 反代示例见 [Nginx 配置](../deploy/oauth-relay.nginx.example)。将 DEVICE_KEY 替换为设备独有的随机 base64url 密钥，AGENT_KEY 替换为服务端记忆密钥，按实际网络修改监听地址。渲染文件仅允许所有者读取，禁止提交。仅用 OAuth 时删除设备密钥匹配块。公网强制 HTTPS，源站保持私有，不记录请求头、表单、查询串，不缓存授权页或令牌响应。不要在这些路径前再加会跳转到网页登录的网关。
-4. 隧道按路径匹配时可使用以下正则。反代仍需独立限制路径，不能把整个网关对外发布。
+4. 同时启用[密匣](VAULT.md)时使用密匣文档的路径清单。仅启用 MCP 与 OAuth 时使用以下正则。反代仍需独立限制路径，不能把整个网关对外发布。
 
 ```text
 ^/(mcp|[.]well-known/oauth-(authorization-server|protected-resource(/mcp)?)|oauth/(register|authorize|token|revoke))$

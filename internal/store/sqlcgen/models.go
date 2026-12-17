@@ -878,3 +878,34 @@ type StyleAnchor struct {
 	Embedding         *pgvector_go.HalfVector `json:"embedding"`
 	CreatedAt         pgtype.Timestamptz      `json:"created_at"`
 }
+
+type Vault struct {
+	ID         uuid.UUID `json:"id"`
+	TenantID   string    `json:"tenant_id"`
+	Salt       []byte    `json:"salt"`
+	Verifier   []byte    `json:"verifier"`
+	Wrapped    []byte    `json:"wrapped"`
+	Recovery   []byte    `json:"recovery"`
+	Ciphertext []byte    `json:"ciphertext"`
+	Aliases    []string  `json:"aliases"`
+	Revision   int64     `json:"revision"`
+}
+
+type VaultEvent struct {
+	ID         uuid.UUID          `json:"id"`
+	TenantID   string             `json:"tenant_id"`
+	Action     string             `json:"action"`
+	Client     string             `json:"client"`
+	Item       string             `json:"item"`
+	OccurredAt pgtype.Timestamptz `json:"occurred_at"`
+}
+
+type VaultRequest struct {
+	ID        uuid.UUID          `json:"id"`
+	TenantID  string             `json:"tenant_id"`
+	Ticket    string             `json:"ticket"`
+	Purpose   string             `json:"purpose"`
+	Alias     string             `json:"alias"`
+	Status    string             `json:"status"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+}

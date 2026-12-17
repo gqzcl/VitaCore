@@ -359,6 +359,7 @@ export default function App() {
                 <span className="rz">{r.zh}</span>
               </a>
             ))}
+            <a href="/vault/"><span className="rn">07</span><span className="rz">密匣</span></a>
           </nav>
           <div className="top-right">
             <button

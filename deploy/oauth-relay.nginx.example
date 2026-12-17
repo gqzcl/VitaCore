@@ -38,5 +38,19 @@ server {
         proxy_set_header Origin $http_origin;
         proxy_pass http://127.0.0.1:8080$uri$is_args$args;
     }
+    location ~ ^/vault/(api|app[.]js|crypto[.]js|style[.]css)?$ {
+        if ($args != "") { return 400; }
+        limit_req zone=vita_oauth burst=30 nodelay;
+        client_max_body_size 4m;
+        proxy_pass_request_headers off;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Vault-Remote 1;
+        proxy_set_header X-Vault-Proof $http_x_vault_proof;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header User-Agent $http_user_agent;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_pass http://127.0.0.1:8080$uri;
+    }
     location / { return 404; }
 }

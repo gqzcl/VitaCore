@@ -192,6 +192,7 @@ func NewServer(deps Dependencies) *Server {
 	s.registerExtendedTools()
 	s.registerTimeline()
 	s.registerKBTools()
+	s.registerVault()
 	s.registerAgentCatalog()
 	s.registerResources()
 	s.loadOverrides(context.Background())
