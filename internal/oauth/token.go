@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"crypto/subtle"
+	"log/slog"
 	"net/http"
 	"regexp"
 
@@ -10,6 +11,14 @@ import (
 )
 
 var verifierPattern = regexp.MustCompile(`^[a-zA-Z0-9._~-]{43,128}$`)
+
+// Match the actual approved Google callback, never client-supplied branding
+// or a different URI listed in the same registration.
+var googleCallback = regexp.MustCompile(`^https://oauth-redirect(-sandbox|-test)?[.]googleusercontent[.]com/r/user_bound_custom-mcp-[A-Za-z0-9_-]+$`)
+
+func googleLink(method, uri string) bool {
+	return (method == "client_secret_post" || method == "client_secret_basic") && googleCallback.MatchString(uri)
+}
 
 func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -46,7 +55,7 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 			fail(w, "invalid_request")
 			return
 		}
-		_, err = s.db.Exec(ctx, `DELETE FROM oauth_grants WHERE client_id=$1 AND (access_hash=$2 OR refresh_hash=$2 OR id IN (SELECT grant_id FROM oauth_spent_refresh WHERE token_hash=$2))`, id, digest(p.Get("token")))
+		_, err = s.db.Exec(ctx, `DELETE FROM oauth_grants WHERE client_id=$1 AND (access_hash=$2 OR refresh_hash=$2 OR id IN (SELECT grant_id FROM oauth_overlap_access WHERE access_hash=$2) OR id IN (SELECT grant_id FROM oauth_spent_refresh WHERE token_hash=$2))`, id, digest(p.Get("token")))
 		if err != nil {
 			unavailable(w)
 			return
@@ -66,6 +75,7 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var grant uuid.UUID
+	var stable, sliding bool
 	switch p.Get("grant_type") {
 	case "authorization_code":
 		verifier := p.Get("code_verifier")
@@ -78,19 +88,34 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 			id, digest(p.Get("code")), p.Get("redirect_uri"), digest(verifier)).Scan(&grant)
 	case "refresh_token":
 		old := digest(p.Get("refresh_token"))
-		err = tx.QueryRow(ctx, `SELECT id FROM oauth_grants WHERE client_id=$1 AND refresh_hash=$2 AND expires_at>now() FOR UPDATE`, id, old).Scan(&grant)
+		var uri string
+		err = tx.QueryRow(ctx, `SELECT id,redirect_uri,sliding_expiry FROM oauth_grants WHERE client_id=$1 AND refresh_hash=$2 AND expires_at>now() FOR UPDATE`, id, old).Scan(&grant, &uri, &sliding)
 		if err == pgx.ErrNoRows {
 			// A concurrent rotation may have committed while we waited for its lock.
 			// Use a fresh READ COMMITTED snapshot to detect reuse and revoke its family.
-			_, err = tx.Exec(ctx, `DELETE FROM oauth_grants WHERE client_id=$1 AND id IN (SELECT grant_id FROM oauth_spent_refresh WHERE token_hash=$2)`, id, old)
-			if err != nil || tx.Commit(ctx) != nil {
+			tag, deleteErr := tx.Exec(ctx, `DELETE FROM oauth_grants WHERE client_id=$1 AND id IN (SELECT grant_id FROM oauth_spent_refresh WHERE token_hash=$2)`, id, old)
+			if deleteErr != nil || tx.Commit(ctx) != nil {
 				unavailable(w)
 				return
 			}
+			slog.Warn("oauth refresh rejected", "replay_revoked", tag.RowsAffected() > 0)
 			fail(w, "invalid_grant")
 			return
 		}
-		if err == nil {
+		stable = err == nil && googleLink(method, uri)
+		if stable {
+			// Google retains the original refresh token. Concurrent refreshes must
+			// not invalidate each other's access tokens before their advertised TTL.
+			refresh = p.Get("refresh_token")
+			_, err = tx.Exec(ctx, `DELETE FROM oauth_overlap_access WHERE grant_id=$1 AND access_until<=now()`, grant)
+			if err == nil {
+				_, err = tx.Exec(ctx, `INSERT INTO oauth_overlap_access(grant_id,access_hash,access_until)
+ SELECT id,access_hash,access_until FROM oauth_grants WHERE id=$1 AND access_until>now()`, grant)
+			}
+			if err == nil && sliding {
+				_, err = tx.Exec(ctx, `UPDATE oauth_grants SET expires_at=greatest(expires_at,now()+interval '30 days') WHERE id=$1`, grant)
+			}
+		} else if err == nil {
 			_, err = tx.Exec(ctx, `INSERT INTO oauth_spent_refresh(grant_id,token_hash) VALUES ($1,$2)`, grant, old)
 		}
 	default:
@@ -111,6 +136,9 @@ func (s *server) exchange(w http.ResponseWriter, r *http.Request) {
 	if err != nil || tx.Commit(ctx) != nil {
 		unavailable(w)
 		return
+	}
+	if p.Get("grant_type") == "refresh_token" {
+		slog.Info("oauth refreshed", "stable", stable, "sliding", stable && sliding)
 	}
 	reply(w, 200, object{"access_token": access, "token_type": "Bearer", "expires_in": ttl, "refresh_token": refresh, "scope": "mcp"})
 }

@@ -92,9 +92,10 @@ var consent = template.Must(template.New("consent").Parse(`<!doctype html><html 
 <main><strong>VitaCore · MCP</strong><h1>允许这个应用访问记忆？</h1>
 <p>请核对回调地址。只有你刚刚主动连接的可信应用才应获得授权。</p>
 <code dir="ltr">{{.Redirect}}</code>
-<p>应用将获得 Agent 权限，可读取个人记忆和档案、写入、修正或遗忘记忆。不能管理人格和系统设置。授权最长 30 天，可随时撤销。</p>
+<p>应用将获得 Agent 权限，可读取个人记忆和档案、写入、修正或遗忘记忆。不能管理人格和系统设置。默认授权 30 天，可随时撤销。</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="request" value="{{.Query}}"><input type="hidden" name="nonce" value="{{.Nonce}}">
+{{if .Google}}<p><label><input type="checkbox" style="width:auto" name="persistent" value="yes"> 保持连接，每次成功刷新后续期 30 天，持续使用可长期有效。</label></p>{{end}}
 <label>本机运行 pavo oauth pin 获取一次性验证码<input name="pin" type="password" autocomplete="off" maxlength="64"></label>
 <button name="decision" value="yes">确认授权</button><button name="decision" value="no">拒绝</button></form></main></html>`))
 
@@ -125,13 +126,17 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uri, id := q.Get("redirect_uri"), q.Get("client_id")
-	var ok bool
-	err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM oauth_clients WHERE realm=$1 AND client_id=$2 AND $3=ANY(redirects))`, s.realm, id, uri).Scan(&ok)
+	var method string
+	err := s.db.QueryRow(r.Context(), `SELECT auth_method FROM oauth_clients WHERE realm=$1 AND client_id=$2 AND $3=ANY(redirects)`, s.realm, id, uri).Scan(&method)
+	if err == pgx.ErrNoRows {
+		fail(w, "invalid_request")
+		return
+	}
 	if err != nil {
 		unavailable(w)
 		return
 	}
-	if !ok || !s.redirectOK(uri) {
+	if !s.redirectOK(uri) {
 		fail(w, "invalid_request")
 		return
 	}
@@ -144,7 +149,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		cookie.Value = digest(nonce + "|" + raw)
 		http.SetCookie(w, cookie)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		consent.Execute(w, object{"Redirect": uri, "Query": raw, "Nonce": nonce})
+		consent.Execute(w, object{"Redirect": uri, "Query": raw, "Nonce": nonce, "Google": googleLink(method, uri)})
 		return
 	}
 	to, _ := url.Parse(uri)
@@ -161,8 +166,8 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		var issued string
 		err = s.db.QueryRow(r.Context(), `WITH approved AS (
  DELETE FROM oauth_pins WHERE realm=$1 AND pin_hash=$2 AND expires_at>now() RETURNING id)
- INSERT INTO oauth_grants(client_id,redirect_uri,challenge,code_hash)
- SELECT $3,$4,$5,$6 FROM approved RETURNING client_id`, s.realm, digest(strings.TrimSpace(r.PostForm.Get("pin"))), id, uri, challenge, digest(code)).Scan(&issued)
+ INSERT INTO oauth_grants(client_id,redirect_uri,challenge,code_hash,sliding_expiry)
+ SELECT $3,$4,$5,$6,$7 FROM approved RETURNING client_id`, s.realm, digest(strings.TrimSpace(r.PostForm.Get("pin"))), id, uri, challenge, digest(code), googleLink(method, uri) && r.PostForm.Get("persistent") == "yes").Scan(&issued)
 		if err == pgx.ErrNoRows {
 			http.Error(w, "验证码无效或已使用，请返回重试。", 403)
 			return

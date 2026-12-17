@@ -743,15 +743,23 @@ type OauthClient struct {
 }
 
 type OauthGrant struct {
+	ID            uuid.UUID          `json:"id"`
+	ClientID      string             `json:"client_id"`
+	RedirectUri   string             `json:"redirect_uri"`
+	Challenge     string             `json:"challenge"`
+	CodeHash      pgtype.Text        `json:"code_hash"`
+	AccessHash    pgtype.Text        `json:"access_hash"`
+	RefreshHash   pgtype.Text        `json:"refresh_hash"`
+	AccessUntil   pgtype.Timestamptz `json:"access_until"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	SlidingExpiry bool               `json:"sliding_expiry"`
+}
+
+type OauthOverlapAccess struct {
 	ID          uuid.UUID          `json:"id"`
-	ClientID    string             `json:"client_id"`
-	RedirectUri string             `json:"redirect_uri"`
-	Challenge   string             `json:"challenge"`
-	CodeHash    pgtype.Text        `json:"code_hash"`
-	AccessHash  pgtype.Text        `json:"access_hash"`
-	RefreshHash pgtype.Text        `json:"refresh_hash"`
+	GrantID     uuid.UUID          `json:"grant_id"`
+	AccessHash  string             `json:"access_hash"`
 	AccessUntil pgtype.Timestamptz `json:"access_until"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
 }
 
 type OauthPin struct {

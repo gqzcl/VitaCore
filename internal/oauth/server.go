@@ -173,7 +173,8 @@ func (s *server) protect(next http.Handler) http.Handler {
 			}
 			var ok bool
 			err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM oauth_grants g JOIN oauth_clients c USING(client_id)
- WHERE c.realm=$1 AND g.access_hash=$2 AND g.access_until>now() AND g.expires_at>now())`, s.realm, digest(token)).Scan(&ok)
+ WHERE c.realm=$1 AND g.expires_at>now() AND ((g.access_hash=$2 AND g.access_until>now())
+ OR EXISTS(SELECT FROM oauth_overlap_access a WHERE a.grant_id=g.id AND a.access_hash=$2 AND a.access_until>now())))`, s.realm, digest(token)).Scan(&ok)
 			if err != nil {
 				unavailable(w)
 				return

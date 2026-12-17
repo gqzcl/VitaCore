@@ -87,6 +87,12 @@ func TestPGFlow(t *testing.T) {
 	}
 	up, down, _ := strings.Cut(string(b), "-- +goose Down")
 	run(up)
+	b, e = os.ReadFile("../store/migrations/0017_oauth_persistent_link.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	up17, down17, _ := strings.Cut(string(b), "-- +goose Down")
+	run(up17)
 	c := testConfig()
 	mux := testMux(c, db)
 	send := func(r *http.Request, status int) *httptest.ResponseRecorder {
@@ -125,8 +131,17 @@ func TestPGFlow(t *testing.T) {
 		return send(httptest.NewRequest("POST", "/oauth/register", strings.NewReader(string(data))), status)
 	}
 	register("https://other.example/", "none", 400)
-	for _, method := range methods {
-		t.Run(method, func(t *testing.T) {
+	for _, tc := range []struct {
+		method, uri string
+		persistent  bool
+	}{
+		{"none", callback, false}, {"client_secret_post", callback, false}, {"client_secret_basic", callback, false},
+		{"client_secret_post", googleURI, false}, {"client_secret_post", googleURI, true}, {"none", googleURI, false},
+	} {
+		method, callback := tc.method, tc.uri
+		c.OAuthRedirects = callback
+		mux = testMux(c, db)
+		t.Run(method+"_"+callback, func(t *testing.T) {
 			reg := read(register(callback, method, 201))
 			id := reg["client_id"].(string)
 			client := func(path string, v url.Values, status int) *httptest.ResponseRecorder {
@@ -162,6 +177,12 @@ func TestPGFlow(t *testing.T) {
 					t.Fatal(e)
 				}
 				form := url.Values{"pin": {pin}, "nonce": {nonce}, "request": {q.Encode()}, "decision": {"yes"}}
+				if tc.persistent {
+					form.Set("persistent", "yes")
+				}
+				if strings.Contains(w.Body.String(), `name="persistent"`) != googleLink(method, callback) {
+					t.Fatal("unexpected consent options")
+				}
 				submit := func(origin string, status int) *httptest.ResponseRecorder {
 					r := post("/oauth/authorize", form)
 					r.AddCookie(w.Result().Cookies()[0])
@@ -191,11 +212,33 @@ func TestPGFlow(t *testing.T) {
 			r.Header.Set("X-Admin-Api-Key", "owner")
 			send(r, 401)
 			refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {pair["refresh_token"].(string)}}
-			rotated := read(client("/oauth/token", refresh, 200))
-			mcp(at, 401)
-			mcp(rotated["access_token"].(string), 204)
-			client("/oauth/token", refresh, 400)
-			mcp(rotated["access_token"].(string), 401)
+			if googleLink(method, callback) {
+				if _, err := db.Exec(ctx, `UPDATE oauth_grants SET expires_at=now()+interval '1 day' WHERE client_id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
+				a := read(client("/oauth/token", refresh, 200))
+				b := read(client("/oauth/token", refresh, 200))
+				if a["refresh_token"] != pair["refresh_token"] || b["refresh_token"] != pair["refresh_token"] {
+					t.Fatal("Google must keep its refresh token")
+				}
+				var extended bool
+				if e := db.QueryRow(ctx, `SELECT expires_at>now()+interval '29 days' FROM oauth_grants WHERE client_id=$1`, id).Scan(&extended); e != nil || extended != tc.persistent {
+					t.Fatal("expiry policy", e)
+				}
+				mcp(at, 204)
+				mcp(a["access_token"].(string), 204)
+				mcp(b["access_token"].(string), 204)
+				client("/oauth/revoke", url.Values{"token": {at}}, 200)
+				mcp(a["access_token"].(string), 401)
+				mcp(b["access_token"].(string), 401)
+				client("/oauth/token", refresh, 400)
+			} else {
+				rotated := read(client("/oauth/token", refresh, 200))
+				mcp(at, 401)
+				mcp(rotated["access_token"].(string), 204)
+				client("/oauth/token", refresh, 400)
+				mcp(rotated["access_token"].(string), 401)
+			}
 			pair = read(client("/oauth/token", approve(), 200))
 			client("/oauth/revoke", url.Values{"token": {pair["refresh_token"].(string)}}, 200)
 			mcp(pair["access_token"].(string), 401)
@@ -209,5 +252,14 @@ func TestPGFlow(t *testing.T) {
 			mcp(pair["access_token"].(string), 401)
 		})
 	}
+	run(down17)
 	run(down)
+}
+
+const googleURI = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test"
+
+func TestGoogleLink(t *testing.T) {
+	if !googleLink("client_secret_post", googleURI) || googleLink("none", googleURI) || googleLink("client_secret_post", strings.Replace(googleURI, ".com/", ".com.invalid/", 1)) {
+		t.Fatal("Google link classification")
+	}
 }
