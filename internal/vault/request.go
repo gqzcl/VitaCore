@@ -48,7 +48,7 @@ func Ask(ctx context.Context, db *pgxpool.Pool, tenant, issuer string, in Reques
 	var names []string
 	err = tx.QueryRow(ctx, "SELECT aliases FROM vaults WHERE tenant_id=$1 FOR UPDATE", tenant).Scan(&names)
 	if err == pgx.ErrNoRows {
-		return out, errors.New("请先在本机管理台初始化密匣")
+		return out, errors.New("请先在 VitaCore 管理台初始化密匣")
 	}
 	if err != nil {
 		return out, err

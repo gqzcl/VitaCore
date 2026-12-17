@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   canRememberCredential,
+  usesAccessSession,
   loadRememberedCredential,
   loadSessionCredential,
   loadSourceModePref,
@@ -94,7 +95,7 @@ function roomFromHash(): RoomId {
 }
 
 function shouldAttemptAutoConnect(): boolean {
-  if (loadRememberedCredential()) return true;
+  if (usesAccessSession() || loadRememberedCredential()) return true;
   if (loadSessionCredential()) return true;
   return canRememberCredential() && loadSourceModePref() !== 'specimen';
 }
@@ -290,7 +291,7 @@ export default function App() {
       return;
     }
     const candidateKey = loadRememberedCredential() || loadSessionCredential() || '';
-    void connectLive(candidateKey, undefined, 2500)
+    void connectLive(candidateKey, undefined, usesAccessSession() ? 12000 : 2500)
       .catch(() => {
         // Fallback to specimen mode only after initial live handshake fails
       })
@@ -405,8 +406,13 @@ export default function App() {
 
       {!bootstrapping && source.kind === 'specimen' && room !== 'canon' && (
         <div className="specimen-ribbon">
-          <span>样本演示</span>当前展示为脱敏预制样本，用于预览记忆召回、图谱演化、做梦整理与档案库交互。
-          <button onClick={() => setDrawerOpen(true)}>接入我的 pavo →</button>
+          {usesAccessSession() ? <>
+            <span>未连接 pavo</span>当前仅显示样本，请刷新并检查登录状态。
+            <button onClick={() => window.location.reload()}>重新连接</button>
+          </> : <>
+            <span>样本演示</span>当前展示为脱敏预制样本，用于预览记忆召回、图谱演化、做梦整理与档案库交互。
+            <button onClick={() => setDrawerOpen(true)}>接入我的 pavo →</button>
+          </>}
         </div>
       )}
 
@@ -415,7 +421,7 @@ export default function App() {
           <div className="boot-stage panel">
             <Mark size={44} />
             <div>
-              <h2>正在同步本机 pavo 记忆核心…</h2>
+              <h2>正在同步 pavo 记忆核心…</h2>
               <p className="small">验证 MCP 与管理员通道连接状态，避免预制样本覆盖你的真实记录。</p>
             </div>
           </div>

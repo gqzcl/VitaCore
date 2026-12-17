@@ -67,7 +67,7 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 管理台使用专用域名和独立反代端口。MCP 和密匣原有域名继续拒绝管理路径。部署参考 [管理台反代示例](../deploy/admin-relay.nginx.example)。
 
 1. 先在 Cloudflare Access 新建 Self-hosted 应用，覆盖整个管理域名，不填路径。只选 GitHub 登录。Allow 策略同时要求 GitHub 登录方式和所有者邮箱，按策略 ID 核实，避免同名策略混用。不要添加仅邮箱或 Everyone 的放行规则。
-2. 保持 pavo 监听回环，配置不同的强随机管理员密钥和记忆密钥。向原有 `PAVO_ALLOWED_ORIGINS` 追加精确 HTTPS 管理来源并重启网关。浏览器通过 Access 后仍需在顶栏「样本记忆」中输入管理员密钥。远程页面不持久化该密钥。
-3. 在宿主机网络的 Nginx 中加载示例，替换管理域名、来源正则、密匣跳转域名、网桥及 cloudflared 容器地址。测试配置并重载。不要向浏览器注入密钥。原站 Host 固定为本地网关，保留浏览器 Origin 供二次校验。管理 API 采用白名单，OAuth 所有者设置、密匣初始化和恢复留在本机。
-4. 在 Tunnel 里添加管理域名，转发到专用网桥监听端口。开启 [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access)，指定团队名和该应用唯一的 AUD。签名和受众验证由 cloudflared 执行，Nginx 仅检查断言存在及来源地址。容器 IP 变化后需同步更新 allow，否则会拒绝请求。
-5. 未登录时检查根路径、静态资源、管理接口、健康检查和 MCP 均经 Access。登录后验证管理页和密钥鉴权。回退时先删除管理域名的 Tunnel 路由及对应 DNS，再撤掉端口、允许来源和 Access 应用。
+2. 保持 pavo 监听回环，配置不同的强随机管理员密钥和记忆密钥。向原有 `PAVO_ALLOWED_ORIGINS` 追加精确 HTTPS 管理来源。配置 `PAVO_ACCESS_TEAM`（团队短名）、`PAVO_ACCESS_AUDIENCE`（该管理应用的 64 位 AUD）、`PAVO_ACCESS_ORIGIN`（例如 `https://vitacore.example.org`，无尾斜杠）并重启网关。该应用放行的每个用户都会获得管理员权限，不得与访客或普通 MCP 客户端共享策略。
+3. 在宿主机网络的 Nginx 中加载示例，替换管理域名、来源正则、网桥及 cloudflared 容器地址。需要 http_sub_module 在管理页插入自动连接提示，该标记不提供权限。原站 Host 固定为本地网关，保留 Origin 和 Sec-Fetch-Site，禁止转发客户端密钥、Cookie 和自定义认证头。仅向指定 API 传递隧道断言。不要记录请求头。
+4. 在 Tunnel 里添加管理域名，转发到专用网桥监听端口。开启 [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access)，指定团队名和该应用唯一的 AUD。容器 IP 变化后需同步更新 allow。pavo 还会从团队的 `/cdn-cgi/access/certs` 获取公钥，独立验证签名、签发者、受众、有效期、用户主体、邮箱和应用令牌类型。只在同源请求通过检查后向内部处理器提供本机管理员身份。禁用此功能时删除三项 Access 配置及相关反代。
+5. 未登录时检查根路径、静态资源、管理接口、健康检查和 MCP 均经 Access。登录后检查刷新自动连接、管理员工具列表，以及同域 /vault/ 可创建或恢复密匣。密匣仍需独立主密码或恢复码。OAuth 所有者设置只在本机管理。回退时先删除管理域名的 Tunnel 路由及对应 DNS，再撤掉端口、允许来源和 Access 应用。

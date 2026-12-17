@@ -72,6 +72,14 @@ func validAliases(names []string) bool {
 	return true
 }
 
+type verifiedOwner struct{}
+
+// WithVerifiedOwner is only called after the Access middleware has checked
+// the signed owner session and the management origin.
+func WithVerifiedOwner(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), verifiedOwner{}, true))
+}
+
 func local(r *http.Request) bool {
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	host := r.Host
@@ -120,12 +128,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := r.Header.Get("Origin")
-	isLocal := local(r)
-	if r.Method == "POST" && (len(r.Header.Values("Origin")) != 1 || origin == "" || (!isLocal && origin != s.Issuer) || (isLocal && origin != "http://"+r.Host && origin != "https://"+r.Host) || r.Header.Get("Content-Type") != "application/json") {
+	owner := r.Context().Value(verifiedOwner{}) == true
+	isLocal := !owner && local(r)
+	if r.Method == "POST" && (len(r.Header.Values("Origin")) != 1 || origin == "" || (!owner && !isLocal && origin != s.Issuer) || (isLocal && origin != "http://"+r.Host && origin != "https://"+r.Host) || r.Header.Get("Content-Type") != "application/json") {
 		http.Error(w, "来源不符", 403)
 		return
 	}
-	result, status, err := s.handle(r, isLocal)
+	result, status, err := s.handle(r, isLocal, owner)
 	if err != nil {
 		http.Error(w, "操作失败，请重试", 503)
 		return
@@ -151,7 +160,7 @@ func event(ctx context.Context, tx pgx.Tx, tenant, action, client, item string) 
 	return e
 }
 
-func (s *Service) handle(r *http.Request, isLocal bool) (any, int, error) {
+func (s *Service) handle(r *http.Request, isLocal, owner bool) (any, int, error) {
 	ctx := r.Context()
 	if r.Method == "GET" {
 		var salt []byte
@@ -160,7 +169,7 @@ func (s *Service) handle(r *http.Request, isLocal bool) (any, int, error) {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, 0, err
 		}
-		return object{"local": isLocal, "salt": salt, "revision": rev}, 200, nil
+		return object{"owner": owner, "local": isLocal, "salt": salt, "revision": rev}, 200, nil
 	}
 	if r.Method != "POST" {
 		return "需要 POST", 405, nil
@@ -177,8 +186,8 @@ func (s *Service) handle(r *http.Request, isLocal bool) (any, int, error) {
 		}
 	}
 	setup := in.Action == "initialize" || in.Action == "restore"
-	if (setup || in.Action == "snapshot") && (!isLocal || s.Admin == "" || subtle.ConstantTimeCompare([]byte(s.Admin), []byte(r.Header.Get("X-Admin-Api-Key"))) != 1) {
-		return "仅限已连接管理员凭据的本机管理台", 403, nil
+	if (setup || in.Action == "snapshot") && ((!isLocal && !owner) || s.Admin == "" || subtle.ConstantTimeCompare([]byte(s.Admin), []byte(r.Header.Get("X-Admin-Api-Key"))) != 1) {
+		return "请在已验证身份的管理台操作", 403, nil
 	}
 	proof, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Vault-Proof"))
 	if in.Action != "snapshot" && (err != nil || len(proof) != 32) {

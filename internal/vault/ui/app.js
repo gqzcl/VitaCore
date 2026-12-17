@@ -96,13 +96,13 @@ async function api(action, data = {}) {
     "Content-Type": "application/json",
     "X-Vault-Proof": proof || "",
   };
-  if (action === "initialize" || action === "restore" || action === "snapshot")
+  if (!meta.owner && (action === "initialize" || action === "restore" || action === "snapshot"))
     headers["X-Admin-Api-Key"] = adminKey();
   const r = await fetch("./api", {
     method: "POST",
     headers,
     body: JSON.stringify({ action, revision: meta.revision, ...data }),
-    credentials: "omit",
+    credentials: "same-origin",
     redirect: "error",
     signal: controller.signal,
   });
@@ -117,12 +117,13 @@ async function api(action, data = {}) {
 function gate(next) {
   mode = next;
   const setup = mode !== "unlock";
-  const enabled = meta.local || !setup;
+  const canManage = meta.local || meta.owner;
+  const enabled = canManage || !setup;
   show("gate", true);
-  show("home", meta.local);
+  show("home", canManage);
   show("setup", setup);
   show("access", enabled);
-  show("restore", meta.local);
+  show("restore", canManage);
   show("backup", mode === "restore");
   show("adminLabel", meta.local && !adminKey());
   text("restore", mode === "restore" ? "返回" : "从备份恢复");
@@ -132,13 +133,13 @@ function gate(next) {
       ? { initialize: "创建密匣", unlock: "解锁密匣", restore: "恢复密匣" }[
           mode
         ]
-      : "等待本机初始化",
+      : "等待管理员初始化",
   );
   text("passwordLabel", setup ? "新主密码" : "主密码");
   text(
     "hint",
     !enabled
-      ? "请先在主机上的 VitaCore 管理台创建密匣。"
+      ? "请先在 VitaCore 管理台的「07 密匣」中创建密匣。"
       : setup
         ? "使用至少 15 个字符的独立长口令。请勿复用登录密码。"
         : "仅在自己的设备上解锁。请勿把主密码发到对话里。",
@@ -160,7 +161,7 @@ $("access").onsubmit = guard(async () => {
   if (mode !== "unlock") {
     if ([...pass].length < 15 || pass !== $("again").value)
       throw Error("主密码至少 15 个字符，两次输入须一致。");
-    if (!adminKey()) throw Error("请连接本机管理员凭据。");
+    if (!meta.owner && !adminKey()) throw Error("请连接本机管理员凭据。");
     let rows = [];
     if (mode === "restore") {
       const file = $("file").files[0];
@@ -425,7 +426,7 @@ click("audit", async () => {
 click("close", () => $("history").close());
 guard(async () => {
   if (!crypto.subtle) throw Error("请通过 HTTPS 或本机回环地址打开。");
-  const r = await fetch("./api", { credentials: "omit", redirect: "error" });
+  const r = await fetch("./api", { credentials: "same-origin", redirect: "error" });
   if (!r.ok) throw Error("密匣暂不可用");
   meta = await r.json();
   gate(meta.revision ? "unlock" : "initialize");

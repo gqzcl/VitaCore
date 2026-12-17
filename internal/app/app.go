@@ -225,7 +225,7 @@ func (a *App) HTTPHandler() http.Handler {
 	}
 	mux.Handle("/admin/api/", a.adminAPIHandler())
 	mux.Handle("/admin/", http.StripPrefix("/admin", adminHandler(web.AdminHandler())))
-	return mux
+	return accessConsole(mux, a.Cfg, accessVerifier(a.Cfg))
 }
 
 func adminHandler(files http.Handler) http.Handler {

@@ -84,3 +84,8 @@ export function saveThemePref(pref: ThemePref): void {
     // ignore storage errors
   }
 }
+
+// UI hint only. The gateway validates the signed Access assertion on every API call.
+export function usesAccessSession(): boolean {
+  return typeof document !== 'undefined' && !!document.querySelector('meta[name="pavo-access"][content="owner"]');
+}

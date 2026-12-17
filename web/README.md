@@ -83,4 +83,4 @@ npm run build
 
 在本机「假面 → OAuth 登录」设置、重置或关闭远程授权用的独立账号。需要管理员密钥。见 [授权指南](../docs/OAUTH.md)。
 
-远程管理需使用[独立管理域名与 Cloudflare Access](../docs/INTEGRATION_PITFALLS.md#独立管理域名与-cloudflare-access)。GitHub 验证通过后，点击顶栏「样本记忆」连接 VitaCore。管理员凭据只保留在远程页面内存中，刷新后需要重新输入。密匣入口跳转到独立域名。
+远程管理需使用[独立管理域名与 Cloudflare Access](../docs/INTEGRATION_PITFALLS.md#独立管理域名与-cloudflare-access)。GitHub 验证通过后，打开或刷新页面会自动连接 pavo，管理员密钥只在服务器端使用。点击顶栏 pavo 可以查看权限或退出 Access。密匣入口保留在管理域名，可直接创建、解锁和恢复。

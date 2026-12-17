@@ -69,6 +69,9 @@ func TestVaultPG(t *testing.T) {
 			r.Header.Set("X-Vault-Remote", "1")
 		}
 		r.Header.Set("Content-Type", "application/json")
+		if origin == "https://console.example" {
+			r = WithVerifiedOwner(r)
+		}
 		r.Header.Set("Origin", origin)
 		r.Header.Set("X-Admin-Api-Key", "admin")
 		r.Header.Set("X-Vault-Proof", token)
@@ -85,6 +88,7 @@ func TestVaultPG(t *testing.T) {
 	post("unlock", issuer, "", 401)
 	post("snapshot", issuer, "", 403)
 	post("snapshot", "http://localhost", "", 200)
+	post("snapshot", "https://console.example", "", 200)
 	post("unlock", issuer, proof, 200)
 	in.Aliases = []string{"shared", "shared"}
 	post("add", issuer, proof, 400)
@@ -120,5 +124,10 @@ func TestVaultPG(t *testing.T) {
 	post("restore", "http://localhost", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)), 200)
 	in.Revision++
 	post("unlock", issuer, proof, 401)
+	run("TRUNCATE vaults")
+	in.Revision = 0
+	post("initialize", "https://console.example", proof, 200)
+	in.Revision = 1
+	post("unlock", issuer, proof, 200)
 	run(down)
 }

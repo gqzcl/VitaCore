@@ -1,5 +1,10 @@
 # Include inside http. Require "Protect with Access" on the Tunnel route.
 # Replace hostnames, bridge and cloudflared source IPs for this deployment.
+# Only privileged API calls carry the assertion. Never trust a client-supplied key.
+map $uri $pavo_assertion {
+    default "";
+    ~^/(admin/api/|mcp(/legacy)?$|vault/api$) $http_cf_access_jwt_assertion;
+}
 server {
     listen 172.18.0.1:18444 default_server;
     server_name vitacore.example.org;
@@ -23,8 +28,11 @@ server {
     proxy_set_header Origin $http_origin;
     proxy_set_header Accept $http_accept;
     proxy_set_header Content-Type $http_content_type;
-    proxy_set_header X-Admin-Api-Key $http_x_admin_api_key;
-    proxy_set_header X-Memory-Api-Key $http_x_memory_api_key;
+    proxy_set_header X-Pavo-Access $pavo_assertion;
+    proxy_set_header Sec-Fetch-Site $http_sec_fetch_site;
+    proxy_set_header X-Vault-Remote 1;
+    proxy_set_header X-Vault-Proof $http_x_vault_proof;
+    proxy_set_header User-Agent $http_user_agent;
     proxy_set_header Mcp-Protocol-Version $http_mcp_protocol_version;
     proxy_set_header Mcp-Session-Id $http_mcp_session_id;
     proxy_set_header Mcp-Method $http_mcp_method;
@@ -34,20 +42,20 @@ server {
     proxy_hide_header Cache-Control;
     location = / { return 302 /admin/; }
     location = /admin { return 302 /admin/; }
-    location = /vault/ { return 302 https://vita.example.org/vault/; }
+    location = /vault { return 302 /vault/; }
+    location ~ ^/vault/(api|app[.]js|crypto[.]js|style[.]css)?$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
     location ~ ^/(admin/(assets/[a-zA-Z0-9_.-]+)?|healthz)$ {
         limit_except GET { deny all; }
+        sub_filter '</head>' '<meta name="pavo-access" content="owner"></head>';
         proxy_pass http://127.0.0.1:8080;
     }
     location ~ ^/admin/api/(masks|mask-lessons|persona(/overview)?|runtime-mode|participants(/event)?|extraction(/test)?|mcp-tools|memories(/(episode|edge|proposal))?)$ {
-        set $keys "$http_x_admin_api_key$http_x_memory_api_key";
-        if ($keys = "") { return 401; }
         proxy_pass http://127.0.0.1:8080;
     }
     location ~ ^/mcp(/legacy)?$ {
         limit_except POST { deny all; }
-        set $keys "$http_x_admin_api_key$http_x_memory_api_key";
-        if ($keys = "") { return 401; }
         proxy_pass http://127.0.0.1:8080;
     }
     location / { return 404; }

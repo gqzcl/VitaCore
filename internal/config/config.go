@@ -21,6 +21,9 @@ type Config struct {
 	DefaultMode              string
 	StdioTrust               string
 	ListenAddr               string
+	AccessTeam               string
+	AccessAudience           string
+	AccessOrigin             string
 	OAuthIssuer              string
 	OAuthRedirects           string
 	MemoryAPIKey             string
@@ -146,6 +149,9 @@ func Load() Config {
 		DefaultMode:              strings.ToLower(strings.TrimSpace(get("PAVO_DEFAULT_MODE", ""))),
 		StdioTrust:               stdioTrust,
 		ListenAddr:               get("PAVO_LISTEN_ADDR", "127.0.0.1:8080"),
+		AccessTeam:               getOptional("PAVO_ACCESS_TEAM", ""),
+		AccessAudience:           getOptional("PAVO_ACCESS_AUDIENCE", ""),
+		AccessOrigin:             getOptional("PAVO_ACCESS_ORIGIN", ""),
 		OAuthIssuer:              strings.TrimSuffix(getOptional("PAVO_OAUTH_ISSUER", ""), "/"),
 		OAuthRedirects:           getOptional("PAVO_OAUTH_REDIRECT_URIS", ""),
 		MemoryAPIKey:             getOptional("PAVO_MEMORY_API_KEY", ""),

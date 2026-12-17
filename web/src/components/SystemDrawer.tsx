@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ParticipantSettings } from './ParticipantSettings';
 import { ExtractionSettings } from './ExtractionSettings';
-import { canRememberCredential, loadRememberedCredential } from '../api/localCredential';
+import { usesAccessSession, canRememberCredential, loadRememberedCredential } from '../api/localCredential';
 import type { VitaCoreMcpClient } from '../api/mcpClient';
 import type { VitaSource } from '../api/source';
 import type {
@@ -145,7 +145,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
         <header className="drawer-head">
           <div>
             <div className="eyebrow">系统连接 · MCP 2026-07-28 &amp; 诊断</div>
-            <h3>{source.kind === 'live' ? '已接入本机 pavo' : '当前运行于样本记忆'}</h3>
+            <h3>{source.kind === 'live' ? '已接入 pavo' : '当前运行于样本记忆'}</h3>
           </div>
           <button type="button" className="btn-ghost" onClick={onClose}>
             关闭
@@ -163,6 +163,13 @@ export function SystemDrawer(props: SystemDrawerProps) {
               </span>
             )}
           </div>
+          {usesAccessSession() ? <>
+            <p className="small">通过 Cloudflare Access 验证身份，自动连接 pavo。管理员密钥保留在服务器上。</p>
+            <div className="drawer-row-end">
+              {source.kind !== 'live' && <button className="btn-ink" onClick={() => window.location.reload()}>重新连接</button>}
+              <a className="link" href="/cdn-cgi/access/logout">退出 Access 登录</a>
+            </div>
+          </> : <>
           <p className="small">
             通过同源 <code>/healthz</code> 与 <code>/mcp</code> 通信。默认仅在本次页面会话中使用凭据。
           </p>
@@ -200,6 +207,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
               </button>
             </div>
           )}
+          </>}
         </section>
 
         {source.kind === 'live' && capabilities.isAdmin ? (
