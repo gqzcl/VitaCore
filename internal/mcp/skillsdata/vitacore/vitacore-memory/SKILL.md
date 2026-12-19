@@ -8,7 +8,7 @@ metadata:
 
 # VitaCore memory
 
-Call `bootstrap_session({})` once before the first reply in a new session. Keep the selected mode unless the user asks to switch. With coding or operations tools, pass `has_work_tools: true` on every call that accepts it. Check the returned scopes. L0 is human-owned and read-only.
+Call `bootstrap_session` once before the first reply in a new session. Default to `{}`. With coding or operations tools use `bootstrap_session({"has_work_tools":true})` and pass the flag on every call that accepts it. Keep the selected mode unless the user asks to switch. Check the returned scopes. L0 is human-owned and read-only.
 
 ## Follow the question
 

@@ -24,21 +24,47 @@ type Response struct {
 	Aliases []string `json:"aliases,omitempty"`
 }
 
+// Validate checks the request shape without opening the vault or creating a ticket.
+func (in Request) Validate() error {
+	if in.Operation == "status" {
+		if !ticketPattern.MatchString(in.Ticket) || in.Alias != "" {
+			return errors.New("status requires the returned ticket without an alias")
+		}
+		return nil
+	}
+	if in.Ticket != "" {
+		return errors.New("ticket is only valid for status")
+	}
+	switch in.Operation {
+	case "open", "github":
+		if strings.TrimSpace(in.Alias) == "" {
+			return errors.New("choose an explicitly shared alias from list")
+		}
+	case "list", "add":
+		if in.Alias != "" {
+			return errors.New("unexpected alias")
+		}
+	default:
+		return errors.New("invalid vault request")
+	}
+	return nil
+}
+
 func Ask(ctx context.Context, db *pgxpool.Pool, tenant, issuer string, in Request) (Response, error) {
 	var out Response
 	if db == nil || issuer == "" {
 		return out, errors.New("vault unavailable")
 	}
-	if in.Operation == "status" && ticketPattern.MatchString(in.Ticket) && in.Alias == "" {
+	if err := in.Validate(); err != nil {
+		return out, err
+	}
+	if in.Operation == "status" {
 		err := db.QueryRow(ctx, `SELECT status FROM vault_requests WHERE tenant_id=$1 AND ticket=$2 AND expires_at>now()`, tenant, in.Ticket).Scan(&out.Status)
 		if err == pgx.ErrNoRows {
 			out.Status = "expired"
 			return out, nil
 		}
 		return out, err
-	}
-	if in.Ticket != "" || !slices.Contains([]string{"add", "list", "open", "github"}, in.Operation) {
-		return out, errors.New("invalid vault request")
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -57,8 +83,6 @@ func Ask(ctx context.Context, db *pgxpool.Pool, tenant, issuer string, in Reques
 		if !slices.Contains(names, in.Alias) {
 			return out, errors.New("choose an explicitly shared alias")
 		}
-	} else if in.Alias != "" {
-		return out, errors.New("unexpected alias")
 	}
 	if in.Operation == "list" {
 		out.Status = "shared labels only"

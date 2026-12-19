@@ -19,7 +19,7 @@ In the compact catalog, route `set_practice`, `practice_trial` and `vault_reques
 
 ## Read before changing a habit
 
-Call `vitacore_read({"action":"memory_briefing","params":{}})` without a dated topic. If the session has work tools, include `"has_work_tools":true` in `params`. Startup can hide disabled reminders and a historical briefing omits trials. Check visible scopes, settings and trial revisions. If the relevant section is unavailable, defer changes until you can read it. Preserve the active mode and scope boundaries.
+Read the current briefing without a dated topic. Use `vitacore_read({"action":"memory_briefing","params":{}})` in the compact catalog or `memory_briefing({})` in the full catalog. With work tools include `"has_work_tools":true` in the briefing arguments. Startup can hide disabled reminders and a historical briefing omits trials. Check visible scopes, settings and trial revisions. If the relevant section is unavailable, defer changes until you can read it. Preserve the active mode and scope boundaries.
 
 ## Set a built-in reminder
 

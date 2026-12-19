@@ -233,7 +233,7 @@ type recallInput struct {
 	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain retrieval ranks of returned explicit episodes and facts only."`
 	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
 	Mode             string             `json:"mode,omitempty"`
-	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
+	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
 	BudgetTokens     int                `json:"budget_tokens,omitempty" jsonschema:"Default 1500, maximum 1800."`
 	IncludeGraveyard bool               `json:"include_graveyard,omitempty" jsonschema:"Include failed approaches before retrying."`
 	TenantID         string             `json:"tenant_id,omitempty"`

@@ -11,7 +11,15 @@ import (
 )
 
 func (s *Server) registerVault() {
-	registerTool(s, &mcp.Tool{Name: "vault_request", Description: "Request a human-operated Vault link. Use list for shared aliases, open or github with an alias, status with a ticket. Work isolation permits only add. Never pass credentials or open the URL. Deliver it privately. Pending is unfinished.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.vaultRequest)
+	registerTool(s, &mcp.Tool{
+		Name:        "vault_request",
+		Description: "Request a human-operated Vault link. Use list for shared aliases, open or github with an alias, status with a ticket. Work isolation permits only add. Never pass credentials or open the URL. Deliver it privately. Pending is unfinished.",
+		InputSchema: enumSchema[vault.Request](map[string]enumProperty{
+			"operation":      {values: []any{"list", "add", "open", "github", "status"}, description: "Never include a credential."},
+			"has_work_tools": {description: "Set true with coding/ops tools. Only add is available then."},
+		}),
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
+	}, s.vaultRequest)
 }
 func (s *Server) vaultRequest(ctx context.Context, _ *mcp.CallToolRequest, in vault.Request) (*mcp.CallToolResult, vault.Response, error) {
 	mode := s.resolveMode(ctx, "")

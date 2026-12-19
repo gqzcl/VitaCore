@@ -17,7 +17,19 @@ type practiceInput struct {
 }
 
 func (s *Server) registerPractice() {
-	registerTool(s, &mcp.Tool{Name: "practice_trial", Description: "Test a scoped method after checking memory_briefing. Observe real results using a same-round explicit proactive_ok memory or lesson episode_id. Keep after expiry only with visible helpful evidence. Reread on conflict.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.practiceTrial)
+	registerTool(s, &mcp.Tool{
+		Name:        "practice_trial",
+		Description: "Test a scoped method after checking memory_briefing. Observe real results using a same-round explicit proactive_ok memory or lesson episode_id. Keep after expiry only with visible helpful evidence. Reread on conflict.",
+		InputSchema: enumSchema[memory.TrialInput](map[string]enumProperty{
+			"operation":   {values: []any{"start", "observe", "adjust", "keep", "drop"}, description: "Start a round, observe during trying, adjust for a new round, keep after review or drop."},
+			"trial_id":    {description: "Omit for start. Otherwise copy the trial UUID from memory_briefing."},
+			"occasion":    {values: []any{"resume", "decision", "finish", "correction"}, description: "Required for start and adjust only."},
+			"method":      {values: []any{"check_context", "verify_result", "seek_exception", "review_impression", "find_thread"}, description: "Required for start and adjust only."},
+			"result":      {values: []any{"helpful", "mixed", "unhelpful"}, description: "Observed outcome for observe only."},
+			"evidence_id": {description: "For observe, use an active, verified or corroborated same-scope explicit proactive_ok memory or lesson episode_id from this round. Never use event_id."},
+		}),
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
+	}, s.practiceTrial)
 	registerTool(s, &mcp.Tool{Name: "set_practice", Description: "Change an existing type of tenant-wide reminder using its memory_briefing revision. Use practice_trial to test a method in one scope. L0 stays read-only.", InputSchema: enumSchema[practiceInput](map[string]enumProperty{
 		"habit":     {description: "Method reminder", values: []any{"continuity", "evidence", "curation"}},
 		"intensity": {description: "Disable, short reminder, or steps", values: []any{"off", "brief", "guided"}}}), Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.setPractice)

@@ -23,7 +23,7 @@ var (
 	kbProposalStatusValues   = []any{"pending", "approved", "rejected"}
 	kbExportFormatValues     = []any{"json", "markdown"}
 	deprecatedActiveModeProp = enumProperty{description: "Deprecated alias for mode. Prefer mode; omit to use the server-configured mode."}
-	kbWorkToolsProp          = enumProperty{description: "Set true on each call with coding/ops tools to isolate personal_life."}
+	kbWorkToolsProp          = enumProperty{description: "Set true with coding/ops tools to exclude personal_life."}
 )
 
 func coalesceKBMode(mode, activeMode core.PersonaMode) core.PersonaMode {
@@ -243,7 +243,7 @@ type kbSearchInput struct {
 	DeletedMode     string            `json:"deleted_mode,omitempty"`
 	IncludeBody     bool              `json:"include_body,omitempty"`
 	Mode            core.PersonaMode  `json:"mode,omitempty"`
-	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
+	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
 	UpdatedAfter    *time.Time        `json:"updated_after,omitempty"`
 	UpdatedBefore   *time.Time        `json:"updated_before,omitempty"`
 	SortBy          string            `json:"sort_by,omitempty" jsonschema:"relevance, updated_desc, created_desc, or code_asc"`
@@ -296,7 +296,7 @@ type kbGetRecordInput struct {
 	IncludeLinks    *bool            `json:"include_links,omitempty"`
 	IncludeVersions bool             `json:"include_versions,omitempty"`
 	Mode            core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
+	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
 }
 
 func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbGetRecordInput) (*mcp.CallToolResult, core.KBRecordDetail, error) {
@@ -443,7 +443,7 @@ type kbHistoryInput struct {
 	CompareFromVersion int32            `json:"compare_from_version,omitempty"`
 	CompareToVersion   int32            `json:"compare_to_version,omitempty"`
 	Mode               core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
+	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
 }
 
 func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in kbHistoryInput) (*mcp.CallToolResult, core.KBRecordHistoryResult, error) {

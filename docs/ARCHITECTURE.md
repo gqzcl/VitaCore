@@ -55,17 +55,17 @@
 ### 4.1 MCP Server（无状态 2026-07-28 + 向下兼容）
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
 - **Agent 易用性、模式绑定与安全**：
-  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 37 个原工具及 4 个新入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
+  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 38 个原工具及 4 个精简入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
   - **服务端主导默认情境 + 客户端绑定**：工具 Schema 中 `mode`/`active_mode` 为可选自由字段（不锁死 4 值枚举），模型默认无需传参；未传 `mode` 时服务端按「`X-Pavo-Mode` 请求头 / `/mcp?mode=<id>` 参数 → `runtime_settings` 持久化服务端默认情境（`PUT /admin/api/runtime-mode`） → CLI `--mode` → `modes.yaml` `default_mode`」解析，同时若情境为 `work_isolated` 则强制触发 `HasWorkTools` 防 MemDrift 隔离。
   - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格正文与作用域内的记忆简报，传入可选 `model_id` 时按家族校准。原始编译壳可通过 `persona://l0/{mode}` 查看。简报和档案索引在 200 ms 共享预算内独立标记降级。
-  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 9 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 13 个入口；完整目录 33 项，管理员 38 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
+  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 9 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 13 个入口；完整目录 33 项，管理员 38 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
 - **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 38 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`memory_fs`、`query_graph`、`check_dead_ends`、`dream_inspect`（强工作模式下屏蔽）
   - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（需 `PAVO_ADMIN_API_KEY`）、`reflect_synthesis`（显式低配额慢反思）
   - 知识档案库工具（18 个）：`kb_list_categories`、`kb_upsert_category`、`kb_delete_category`、`kb_search`、`kb_get_record`、`kb_create_record`、`kb_update_record`、`kb_append_entry`、`kb_delete_record`、`kb_restore_record`、`kb_list_proposals`、`kb_review_proposal`、`kb_record_history`、`kb_rollback_record`、`kb_manage_links`、`kb_link_graph`、`kb_export_bundle`、`kb_import_bundle`
   - 只读资源与模板：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`、`vitacore://fs/{+path}`
-  - **Skills over MCP（SEP-2640 Beta）**：`skills.go` 声明 `io.modelcontextprotocol/skills`（`directoryRead: true`），实现 `skills/list`、`skills/get` 与 `resources/directory/read`，内嵌 3 份 VitaCore 工作流技能（带完整 SHA-256 摘要清单与 `references/` 文档），并可选从人类只读目录 `PAVO_SKILLS_DIR` 安全加载并按元数据指纹自动热更新扩展技能。
+  - **Skills over MCP（SEP-2640 Beta）**：`skills.go` 声明 `io.modelcontextprotocol/skills`（`directoryRead: true`），实现 `skills/list`、`skills/get` 与 `resources/directory/read`，内嵌 3 份 VitaCore 工作流技能（带完整 SHA-256 摘要清单与 `references/` 文档），并可选从人类只读目录 `PAVO_SKILLS_DIR` 安全加载并按元数据指纹自动热更新扩展技能。精简目录的 `vitacore_guide` 只从内嵌文件表读取技能正文和列出的 Markdown 参考文件。外部目录及同名覆盖仅走原生扩展与资源接口。
 
 ---
 

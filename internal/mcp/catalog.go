@@ -97,6 +97,9 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 	if t.Name == "kb_create_record" || t.Name == "kb_update_record" {
 		schema.Properties["metadata"] = &jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}
 	}
+	if t.Name == "propose_memory_edit" {
+		schema.Properties["proposed_change"] = &jsonschema.Schema{Type: "object", Description: "Proposed field changes for human review."}
+	}
 	if t.Name == "kb_update_record" {
 		schema.Properties["expected_version"] = &jsonschema.Schema{Type: "integer", Description: "Copy current_version from kb_get_record. Re-read and merge if the version changed."}
 		schema.Required = append(slices.Clone(schema.Required), "expected_version")

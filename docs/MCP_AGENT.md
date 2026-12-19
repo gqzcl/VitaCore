@@ -6,10 +6,21 @@
 
 ## 首次连接
 
-- 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 13 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
-- `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表。返回的 `content` 可直接阅读，`structuredContent.routes` 可供程序使用。
+- 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 13 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。有代码或运维工具时用 `bootstrap_session({"has_work_tools":true})`，并在支持该字段的调用中持续传入。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
+- `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表。返回的 `content` 可直接阅读，`structuredContent.workflows` 按任务列出技能与操作，`routes` 把操作映射到实际工具名。
 - `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 33 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 38 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
+
+### 只支持工具调用时如何读技能
+
+默认目录里，直接列出的工具传自身参数。其余操作先在 `vitacore_guide({})` 查入口，按需读流程或查单个操作。以追溯一次试用的实际结果为例。
+
+1. `vitacore_guide({"skill":"vitacore-practices"})` 返回内置技能正文和 `files`。有明确任务时可直接读对应参考文件。
+2. `vitacore_guide({"skill":"vitacore-practices","file":"references/trials.md"})` 解释试用各阶段，以及哪类证据可登记。
+3. `vitacore_guide({"action":"practice_trial"})` 给出实际入口 `tool`、参数结构、示例、所属技能和 `related_actions`。相关操作按需选用。先查当前简报，复核证据时用 `memory_timeline`，仅查询时到此为止。
+4. 需要登记且有合格依据时，可在 `action` 旁加 `params` 检查草稿。`checked: true` 只代表格式通过。实际登记须将同一个对象提交给 `vitacore_write`，并核对回执。
+
+`skill` 与 `action` 两种用法互斥。此入口只读内置版本（`source: "builtin"`）。外部技能及同名覆盖按下文的原生扩展读取。完整目录直接调用操作名，只传内层参数。
 
 ## 人格预览
 
@@ -25,7 +36,7 @@
 | 回忆偏好、既往决定和失败经验 | `recall_memory({"query":"部署约定","include_graveyard":true})` |
 | 自主浏览目录、精确 grep 或翻阅原文 | `memory_fs({"op":"read","path":"/INDEX.md"})` / `ls` / `grep` |
 | 记住单条长期事实 | `record_insight({"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"})` |
-| 修正旧记忆 | 先召回，再用 `update_memory` 提交 `memory_id` 和 `new_content` |
+| 修正旧记忆 | 先召回，用情景或当前事实边 ID 调用 `update_memory`。值变更时同步 `object_value`，再召回并用 `query_graph` 核对 |
 | 提交对话 | 无自动回写时用 `commit_memory`，传 `turns` 或 `summary`。重试复用 `session_id` |
 | 明确要求永久遗忘 | `memory_forget` 只填一个目标，`memory_id`、`claim` 或 `session_id`。整段会话会级联清理并阻断再摄入 |
 | 查档案 | `kb_search` 找编号，`kb_get_record` 读正文、版本、关联与时间线 |
@@ -80,7 +91,9 @@
 
 3. 预检只查参数结构和部分字段组合，不访问数据库，不验证事实真伪、当前版本、动态分类约束或权限。正式提交将同一对象交给 `vitacore_write`。遇到版本冲突要重读并合并，避免直接改大版本号强行重试。
 4. 正文随认知更新，`body_markdown` 是完整替换。独立的新主题才用 `kb_create_record`，须传分类、标题和正文。按主题整理证据、结论、时间和待验证项，正文要能独立阅读。仅有日期与进展需要补充时用 `kb_append_entry`。
-5. `pending_review` 表示待审，`blocked_by_tombstone` 表示拦截，`candidate` 表示冲突暂存，`queued_async` 表示已入队。分别检查回执，再说明结果。
+5. 档案回执若有 `pending_review: true`，记录 `staged_proposal_id`，用 `kb_list_proposals` 跟踪，暂停依赖该变更的后续写入。已生效的变更用 `kb_get_record` 重读核验。
+
+记忆写入另看对应回执。`blocked_by_tombstone` 表示拦截，`candidate` 表示冲突暂存，`queued_async` 表示已入队。自动采集时跳过 `commit_memory`，需要确认抽取结果时另行召回。
 
 ## 空结果与降级
 
@@ -121,7 +134,7 @@
 
 可从 `resume`、`decision`、`finish`、`correction` 选择触发场景，从 `check_context`、`verify_result`、`seek_exception`、`review_impression`、`find_thread` 选择方法。每个域同时最多两项，包含待复核与已保留项目。时长 1 到 30 天。后续操作带原 `scope_domain`、`trial_id` 和最新 `expected_revision`。版本冲突时先重读。
 
-- `observe` 需要 `result` 和 `evidence_id`。实际执行后，把条件、做法与效果记为同域 `memory` 或 `lesson`，仅使用适合主动提及的材料。结果选 `helpful`、`mixed` 或 `unhelpful`。没有实际结果就不登记。回执含有效计数和最多四个近期依据 ID，可按 ID 回查时间线。
+- `observe` 需要 `result` 和 `evidence_id`。只用本轮发生并记录、同域、活跃且已确认的 `memory` 或 `lesson` 的 `episode_id`。须为 `explicit` 且 `proactive_ok`。不可用 `event_id`，也不要为了登记而降低隐私限制。结果选 `helpful`、`mixed` 或 `unhelpful`。没有实际结果就不登记。回执含有效计数和最多四个近期依据 ID，可按 ID 回查时间线。
 - `trying` 到期后变为 `review`，暂停方法提示。核对效果和反例后可用 `keep` 保留，需要至少一条仍然可见且有帮助的本轮依据。依据失效后可能回到 `review`。
 - `adjust` 重新指定场景、方法、天数，新一轮单独统计。`drop` 放弃并退出简报。不会自动晋升或修改人格。
 
@@ -130,7 +143,7 @@
 服务端默认实现 MCP **Skills 扩展**（SEP-2640 Beta，`io.modelcontextprotocol/skills`），并在 `initialize` 与 `server/discover` 的 `capabilities.extensions` 中声明 `{"io.modelcontextprotocol/skills":{"directoryRead":true}}`。`/mcp`、`/mcp/legacy` 与 `pavo mcp-stdio` 均受同一套鉴权与只读边界保护：
 
 - **扩展方法**：
-  - `skills/list`：按游标分页列出所有可用技能的完整清单（`uri`、原样 YAML `frontmatter` 与每个文件的 SHA-256 `digest` 及字节 `size`），返回 `resultType: "complete"`、`ttlMs: 300000`、`cacheScope: "private"`。
+  - `skills/list`：按游标分页列出所有可用技能的完整清单（`uri`、原样 YAML `frontmatter` 与每个文件的 SHA-256 `digest` 及字节 `size`），返回 `resultType: "complete"`、`cacheScope: "private"`。仅内置技能时 `ttlMs: 300000`，配置外部目录后为 0。
   - `skills/get`：按 `SKILL.md` 的 `uri` 精确获取单个技能条目；未知 URI 返回标准 JSON-RPC `-32602`。
   - `resources/directory/read`：按目录 URI（不含末尾斜杠，如 `skill://vitacore`、`skill://vitacore/vitacore-memory`）非递归列出直接子项，子目录以 `mimeType: "inode/directory"` 标出；非目录或未知 URI 返回 `-32602`。
   - `resources/read`：通过资源模板 `skill://{+path}` 按需读取任意技能正文与参考文件，返回字节与清单 `size` / `digest` 逐字节一致。

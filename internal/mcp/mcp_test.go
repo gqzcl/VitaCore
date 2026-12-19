@@ -516,6 +516,13 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		want["kind"] = []string{"memory", "fact", "event", "lesson", "impression"}
 		want["mention_policy"] = []string{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}
 		want["disclosure_channel"] = []string{"explicit", "subconscious"}
+	case "practice_trial":
+		want["operation"] = []string{"start", "observe", "adjust", "keep", "drop"}
+		want["occasion"] = []string{"resume", "decision", "finish", "correction"}
+		want["method"] = []string{"check_context", "verify_result", "seek_exception", "review_impression", "find_thread"}
+		want["result"] = []string{"helpful", "mixed", "unhelpful"}
+	case "vault_request":
+		want["operation"] = []string{"list", "add", "open", "github", "status"}
 	case "set_practice":
 		want["habit"] = []string{"continuity", "evidence", "curation"}
 		want["intensity"] = []string{"off", "brief", "guided"}

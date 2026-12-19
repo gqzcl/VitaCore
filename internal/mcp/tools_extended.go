@@ -144,7 +144,7 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 type scopedInput struct {
 	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
 	Mode         core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
+	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
 	TenantID     string           `json:"tenant_id,omitempty"`
 }
 

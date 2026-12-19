@@ -95,8 +95,14 @@ func (s *Server) dispatch(ctx context.Context, req *mcp.CallToolRequest, next mc
 		return toolFailure(errors.New(`expected {"action":"…","params":{…}}. Call vitacore_guide({}) for the action map`)), nil
 	}
 	spec, ok := agentActions[in.Action]
-	if !ok || spec.route != req.Params.Name || adminOnlyTools[in.Action] {
+	if !ok || adminOnlyTools[in.Action] {
 		return toolFailure(fmt.Errorf("action unavailable through %s. Call vitacore_guide({}) to choose the correct tool", req.Params.Name)), nil
+	}
+	if spec.route != req.Params.Name {
+		if spec.route == "" {
+			return toolFailure(fmt.Errorf("action unavailable through %s. Call %s directly with the inner params", req.Params.Name, in.Action)), nil
+		}
+		return toolFailure(fmt.Errorf("action unavailable through %s. For %s use %s with action and params", req.Params.Name, in.Action, spec.route)), nil
 	}
 	if err := s.checkParams(in.Action, in.Params); err != nil {
 		return toolFailure(err), nil

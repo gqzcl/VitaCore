@@ -52,15 +52,19 @@ func formatGraphText(result core.GraphQueryResult) string {
 	if len(result.Edges) > 0 {
 		b.WriteString("\n## 事实与证据\n")
 		for _, edge := range result.Edges {
-			fact := edge.FactSentence
-			if strings.TrimSpace(fact) == "" {
-				target := edge.DstName
-				if target == "" {
-					target = edge.LiteralValue
-				}
-				fact = strings.Join([]string{edge.SrcName, edge.Predicate, target}, " · ")
+			target := edge.DstName
+			if target == "" {
+				target = edge.LiteralValue
+			}
+			triple := strings.Join([]string{edge.SrcName, edge.Predicate, target}, " · ")
+			fact := strings.TrimSpace(edge.FactSentence)
+			if fact == "" {
+				fact = triple
 			}
 			fmt.Fprintf(&b, "\n%s\n\n", fact)
+			if fact != triple && edge.SrcName != "" && edge.Predicate != "" && target != "" {
+				writeMarkdownBullet(&b, triple)
+			}
 			writeMarkdownBullet(&b, fmt.Sprintf("事实 ID：%s · %s · %s", edge.EdgeID, edge.ScopeDomain, edge.TrustState))
 			if edge.ConflictFlag {
 				writeMarkdownBullet(&b, "存在冲突证据")

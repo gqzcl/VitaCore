@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/vault"
 	"github.com/vitacore/vitacore/internal/vfs"
 )
 
@@ -54,6 +55,22 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 		}
 		if !in.TimeWindow.Valid() {
 			return errors.New("time_window requires start < end (RFC3339)")
+		}
+	case "memory_timeline":
+		var in timelineInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		if len(strings.TrimSpace(in.Query)) > 512 {
+			return errors.New("timeline query exceeds 512 bytes")
+		}
+		if !in.Window.Valid() {
+			return errors.New("time_window requires start < end (RFC3339)")
+		}
+		if in.Anchor != "" {
+			if _, err := uuid.Parse(in.Anchor); err != nil {
+				return errors.New("anchor_id must be a node UUID from memory_timeline")
+			}
 		}
 	case "memory_fs":
 		var in memoryFSInput
@@ -116,6 +133,15 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 			return errors.New("L0 persona and immutable rules are read-only")
 		}
 		return checkForgetTarget(str("memory_id"), str("claim"), str("session_id"))
+	case "vault_request":
+		var in vault.Request
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		if in.HasWorkTools && in.Operation != "add" {
+			return errors.New("with has_work_tools only add is available")
+		}
+		return in.Validate()
 	case "practice_trial":
 		var in memory.TrialInput
 		if err := json.Unmarshal(raw, &in); err != nil {

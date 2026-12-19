@@ -71,7 +71,16 @@ func TestAgentGroupedCalls(t *testing.T) {
 	deps.KnowledgeBase = kb
 	ctx, session := connectStatelessMCP(t, deps)
 	for _, tc := range []struct{ tool, action, params, want string }{
-		{readTool, "kb_delete_record", `{"record_code":"TECH-0001"}`, "unavailable"},
+		{readTool, "kb_delete_record", `{"record_code":"TECH-0001"}`, "vitacore_manage"},
+		{readTool, "kb_search", `{}`, "directly"},
+		{guideTool, "vault_request", `{"operation":"status"}`, "ticket"},
+		{guideTool, "vault_request", `{"operation":"open"}`, "alias"},
+		{guideTool, "vault_request", `{"operation":"add","alias":"entry"}`, "unexpected alias"},
+		{guideTool, "vault_request", `{"operation":"list","has_work_tools":true}`, "only add"},
+		{guideTool, "practice_trial", `{"operation":"start","expected_revision":0,"scope_domain":"work","occasion":"finish","method":"unknown","days":7}`, "method"},
+		{guideTool, "memory_timeline", `{"anchor_id":"not-an-id"}`, "anchor_id"},
+		{guideTool, "memory_timeline", `{"time_window":{"start":"2026-01-02T00:00:00Z","end":"2026-01-01T00:00:00Z"}}`, "time_window"},
+		{guideTool, "propose_memory_edit", `{"target_table":"memory_episodes","proposed_change":"text","reason":"review"}`, "proposed_change"},
 		{writeTool, "dream_decide", `{}`, "unavailable"},
 		{manageTool, "kb_delete_category", `{}`, "unavailable"},
 		{manageTool, "kb_delete_record", `{"record_code":"TECH-0001","hard_delete":true}`, "hard_delete"},

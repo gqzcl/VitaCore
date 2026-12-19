@@ -18,16 +18,16 @@ type workflow struct {
 }
 
 var workflowsByTask = []workflow{
-	{"vitacore-memory", "新会话先加载一次。回忆细节查主题，自主浏览翻阅用 memory_fs，追溯经过查时间线，核对关系查图谱。", []string{"bootstrap_session", "recall_memory", "memory_fs", "memory_timeline", "query_graph"}},
-	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，确认依据后再关联。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
-	{"vitacore-memory", "单条结论或经历直接记。整轮材料只在宿主未采集时提交。", []string{"record_insight", "commit_memory"}},
+	{"vitacore-memory", "新会话只启动一次。回忆细节查主题，翻原文用 memory_fs，追溯经过查时间线，核对关系查图谱。", []string{"bootstrap_session", "recall_memory", "memory_fs", "memory_timeline", "query_graph"}},
+	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，用时间线中的同域 ID 关联证据。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
+	{"vitacore-memory", "单条结论或经历先查重再记录。整轮材料只在宿主未采集时提交。", []string{"record_insight", "commit_memory"}},
 	{"vitacore-memory", "纠正先召回，修正后再查。高敏变更可提审，只有明确要求抹除时才遗忘。", []string{"recall_memory", "update_memory", "propose_memory_edit", "memory_forget"}},
 	{"vitacore-memory", "检查离线整理结果，确需新一轮整理才排队。", []string{"dream_inspect", "dream_trigger"}},
 	{"vitacore-kb", "找手册和最新结论。用分类筛选，按编号读正文，沿档案关系追溯。", []string{"kb_list_categories", "kb_search", "kb_get_record", "kb_link_graph"}},
-	{"vitacore-kb", "新主题建档，现状变化修正文，里程碑追加时间线。待审时查提案。", []string{"kb_create_record", "kb_update_record", "kb_append_entry", "kb_list_proposals"}},
+	{"vitacore-kb", "先查重。新主题建档，现状变化用最新版本号修订，里程碑追加时间线。待审时查提案，生效后重读。", []string{"kb_create_record", "kb_update_record", "kb_append_entry", "kb_list_proposals"}},
 	{"vitacore-kb", "恢复旧版先比对历史。移入回收站的档案用恢复操作找回。", []string{"kb_record_history", "kb_rollback_record", "kb_delete_record", "kb_restore_record"}},
 	{"vitacore-kb", "按需维护档案之间的有向关系，或导出指定范围。", []string{"kb_manage_links", "kb_export_bundle"}},
-	{"vitacore-practices", "先查版本。调整固定提醒用 set_practice，试新方法用 practice_trial。", []string{"memory_briefing", "set_practice", "practice_trial"}},
+	{"vitacore-practices", "先查当前简报的版本。用 set_practice 调整固定提醒，用 practice_trial 在单个域试用，有实际结果才登记。", []string{"memory_briefing", "set_practice", "practice_trial"}},
 	{"vitacore-practices", "密匣只交付本人操作的链接，凭据不要进对话或参数。", []string{"vault_request"}},
 }
 
@@ -40,8 +40,8 @@ func agentEntry(action string) string {
 
 func workflowMap() (*mcp.CallToolResult, any, error) {
 	var b strings.Builder
-	b.WriteString("# VitaCore · 按任务选入口\n\n按需选择，同行操作不必全部执行。直接工具传原参数，分组工具传 {\"action\":\"操作名\",\"params\":{...}}。\n")
-	b.WriteString("\n查一个操作用 vitacore_guide({\"action\":\"kb_update_record\"})，加 params 只检查草稿。读完整流程用 vitacore_guide({\"skill\":\"vitacore-kb\"})。\n")
+	b.WriteString("# VitaCore · 按任务选入口\n\n按任务选择所需操作，无需逐项执行。直接工具传原参数，分组工具传 action 和 params，例如 vitacore_read({\"action\":\"memory_timeline\",\"params\":{\"query\":\"部署\"}})。\n")
+	b.WriteString("\n修订档案前可用 vitacore_guide({\"action\":\"kb_update_record\"})，加 params 只检查草稿。读完整流程用 vitacore_guide({\"skill\":\"vitacore-kb\"})。\n")
 	routes := make(map[string]string, len(agentActions))
 	var skill string
 	for _, group := range workflowsByTask {
@@ -106,19 +106,50 @@ func (s *Server) guideSkill(in guideInput) (*mcp.CallToolResult, any, error) {
 	return textResult(b.String()), map[string]any{"source": "builtin", "skill": in.Skill, "file": in.File, "files": files, "body": body}, nil
 }
 
+// Link prerequisites, alternatives and verification reads explicitly. Being in
+// the same task group does not make every action a useful next step.
+var relatedByAction = map[string][]string{
+	"bootstrap_session":   {"recall_memory", "kb_search", "memory_briefing"},
+	"recall_memory":       {"memory_timeline", "query_graph", "memory_fs", "kb_search"},
+	"memory_fs":           {"recall_memory", "memory_timeline", "kb_get_record"},
+	"memory_timeline":     {"recall_memory", "link_memory", "reflect_synthesis"},
+	"query_graph":         {"recall_memory", "update_memory", "kb_link_graph"},
+	"check_dead_ends":     {"recall_memory", "kb_search"},
+	"reflect_synthesis":   {"memory_timeline", "check_dead_ends", "link_memory"},
+	"link_memory":         {"memory_timeline", "kb_manage_links"},
+	"record_insight":      {"recall_memory", "memory_timeline", "query_graph", "update_memory"},
+	"commit_memory":       {"recall_memory", "record_insight"},
+	"update_memory":       {"recall_memory", "query_graph", "propose_memory_edit"},
+	"propose_memory_edit": {"recall_memory", "query_graph", "update_memory"},
+	"memory_forget":       {"recall_memory", "update_memory"},
+	"dream_inspect":       {"recall_memory"},
+	"dream_trigger":       {"dream_inspect"},
+	"kb_list_categories":  {"kb_search", "kb_create_record"},
+	"kb_search":           {"kb_get_record", "kb_list_categories", "recall_memory"},
+	"kb_get_record":       {"kb_link_graph", "kb_record_history", "kb_update_record", "kb_append_entry"},
+	"kb_link_graph":       {"kb_get_record", "kb_manage_links"},
+	"kb_create_record":    {"kb_search", "kb_list_categories", "kb_list_proposals", "kb_get_record"},
+	"kb_update_record":    {"kb_get_record", "kb_append_entry", "kb_record_history", "kb_list_proposals"},
+	"kb_append_entry":     {"kb_get_record", "kb_update_record", "kb_list_proposals"},
+	"kb_list_proposals":   {"kb_get_record", "kb_link_graph"},
+	"kb_record_history":   {"kb_get_record", "kb_rollback_record"},
+	"kb_rollback_record":  {"kb_record_history", "kb_list_proposals", "kb_get_record"},
+	"kb_delete_record":    {"kb_get_record", "kb_list_proposals", "kb_search", "kb_restore_record"},
+	"kb_restore_record":   {"kb_search", "kb_get_record"},
+	"kb_manage_links":     {"kb_get_record", "kb_link_graph", "kb_list_proposals"},
+	"kb_export_bundle":    {"kb_list_categories", "kb_search"},
+	"memory_briefing":     {"recall_memory", "set_practice", "practice_trial"},
+	"set_practice":        {"memory_briefing", "practice_trial"},
+	"practice_trial":      {"memory_briefing", "record_insight", "memory_timeline", "set_practice"},
+	// Vault requests are self-contained. Never direct credentials into memory.
+	"vault_request": {},
+}
+
 func relatedActions(action string) (string, []string) {
-	var skill string
-	var related []string
 	for _, g := range workflowsByTask {
-		if !slices.Contains(g.Actions, action) {
-			continue
-		}
-		skill = g.Skill
-		for _, other := range g.Actions {
-			if other != action && !slices.Contains(related, other) {
-				related = append(related, other)
-			}
+		if slices.Contains(g.Actions, action) {
+			return g.Skill, relatedByAction[action]
 		}
 	}
-	return skill, related
+	return "", nil
 }
