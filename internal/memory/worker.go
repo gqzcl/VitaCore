@@ -266,6 +266,9 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 				batch.Kind, batch.Method, batch.Reason = "conversation", "gate", "外部来源隔离"
 			}
 		}
+		if !forgotten && (batch.Kind == "" || (batch.Kind == routeSkip && batch.Method == "llm")) {
+			batch = w.reviewSkippedOutcome(ctx, turns, batch)
+		}
 	}
 
 	if batch.Kind == routeEvent || batch.Kind == routeLesson || batch.Kind == routeFact {
@@ -278,7 +281,11 @@ func (w *Worker) processJob(ctx context.Context, q *sqlcgen.Queries, job sqlcgen
 		if !HasStandaloneContent(batch.Process) {
 			batch.Process = batch.Summary
 		}
-		if HasStandaloneContent(batch.Cognition) && batch.Cognition != batch.Process {
+		distinctCognition := HasStandaloneContent(batch.Cognition) && batch.Cognition != batch.Process
+		if batch.Method == "llm" && outcomeCandidate(turns) {
+			batch.Process = preserveReportedRevision(batch.Process, turns[1].CleanContent)
+		}
+		if distinctCognition {
 			batch.Summary = batch.Cognition
 		} else {
 			batch.Summary = batch.Process

@@ -121,6 +121,14 @@ func (e *runtimeExtractor) Extract(ctx context.Context, turns []sqlcgen.Conversa
 	return memory.NewLLMExtractor(s.BaseURL, s.Model, s.Key).Extract(ctx, turns)
 }
 
+func (e *runtimeExtractor) ReviewOutcome(ctx context.Context, input memory.OutcomeInput) (memory.OutcomeReview, error) {
+	s, _, err := e.load(ctx)
+	if err != nil || !s.Enabled {
+		return memory.OutcomeReview{}, err
+	}
+	return memory.NewLLMExtractor(s.BaseURL, s.Model, s.Key).ReviewOutcome(ctx, input)
+}
+
 type extractionEdit struct {
 	extractionSettings
 	Clear bool `json:"clear_key"`
