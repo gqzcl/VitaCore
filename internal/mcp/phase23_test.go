@@ -189,14 +189,15 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		t.Errorf("latest dream diary annotations = %+v", annotations)
 	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
-	if err != nil || len(templates.ResourceTemplates) != 4 {
+	if err != nil || len(templates.ResourceTemplates) != 5 {
 		t.Fatalf("resources/templates/list = %+v (%v)", templates, err)
 	}
 	for _, template := range templates.ResourceTemplates {
 		if template.URITemplate != "persona://l0/{mode}" &&
 			template.URITemplate != "memory://mental-models/{slug}" &&
 			template.URITemplate != "kb://records/{code}" &&
-			template.URITemplate != "skill://{+path}" {
+			template.URITemplate != "skill://{+path}" &&
+			template.URITemplate != "vitacore://fs/{+path}" {
 			t.Errorf("unexpected template %s", template.URITemplate)
 		}
 	}
@@ -249,6 +250,13 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 	var tax core.KBTaxonomyResult
 	if err := json.Unmarshal([]byte(body), &tax); err != nil || len(tax.Categories) != 1 || tax.Categories[0].CodePrefix != "TECH" {
 		t.Errorf("kb categories resource = %s (%v)", body, err)
+	}
+	body = readResource(t, ctx, session, "vitacore://fs/INDEX.md", "text/markdown")
+	if !strings.Contains(body, "# VitaCore Index") {
+		t.Errorf("vfs INDEX resource = %q", body)
+	}
+	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "vitacore://fs/missing.md"}); err == nil {
+		t.Error("expected missing vfs resource error")
 	}
 	body = readResource(t, ctx, session, "kb://records/TECH-0001", "text/markdown")
 	checkForwarded(t, kb.gets, tenant+":TECH-0001")

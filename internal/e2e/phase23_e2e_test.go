@@ -407,8 +407,8 @@ func TestP23_MCPFullToolsResourcesAndStatefulLegacy(t *testing.T) {
 	defer session.Close()
 
 	toolsRes, err := session.ListTools(ctx, nil)
-	if err != nil || len(toolsRes.Tools) != 12 {
-		t.Fatalf("expected 12 non-admin MCP tools on /mcp without admin key, got %d (err=%v)", len(toolsRes.Tools), err)
+	if err != nil || len(toolsRes.Tools) != 13 {
+		t.Fatalf("expected 13 non-admin MCP tools on /mcp without admin key, got %d (err=%v)", len(toolsRes.Tools), err)
 	}
 
 	// Read 3 ready resources (persona://l0/work_engineering, memory://mental-models/pg18-architecture, memory://graveyard/active)

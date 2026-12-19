@@ -281,6 +281,23 @@ func TestToolsEndToEnd(t *testing.T) {
 				checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
 				checkKBTools(t, ctx, session, deps, kbMock, spoofed)
 			}
+			explorer := deps.Explorer.(*testExplorer)
+			wantTenantVFS := deps.Config.TenantID
+			if endpoint == "in-memory" {
+				wantTenantVFS = "alternate-tenant"
+			}
+			lsRes := callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "ls", "path": "/", "tenant_id": "alternate-tenant"})
+			if got := received(t, explorer.lists); got.TenantID != wantTenantVFS || got.Path != "/" || lsRes.Op != "ls" || lsRes.List == nil {
+				t.Errorf("memory_fs ls mismatch: req=%+v res=%+v", got, lsRes)
+			}
+			readRes := callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "read", "path": "/INDEX.md", "start_line": 2, "limit": 5})
+			if got := received(t, explorer.reads); got.Path != "/INDEX.md" || got.StartLine != 2 || got.Limit != 5 || readRes.Read == nil {
+				t.Errorf("memory_fs read mismatch: req=%+v res=%+v", got, readRes)
+			}
+			grepRes := callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "grep", "pattern": "pg18", "has_work_tools": true})
+			if got := received(t, explorer.greps); got.Pattern != "pg18" || !got.HasWorkTools || grepRes.Grep == nil {
+				t.Errorf("memory_fs grep mismatch: req=%+v res=%+v", got, grepRes)
+			}
 			checkResources(t, ctx, session, tier == core.TrustUserExplicit, deps.Config.TenantID, persona, governance, dream, kbMock)
 		})
 	}
@@ -413,6 +430,11 @@ func TestDefaultWorkMode(t *testing.T) {
 	if req := received(t, kb.creates); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
 		t.Errorf("KB create did not forward default work mode: %+v", req)
 	}
+	explorer := deps.Explorer.(*testExplorer)
+	callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "grep", "pattern": "dossier"})
+	if req := received(t, explorer.greps); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
+		t.Errorf("memory_fs grep did not forward default work mode: %+v", req)
+	}
 }
 
 func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession, admin, compact bool) {
@@ -422,7 +444,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		t.Fatal(err)
 	}
 	want := map[string]struct{ readOnly, destructive bool }{
-		"recall_memory": {true, false}, "record_insight": {false, false},
+		"recall_memory": {true, false}, "memory_fs": {true, false}, "record_insight": {false, false},
 		"update_memory":  {false, false},
 		"memory_forget":  {false, true},
 		"practice_trial": {false, false}, "set_practice": {false, false}, "memory_timeline": {true, false}, "link_memory": {false, false},
@@ -450,7 +472,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	}
 	if compact {
 		want = map[string]struct{ readOnly, destructive bool }{
-			"bootstrap_session": {true, false}, "recall_memory": {true, false}, "record_insight": {false, false}, "commit_memory": {false, false}, "update_memory": {false, false}, "memory_forget": {false, true},
+			"bootstrap_session": {true, false}, "recall_memory": {true, false}, "memory_fs": {true, false}, "record_insight": {false, false}, "commit_memory": {false, false}, "update_memory": {false, false}, "memory_forget": {false, true},
 			"kb_search": {true, false}, "kb_get_record": {true, false}, "vitacore_guide": {true, false}, "vitacore_read": {true, false}, "vitacore_write": {false, false}, "vitacore_manage": {false, true},
 		}
 	}
@@ -481,6 +503,9 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	want := map[string][]string{}
 	modeFields := map[string]bool{}
 	switch tool.Name {
+	case "memory_fs":
+		modeFields["mode"] = true
+		want["op"] = []string{"ls", "read", "grep"}
 	case "memory_timeline", "recall_memory", "bootstrap_session", "memory_briefing",
 		"query_graph", "reflect_synthesis", "update_memory", "kb_search", "kb_get_record", "kb_record_history":
 		modeFields["mode"] = true
@@ -696,12 +721,64 @@ func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPers
 		forgets: make(chan core.ForgetRequest, 8), graveyardSearches: make(chan graveyardRequest, 8),
 	}
 	persona := &testPersona{modes: make(chan core.PersonaMode, 8)}
+	explorer := &testExplorer{
+		lists: make(chan core.VFSListRequest, 8),
+		reads: make(chan core.VFSReadRequest, 8),
+		greps: make(chan core.VFSGrepRequest, 8),
+	}
 	return Dependencies{
 		Config: config.Config{
 			TenantID: "test-tenant", AllowedOrigins: []string{"http://127.0.0.1"},
 		},
-		Memory: memory, Persona: persona, DefaultTrustTier: tier,
+		Memory: memory, Persona: persona, Explorer: explorer, DefaultTrustTier: tier,
 	}, memory, persona
+}
+
+type testExplorer struct {
+	lists chan core.VFSListRequest
+	reads chan core.VFSReadRequest
+	greps chan core.VFSGrepRequest
+}
+
+func (e *testExplorer) List(_ context.Context, req core.VFSListRequest) (core.VFSListResult, error) {
+	e.lists <- req
+	p := req.Path
+	if p == "" {
+		p = "/"
+	}
+	if p == "/missing" {
+		return core.VFSListResult{}, core.ErrVFSNotFound
+	}
+	return core.VFSListResult{
+		Path:         p,
+		ActiveScopes: core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools),
+		Entries: []core.VFSEntry{
+			{Path: "/INDEX.md", Name: "INDEX.md", Kind: "file", Summary: "Index"},
+			{Path: "/kb", Name: "kb", Kind: "dir", ItemCount: 1, Summary: "KB"},
+		},
+		TotalCount: 2,
+	}, nil
+}
+
+func (e *testExplorer) Read(_ context.Context, req core.VFSReadRequest) (core.VFSReadResult, error) {
+	e.reads <- req
+	if req.Path == "/missing.md" {
+		return core.VFSReadResult{}, core.ErrVFSNotFound
+	}
+	return core.VFSReadResult{
+		Path: req.Path, Title: "Index", Content: "# VitaCore Index\nline 2", StartLine: 1, EndLine: 2, TotalLines: 2,
+	}, nil
+}
+
+func (e *testExplorer) Grep(_ context.Context, req core.VFSGrepRequest) (core.VFSGrepResult, error) {
+	e.greps <- req
+	return core.VFSGrepResult{
+		Path:         "/",
+		Pattern:      req.Pattern,
+		ActiveScopes: core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools),
+		Matches:      []core.VFSGrepMatch{{Path: "/kb/tech/TECH-0001.md", Kind: "kb", ScopeDomain: "work", Snippet: "pg18 match", LineHint: 1}},
+		TotalMatches: 1,
+	}, nil
 }
 
 type testMemory struct {
@@ -761,8 +838,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 41 {
-		t.Fatalf("catalog.Tools = %d, want 41", len(catalog.Tools))
+	if len(catalog.Tools) != 42 {
+		t.Fatalf("catalog.Tools = %d, want 42", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

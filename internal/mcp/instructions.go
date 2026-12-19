@@ -7,7 +7,7 @@ const sessionInstructions = `Call bootstrap_session({}) once before the first re
 `
 
 const workflows = `Use only the workflow needed. Load the matching skill on demand if available.
-• vitacore-memory — Before answering about past decisions, preferences or shared work, call recall_memory with a topic or local date range. Include graveyard warnings before retrying a failure. Trace sources with memory_timeline. For disputed causes use reflect_synthesis with read_only=true. Sequence alone proves no cause.
+• vitacore-memory — Before answering about past decisions, preferences or shared work, call recall_memory with a topic or local date range. Include graveyard warnings before retrying a failure. For self-directed browsing, exact grep, full Markdown logs/models or sanitized transcripts, use memory_fs (ls /, read /INDEX.md, grep). Trace sources with memory_timeline. For disputed causes use reflect_synthesis with read_only=true. Sequence alone proves no cause.
 • vitacore-kb — For reusable documents or current project guidance, kb_search then kb_get_record by record_code. Empty recall says nothing about the archive. Update changed guidance with expected_version, append dated milestones, create only for a distinct topic. Check the receipt before reporting success.
 • vitacore-practices — Read memory_briefing for revisions before changing reminders or testing a habit. Observe real outcomes before deciding what to keep. For secrets use vault_request and let the human open the link. Never request credentials in chat or tool arguments.
 

@@ -34,7 +34,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 6. **数据访问层规范**：任何表结构变更必须新增 Goose SQL 迁移并运行 `sqlc generate`，禁止手改 `internal/store/sqlcgen/`。
 
 ## 目录边界
-- `cmd/pavo/`：CLI 与进程入口（`serve`, `worker`, `mcp-stdio`, `sync`, `export-persona`, `recall`, `ingest`, `reembed`, `facts`, `graveyard`, `dream`, `forget`, `kb`）
+- `cmd/pavo/`：CLI 与进程入口（`serve`, `worker`, `mcp-stdio`, `sync`, `export-persona`, `recall`, `ingest`, `reembed`, `facts`, `graveyard`, `dream`, `forget`, `kb`, `fs`）
 - `internal/core/`：零外部依赖的领域模型与接口契约（所有包以此对齐）
 - `internal/config/` 与 `internal/app/`：配置加载与服务装配接线
 - `internal/httpauth/`：HTTP `Origin` 白名单与 API Key 常量时间鉴权公共辅助（供 `mcp` 与 `internalapi` 复用）
@@ -43,7 +43,8 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/persona/`：Git IR 同步、数据驱动自定义章节与 1..N 情境、跨模型编译器、多目标导出与 marker 合并、滞回切档、压缩重锚定与 A-Anchor
 - `internal/vault/`：浏览器端加密密匣独立网页与同源 API
 - `internal/oauth/`：无状态 `/mcp` 的单所有者 OAuth 2.1 授权端点
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 `update_memory`、18 个 `kb_*` 工具及中文文档目录）、7 只读资源/模板（含 `kb://categories`、`kb://records/{code}` 与 `skill://{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、33 工具（普通 Agent；管理员 38 工具，含 `memory_fs`、`update_memory`、18 个 `kb_*` 工具及中文文档目录）、8 只读资源/模板（含 `kb://categories`、`kb://records/{code}`、`skill://{+path}` 与 `vitacore://fs/{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
+- `internal/vfs/`：基于 PG18 的只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories` 与脱敏交互 `/sessions`，与 200ms 热路径解耦并复用域隔离与披露边界
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚
 - `internal/dream/`：Light → REM → Deep 三阶段离线做梦引擎、门控、Diff/日记与单事务回滚

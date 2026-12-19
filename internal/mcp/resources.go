@@ -41,6 +41,12 @@ func (s *Server) registerResources() {
 		Description: "Files belonging to Agent Skills served via io.modelcontextprotocol/skills.",
 		URITemplate: skillURIScheme + "{+path}",
 	}, s.skillResource)
+	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
+		Name:        "Virtual memory filesystem",
+		Description: "Read-only Markdown view over VitaCore memories, dossiers, mental models and transcripts.",
+		URITemplate: vfsResourcePrefix + "{+path}",
+		MIMEType:    "text/markdown",
+	}, s.vfsResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name: "Latest dream diary", URI: latestDiaryResourceURI, MIMEType: "text/markdown",
 		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},

@@ -39,6 +39,14 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		WhenToUseZH:       "回答用户偏好、既往技术决策、个人习惯或历史上下文前调用；检索结构化项目文档/手册请改用 kb_search。",
 		ParamsSummaryZH:   "query（如「上周 部署」「昨天发生了什么」）、time_window（RFC3339 start 含、end 不含）、query_timestamp（相对日期基准）、trace（显式结果命中排名）、scopes、budget_tokens、include_graveyard",
 	},
+	"memory_fs": {
+		TitleZH:           "虚拟 Markdown 文件系统探索",
+		Group:             "memory_read",
+		AccessMode:        "read",
+		FunctionSummaryZH: "在 PostgreSQL 18 之上的只读虚拟 Markdown 视图，提供 ls / read（按行切片）/ grep（字面或 RE2 正则）探索 /INDEX.md、/kb、/models、/memories 与脱敏交互 /sessions。",
+		WhenToUseZH:       "想自主逛目录、通读完整档案或心智模型、精确字面/正则搜索或下钻核对原始交互对话时使用；日常快路径仍优先 recall_memory。",
+		ParamsSummaryZH:   "op（ls / read / grep）、path（默认 /）、pattern（grep 必填）、regex、start_line、limit、offset、scopes、mode、has_work_tools",
+	},
 	"memory_briefing": {
 		TitleZH:           "主题记忆简报",
 		Group:             "memory_read",

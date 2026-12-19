@@ -30,7 +30,8 @@
   - **跨会话归纳与只读复盘**：自动标出多次出现的做法或结果。用 `pavo recall --reflect` 沿同一会话、图谱和明确因果陈述查找前后证据，区分先后、变化和矛盾。详情见[复盘示例](docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
 - **统一接入（MCP + Hooks + `/internal/*`）**
-  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **12 个入口使用 27 项操作**，另有 5 项管理员操作、7 类只读资源/模板，并原生支持 **Skills over MCP**（`io.modelcontextprotocol/skills`）。
+  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **13 个入口使用 28 项操作**（含只读虚拟 Markdown 文件系统 `memory_fs`），另有 5 项管理员操作、8 类只读资源/模板（含 `vitacore://fs/{+path}`），并原生支持 **Skills over MCP**（`io.modelcontextprotocol/skills`）。
+  - **只读虚拟 Markdown 文件系统（`internal/vfs` + `pavo fs`）**：在 PostgreSQL 18 之上提供 `ls` / `read`（按行切片）/ `grep`（字面与 RE2 正则）探索 `/INDEX.md`、`/kb`、`/models`、`/memories` 与脱敏交互 `/sessions`，与 200ms 热路径解耦并复用全部隐私隔离边界。
   - **轨道 B（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
 
 - **个人与 Agent 共享分类知识档案库 (`kb`)**
@@ -59,7 +60,7 @@ flowchart TB
     Clients["Chat Clients / IDE / Coding Agents<br/>Claude Code · Codex · Antigravity · Web UI"]
     subgraph Gateway["VitaCore Single Binary: pavo"]
         Internal["Internal Hooks API<br/>/internal/recall · /internal/ingest"]
-        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>12 Agent Tools · 7 Resources"]
+        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>13 Agent Tools · 8 Resources"]
         Compiler["Cross-Model Compiler<br/>Split-Prefix KV · A-Anchor · Sanitizer"]
         Memory["Memory & KB & Dream Core<br/>A-MAC · Hybrid RRF · 8-Path KB Valve · Light/REM/Deep"]
         AdminWeb["Embedded Web Admin UI (/admin/)"]
@@ -223,7 +224,7 @@ VitaCore/
 ├── persona-repo/                    # Git 托管 L0 不可变人格仓库（运行时建议 :ro 挂载）
 ├── integrations/                    # 外部客户端 Hooks 与 ChatGPT/Claude 冷同步工具
 ├── deploy/docker-compose.yml        # PG18 + pgvector（含可选 PGroonga/ParadeDB）编排
-├── internal/                        # 核心 Go 模块（core/config/app/httpauth/store/persona/mcp/oauth/vault/internalapi/memory/kb/dream/e2e）
+├── internal/                        # 核心 Go 模块（core/config/app/httpauth/store/persona/mcp/oauth/vault/internalapi/memory/kb/vfs/dream/e2e）
 └── web/                             # 本地个人管理台前端（Vite + React 19 + TypeScript）
 ```
 

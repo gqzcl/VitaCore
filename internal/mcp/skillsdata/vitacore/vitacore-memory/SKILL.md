@@ -18,6 +18,7 @@ Before answering about shared work, preferences or decisions, call `recall_memor
 | --- | --- |
 | Where did we leave off? | Read `memory_briefing` with a `topic` for orientation, then check the specific decision or result. |
 | What happened and in what order? | Read `memory_timeline` with a topic or date range. Use a returned ID as `anchor_id` to follow visible links. |
+| Want to browse `/INDEX.md`, daily logs, full models, exact `grep`, or transcripts? | Use `memory_fs` (`ls` `/`, `read` `/INDEX.md` or `/memories/daily/YYYY-MM-DD.md` with `start_line`, `grep` exact text/regex, or inspect `/sessions/`). |
 | Which fact held at a given time? | Read `query_graph` with `query_text` and optional `as_of`. Check the edge ID and validity. |
 | Why do accounts disagree? | Use `reflect_synthesis` with a short `topic` and `read_only: true`. Compare evidence and counterexamples. |
 | What is the current procedure? | Use `kb_search` separately or follow an archive code into `kb_get_record`. Use `vitacore-kb` to maintain the document. |

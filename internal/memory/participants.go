@@ -239,6 +239,16 @@ func (p Participants) canonicalQuery(q string, scopes []string) string {
 	}
 	return p.encode(q)
 }
+
+// Render expands participant template tokens for display within scope.
+func (p Participants) Render(text, scope string) string {
+	return p.render(text, scope)
+}
+
+// CanonicalQuery maps participant display labels in q to their canonical stored tokens.
+func (p Participants) CanonicalQuery(q string, scopes []string) string {
+	return p.canonicalQuery(q, scopes)
+}
 func (p Participants) edge(e *core.GraphEdgeDetail) {
 	if e.SrcName == "User" {
 		e.SrcName = p.Owner

@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/vfs"
 )
 
 // Input-only validation. No DB access, embedding, or side effects. Forward the
@@ -52,6 +54,35 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 		}
 		if !in.TimeWindow.Valid() {
 			return errors.New("time_window requires start < end (RFC3339)")
+		}
+	case "memory_fs":
+		var in memoryFSInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		op := strings.ToLower(strings.TrimSpace(in.Op))
+		normPath, err := vfs.NormalizePath(in.Path)
+		if err != nil {
+			return err
+		}
+		switch op {
+		case "ls":
+		case "read":
+			if normPath == "/" {
+				return errors.New("read requires a file path such as /INDEX.md")
+			}
+		case "grep":
+			pat := strings.TrimSpace(in.Pattern)
+			if pat == "" {
+				return errors.New("pattern must not be blank for grep")
+			}
+			if in.Regex {
+				if _, err := regexp.Compile("(?i)" + pat); err != nil {
+					return fmt.Errorf("invalid regex: %w", err)
+				}
+			}
+		default:
+			return errors.New("op must be ls, read, or grep")
 		}
 	case "record_insight":
 		var in insightInput

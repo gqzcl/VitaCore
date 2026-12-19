@@ -223,7 +223,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		result.CaptureStatus = "disabled"
 	}
 	if includeMemory {
-		result.RecommendedNext = "回忆经过用 recall_memory。查操作手册用 kb_search，拿到编号后用 kb_get_record。静默线索不可引用。"
+		result.RecommendedNext = "回忆经过用 recall_memory。自主逛目录、精确 grep 或翻阅原文用 memory_fs({\"op\":\"read\",\"path\":\"/INDEX.md\"})。查操作手册用 kb_search，拿到编号后用 kb_get_record。静默线索不可引用。"
 		if s.compactCatalog(ctx) {
 			result.RecommendedNext += " 不确定入口时用 vitacore_guide({})，传 skill 读流程，传 action 查调用示例，另加 params 只做预检。"
 		}

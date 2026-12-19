@@ -63,6 +63,7 @@ func main() {
 		newDreamCmd(loadCfg),
 		newForgetCmd(loadCfg),
 		newKBCmd(loadCfg),
+		newFSCmd(loadCfg),
 	)
 
 	if err := rootCmd.Execute(); err != nil {

@@ -712,7 +712,7 @@ func (s *Server) getSkill(_ context.Context, _ *mcp.ServerSession, params *GetSk
 	}, nil
 }
 
-func (s *Server) readResourceDirectory(_ context.Context, _ *mcp.ServerSession, params *ReadResourceDirectoryParams) (*ReadResourceDirectoryResult, error) {
+func (s *Server) readResourceDirectory(ctx context.Context, _ *mcp.ServerSession, params *ReadResourceDirectoryParams) (*ReadResourceDirectoryResult, error) {
 	uri := ""
 	cursor := ""
 	if params != nil {
@@ -721,6 +721,9 @@ func (s *Server) readResourceDirectory(_ context.Context, _ *mcp.ServerSession, 
 	}
 	if uri == "" {
 		return nil, invalidParamsError("uri is required")
+	}
+	if uri == vfsRootURI || strings.HasPrefix(uri, vfsResourcePrefix) {
+		return s.readVFSDirectory(ctx, uri, cursor)
 	}
 	cat := s.skillCatalog()
 	children, ok := cat.dirsByURI[uri]

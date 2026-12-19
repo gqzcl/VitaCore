@@ -21,6 +21,7 @@ import (
 	"github.com/vitacore/vitacore/internal/persona"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/vault"
+	"github.com/vitacore/vitacore/internal/vfs"
 	"github.com/vitacore/vitacore/web"
 )
 
@@ -32,6 +33,7 @@ type App struct {
 	Embedder    memory.Embedder
 	Memory      *memory.Service
 	KB          *kb.Service
+	VFS         *vfs.Service
 	Dream       *dream.Engine
 	Persona     *persona.Compiler
 	Extractor   memory.Extractor
@@ -96,6 +98,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	embedder := memory.NewHTTPEmbedder(cfg.EmbeddingProvider, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingAPIKey)
 	memSvc := memory.NewService(pool, embedder, cfg.TenantID)
 	kbSvc := kb.NewService(pool, embedder, cfg.TenantID)
+	vfsSvc := vfs.NewService(pool, kbSvc, cfg.TenantID)
 	if cfg.LexicalBackend != "" {
 		if err := memSvc.SetLexicalBackend(cfg.LexicalBackend); err != nil {
 			if pool != nil {
@@ -136,6 +139,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Governance:       memSvc,
 		Dream:            dreamService,
 		KnowledgeBase:    kbSvc,
+		Explorer:         vfsSvc,
 		DefaultTrustTier: core.TrustAssistantDerived,
 	})
 	stdioTier := opts.StdioTrustTier
@@ -155,6 +159,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Governance:       memSvc,
 		Dream:            dreamService,
 		KnowledgeBase:    kbSvc,
+		Explorer:         vfsSvc,
 		DefaultTrustTier: stdioTier,
 	})
 	if rt := mcpHTTP.RuntimeDefaultMode(); rt != "" {
@@ -177,6 +182,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Embedder:    embedder,
 		Memory:      memSvc,
 		KB:          kbSvc,
+		VFS:         vfsSvc,
 		Dream:       dreamEngine,
 		Persona:     compiler,
 		Extractor:   extractor,

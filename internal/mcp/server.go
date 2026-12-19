@@ -28,6 +28,7 @@ type Dependencies struct {
 	Governance       core.GovernanceService
 	Dream            core.DreamService
 	KnowledgeBase    core.KnowledgeBaseService
+	Explorer         core.ExplorerService
 }
 
 // Server exposes VitaCore tools and read-only resources over HTTP or stdio.
@@ -215,6 +216,7 @@ func NewServer(deps Dependencies) *Server {
 	s.registerExtendedTools()
 	s.registerTimeline()
 	s.registerKBTools()
+	s.registerVFS()
 	s.registerVault()
 	s.registerAgentCatalog()
 	s.registerResources()

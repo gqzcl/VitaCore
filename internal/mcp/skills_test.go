@@ -342,6 +342,22 @@ func TestBuiltinSkillsConformanceAndVerification(t *testing.T) {
 	_, err = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://vitacore/vitacore-memory/missing.md"})
 	assertInvalidParams(t, err, "resources/read unknown skill file")
 
+	// VFS directory browsing via resources/directory/read.
+	vfsDir, err := mcp.CallCustomMethod[*ReadResourceDirectoryParams, *ReadResourceDirectoryResult](
+		ctx, session, "resources/directory/read", &ReadResourceDirectoryParams{URI: "vitacore://fs"})
+	if err != nil {
+		t.Fatalf("resources/directory/read(vitacore://fs): %v", err)
+	}
+	if vfsDir.TTLMs != 0 || vfsDir.CacheScope != "private" || len(vfsDir.Resources) != 2 {
+		t.Fatalf("vitacore://fs dir = %+v", vfsDir)
+	}
+	if vfsDir.Resources[0].MIMEType != "text/markdown" || vfsDir.Resources[1].MIMEType != directoryMIMEType {
+		t.Errorf("unexpected VFS MIME types: %+v", vfsDir.Resources)
+	}
+	_, err = mcp.CallCustomMethod[*ReadResourceDirectoryParams, *ReadResourceDirectoryResult](
+		ctx, session, "resources/directory/read", &ReadResourceDirectoryParams{URI: "vitacore://fs/kb/"})
+	assertInvalidParams(t, err, "resources/directory/read vfs trailing slash")
+
 	_, err = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://vitacore/vitacore-memory"})
 	assertInvalidParams(t, err, "resources/read directory URI")
 }

@@ -6,9 +6,9 @@
 
 ## 首次连接
 
-- 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 12 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
+- 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 13 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表。返回的 `content` 可直接阅读，`structuredContent.routes` 可供程序使用。
-- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 32 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 37 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
+- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 33 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 38 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
 ## 人格预览
@@ -23,6 +23,7 @@
 | --- | --- |
 | 启动 | `bootstrap_session({})` |
 | 回忆偏好、既往决定和失败经验 | `recall_memory({"query":"部署约定","include_graveyard":true})` |
+| 自主浏览目录、精确 grep 或翻阅原文 | `memory_fs({"op":"read","path":"/INDEX.md"})` / `ls` / `grep` |
 | 记住单条长期事实 | `record_insight({"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"})` |
 | 修正旧记忆 | 先召回，再用 `update_memory` 提交 `memory_id` 和 `new_content` |
 | 提交对话 | 无自动回写时用 `commit_memory`，传 `turns` 或 `summary`。重试复用 `session_id` |
@@ -138,3 +139,20 @@
   - `skill://vitacore/vitacore-kb/SKILL.md`：知识档案检索、预检、乐观锁更新、追加进展与回滚流程。
   - `skill://vitacore/vitacore-practices/SKILL.md`：习惯调整、限时试用与密匣安全录入流程。
 - **人类自管扩展目录（只读、自动热更新）**：可选配置 `PAVO_SKILLS_DIR` 指向本机人类维护的 Agent Skills 目录（相对路径按配置文件目录解析）。每次访问时通过 `os.OpenRoot` 按目录元数据指纹增量检测变更，增删改技能文件或后续新建该目录均自动热更新、无需重启服务（要求 `frontmatter.name` 与父目录名一致，跳过隐藏文件与符号链接，单技能上限 512 文件 / 16 MiB，支持嵌套技能与同名 URI 覆写）。Agent 与 MCP 均无技能写入权限。
+
+## 虚拟 Markdown 文件系统（`memory_fs` 与 `vitacore://fs/{+path}`）
+
+当 `recall_memory` 的单轮打包结果不够用，或希望像翻阅本地 Markdown 目录一样自主探索时，可使用只读工具 `memory_fs`（与 200ms 热路径解耦，单只读事务 2s 超时）或 `vitacore://fs/{+path}` 资源模板与 `resources/directory/read`（`vitacore://fs`、`vitacore://fs/kb` 等，不带末尾斜杠）：
+
+- **路径布局**：
+  - `/INDEX.md`：实时总览地图（目录计数、心智模型、近期档案、每日日志、仅 `proactive_ok` 的主动要点与最近对话）。
+  - `/kb/<category>/<CODE>.md`（也支持 `/kb/<CODE>.md` 与旧编号重定向）：Markdown 档案全文、元信息、时间线与关联路径。
+  - `/models/<scope>/<slug>.md`：L1 心智模型页面。
+  - `/memories/daily/YYYY-MM-DD.md`：按本地日期整理的经历与显式记忆日志。
+  - `/memories/{lessons,impressions,facts,graveyard}/<scope>.md`：经验规则、暂时印象、有效双时态事实与死胡同墓地。
+  - `/sessions/<session_id>.md`：脱敏后的交互式原始对话（自动剥离 `<vitacore_ephemeral>`，排除 `tool`/`cron`/`heartbeat`/`subagent` 及已遗忘会话）。
+- **常用调用**：
+  - 列目录：`memory_fs({"op":"ls","path":"/"})` 或 CLI `pavo fs ls /`
+  - 读文档（按行切片）：`memory_fs({"op":"read","path":"/INDEX.md","start_line":1,"limit":120})` 或 CLI `pavo fs read /INDEX.md --limit 120`
+  - 精确/正则搜索：`memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`、`{"op":"grep","pattern":"foo|bar","regex":true}` 或 CLI `pavo fs grep PG18 --path /kb`
+- **隔离边界**：所有操作严格只读，遵循 `MemDrift` 与模态隔离（`incognito` 全空，`work_*` / `has_work_tools: true` 硬屏蔽 `personal_life`），绝不暴露 `subconscious`、`implicit_only`、`candidate`、`quarantined`、`forgotten`、密匣、`DREAMS.md` 或 L0 人格文件。

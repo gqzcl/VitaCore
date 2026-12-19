@@ -92,6 +92,10 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{guideTool, "kb_update_record", `{"record_code":"TECH-0001","expected_version":1,"status":"unknown"}`, "status"},
 		{readTool, "kb_list_proposals", `{"active_mode":"casual_chat"}`, "active_mode"},
 		{guideTool, "kb_update_record", `{"record_code":"x","summary":"new"}`, "expected_version"},
+		{guideTool, "memory_fs", `{"op":"ls","path":"/../secret"}`, "invalid vfs path"},
+		{guideTool, "memory_fs", `{"op":"grep"}`, "pattern"},
+		{guideTool, "memory_fs", `{"op":"grep","pattern":"[bad","regex":true}`, "invalid regex"},
+		{guideTool, "memory_fs", `{"op":"read","path":"/"}`, "file path"},
 	} {
 		expectToolError(t, ctx, session, tc.tool, map[string]any{"action": tc.action, "params": json.RawMessage(tc.params)}, tc.want)
 	}
@@ -142,9 +146,9 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
-		want := 12
+		want := 13
 		if q == "?profile=full" {
-			want = 32
+			want = 33
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))
