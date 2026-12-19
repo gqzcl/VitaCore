@@ -34,18 +34,16 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const coreReady = Boolean(core && (!core.mode || core.mode === mode));
 
   useEffect(() => {
-    if (source.kind === 'live') {
-      if (
-        !coreReady ||
-        core?.briefingError ||
-        isIncognito ||
-        core?.adminCounts !== undefined ||
-        core?.adminRestricted ||
-        !ctx.capabilities.isAdmin
-      ) {
-        setFetchedCounts(null);
-        return;
-      }
+    if (
+      !coreReady ||
+      core?.briefingError ||
+      isIncognito ||
+      core?.adminCounts !== undefined ||
+      core?.adminRestricted ||
+      !ctx.capabilities.isAdmin
+    ) {
+      setFetchedCounts(null);
+      return;
     }
     let alive = true;
     source
@@ -64,7 +62,6 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const memCounts = !coreReady || isIncognito || core?.briefingError ? null : (core?.adminCounts ?? fetchedCounts);
   const rawMotes = coreReady ? (core?.motes ?? []) : [];
   const fieldMotes = useMemo(() => {
-    if (source.kind !== 'live') return rawMotes;
     if (isIncognito || core?.briefingError) return [];
     return rawMotes.filter((m) => {
       const scope = String(m.scope).trim().toLowerCase();
@@ -72,7 +69,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
       if (isWorkIsolated && (scope === 'personal_life' || scope === 'diary')) return false;
       return true;
     });
-  }, [source.kind, rawMotes, isIncognito, core?.briefingError, blocked, isWorkIsolated]);
+  }, [rawMotes, isIncognito, core?.briefingError, blocked, isWorkIsolated]);
 
   const activeSelected = useMemo(() => {
     if (!selected) return null;
@@ -93,7 +90,6 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const emptyNotice = useMemo(
     () =>
       describeCoreEmptyState({
-        sourceKind: source.kind,
         core,
         mode,
         visibleCount,
@@ -101,7 +97,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         isWorkIsolated,
         memCounts,
       }),
-    [source.kind, core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts]
+    [core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts]
   );
   const totalStored = memCounts ? memCounts.episodes_total + memCounts.edges_total : null;
   const pendingTotal = memCounts
@@ -249,9 +245,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             </span>
           </div>
           <p className="small">
-            {source.kind === 'live'
-              ? '仪表仅计服务端内部召回耗时，不含外网/代理到 /healthz 的连接往返。'
-              : '样本服务端召回延迟。'}
+            仪表仅计服务端内部召回耗时，不含外网/反代到 /healthz 的连接往返。
             服务端超过 {fuseLimit}ms 时切断召回，她仍带着 L0 壳继续说话——绝不吞掉对话。
           </p>
         </div>
@@ -366,7 +360,7 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
         e.preventDefault();
         if (!text.trim() || disabled) return;
         // 实时写入需要二次确认（与现有管理台的 record_insight 确认约束一致）。
-        if (ctx.source.kind === 'live' && state.kind !== 'confirm') {
+        if (state.kind !== 'confirm') {
           setState({ kind: 'confirm', msg: `将以 ${channel === 'explicit' ? '明示' : '潜意识'} · ${scope} 写入真实记忆库。再点一次「确认写入」。` });
           return;
         }
@@ -378,7 +372,7 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
             kind: 'ok',
             msg: r.blocked_by_tombstone
               ? `被墓碑拦下：${r.tombstone_reason ?? '这件事你让她忘过'}`
-              : `已落为 ${r.trust_state}${ctx.source.kind === 'specimen' ? '（样本，不会写入）' : ''}${r.redacted_secrets ? ` · 脱敏 ${r.redacted_secrets} 处` : ''}`,
+              : `已落为 ${r.trust_state}${r.redacted_secrets ? ` · 脱敏 ${r.redacted_secrets} 处` : ''}`,
           });
           ctx.reloadCore();
         } catch (err) {

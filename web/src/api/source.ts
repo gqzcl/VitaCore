@@ -47,26 +47,15 @@ import {
   type PersonaRepoState,
   type RecallOptions,
   type RecallPacket,
+  type KBSearchReq,
   type ReflectionOptions,
   type ReflectSynthesisResult,
   type RuntimeModeState,
   type SavePersonaResult,
 } from './types';
 import type { Mote } from '../data/model';
-import {
-  SPECIMEN_DREAM,
-  SPECIMEN_EDGES,
-  SPECIMEN_GRAVEYARD,
-  SPECIMEN_MENTAL_MODELS,
-  SPECIMEN_MOTES,
-  SPECIMEN_NODES,
-} from '../data/specimen';
-import { SpecimenAdminStore } from '../data/specimenAdmin';
-import { SpecimenKBStore, type KBSearchReq } from '../data/specimenKB';
 import { normalizeMaskLessonsResponse, normalizeMasksConfig } from '../lib/masks';
 import { lifeState, retention, strengthDays, type LifeState } from '../lib/forgetting';
-
-export type SourceKind = 'live' | 'specimen';
 
 export const ANONYMOUS_MOTE_TEXT = '潜意识线索（匿名点，不展示正文）';
 export const EXPLICIT_ASK_ONLY_MOTE_TEXT = '需明确询问的记忆（不直接展示正文）';
@@ -102,7 +91,7 @@ export interface CoreEmptyNotice {
 }
 
 export interface CoreEmptyStateInput {
-  sourceKind: SourceKind;
+  sourceKind?: 'live';
   core: CoreSnapshot | null;
   mode: PersonaMode;
   visibleCount: number;
@@ -144,7 +133,6 @@ export interface ForgetMemoryInput {
 }
 
 export interface VitaSource {
-  kind: SourceKind;
   tenantId: string;
   health(): Promise<{ ok: boolean; latencyMs: number }>;
   persona(mode: PersonaMode): Promise<PersonaContext>;
@@ -286,13 +274,11 @@ export interface VitaSource {
   adminReviewProposal(proposalId: string, action: 'approve' | 'reject'): Promise<MemoryEditProposalRecord>;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const arr = <T,>(v: T[] | null | undefined): T[] => (Array.isArray(v) ? v : []);
 
 /* ---------------------------------------------------------------- live -- */
 
 export class LiveSource implements VitaSource {
-  kind: SourceKind = 'live';
   readonly tenantId: string;
   constructor(private client: VitaCoreMcpClient, tenantId = '') {
     this.tenantId = tenantId.trim();
@@ -967,7 +953,7 @@ export function summarizeCoreTide(motes: readonly Mote[], blocked: readonly stri
 }
 
 export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNotice | null {
-  const { sourceKind, core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts } = input;
+  const { core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts } = input;
   if (!core || (core.mode && core.mode !== mode)) return null;
   if (core.briefingError) {
     return {
@@ -991,7 +977,7 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
     ? memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals
     : 0;
 
-  if (sourceKind === 'live' && core.adminError) {
+  if (core.adminError) {
     return {
       tone: 'error',
       title: '情景记忆加载失败',
@@ -999,7 +985,7 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
       canRetry: true,
     };
   }
-  if (sourceKind === 'live' && isWorkIsolated) {
+  if (isWorkIsolated) {
     return {
       tone: 'muted',
       title: '当前工作范围暂无可展示记忆',
@@ -1010,14 +996,14 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
       canOpenStream: Boolean(totalStored && totalStored > 0),
     };
   }
-  if (sourceKind === 'live' && normalizeScopes(core.briefing.active_scopes).length === 0) {
+  if (normalizeScopes(core.briefing.active_scopes).length === 0) {
     return {
       tone: 'muted',
       title: '当前情境未开放任何记忆域',
       detail: '激活作用域为空，未做跨范围兜底展示。',
     };
   }
-  if (sourceKind === 'live' && (core.adminRestricted || totalStored === null)) {
+  if (core.adminRestricted || totalStored === null) {
     return {
       tone: 'muted',
       title: '当前简报暂无已确认事实或心智模型',
@@ -1061,754 +1047,3 @@ function itemToMote(f: MemoryItem, i: number): Mote | null {
     estimated: true,
   };
 }
-
-/* ------------------------------------------------------------ specimen -- */
-
-function tokenize(s: string) {
-  const lower = s.toLowerCase();
-  const words = lower.match(/[a-z0-9_.]+/g) ?? [];
-  const han = (lower.match(/[\u4e00-\u9fff]/g) ?? []).join('');
-  const bigrams: string[] = [];
-  for (let i = 0; i < han.length - 1; i++) bigrams.push(han.slice(i, i + 2));
-  return new Set([...words, ...bigrams, ...(han.length === 1 ? [han] : [])]);
-}
-
-function overlap(q: Set<string>, text: string) {
-  if (q.size === 0) return 0;
-  const t = tokenize(text);
-  let hit = 0;
-  q.forEach((w) => t.has(w) && hit++);
-  return hit / q.size;
-}
-
-export class SpecimenSource implements VitaSource {
-  kind: SourceKind = 'specimen';
-  readonly tenantId = 'default';
-  private kb = new SpecimenKBStore();
-  private admin = new SpecimenAdminStore();
-  private spEpisodes: MemoryEpisodeRecord[] = SPECIMEN_MOTES.filter((m) => m.kind !== 'rule').map((m, idx) => ({
-    episode_id: m.id,
-    scope_domain: m.scope,
-    thematic_scope: 'conversation',
-    summary_text: m.text,
-    source_session_id: `specimen-s${idx + 1}`,
-    occurred_at: new Date(Date.now() - m.ageDays * 86_400_000).toISOString(),
-    source_trust_tier: idx === 0 ? 'user_explicit' : 'assistant_derived',
-    trust_state: 'verified',
-    lifecycle_state: 'active',
-    disclosure_channel: m.channel,
-    mention_policy: 'proactive_ok',
-    importance_score: m.importance,
-    arousal_score: m.arousal,
-    recall_count: m.recallCount,
-    contradiction_cnt: m.contradictions,
-    is_pinned: Boolean(m.pinned),
-    created_at: new Date(Date.now() - m.ageDays * 86_400_000).toISOString(),
-  }));
-  private spCandidateEpisodes: MemoryEpisodeRecord[] = [
-    {
-      episode_id: 'sp-cand-ep-1',
-      scope_domain: 'personal_life',
-      thematic_scope: 'conversation',
-      summary_text: '用户提到外部插件网页里建议下周换用浅焙豆，待确认是否采纳。',
-      source_session_id: 'specimen-ext',
-      occurred_at: new Date(Date.now() - 3_600_000).toISOString(),
-      source_trust_tier: 'external_tool_untrusted',
-      trust_state: 'quarantined',
-      lifecycle_state: 'active',
-      disclosure_channel: 'subconscious',
-      mention_policy: 'implicit_only',
-      importance_score: 0.4,
-      arousal_score: 0.2,
-      recall_count: 0,
-      contradiction_cnt: 0,
-      is_pinned: false,
-      created_at: new Date(Date.now() - 3_600_000).toISOString(),
-    },
-  ];
-  private spEdges = SPECIMEN_EDGES.map((e) => ({ ...e }));
-  private spProposals: MemoryEditProposalRecord[] = [
-    {
-      proposal_id: 'sp-prop-1',
-      scope_domain: 'personal_life',
-      target_table: 'memory_episodes',
-      target_id: SPECIMEN_MOTES[0]?.id,
-      proposed_change: { summary_text: '早晨偏好手冲黑咖啡（已从拿铁调整，不加糖）。' },
-      reason: '对话中用户提到最近改为只喝黑咖啡',
-      source_trust_tier: 'assistant_derived',
-      status: 'pending',
-      created_at: new Date(Date.now() - 7_200_000).toISOString(),
-    },
-  ];
-
-  private allowedFor(mode: PersonaMode) {
-    const ov = this.admin.getPersonaOverview();
-    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
-    const blocked = m?.blocked_domains ?? [];
-    const iso = m?.isolation_policy;
-    return (scope: string) => {
-      if (iso === 'incognito' || blocked.includes('*')) return false;
-      if (iso === 'work_isolated' && (scope === 'personal_life' || scope === 'diary')) return false;
-      if (blocked.includes(scope)) return false;
-      return true;
-    };
-  }
-
-  async health() {
-    await sleep(60);
-    return { ok: true, latencyMs: 18 + Math.round(Math.random() * 30) };
-  }
-
-  async persona(mode: PersonaMode): Promise<PersonaContext> {
-    const ov = this.admin.getPersonaOverview();
-    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
-    return {
-      persona_id: ov.persona_id,
-      display_name: ov.display_name,
-      playful_short_name: ov.playful_short_name ?? '',
-      git_commit_sha: ov.git_commit_sha,
-      canonical_hash: ov.canonical_hash,
-      active_mode: m?.id ?? mode,
-      mode_label: m?.label ?? mode,
-      style_directive: m?.style_directive ?? '',
-      allowed_domains: m?.allowed_domains ?? [],
-      blocked_domains: m?.blocked_domains ?? [],
-      tilde_allowed: m?.tilde_allowed ?? false,
-      playful_self_allowed: m?.playful_self_allowed ?? false,
-      static_shell: '## L0 人格\n（样本模式：连接 pavo 后显示真实编译壳）',
-      immutable_rule_ids: ov.rules.map((r) => r.id),
-      read_only_l0: true,
-    };
-  }
-
-  async core(mode: PersonaMode): Promise<CoreSnapshot> {
-    await sleep(120);
-    const ov = this.admin.getPersonaOverview();
-    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
-    const ok = this.allowedFor(mode);
-    return {
-      mode,
-      motes: SPECIMEN_MOTES,
-      graph: { seed_entities: SPECIMEN_NODES, edges: SPECIMEN_EDGES.filter((e) => ok(e.scope_domain)) },
-      graveyard: SPECIMEN_GRAVEYARD,
-      briefing: {
-        tenant_id: 'default',
-        active_scopes: m?.allowed_domains ?? [],
-        key_facts: [],
-        mental_models: SPECIMEN_MENTAL_MODELS.filter((x) => ok(x.scope_domain)),
-        dead_ends: SPECIMEN_GRAVEYARD,
-      },
-    };
-  }
-
-  async recall(query: string, mode: PersonaMode, options: RecallOptions = {}): Promise<RecallPacket> {
-    const started = performance.now();
-    await sleep(25 + Math.random() * 50);
-    const ov = this.admin.getPersonaOverview();
-    const m = ov.modes.find((x) => x.id === mode) ?? ov.modes[0];
-    const isIncognito = m?.isolation_policy === 'incognito' || mode === 'incognito';
-    const q = tokenize(query);
-    const allowed = this.allowedFor(mode);
-    const ok = (scope: string) => allowed(scope) && (!options.scopes?.length || options.scopes.includes(scope));
-    const range = options.time_window;
-    const timeline = range && query === '时间线';
-    const now = Date.now();
-    const omitted: Record<string, number> = {};
-    const scored = SPECIMEN_MOTES.filter((x) => x.kind !== 'graveyard')
-      .filter((item) => {
-        const timestamp = now - item.ageDays * 86400000;
-        if (timeline && item.kind !== 'episode') return false;
-        return !range || (timestamp < Date.parse(range.end) && (item.kind === 'fact' || timestamp >= Date.parse(range.start)));
-      })
-      .map((x) => {
-        const r = retention(x.ageDays, strengthDays(x));
-        const rel = timeline ? 1 : overlap(q, x.text);
-        return { x, r, score: rel * (0.55 + 0.45 * r) };
-      })
-      .filter((s) => s.score > 0.04)
-      .sort((a, b) => timeline ? a.x.ageDays - b.x.ageDays : b.score - a.score);
-    const items: MemoryItem[] = [];
-    for (const s of scored) {
-      if (!ok(String(s.x.scope))) {
-        omitted.scope_blocked = (omitted.scope_blocked ?? 0) + 1;
-        continue;
-      }
-      if (s.r < 0.08 && !s.x.pinned) {
-        omitted.archived = (omitted.archived ?? 0) + 1;
-        continue;
-      }
-      items.push({
-        ...(s.x.channel === 'explicit' && {
-          [s.x.kind === 'fact' ? 'valid_from' : 'occurred_at']: new Date(now - s.x.ageDays * 86400000).toISOString(),
-        }),
-        id: s.x.id,
-        kind: s.x.kind,
-        content: s.x.text,
-        scope_domain: String(s.x.scope),
-        disclosure_channel: s.x.channel,
-        mention_policy: s.x.channel === 'subconscious' ? 'silent_calibration' : 'may_mention',
-        score: Math.min(0.99, s.score),
-        token_estimate: Math.ceil(s.x.text.length * 0.9),
-      });
-    }
-    const top = items.slice(0, 9);
-    const graveyard: MemoryItem[] = SPECIMEN_GRAVEYARD.map((g) => ({
-      g,
-      s: overlap(q, `${g.title} ${g.trigger_condition} ${g.abandoned_approach} ${g.working_alternative}`),
-    }))
-      .filter((v) => v.s > 0.05)
-      .slice(0, 2)
-      .map((v) => ({
-        id: v.g.rule_id,
-        kind: 'graveyard',
-        content: `${v.g.title} —— ${v.g.failure_reason}。改用：${v.g.working_alternative}`,
-        scope_domain: 'work',
-        disclosure_channel: 'explicit',
-        mention_policy: 'warn',
-        score: v.s,
-        token_estimate: 60,
-      }));
-    if (items.length > top.length) omitted.budget = items.length - top.length;
-    const explicit = top.filter((i) => i.disclosure_channel === 'explicit');
-    const sub = top.filter((i) => i.disclosure_channel === 'subconscious');
-    const included = [...top, ...graveyard].reduce((a, i) => a + i.token_estimate, 0);
-    return {
-      explicit_facts: mode === 'incognito' ? [] : explicit,
-      subconscious_hints: mode === 'incognito' ? [] : sub,
-      time_window: range,
-      graveyard_warnings: isIncognito || !ok('work') || range ? [] : graveyard,
-      pinned_mental_models: SPECIMEN_MENTAL_MODELS.filter((x) => ok(x.scope_domain)).map((x) => x.title),
-      included_tokens: isIncognito ? 0 : included,
-      omitted_diagnostics: omitted,
-      latency_ms: Math.round(performance.now() - started),
-      degraded: false,
-    };
-  }
-
-  async graph(query: string, mode: PersonaMode, asOf?: string): Promise<GraphQueryResult> {
-    await sleep(80);
-    const ok = this.allowedFor(mode);
-    const t = asOf ? Date.parse(asOf) : Date.now();
-    const q = query.trim();
-    const edges = SPECIMEN_EDGES.filter((e) => ok(e.scope_domain))
-      .filter((e) => {
-        const from = Date.parse(e.valid_from);
-        const to = e.valid_to ? Date.parse(e.valid_to) : Infinity;
-        return from <= t && t < to;
-      })
-      .filter((e) => !q || q === '我' || `${e.src_name}${e.dst_name}${e.fact_sentence}`.includes(q));
-    return { seed_entities: SPECIMEN_NODES, edges };
-  }
-
-  async deadEnds(query: string) {
-    await sleep(70);
-    const q = tokenize(query);
-    if (q.size === 0) return SPECIMEN_GRAVEYARD;
-    return SPECIMEN_GRAVEYARD.map((g) => ({
-      ...g,
-      similarity: overlap(q, `${g.title}${g.trigger_condition}${g.abandoned_approach}${g.failure_reason}`),
-    }))
-      .filter((g) => g.similarity > 0)
-      .sort((a, b) => b.similarity - a.similarity);
-  }
-
-  async dream(runId?: string) {
-    await sleep(100);
-    if (runId && runId.trim() && runId.trim() !== SPECIMEN_DREAM.run.dream_run_id) {
-      return null;
-    }
-    return SPECIMEN_DREAM;
-  }
-
-  async decideDream() {
-    await sleep(300);
-  }
-
-  async triggerDream() {
-    await sleep(300);
-    return 'specimen-job';
-  }
-
-  async remember(): Promise<InsightResult> {
-    await sleep(220);
-    return { trust_state: 'verified', blocked_by_tombstone: false, redacted_secrets: 0 };
-  }
-
-  async rememberFull(input: RecordInsightInput): Promise<InsightResult> {
-    await sleep(220);
-    return {
-      episode_id: 'sp-ep-new',
-      edge_id: input.subject_entity && input.predicate ? 'sp-edge-new' : undefined,
-      trust_state: 'verified',
-      blocked_by_tombstone: false,
-      redacted_secrets: 0,
-    };
-  }
-
-  async proposeEdit(): Promise<MemoryEditProposalResult> {
-    await sleep(220);
-    return { proposal_id: 'sp-edit-1', status: 'pending', created_at: new Date().toISOString() };
-  }
-
-  async reflect(topic: string, mode: PersonaMode, options: ReflectionOptions = {}): Promise<ReflectSynthesisResult> {
-    const packet = await this.recall(topic, mode, options);
-    const evidence = packet.explicit_facts
-      .filter((item) => item.content.toLowerCase().includes(topic.toLowerCase()))
-      .map((item) => ({ ...item, source_trust_tier: '样本' }));
-    return {
-      topic,
-      time_window: options.time_window,
-      synthesized: evidence.length ? '样本只演示主题匹配。连接实时服务后可分析关系与分歧。' : '样本中没有匹配的明示记录。',
-      rounds: [{ strategy: 'topic', added: evidence.length }],
-      evidence,
-      evidence_ids: evidence.map((item) => item.id),
-    };
-  }
-
-  async forget(): Promise<ForgetResult> {
-    await sleep(260);
-    return {
-      episodes_forgotten: 1,
-      edges_rejected: 1,
-      rules_quarantined: 0,
-      turns_erased: 2,
-      jobs_cancelled: 0,
-      tombstone_id: 'sp-tomb-1',
-      session_forgotten: true,
-    };
-  }
-
-  async readResource(uri: string): Promise<McpResourceContent> {
-    await sleep(60);
-    if (uri === 'memory://dreams/latest-diary') {
-      return { uri, mimeType: 'text/markdown', text: SPECIMEN_DREAM.narrative_diary ?? '' };
-    }
-    if (uri === 'memory://graveyard/active') {
-      return {
-        uri,
-        mimeType: 'text/markdown',
-        text: SPECIMEN_GRAVEYARD.map((g) => `## ${g.rule_id} ${g.title}\n- 走不通：${g.abandoned_approach}\n- 改走：${g.working_alternative}`).join('\n\n'),
-      };
-    }
-    if (uri.startsWith('memory://mental-models/')) {
-      const slug = uri.slice('memory://mental-models/'.length);
-      const mm = SPECIMEN_MENTAL_MODELS.find((m) => m.topic_slug === slug);
-      if (!mm) throw new Error(`样本心智模型 ${slug} 不存在`);
-      return { uri, mimeType: 'text/markdown', text: `# ${mm.title}\n\n${mm.markdown_content}` };
-    }
-    if (uri === 'kb://categories') {
-      return { uri, mimeType: 'application/json', text: JSON.stringify(this.kb.listTaxonomy(), null, 2) };
-    }
-    if (uri.startsWith('kb://records/')) {
-      const code = uri.slice('kb://records/'.length);
-      const detail = this.kb.getRecord(code, 'casual_chat');
-      return { uri, mimeType: 'text/markdown', text: `# ${detail.record.record_code} ${detail.record.title}\n\n${detail.record.body_markdown ?? ''}` };
-    }
-    return { uri, mimeType: 'text/plain', text: `（样本资源 ${uri}：连接真实 pavo 后可读取实时内容）` };
-  }
-
-  async kbListCategories() {
-    await sleep(60);
-    return this.kb.listTaxonomy();
-  }
-  async kbUpsertCategory(input: Parameters<VitaSource['kbUpsertCategory']>[0]) {
-    await sleep(80);
-    return this.kb.upsertCategory(input);
-  }
-  async kbDeleteCategory(input: Parameters<VitaSource['kbDeleteCategory']>[0]) {
-    await sleep(80);
-    return this.kb.deleteCategory(input);
-  }
-  async kbSearch(req: KBSearchReq) {
-    await sleep(50);
-    return this.kb.search(req);
-  }
-  async kbGetRecord(code: string, mode: PersonaMode, opts?: { include_versions?: boolean }) {
-    await sleep(50);
-    return this.kb.getRecord(code, mode, opts?.include_versions);
-  }
-  async kbCreateRecord(input: Parameters<VitaSource['kbCreateRecord']>[0]) {
-    await sleep(80);
-    return this.kb.createRecord(input);
-  }
-  async kbUpdateRecord(input: Parameters<VitaSource['kbUpdateRecord']>[0]) {
-    await sleep(80);
-    return this.kb.updateRecord(input);
-  }
-  async kbAppendEntry(input: Parameters<VitaSource['kbAppendEntry']>[0]) {
-    await sleep(60);
-    return this.kb.appendEntry(input);
-  }
-  async kbDeleteRecord(code: string, hardDelete = false) {
-    await sleep(60);
-    return this.kb.deleteRecord(code, hardDelete);
-  }
-  async kbRestoreRecord(code: string) {
-    await sleep(60);
-    return this.kb.restoreRecord(code);
-  }
-  async kbListProposals(status?: KBProposalStatus | '', mode?: PersonaMode) {
-    await sleep(60);
-    return this.kb.listProposals(status, mode);
-  }
-  async kbReviewProposal(proposalId: string, action: 'approve' | 'reject', reviewNote?: string) {
-    await sleep(80);
-    return this.kb.reviewProposal(proposalId, action, reviewNote);
-  }
-  async kbRecordHistory(code: string, mode: PersonaMode, fromVer?: number, toVer?: number) {
-    await sleep(50);
-    return this.kb.history(code, mode, fromVer, toVer);
-  }
-  async kbRollbackRecord(code: string, targetVersion: number, reason?: string) {
-    await sleep(80);
-    return this.kb.rollback(code, targetVersion, reason);
-  }
-  async kbManageLinks(input: Parameters<VitaSource['kbManageLinks']>[0]) {
-    await sleep(60);
-    return this.kb.manageLinks(input);
-  }
-  async kbLinkGraph(req: Parameters<VitaSource['kbLinkGraph']>[0]) {
-    await sleep(60);
-    return this.kb.linkGraph(req);
-  }
-  async kbExportBundle(req: Parameters<VitaSource['kbExportBundle']>[0]) {
-    await sleep(60);
-    return this.kb.exportBundle(req);
-  }
-  async kbImportBundle(req: Parameters<VitaSource['kbImportBundle']>[0]) {
-    await sleep(80);
-    return this.kb.importBundle(req);
-  }
-
-  async getPersonaOverview() {
-    await sleep(40);
-    return this.admin.getPersonaOverview();
-  }
-
-  async getRuntimeMode() {
-    await sleep(40);
-    return this.admin.getRuntimeMode();
-  }
-
-  async setRuntimeMode(mode: string) {
-    await sleep(60);
-    return this.admin.setRuntimeMode(mode);
-  }
-
-  async getPersonaRepo() {
-    await sleep(60);
-    return this.admin.getPersonaRepo();
-  }
-
-  async savePersonaRepo(payload: Parameters<VitaSource['savePersonaRepo']>[0]) {
-    await sleep(100);
-    return this.admin.savePersonaRepo(payload);
-  }
-
-  async getMcpToolCatalog() {
-    await sleep(60);
-    return this.admin.getMcpToolCatalog();
-  }
-
-  async setMcpToolOverride(targetKey: string, description: string) {
-    await sleep(80);
-    return this.admin.setMcpToolOverride(targetKey, description);
-  }
-
-  async resetMcpToolOverride(targetKey: string) {
-    await sleep(80);
-    return this.admin.resetMcpToolOverride(targetKey);
-  }
-
-  async getMasks() {
-    await sleep(60);
-    return this.admin.getMasks();
-  }
-
-  async saveMasks(payload: MasksConfig) {
-    await sleep(80);
-    return this.admin.saveMasks(payload);
-  }
-
-  async getMaskLessons() {
-    await sleep(60);
-    return this.admin.getMaskLessons();
-  }
-
-  async reviewMaskLesson(payload: MaskLessonReviewRequest) {
-    await sleep(80);
-    return this.admin.reviewMaskLesson(payload);
-  }
-
-  async adminMemories(
-    filter: {
-      scope?: string;
-      channel?: string;
-      trust_state?: string;
-      q?: string;
-      limit?: number;
-      include_quarantined?: boolean;
-    } = {}
-  ): Promise<AdminMemoriesSnapshot> {
-    await sleep(60);
-    const scope = (filter.scope ?? '').trim().toLowerCase();
-    const trust = (filter.trust_state ?? '').trim().toLowerCase();
-    const q = (filter.q ?? '').trim().toLowerCase();
-    const incQ = Boolean(filter.include_quarantined);
-    const allEps = [...this.spEpisodes, ...this.spCandidateEpisodes];
-    const episodes = allEps.filter(
-      (e) =>
-        (!scope || e.scope_domain === scope) &&
-        (!filter.channel || (e.disclosure_channel ?? 'explicit') === filter.channel) &&
-        (!trust || e.trust_state === trust) &&
-        (!q || e.summary_text.toLowerCase().includes(q))
-    );
-    const edges = this.spEdges.filter(
-      (e) =>
-        e.trust_state !== 'rejected' &&
-        (!scope || e.scope_domain === scope) &&
-        (!filter.channel || (e.disclosure_channel ?? 'explicit') === filter.channel) &&
-        (!trust || e.trust_state === trust) &&
-        (!q || `${e.src_name}${e.predicate}${e.dst_name ?? ''}${e.literal_value ?? ''}${e.fact_sentence}`.toLowerCase().includes(q))
-    );
-    const candidate_facts = this.spEdges
-      .filter((e) => (e.trust_state === 'candidate' || (incQ && e.trust_state === 'quarantined')) && (!scope || e.scope_domain === scope))
-      .map((e) => ({
-        ...e,
-        conflicting_edges: e.conflict_flag
-          ? this.spEdges.filter((o) => o.edge_id !== e.edge_id && o.predicate === e.predicate && o.trust_state === 'verified')
-          : [],
-      }));
-    const candidate_episodes = this.spCandidateEpisodes.filter(
-      (e) => (e.trust_state === 'candidate' || (incQ && e.trust_state === 'quarantined')) && (!scope || e.scope_domain === scope)
-    );
-    const edit_proposals = this.spProposals.filter((p) => !scope || p.scope_domain === scope);
-    return {
-      tenant_id: 'default',
-      counts: {
-        episodes_total: allEps.length,
-        edges_total: this.spEdges.filter((e) => e.trust_state !== 'rejected').length,
-        pending_edges: this.spEdges.filter((e) => e.trust_state === 'candidate').length,
-        pending_episodes: this.spCandidateEpisodes.filter((e) => e.trust_state === 'candidate').length,
-        pending_proposals: this.spProposals.filter((p) => p.status === 'pending').length,
-        quarantined_total:
-          allEps.filter((e) => e.trust_state === 'quarantined').length +
-          this.spEdges.filter((e) => e.trust_state === 'quarantined').length,
-      },
-      episodes,
-      edges,
-      candidate_facts,
-      candidate_episodes,
-      edit_proposals,
-    };
-  }
-
-  async adminUpdateEpisode(payload: Parameters<VitaSource['adminUpdateEpisode']>[0]): Promise<MemoryEpisodeRecord> {
-    await sleep(80);
-    const action = payload.action ?? 'update';
-    if (action === 'reject') {
-      this.spEpisodes = this.spEpisodes.filter((e) => e.episode_id !== payload.episode_id);
-      this.spCandidateEpisodes = this.spCandidateEpisodes.filter((e) => e.episode_id !== payload.episode_id);
-      return {
-        episode_id: payload.episode_id,
-        scope_domain: payload.scope_domain ?? 'general',
-        thematic_scope: 'conversation',
-        summary_text: payload.summary_text ?? '',
-        source_session_id: 'specimen',
-        occurred_at: new Date().toISOString(),
-        source_trust_tier: 'user_explicit',
-        trust_state: 'rejected',
-        lifecycle_state: 'forgotten',
-        disclosure_channel: 'explicit',
-        mention_policy: 'proactive_ok',
-        importance_score: 0.5,
-        arousal_score: 0.2,
-        recall_count: 0,
-        contradiction_cnt: 0,
-        is_pinned: false,
-        created_at: new Date().toISOString(),
-      };
-    }
-    const candIdx = this.spCandidateEpisodes.findIndex((e) => e.episode_id === payload.episode_id);
-    if (candIdx >= 0) {
-      const moved: MemoryEpisodeRecord = {
-        ...this.spCandidateEpisodes[candIdx],
-        summary_text: payload.summary_text ?? this.spCandidateEpisodes[candIdx].summary_text,
-        scope_domain: payload.scope_domain ?? this.spCandidateEpisodes[candIdx].scope_domain,
-        disclosure_channel: payload.disclosure_channel ?? this.spCandidateEpisodes[candIdx].disclosure_channel,
-        is_pinned: payload.is_pinned ?? this.spCandidateEpisodes[candIdx].is_pinned,
-        trust_state: 'verified',
-      };
-      this.spCandidateEpisodes.splice(candIdx, 1);
-      this.spEpisodes = [moved, ...this.spEpisodes];
-      return moved;
-    }
-    const idx = this.spEpisodes.findIndex((e) => e.episode_id === payload.episode_id);
-    if (idx < 0) throw new Error('样本情景记录不存在');
-    const updated: MemoryEpisodeRecord = {
-      ...this.spEpisodes[idx],
-      summary_text: payload.summary_text ?? this.spEpisodes[idx].summary_text,
-      scope_domain: payload.scope_domain ?? this.spEpisodes[idx].scope_domain,
-      disclosure_channel: payload.disclosure_channel ?? this.spEpisodes[idx].disclosure_channel,
-      is_pinned: payload.is_pinned ?? this.spEpisodes[idx].is_pinned,
-      trust_state: 'verified',
-    };
-    this.spEpisodes[idx] = updated;
-    return updated;
-  }
-
-  async adminDeleteEpisode(episodeId: string): Promise<ForgetResult> {
-    await sleep(80);
-    this.spEpisodes = this.spEpisodes.filter((e) => e.episode_id !== episodeId);
-    this.spCandidateEpisodes = this.spCandidateEpisodes.filter((e) => e.episode_id !== episodeId);
-    return {
-      episodes_forgotten: 1,
-      edges_rejected: 0,
-      rules_quarantined: 0,
-      turns_erased: 0,
-      jobs_cancelled: 0,
-      session_forgotten: false,
-    };
-  }
-
-  async adminUpdateEdge(payload: Parameters<VitaSource['adminUpdateEdge']>[0]) {
-    await sleep(80);
-    const idx = this.spEdges.findIndex((e) => e.edge_id === payload.edge_id);
-    if (idx < 0) throw new Error('样本事实边不存在');
-    if (payload.action === 'reject') {
-      this.spEdges[idx] = { ...this.spEdges[idx], trust_state: 'rejected' };
-      return { edge_id: payload.edge_id, new_trust_state: 'rejected' };
-    }
-    if (payload.action === 'approve') {
-      this.spEdges[idx] = { ...this.spEdges[idx], trust_state: 'verified', conflict_flag: false };
-      return { edge_id: payload.edge_id, new_trust_state: 'verified' };
-    }
-    this.spEdges[idx] = {
-      ...this.spEdges[idx],
-      fact_sentence: payload.fact_sentence ?? this.spEdges[idx].fact_sentence,
-      literal_value: payload.object_value ?? this.spEdges[idx].literal_value,
-      trust_state: 'verified',
-      conflict_flag: false,
-    };
-    return {
-      memory_id: payload.edge_id,
-      previous_id: payload.edge_id,
-      kind: 'fact',
-      trust_state: 'verified',
-      redacted_secrets: 0,
-    };
-  }
-
-  async adminReviewProposal(proposalId: string, action: 'approve' | 'reject'): Promise<MemoryEditProposalRecord> {
-    await sleep(80);
-    const idx = this.spProposals.findIndex((p) => p.proposal_id === proposalId);
-    if (idx < 0) throw new Error('样本提案不存在');
-    const next: MemoryEditProposalRecord = {
-      ...this.spProposals[idx],
-      status: action === 'approve' ? 'accepted' : 'rejected',
-      decided_at: new Date().toISOString(),
-    };
-    this.spProposals[idx] = next;
-    return next;
-  }
-
-  async callToolRaw(name: string, args: Record<string, unknown>): Promise<McpToolTestResult> {
-    const started = performance.now();
-    const ov = this.admin.getPersonaOverview();
-    const mode = typeof args.mode === 'string' && args.mode.trim() ? args.mode.trim() : ov.active_default_mode || 'casual_chat';
-    let structured: unknown;
-    let summary = '';
-    switch (name) {
-      case 'bootstrap_session': {
-        const p = await this.persona(mode);
-        const { static_shell, ...persona } = p;
-        const memory = args.include_memory === false ? undefined : (await this.core(mode)).briefing;
-        structured = {
-          persona: { ...persona, static_shell: '' },
-          compiled_shell: args.include_shell === false ? '' : static_shell,
-          active_scopes: memory?.active_scopes ?? [],
-          key_facts: memory?.key_facts ?? [],
-          mental_models: memory?.mental_models ?? [],
-          dead_ends: memory?.dead_ends ?? [],
-        };
-        summary = `会话上下文（${p.mode_label}）\n\n${p.display_name}\n\n${p.style_directive}`;
-        break;
-      }
-      case 'recall_memory':
-        structured = await this.recall(String(args.query ?? 'PostgreSQL 存储'), mode);
-        summary = 'Recall completed (specimen simulation)';
-        break;
-      case 'memory_briefing':
-        structured = (await this.core(mode)).briefing;
-        summary = `Briefing for mode ${mode}`;
-        break;
-      case 'query_graph':
-        structured = await this.graph(String(args.query_text ?? '我'), mode, typeof args.as_of === 'string' ? args.as_of : undefined);
-        summary = 'Graph query completed (specimen simulation)';
-        break;
-      case 'check_dead_ends':
-        structured = { entries: await this.deadEnds(String(args.query ?? '')) };
-        summary = 'Dead ends checked (specimen simulation)';
-        break;
-      case 'dream_inspect':
-        structured = await this.dream(typeof args.dream_run_id === 'string' ? args.dream_run_id : undefined);
-        summary = 'Dream run inspected (specimen simulation)';
-        break;
-      case 'kb_list_categories':
-        structured = await this.kbListCategories();
-        summary = 'Listed KB categories (specimen simulation)';
-        break;
-      case 'kb_search':
-        structured = await this.kbSearch({
-          query: typeof args.query === 'string' ? args.query : '',
-          category_slug: typeof args.category_slug === 'string' ? args.category_slug : undefined,
-          mode,
-        });
-        summary = 'KB search completed (specimen simulation)';
-        break;
-      case 'kb_get_record':
-        structured = await this.kbGetRecord(String(args.record_code ?? 'TECH-0001'), mode);
-        summary = 'Loaded KB record (specimen simulation)';
-        break;
-      case 'kb_list_proposals':
-        structured = await this.kbListProposals(
-          typeof args.status === 'string' ? (args.status as KBProposalStatus) : 'pending',
-          mode
-        );
-        summary = 'Listed KB proposals (specimen simulation)';
-        break;
-      case 'kb_link_graph':
-        structured = await this.kbLinkGraph({
-          center_code: typeof args.center_code === 'string' ? args.center_code : undefined,
-          category_slug: typeof args.category_slug === 'string' ? args.category_slug : undefined,
-          mode,
-        });
-        summary = 'Loaded KB link graph (specimen simulation)';
-        break;
-      default:
-        structured = {
-          specimen_simulation: true,
-          tool: name,
-          received_arguments: args,
-          note: '样本模式未连接到真实 PostgreSQL 18，请在右上角「连接 pavo」后对该工具执行真实 MCP 调用。',
-        };
-        summary = `样本模式：已模拟回显 ${name} 参数；连接真实 pavo 后可实测完整执行结果。`;
-    }
-    const durationMs = Math.max(1, Math.round(performance.now() - started));
-    const content = [{ type: 'text', text: summary }];
-    return {
-      toolName: name,
-      mode: 'specimen',
-      durationMs,
-      isError: false,
-      content,
-      structuredContent: structured,
-      rawEnvelope: {
-        content,
-        structuredContent: structured,
-      },
-    };
-  }
-}
-
-export const SPECIMEN_TIMELINE = SPECIMEN_EDGES;

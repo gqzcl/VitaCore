@@ -56,7 +56,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   const anchors = ov?.anchors ?? [];
   const bannedSlop = ov?.banned_slop ?? [];
   const activeDefault = ov?.active_default_mode ?? ov?.default_mode ?? modes[0]?.id ?? '';
-  const canSwitchRuntime = ctx.source.kind === 'specimen' || ctx.capabilities.isAdmin;
+  const canSwitchRuntime = ctx.capabilities.isAdmin;
 
   const handleSetServerDefault = async (modeId: string) => {
     setModeBusy(modeId);
@@ -369,7 +369,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
             </div>
           </section>
 
-          {ctx.source.kind === 'live' && <PersonaPreview ctx={ctx} />}
+          <PersonaPreview ctx={ctx} />
 
           <section className="canon-sec">
             <div className="sec-head">

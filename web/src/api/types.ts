@@ -267,18 +267,6 @@ export interface DreamInspectResult {
   proposals: DreamProposalView[] | null;
 }
 
-export interface DreamTriggerResult {
-  job_id: string;
-  idempotency_key: string;
-  from: string;
-  to: string;
-}
-
-export interface DreamDecisionResult {
-  dream_run_id: string;
-  action: 'accept' | 'partial_accept' | 'reject' | string;
-}
-
 export interface InsightResult {
   episode_id?: string;
   edge_id?: string;
@@ -339,14 +327,26 @@ export interface ReflectSynthesisResult {
   staged_proposal_id?: string;
 }
 
-export interface CheckDeadEndsResult {
-  entries: GraveyardEntry[] | null;
-}
-
 export type KBEntryKind = 'log' | 'note' | 'milestone' | 'incident';
 export type KBWritePolicy = 'direct' | 'pending_review';
 export type KBSearchMode = 'hybrid' | 'lexical' | 'semantic' | 'exact_code';
 export type KBProposalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface KBSearchReq {
+  query?: string;
+  search_mode?: KBSearchMode;
+  category_slug?: string;
+  tags?: string[];
+  status?: string;
+  scope_domain?: string;
+  metadata_filters?: Record<string, string>;
+  deleted_mode?: 'active' | 'only_deleted' | 'all';
+  include_body?: boolean;
+  mode?: PersonaMode;
+  sort_by?: string;
+  limit?: number;
+  offset?: number;
+}
 
 export interface KBFieldSchema {
   key: string;
@@ -764,7 +764,7 @@ export interface McpToolCatalog {
 
 export interface McpToolTestResult {
   toolName: string;
-  mode: 'live' | 'specimen';
+  mode: 'live';
   durationMs: number;
   isError: boolean;
   content: Array<{ type?: string; text?: string }>;

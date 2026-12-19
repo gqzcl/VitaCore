@@ -36,10 +36,6 @@ type Worker struct {
 	tenantID     string
 }
 
-func NewWorker(pool *pgxpool.Pool, extractor Extractor, embedder Embedder) *Worker {
-	return NewWorkerForTenant(pool, extractor, embedder, "")
-}
-
 func NewWorkerForTenant(pool *pgxpool.Pool, extractor Extractor, embedder Embedder, tenantID string) *Worker {
 	if extractor == nil {
 		extractor = RuleBasedExtractor{}

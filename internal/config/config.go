@@ -43,11 +43,8 @@ type Config struct {
 	DreamBaseURL             string
 	DreamModel               string
 	DreamAPIKey              string
-	DreamCron                string
-	UpstreamOpenAIBaseURL    string
-	UpstreamAnthropicBaseURL string
-	DefaultOpenAIStoreFalse  bool
-	RecallTimeoutMS          int
+	DreamCron       string
+	RecallTimeoutMS int
 	MinOutputTokens          int
 	AllowedOrigins           []string
 }
@@ -104,7 +101,6 @@ func Load() Config {
 	if minOutTokens < 4096 {
 		minOutTokens = 4096
 	}
-	storeFalse := strings.EqualFold(get("PAVO_DEFAULT_OPENAI_STORE_FALSE", "true"), "true")
 	forceWorkMode := strings.EqualFold(get("PAVO_FORCE_WORK_MODE", "false"), "true")
 
 	personaDir := get("PAVO_PERSONA_REPO_DIR", "./persona-repo")
@@ -171,11 +167,8 @@ func Load() Config {
 		DreamBaseURL:             get("PAVO_DREAM_BASE_URL", ""),
 		DreamModel:               get("PAVO_DREAM_MODEL", "claude-sonnet-4-5"),
 		DreamAPIKey:              getOptional("PAVO_DREAM_API_KEY", ""),
-		DreamCron:                get("PAVO_DREAM_CRON", "0 3 * * *"),
-		UpstreamOpenAIBaseURL:    get("PAVO_UPSTREAM_OPENAI_BASE_URL", "https://api.openai.com"),
-		UpstreamAnthropicBaseURL: get("PAVO_UPSTREAM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
-		DefaultOpenAIStoreFalse:  storeFalse,
-		RecallTimeoutMS:          recallMS,
+		DreamCron:       get("PAVO_DREAM_CRON", "0 3 * * *"),
+		RecallTimeoutMS: recallMS,
 		MinOutputTokens:          minOutTokens,
 		AllowedOrigins:           origins,
 	}

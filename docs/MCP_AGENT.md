@@ -40,7 +40,7 @@
 - 想看事件时间线，用 `recall_memory({"query":"昨天发生了什么？","query_timestamp":"2026-12-12T00:10:00+08:00"})`。这里的昨天按东八区 12 月 11 日计算，不是倒推 24 小时。不指定参考时间则按服务端本地日历计算。
 - 查主题时把日期放在开头或结尾，与关键词用空格分隔，如 `上周 部署`、`2026年11月 数据库`、`deploy yesterday`。也可用 `上周的部署`。支持今天、昨天、上周（周一开始）、去年及其英文写法。复杂问句或多日期比较请拆成明确窗口分别查询。
 - 明确区间用 `recall_memory({"query":"部署","scopes":["work"],"time_window":{"start":"2026-12-01T00:00:00+08:00","end":"2026-12-08T00:00:00+08:00"},"trace":true})`。区间含起点、不含终点，覆盖自动推断；用 `timeline` 替代关键词只看事件。事件按发生时间过滤，事实按有效期相交检索，不应把历史结论当现状。
-- `trace` 默认关闭。开启时只有实际返回的显式事件、事实带分路名次、RRF 和调制系数。静默线索不会因此变得可引用。`/internal/recall` 支持同名字段；CLI 对应 `--query-timestamp`、`--from`、`--to`、`--trace`。诊断不进入代理提示词。
+- `trace` 默认关闭。开启时只有实际返回的显式事件、事实带分路名次、RRF 和调制系数。静默线索不会因此变得可引用。`/internal/recall` 支持同名字段；CLI 对应 `--query-timestamp`、`--from`、`--to`、`--trace`。
 
 ## 复盘和跨会话归纳
 
@@ -108,7 +108,7 @@
 
 `bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 按发生时间选最近 7 天的三条热记忆，以及 7 到 30 天内优先级最高的一条温记忆。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 150 字的节选。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。无痕、纯人格预览和带历史时段的主题不附这组三类当前内容。
 
-用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实，不用于自动代理指导。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
+用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
 
 ## 试用新的习惯
 

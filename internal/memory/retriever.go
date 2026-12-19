@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -37,7 +36,6 @@ type PGTRetriever struct {
 	lexicalBackend    atomic.Pointer[LexicalBackend]
 	lexicalValidation atomic.Pointer[lexicalValidation]
 	lastRecall        atomic.Pointer[recallObservation]
-	pendingAudits     sync.Map
 	pool              *pgxpool.Pool
 	embedder          Embedder
 	timeout           time.Duration
@@ -663,8 +661,6 @@ func queryMentionsItem(query, content string) bool {
 	return false
 }
 
-type retrievalAuditKey struct{ tenant, request string }
-
 func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, packet core.RecallPacket, episodes []uuid.UUID) {
 	select {
 	case r.audit <- struct{}{}:
@@ -677,9 +673,6 @@ func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, pack
 	if req.AccessTrack == "" {
 		req.AccessTrack = "mcp"
 	}
-	key := retrievalAuditKey{req.TenantID, req.RequestID}
-	inserted := make(chan struct{})
-	r.pendingAudits.Store(key, inserted)
 	var ids = []string{}
 	for _, bucket := range [][]core.MemoryItem{packet.GraveyardWarnings, packet.ExplicitFacts, packet.SubconsciousHints} {
 		for _, item := range bucket {
@@ -699,8 +692,6 @@ func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, pack
 			PrefixCacheKey: optionalText(req.PrefixCacheKey),
 			ScopeDomains:   scopes, IncludedIds: included, OmittedSummary: omitted, LatencyMs: int32(packet.LatencyMS),
 		})
-		close(inserted)
-		r.pendingAudits.CompareAndDelete(key, inserted)
 		if len(episodes) != 0 {
 			_ = q.TouchRecalledEpisodes(ctx, sqlcgen.TouchRecalledEpisodesParams{TenantID: req.TenantID, Column2: episodes})
 		}

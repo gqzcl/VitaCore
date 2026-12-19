@@ -591,33 +591,6 @@ func (q *Queries) MarkDreamRunRolledBack(ctx context.Context, arg MarkDreamRunRo
 	return err
 }
 
-const restoreEdgeState = `-- name: RestoreEdgeState :exec
-UPDATE kg_edges
-SET
-    trust_state   = $3,
-    conflict_flag = $4,
-    system_period = tstzrange(lower(system_period), NULL, '[)')
-WHERE tenant_id = $1
-  AND edge_id = $2
-`
-
-type RestoreEdgeStateParams struct {
-	TenantID     string         `json:"tenant_id"`
-	EdgeID       uuid.UUID      `json:"edge_id"`
-	TrustState   TrustStateEnum `json:"trust_state"`
-	ConflictFlag bool           `json:"conflict_flag"`
-}
-
-func (q *Queries) RestoreEdgeState(ctx context.Context, arg RestoreEdgeStateParams) error {
-	_, err := q.db.Exec(ctx, restoreEdgeState,
-		arg.TenantID,
-		arg.EdgeID,
-		arg.TrustState,
-		arg.ConflictFlag,
-	)
-	return err
-}
-
 const restoreEpisodeState = `-- name: RestoreEpisodeState :exec
 UPDATE memory_episodes
 SET

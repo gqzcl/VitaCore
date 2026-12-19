@@ -16,7 +16,7 @@ import (
 )
 
 func TestExtractionSettingsAcrossProcesses(t *testing.T) {
-	a, tenant := setupIsolatedApp(t, "")
+	a, tenant := setupIsolatedApp(t)
 	ctx := t.Context()
 	cfg := a.Cfg
 	cfg.AdminAPIKey = "test-administrator-credential"

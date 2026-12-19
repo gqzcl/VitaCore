@@ -55,7 +55,7 @@ function entriesToConfig(
 }
 
 export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
-  const canManageMasks = ctx.source.kind === 'specimen' || ctx.capabilities.isAdmin;
+  const canManageMasks = ctx.capabilities.isAdmin;
 
   const [saved, setSaved] = useState<MasksConfig | null>(null);
   const [entries, setEntries] = useState<DraftMaskEntry[]>([]);

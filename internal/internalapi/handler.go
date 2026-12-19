@@ -2,19 +2,16 @@ package internalapi
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/httpauth"
 	"github.com/vitacore/vitacore/internal/memory"
 )
 
@@ -74,7 +71,7 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Add("Vary", "Origin")
 		origins := r.Header.Values("Origin")
 		if len(origins) != 0 {
-			if len(origins) != 1 || !originAllowed(origins[0], h.deps.Config.AllowedOrigins) {
+			if len(origins) != 1 || !httpauth.OriginAllowed(origins[0], h.deps.Config.AllowedOrigins) {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
@@ -91,9 +88,9 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		credentials := requestCredentials(r.Header)
-		admin := h.deps.Config.AdminAPIKey != "" && credentialsMatch(credentials, h.deps.Config.AdminAPIKey)
-		memory := h.deps.Config.MemoryAPIKey != "" && credentialsMatch(credentials, h.deps.Config.MemoryAPIKey)
+		credentials := httpauth.RequestCredentials(r.Header)
+		admin := h.deps.Config.AdminAPIKey != "" && httpauth.CredentialsMatch(credentials, h.deps.Config.AdminAPIKey)
+		memory := h.deps.Config.MemoryAPIKey != "" && httpauth.CredentialsMatch(credentials, h.deps.Config.MemoryAPIKey)
 		if (h.deps.Config.AdminAPIKey != "" || h.deps.Config.MemoryAPIKey != "") && !admin && !memory {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -105,75 +102,6 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 		r = r.WithContext(ctx)
 		next(w, r)
 	}
-}
-
-func originAllowed(origin string, allowedOrigins []string) bool {
-	actual := parseOrigin(origin)
-	if actual == nil {
-		return false
-	}
-	for _, value := range allowedOrigins {
-		allowed := parseOrigin(value)
-		if allowed == nil || actual.Scheme != allowed.Scheme {
-			continue
-		}
-		if strings.EqualFold(actual.Host, allowed.Host) {
-			return true
-		}
-		// A bare loopback origin permits arbitrary ports, as it does for MCP.
-		switch strings.ToLower(allowed.Host) {
-		case "localhost", "127.0.0.1", "[::1]":
-			if port := actual.Port(); port != "" && strings.EqualFold(strings.TrimSuffix(actual.Host, ":"+port), allowed.Host) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func parseOrigin(value string) *url.URL {
-	u, err := url.Parse(value)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" ||
-		strings.ContainsAny(value, "#,%") || strings.HasSuffix(u.Host, ":") {
-		return nil
-	}
-	host := u.Hostname()
-	if strings.HasPrefix(u.Host, "[") {
-		addr, err := netip.ParseAddr(host)
-		if err != nil || !addr.Is6() {
-			return nil
-		}
-	} else if strings.Contains(host, ":") {
-		return nil
-	}
-	if port := u.Port(); port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return nil
-		}
-	}
-	return u
-}
-
-func requestCredentials(headers http.Header) []string {
-	credentials := append([]string{}, headers.Values("X-Admin-Api-Key")...)
-	credentials = append(credentials, headers.Values("X-Memory-Api-Key")...)
-	for _, value := range headers.Values("Authorization") {
-		scheme, token, ok := strings.Cut(value, " ")
-		if ok && strings.EqualFold(scheme, "Bearer") {
-			credentials = append(credentials, strings.TrimSpace(token))
-		}
-	}
-	return credentials
-}
-
-func credentialsMatch(credentials []string, key string) bool {
-	for _, credential := range credentials {
-		if subtle.ConstantTimeCompare([]byte(credential), []byte(key)) == 1 {
-			return true
-		}
-	}
-	return false
 }
 
 func isAdminFromCtx(ctx context.Context) bool {

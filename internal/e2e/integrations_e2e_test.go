@@ -162,12 +162,12 @@ func TestIntegrations_ExportPersonaCLIAndMarkers(t *testing.T) {
 }
 
 func TestIntegrations_CLI_IngestAndEphemeralRecall(t *testing.T) {
-	application, tenantID := setupIsolatedApp(t, "http://127.0.0.1:1")
+	application, tenantID := setupIsolatedApp(t)
 	seedIntegrationEpisodes(t, application, tenantID)
 
 	root := repoRoot(t)
 	binPath := buildPavoBinary(t)
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 
 	cliEnv := append(os.Environ(),
 		"PAVO_TENANT_ID="+tenantID,
@@ -269,7 +269,7 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 	defer cancel()
 
 	tenantID := "test_e2e_int_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	cfg.MemoryAPIKey = "e2e-internal-secret"
 	cfg.AllowedOrigins = []string{"http://localhost:5173"}
 
@@ -465,7 +465,7 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 func TestIntegrations_StdioAgentIsolationAndDoctor(t *testing.T) {
 	root := repoRoot(t)
 	binPath := buildPavoBinary(t)
-	application, tenantID := setupIsolatedApp(t, "http://127.0.0.1:1")
+	application, tenantID := setupIsolatedApp(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 

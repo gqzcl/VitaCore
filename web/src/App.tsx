@@ -4,16 +4,14 @@ import {
   usesAccessSession,
   loadRememberedCredential,
   loadSessionCredential,
-  loadSourceModePref,
   loadThemePref,
   saveRememberedCredential,
   saveSessionCredential,
-  saveSourceModePref,
   saveThemePref,
   type ThemePref,
 } from './api/localCredential';
 import { VitaCoreMcpClient } from './api/mcpClient';
-import { LiveSource, SpecimenSource, type CoreSnapshot, type VitaSource } from './api/source';
+import { LiveSource, type CoreSnapshot, type VitaSource } from './api/source';
 import type { PersonaContext, PersonaMode, PersonaOverview, RecallFuseTelemetry, RecallPacket } from './api/types';
 import { CommandPalette } from './components/CommandPalette';
 import { Mark } from './components/Mark';
@@ -97,20 +95,22 @@ function roomFromHash(): RoomId {
 }
 
 function shouldAttemptAutoConnect(): boolean {
-  if (usesAccessSession() || loadRememberedCredential()) return true;
-  if (loadSessionCredential()) return true;
-  return canRememberCredential() && loadSourceModePref() !== 'specimen';
+  return (
+    usesAccessSession() ||
+    Boolean(loadRememberedCredential()) ||
+    Boolean(loadSessionCredential()) ||
+    canRememberCredential()
+  );
 }
 
 export default function App() {
   const client = useMemo(() => new VitaCoreMcpClient(), []);
-  const specimen = useMemo(() => new SpecimenSource(), []);
-  const [liveMode, setLiveMode] = useState(false);
+  const [connected, setConnected] = useState(false);
   const [bootstrapping, setBootstrapping] = useState(() => shouldAttemptAutoConnect());
   const [tenantOverride, setTenantOverride] = useState('');
   const source: VitaSource = useMemo(
-    () => (liveMode ? new LiveSource(client, tenantOverride) : specimen),
-    [liveMode, client, tenantOverride, specimen]
+    () => new LiveSource(client, tenantOverride),
+    [client, tenantOverride]
   );
 
   const [room, setRoom] = useState<RoomId>(roomFromHash);
@@ -180,7 +180,7 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    if (bootstrapping) return;
+    if (bootstrapping || !connected) return;
     let alive = true;
     source
       .getPersonaOverview()
@@ -197,17 +197,17 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [source, coreTick, bootstrapping, mode]);
+  }, [source, coreTick, bootstrapping, connected, mode]);
 
   useEffect(() => {
-    if (bootstrapping) return;
+    if (bootstrapping || !connected) return;
     let alive = true;
     source.persona(mode).then((p) => alive && setPersona(p)).catch(() => alive && setPersona(null));
     source.core(mode).then((c) => alive && setCore(c)).catch(() => alive && setCore(null));
     return () => {
       alive = false;
     };
-  }, [source, mode, coreTick, bootstrapping]);
+  }, [source, mode, coreTick, bootstrapping, connected]);
 
   const setServerDefaultMode = useCallback(
     async (modeId: string) => {
@@ -232,11 +232,13 @@ export default function App() {
 
   const refreshHealth = useCallback(() => {
     source.health().then(setHealth).catch(() => setHealth({ ok: false, latencyMs: 0 }));
-    source
-      .getRuntimeMode()
-      .then((rt) => setRecallFuse(rt.recall_fuse ?? null))
-      .catch(() => {});
-  }, [source]);
+    if (connected) {
+      source
+        .getRuntimeMode()
+        .then((rt) => setRecallFuse(rt.recall_fuse ?? null))
+        .catch(() => {});
+    }
+  }, [source, connected]);
 
   useEffect(() => {
     setRecallFuse(null);
@@ -247,10 +249,12 @@ export default function App() {
     let alive = true;
     const ping = () => {
       source.health().then((h) => alive && setHealth(h)).catch(() => alive && setHealth({ ok: false, latencyMs: 0 }));
-      source
-        .getRuntimeMode()
-        .then((rt) => alive && setRecallFuse(rt.recall_fuse ?? null))
-        .catch(() => {});
+      if (connected) {
+        source
+          .getRuntimeMode()
+          .then((rt) => alive && setRecallFuse(rt.recall_fuse ?? null))
+          .catch(() => {});
+      }
     };
     ping();
     const t = setInterval(ping, 15_000);
@@ -258,7 +262,7 @@ export default function App() {
       alive = false;
       clearInterval(t);
     };
-  }, [source, bootstrapping, coreTick]);
+  }, [source, bootstrapping, connected, coreTick]);
 
   const loadCapabilities = useCallback(async () => {
     const [initRes, toolsRes, resRes, tplRes] = await Promise.allSettled([
@@ -279,9 +283,9 @@ export default function App() {
   }, [client]);
 
   const refreshCapabilities = useCallback(async () => {
-    if (!liveMode) return;
+    if (!connected) return;
     await loadCapabilities();
-  }, [liveMode, loadCapabilities]);
+  }, [connected, loadCapabilities]);
 
   const connectLive = useCallback(async (key: string, remember?: boolean, timeoutMs = 4000) => {
     const cleanKey = key.trim();
@@ -293,13 +297,12 @@ export default function App() {
       setHealth({ ok: h.ok, latencyMs: h.latencyMs });
     } catch (err) {
       client.clearApiKey();
-      setLiveMode(false);
+      setConnected(false);
       setCapabilities(EMPTY_CAPS);
       throw err;
     }
-    setLiveMode(true);
+    setConnected(true);
     saveSessionCredential(cleanKey);
-    saveSourceModePref('live');
     await loadCapabilities();
     if (remember !== undefined) {
       try {
@@ -321,7 +324,7 @@ export default function App() {
     const candidateKey = loadRememberedCredential() || loadSessionCredential() || '';
     void connectLive(candidateKey, undefined, usesAccessSession() ? 12000 : 2500)
       .catch(() => {
-        // Fallback to specimen mode only after initial live handshake fails
+        // Stay in disconnected state and let the user sign in or enter a credential.
       })
       .finally(() => {
         setBootstrapping(false);
@@ -401,13 +404,13 @@ export default function App() {
             >
               ⌘K
             </button>
-            <button title="系统连接与记忆抽取" className={`src-pill ${source.kind}`} onClick={() => setDrawerOpen(true)}>
+            <button title="系统连接与记忆抽取" className={`src-pill ${connected ? 'live' : 'offline'}`} onClick={() => setDrawerOpen(true)}>
               <i className={health?.ok ? 'dot ok' : 'dot'} />
               {bootstrapping
                 ? '同步中…'
-                : source.kind === 'live'
+                : connected
                   ? `pavo${tenantOverride ? ` (${tenantOverride})` : ''} · ${health?.latencyMs ?? '—'}ms`
-                  : '样本记忆'}
+                  : '未连接 pavo'}
             </button>
             <div className="theme-seg" role="radiogroup" aria-label="主题切换">
               {(
@@ -434,31 +437,41 @@ export default function App() {
         </div>
       </header>
 
-      {!bootstrapping && source.kind === 'specimen' && room !== 'canon' && (
-        <div className="specimen-ribbon">
-          {usesAccessSession() ? <>
-            <span>未连接 pavo</span>当前仅显示样本，请刷新并检查登录状态。
-            <button onClick={() => window.location.reload()}>重新连接</button>
-          </> : <>
-            <span>样本演示</span>当前展示为脱敏预制样本，用于预览记忆召回、图谱演化、做梦整理与档案库交互。
-            <button onClick={() => setDrawerOpen(true)}>接入我的 pavo →</button>
-          </>}
-        </div>
-      )}
-
-      <main className="stage" key={`${room}-${source.kind}-${tenantOverride}-${namesVersion}`}>
+      <main className="stage" key={`${room}-${connected ? 'live' : 'offline'}-${tenantOverride}-${namesVersion}`}>
         {bootstrapping ? (
           <div className="boot-stage panel">
             <Mark size={44} />
             <div>
               <h2>正在同步 pavo 记忆核心…</h2>
-              <p className="small">验证 MCP 与管理员通道连接状态，避免预制样本覆盖你的真实记录。</p>
+              <p className="small">验证 MCP 与管理员通道连接状态。</p>
+            </div>
+          </div>
+        ) : !connected ? (
+          <div className="boot-stage panel">
+            <Mark size={44} />
+            <div>
+              <h2>未连接 pavo</h2>
+              {usesAccessSession() ? (
+                <>
+                  <p className="small">请刷新页面并检查 Cloudflare Access 登录状态。</p>
+                  <button type="button" className="btn-ink" onClick={() => window.location.reload()}>
+                    重新连接
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="small">请输入 PAVO_ADMIN_API_KEY 或 PAVO_MEMORY_API_KEY 连接实时服务。</p>
+                  <button type="button" className="btn-ink" onClick={() => setDrawerOpen(true)}>
+                    连接 pavo
+                  </button>
+                </>
+              )}
             </div>
           </div>
         ) : (
           <>
             {room === 'core' && <CoreRoom ctx={ctx} />}
-            {room === 'recall' && <RecallRoom key={JSON.stringify([source.kind, tenantOverride])} ctx={ctx} />}
+            {room === 'recall' && <RecallRoom key={tenantOverride} ctx={ctx} />}
             {room === 'time' && <TimeRoom ctx={ctx} />}
             {room === 'dream' && <DreamRoom ctx={ctx} />}
             {room === 'graveyard' && <GraveyardRoom ctx={ctx} />}
@@ -472,6 +485,7 @@ export default function App() {
         open={drawerOpen}
         client={client}
         source={source}
+        connected={connected}
         mode={mode}
         health={health}
         tenantOverride={tenantOverride}
@@ -479,15 +493,17 @@ export default function App() {
         onNamesSaved={() => { setNamesVersion(v => v + 1); ctx.reloadCore(); }}
         onTenantChange={(t) => setTenantOverride(t)}
         onConnectLive={connectLive}
-        onSwitchSpecimen={() => {
+        onDisconnect={() => {
           saveRememberedCredential('');
           saveSessionCredential('');
-          saveSourceModePref('specimen');
           client.clearApiKey();
-          setLiveMode(false);
+          setConnected(false);
           setTenantOverride('');
           setRecallFuse(null);
           setCapabilities(EMPTY_CAPS);
+          setPersona(null);
+          setPersonaOverview(null);
+          setCore(null);
           setDrawerOpen(false);
         }}
         onRefreshHealth={refreshHealth}

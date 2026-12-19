@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -267,44 +266,6 @@ func (s *Service) sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, inc
 		}
 	}
 	return last, 0, nil
-}
-
-func (s *Service) RecordBypassFingerprints(ctx context.Context, tenantID, sessionID string, fingerprints []string) error {
-	if s.pool == nil || sessionID == "" || !slices.ContainsFunc(fingerprints, func(fp string) bool { return fp != "" }) {
-		return nil
-	}
-	tenant := s.tenant(tenantID)
-	return store.WithTx(ctx, s.pool, func(_ pgx.Tx, q *sqlcgen.Queries) error {
-		for _, fingerprint := range fingerprints {
-			if fingerprint == "" {
-				continue
-			}
-			if err := q.InsertProxyBypassFingerprint(ctx, sqlcgen.InsertProxyBypassFingerprintParams{
-				TenantID: tenant, SessionID: sessionID, TurnFingerprint: fingerprint,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (s *Service) ListBypassFingerprints(ctx context.Context, tenantID, sessionID string) ([]string, error) {
-	if s.pool == nil || sessionID == "" {
-		return nil, nil
-	}
-	return sqlcgen.New(s.pool).ListProxyBypassFingerprints(ctx, sqlcgen.ListProxyBypassFingerprintsParams{
-		TenantID: s.tenant(tenantID), SessionID: sessionID, Limit: 512,
-	})
-}
-
-func (s *Service) ClearBypassFingerprint(ctx context.Context, tenantID, sessionID, fingerprint string) error {
-	if s.pool == nil || sessionID == "" || fingerprint == "" {
-		return nil
-	}
-	return sqlcgen.New(s.pool).DeleteProxyBypassFingerprint(ctx, sqlcgen.DeleteProxyBypassFingerprintParams{
-		TenantID: s.tenant(tenantID), SessionID: sessionID, TurnFingerprint: fingerprint,
-	})
 }
 
 func (d Defense) cleanToolCalls(raw json.RawMessage) ([]byte, error) {

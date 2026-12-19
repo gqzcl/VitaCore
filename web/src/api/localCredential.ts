@@ -1,11 +1,9 @@
 // Only the local management UI can opt in to browser persistence.
 const storageKey = 'vitacore.admin.apiKey';
 const sessionKey = 'vitacore.session.apiKey';
-const sourceModeKey = 'vitacore.admin.sourceMode';
 const themePrefKey = 'vitacore.themePref';
 
 export type ThemePref = 'auto' | 'day' | 'dream';
-export type SourceModePref = 'live' | 'specimen';
 
 export function canRememberCredential(): boolean {
   if (typeof window === 'undefined') return false;
@@ -43,26 +41,6 @@ export function saveSessionCredential(key: string): void {
     else window.sessionStorage.removeItem(sessionKey);
   } catch {
     // ignore storage errors in restricted contexts
-  }
-}
-
-export function loadSourceModePref(): SourceModePref | null {
-  if (!canRememberCredential()) return null;
-  try {
-    const v = window.localStorage.getItem(sourceModeKey);
-    return v === 'live' || v === 'specimen' ? v : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveSourceModePref(mode: SourceModePref | null): void {
-  if (!canRememberCredential()) return;
-  try {
-    if (mode) window.localStorage.setItem(sourceModeKey, mode);
-    else window.localStorage.removeItem(sourceModeKey);
-  } catch {
-    // ignore storage errors
   }
 }
 

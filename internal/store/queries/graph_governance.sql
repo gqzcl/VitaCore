@@ -228,14 +228,6 @@ INSERT INTO memory_edit_proposals (
 )
 RETURNING proposal_id, status, created_at;
 
--- name: ListPendingEditProposals :many
-SELECT *
-FROM memory_edit_proposals
-WHERE tenant_id = $1
-  AND status = 'pending'
-ORDER BY created_at DESC
-LIMIT $2;
-
 -- name: ListTopVerifiedFacts :many
 SELECT
     g.edge_id, g.scope_domain, g.predicate, g.fact_sentence,

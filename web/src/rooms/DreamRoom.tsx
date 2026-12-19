@@ -4,7 +4,6 @@ import type { DreamInspectResult, DreamProposalView, DreamRunSummary, Observatio
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Observations } from '../components/MemoryEvidence';
 import { modesFromOverview } from '../data/model';
-import { SPECIMEN_DREAM } from '../data/specimen';
 import {
   DEFAULT_POLL_MAX_ATTEMPTS,
   decisionBadgeTone,
@@ -297,12 +296,6 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         const jobId = await ctx.source.triggerDream(validation.from, validation.to);
         if (gen !== triggerGenRef.current) return;
         setConfirm(null);
-        if (ctx.source.kind === 'specimen') {
-          setNotice(
-            `样本演示：已模拟入队做梦任务（job ${jobId}）。样本模式无后台 Worker，不会生成新的运行记录，当前记忆库未发生修改。`
-          );
-          return;
-        }
         // Invalidate any in-flight initial load so an old dream cannot clobber post-trigger polling.
         reqIdRef.current += 1;
         setRunIdQuery('');
@@ -334,50 +327,17 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
     try {
       await ctx.source.decideDream(targetRunId, kind, excludeList);
       if (gen !== decideGenRef.current) return;
-      if (ctx.source.kind === 'specimen') {
-        const nextStatus = kind === 'accept' ? 'applied' : kind === 'partial_accept' ? 'partial_applied' : 'discarded';
-        const decidedAt = new Date().toISOString();
-        setDream((prev) => {
-          if (!prev) return null;
-          const next: DreamInspectResult = {
-            ...prev,
-            run: {
-              ...prev.run,
-              status: nextStatus,
-              decided_at: decidedAt,
-            },
-            proposals: (prev.proposals ?? []).map((p) => {
-              if (p.decision !== 'pending') return p;
-              if (kind === 'reject') return { ...p, decision: 'rejected' };
-              if (kind === 'partial_accept' && excluded.has(p.proposal_id)) return { ...p, decision: 'rejected' };
-              return { ...p, decision: 'accepted' };
-            }),
-          };
-          if (!runIdQuery.trim()) {
-            latestSeenRunRef.current = next.run;
-          }
-          return next;
-        });
-        setNotice(
-          kind === 'reject'
-            ? '样本演示：已整轮驳回本轮提案，记忆库未发生修改。'
-            : kind === 'partial_accept'
-              ? `样本演示：已部分批准（应用 ${approvedCount} 条，排除 ${excludedCount} 条），页面状态已更新。`
-              : `样本演示：已全部批准 ${reviewable.length} 条待审提案，页面状态已更新。`
-        );
-      } else {
-        setNotice(
-          kind === 'reject'
-            ? '已整轮驳回本轮提案，记忆库未发生修改。'
-            : kind === 'partial_accept'
-              ? `已提交部分批准决策（应用 ${approvedCount} 条，排除 ${excludedCount} 条），单事务落库生效。`
-              : `已提交全部批准决策（应用 ${reviewable.length} 条待审提案），单事务落库生效。`
-        );
-        await load(runIdQuery.trim() || targetRunId, {
-          preserveNotice: true,
-          updateLatest: !runIdQuery.trim(),
-        });
-      }
+      setNotice(
+        kind === 'reject'
+          ? '已整轮驳回本轮提案，记忆库未发生修改。'
+          : kind === 'partial_accept'
+            ? `已提交部分批准决策（应用 ${approvedCount} 条，排除 ${excludedCount} 条），单事务落库生效。`
+            : `已提交全部批准决策（应用 ${reviewable.length} 条待审提案），单事务落库生效。`
+      );
+      await load(runIdQuery.trim() || targetRunId, {
+        preserveNotice: true,
+        updateLatest: !runIdQuery.trim(),
+      });
       if (gen === decideGenRef.current) setConfirm(null);
     } catch (e) {
       if (gen !== decideGenRef.current) return;
@@ -421,23 +381,6 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           )}
         </div>
         <div className="dream-actions">
-          {ctx.source.kind === 'specimen' && dream && !overview?.isReviewableStatus && (
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                const reset = structuredClone(SPECIMEN_DREAM);
-                latestSeenRunRef.current = reset.run;
-                setDream(reset);
-                setExcluded(new Set());
-                setConfirm(null);
-                setNotice('');
-                setErr('');
-              }}
-            >
-              重置样本梦境
-            </button>
-          )}
           <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading}>
             刷新
           </button>
@@ -752,11 +695,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                       ? `将批准 ${approvedCount} 条，排除 ${excludedCount} 条。`
                       : '将驳回本轮全部待审提案，记忆库保持原样。'
                 }
-                details={
-                  ctx.source.kind === 'live'
-                    ? ['需人类管理员权限 PAVO_ADMIN_API_KEY。', '若需回滚可执行 pavo dream rollback <dream-run-id>。']
-                    : undefined
-                }
+                details={['需人类管理员权限 PAVO_ADMIN_API_KEY。', '若需回滚可执行 pavo dream rollback <dream-run-id>。']}
                 confirmLabel="确认执行"
                 onConfirm={() => confirm && confirm !== 'trigger' && void execute(confirm)}
                 onCancel={() => setConfirm(null)}

@@ -22,9 +22,7 @@ type Querier interface {
 	ClaimNextJobForTenant(ctx context.Context, arg ClaimNextJobForTenantParams) (MemoryJob, error)
 	CloseEdgeSystemPeriod(ctx context.Context, arg CloseEdgeSystemPeriodParams) error
 	CompleteJob(ctx context.Context, arg CompleteJobParams) (int64, error)
-	CountJobsByTenant(ctx context.Context, tenantID string) (int64, error)
 	CountKBRecordsInCategory(ctx context.Context, arg CountKBRecordsInCategoryParams) (int32, error)
-	CountSessionTurns(ctx context.Context, arg CountSessionTurnsParams) (int64, error)
 	CreateDreamRun(ctx context.Context, arg CreateDreamRunParams) (DreamRun, error)
 	DeactivateMissingStyleAnchors(ctx context.Context, arg DeactivateMissingStyleAnchorsParams) error
 	DeactivatePersonaRevisions(ctx context.Context, arg DeactivatePersonaRevisionsParams) error
@@ -33,7 +31,6 @@ type Querier interface {
 	DeleteKBRecordLink(ctx context.Context, arg DeleteKBRecordLinkParams) (int64, error)
 	DeleteMCPToolOverride(ctx context.Context, arg DeleteMCPToolOverrideParams) error
 	DeleteMentalModelByID(ctx context.Context, arg DeleteMentalModelByIDParams) error
-	DeleteProxyBypassFingerprint(ctx context.Context, arg DeleteProxyBypassFingerprintParams) error
 	DeleteRuntimeSetting(ctx context.Context, arg DeleteRuntimeSettingParams) error
 	EnqueueMemoryJob(ctx context.Context, arg EnqueueMemoryJobParams) (uuid.UUID, error)
 	EraseTurnsBySession(ctx context.Context, arg EraseTurnsBySessionParams) (int64, error)
@@ -45,14 +42,12 @@ type Querier interface {
 	ForgetEpisodeByID(ctx context.Context, arg ForgetEpisodeByIDParams) (int64, error)
 	ForgetEpisodesByClaim(ctx context.Context, arg ForgetEpisodesByClaimParams) (int64, error)
 	ForgetEpisodesBySession(ctx context.Context, arg ForgetEpisodesBySessionParams) (int64, error)
-	GetActivePersonaRevision(ctx context.Context, arg GetActivePersonaRevisionParams) (PersonaRevision, error)
 	GetDreamRunByID(ctx context.Context, arg GetDreamRunByIDParams) (DreamRun, error)
 	GetEdgeByID(ctx context.Context, arg GetEdgeByIDParams) (KgEdge, error)
 	GetEntityByID(ctx context.Context, arg GetEntityByIDParams) (KgEntity, error)
 	GetKBCategoryBySlug(ctx context.Context, arg GetKBCategoryBySlugParams) (KbCategory, error)
 	GetKBRecordByAlias(ctx context.Context, arg GetKBRecordByAliasParams) (GetKBRecordByAliasRow, error)
 	GetKBRecordByCode(ctx context.Context, arg GetKBRecordByCodeParams) (GetKBRecordByCodeRow, error)
-	GetKBRecordByCodeForUpdate(ctx context.Context, arg GetKBRecordByCodeForUpdateParams) (GetKBRecordByCodeForUpdateRow, error)
 	GetKBRecordByID(ctx context.Context, arg GetKBRecordByIDParams) (GetKBRecordByIDRow, error)
 	GetKBRecordByIDForUpdate(ctx context.Context, arg GetKBRecordByIDForUpdateParams) (GetKBRecordByIDForUpdateRow, error)
 	GetKBRecordVersion(ctx context.Context, arg GetKBRecordVersionParams) (KbRecordVersion, error)
@@ -77,7 +72,6 @@ type Querier interface {
 	InsertKGEdge(ctx context.Context, arg InsertKGEdgeParams) (uuid.UUID, error)
 	InsertMemoryEditProposal(ctx context.Context, arg InsertMemoryEditProposalParams) (InsertMemoryEditProposalRow, error)
 	InsertMemoryEpisode(ctx context.Context, arg InsertMemoryEpisodeParams) (uuid.UUID, error)
-	InsertProxyBypassFingerprint(ctx context.Context, arg InsertProxyBypassFingerprintParams) error
 	InsertRetrievalAuditLog(ctx context.Context, arg InsertRetrievalAuditLogParams) error
 	InsertTombstone(ctx context.Context, arg InsertTombstoneParams) (uuid.UUID, error)
 	InsertTurnIdempotent(ctx context.Context, arg InsertTurnIdempotentParams) (uuid.UUID, error)
@@ -114,9 +108,7 @@ type Querier interface {
 	ListMentalModelsByScopes(ctx context.Context, arg ListMentalModelsByScopesParams) ([]MentalModel, error)
 	ListMentalModelsForDream(ctx context.Context, tenantID string) ([]MentalModel, error)
 	ListModelCalibrationPatches(ctx context.Context) ([]ModelCalibrationPatch, error)
-	ListPendingEditProposals(ctx context.Context, arg ListPendingEditProposalsParams) ([]MemoryEditProposal, error)
 	ListPinnedMentalModels(ctx context.Context, arg ListPinnedMentalModelsParams) ([]ListPinnedMentalModelsRow, error)
-	ListProxyBypassFingerprints(ctx context.Context, arg ListProxyBypassFingerprintsParams) ([]string, error)
 	ListRulesNeedingEmbedding(ctx context.Context, arg ListRulesNeedingEmbeddingParams) ([]ListRulesNeedingEmbeddingRow, error)
 	ListSessionTurns(ctx context.Context, arg ListSessionTurnsParams) ([]ConversationTurn, error)
 	ListStyleAnchorsNeedingEmbedding(ctx context.Context, arg ListStyleAnchorsNeedingEmbeddingParams) ([]ListStyleAnchorsNeedingEmbeddingRow, error)
@@ -138,7 +130,6 @@ type Querier interface {
 	RejectEdgesByClaim(ctx context.Context, arg RejectEdgesByClaimParams) (int64, error)
 	RejectEdgesBySession(ctx context.Context, arg RejectEdgesBySessionParams) (int64, error)
 	ResolveEntityByAlias(ctx context.Context, arg ResolveEntityByAliasParams) (ResolveEntityByAliasRow, error)
-	RestoreEdgeState(ctx context.Context, arg RestoreEdgeStateParams) error
 	RestoreEpisodeState(ctx context.Context, arg RestoreEpisodeStateParams) error
 	RestoreExperienceRuleState(ctx context.Context, arg RestoreExperienceRuleStateParams) error
 	RestoreKBRecord(ctx context.Context, arg RestoreKBRecordParams) (RestoreKBRecordRow, error)
@@ -164,7 +155,6 @@ type Querier interface {
 	UpdateKBRecord(ctx context.Context, arg UpdateKBRecordParams) (UpdateKBRecordRow, error)
 	UpdateKBRecordEmbedding(ctx context.Context, arg UpdateKBRecordEmbeddingParams) (int64, error)
 	UpdateKBWriteProposalDecision(ctx context.Context, arg UpdateKBWriteProposalDecisionParams) (KbWriteProposal, error)
-	UpdateRetrievalAuditCacheTokens(ctx context.Context, arg UpdateRetrievalAuditCacheTokensParams) error
 	UpdateRuleEmbedding(ctx context.Context, arg UpdateRuleEmbeddingParams) (int64, error)
 	UpdateStyleAnchorEmbedding(ctx context.Context, arg UpdateStyleAnchorEmbeddingParams) (int64, error)
 	UpdateTombstoneEmbedding(ctx context.Context, arg UpdateTombstoneEmbeddingParams) (int64, error)

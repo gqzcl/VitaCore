@@ -211,18 +211,6 @@ WHERE tenant_id = $1
 LIMIT 1
 FOR UPDATE;
 
--- name: GetKBRecordByCodeForUpdate :one
-SELECT
-    record_id, tenant_id, record_code, category_slug, title, summary, body_markdown,
-    tags, status, scope_domain, source_actor, source_trust_tier,
-    current_version, metadata, embedding_model, (embedding IS NOT NULL)::BOOLEAN AS has_embedding,
-    created_at, updated_at, deleted_at
-FROM kb_records
-WHERE tenant_id = $1
-  AND record_code = sqlc.arg(record_code)::TEXT
-LIMIT 1
-FOR UPDATE;
-
 -- name: UpsertKBCodeAlias :exec
 INSERT INTO kb_code_aliases (tenant_id, old_code, record_id)
 VALUES ($1, upper($2), $3)

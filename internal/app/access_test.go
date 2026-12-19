@@ -61,7 +61,7 @@ func TestAccessConsole(t *testing.T) {
 	for _, p := range []string{"/vault/api", "/mcp", "/mcp/legacy", "/admin/api/persona"} {
 		test(p, valid, c.AccessOrigin, "same-origin", 204)
 	}
-	for _, p := range []string{"/admin/api/oauth-owner", "/internal/recall", "/v1/responses"} {
+	for _, p := range []string{"/admin/api/oauth-owner", "/internal/recall"} {
 		test(p, valid, c.AccessOrigin, "same-origin", 403)
 	}
 	for _, bad := range []string{valid + "bad", sign("other", "app", time.Hour), sign("console", "app", -time.Hour), sign("console", "org", time.Hour)} {

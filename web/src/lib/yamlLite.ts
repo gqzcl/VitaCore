@@ -1,4 +1,4 @@
-/** Lightweight indentation-based YAML subset parser for specimen mode and L0 form views. */
+/** Lightweight indentation-based YAML subset parser for L0 form views. */
 
 function stripComment(line: string): string {
   let quote: '"' | "'" | null = null;

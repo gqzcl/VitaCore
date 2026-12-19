@@ -173,7 +173,7 @@
 
 ### 6.2 Web 管理台「06 档案」工作台 ([ArchiveRoom.tsx](../web/src/rooms/ArchiveRoom.tsx))
 
-访问 `http://127.0.0.1:8080/admin/#/archive`，通过顶栏右侧「样本记忆 / 连接状态」抽屉输入 `PAVO_ADMIN_API_KEY` 以解锁审批、分类管理、硬删除与正式导入；工作台支持：
+访问 `http://127.0.0.1:8080/admin/#/archive`，通过顶栏右侧「未连接 pavo / 连接状态」抽屉输入 `PAVO_ADMIN_API_KEY` 以解锁审批、分类管理、硬删除与正式导入；工作台支持：
 - **全局 `Cmd/Ctrl + K` 指令面板 & 昼/夜双主题**：支持切换日间（`day`）/ 午夜梦墨（`dream`）主题与快速检索，支持输入档案编号直达或组合筛选语法（`cat:tech status:active tag:pg18 attr:env=prod 关键词`）。
 - **分类动态表单与策略管理**：选定分类后自动渲染对应结构化属性输入与筛选器；「分类管理」支持编辑 `field_schema`、切换 `direct` / `pending_review` 写入策略，以及带 `ConfirmDialog` 二次确认的分类合并重编号。
 - **四视图工作区**：支持切换「**列表索引**」「**关联网络图谱**（SVG 交互节点直跳）」「**待审提案**（逐条核对载荷并批准/驳回）」与「**回收站**（恢复或二次确认硬删除）」。

@@ -86,9 +86,6 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
   useEffect(() => {
     if (asked && tab === 'recall') {
       void run(asked);
-    } else if (!asked && ctx.source.kind === 'specimen' && tab === 'recall') {
-      setQ('PostgreSQL 存储');
-      void run('PostgreSQL 存储');
     } else {
       reqSeqRef.current++;
       setPacket(null);
@@ -157,15 +154,14 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
         </div>
         <div className="recall-controls">
           <RangeInputs ctx={ctx} fields={fields} change={setFields} />
-          {ctx.source.kind === 'live' && <select aria-label="召回预算" value={budget} disabled={busy}
+          <select aria-label="召回预算" value={budget} disabled={busy}
             onChange={e => { setBudget(Number(e.target.value)); setPacket(null); }}>
             <option value={720}>720 tokens · 自动上下文预算</option>
             <option value={1500}>1500 tokens · 默认</option>
             <option value={1800}>1800 tokens · 上限</option>
-          </select>}
+          </select>
           <label><input type="checkbox" checked={trace} onChange={(event) => setTrace(event.target.checked)} />解释排名</label>
         </div>
-        {ctx.source.kind === 'specimen' && <p className="small">样本仅模拟关键词、记忆域与指定区间。连接实时服务后可查看相对日期解析、排名和跨会话观察。</p>}
         <div className="suggest">
           {SUGGEST.map((s) => (
             <button

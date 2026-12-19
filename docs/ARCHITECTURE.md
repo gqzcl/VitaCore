@@ -50,9 +50,9 @@
 
 ---
 
-## 4. 双轨统一接入层
+## 4. 统一接入层
 
-### 4.1 轨道 A：MCP Server（无状态 2026-07-28 + 向下兼容）
+### 4.1 MCP Server（无状态 2026-07-28 + 向下兼容）
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
 - **Agent 易用性、模式绑定与安全**：
   - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 37 个原工具及 4 个新入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
@@ -67,12 +67,6 @@
   - 只读资源与模板：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`
   - **Skills over MCP（SEP-2640 Beta）**：`skills.go` 声明 `io.modelcontextprotocol/skills`（`directoryRead: true`），实现 `skills/list`、`skills/get` 与 `resources/directory/read`，内嵌 3 份 VitaCore 工作流技能（带完整 SHA-256 摘要清单与 `references/` 文档），并可选从人类只读目录 `PAVO_SKILLS_DIR` 安全加载并按元数据指纹自动热更新扩展技能。
 
-### 4.2 轨道 B：多协议透明反向代理网关
-- **协议入口**：`POST /v1/chat/completions`、`POST /v1/responses`（默认注入 `store: false`，带 `previous_response_id` 时每轮重发 `instructions`）、`POST /anthropic/v1/messages`（均强制 `Origin` 白名单与 16 MiB 请求体上限）。
-- **关键控制头**：`Authorization`（上游 Key，由 `credentialRedactor` 脱敏且严禁落盘，保留 `Anthropic-Version`/`Anthropic-Beta` 等公开版本头）、`X-Memory-Api-Key`、`X-Memory-Scope`、`X-Persona-Mode`、`X-Pavo-Force-Work-Mode`、`X-Memory-Bypass: true`（一键无痕零读零写，持久化脱敏指纹并在响应超 2 MiB 截断或中断时置入保底哨兵防后续重放泄露）、`X-Memory-Diagnostics: true`。
-- **增量尾段去重、分支感知与工具循环稳定**：剥离自身注入的 `<vitacore_ephemeral>` 块后，基于 NFC 规范化完整 UTF-8 计算链式 SHA-256 哈希；`sessionChain` 沿历史树 `turn_chain_hash` 前缀走查分支起点（兼容滑窗后缀）。`conversation.clean()` 将 Anthropic 纯 `tool_result`、OpenAI `role: "tool"` 与 Responses `function_call_output` 识别为工具回传而非新人类提问，配合按 `(tenant, session, prompt, mode, scopes, workTools, model, turnCount)` 分片的 1,024 条 / 10 分钟 LRU `tailCache`，确保多步工具调用循环中记忆注入逐字节一致且不重复触发召回。
-- **零缓冲 SSE TeeStream**：设 `X-Accel-Buffering: no`，逐包即时 Flush 至客户端，响应正文（SSE 与非 SSE 均限 2 MiB 有界采集）在完整闭合后单事务落盘并入队。
-
 ---
 
 ## 5. 跨模型人格编译器（Cross-Model Persona Compiler）
@@ -83,7 +77,7 @@
 2. **滞回锁定切档**：显式控制立即切档；自动切档要求新模态置信度连续 2 轮 > 0.78 或强工具边界，防止频繁击穿前缀缓存。
 3. **跨模型历史净化器**：切换模型家族时，保留全部 user 消息与最近 1–2 轮 assistant 回复，将更早异构模型长回复替换为 `one_sentence_sum` 中立单句摘要，彻底剥离 `reasoning_content`，并在尾部附一条同情境提醒。
 4. **周期性 A-Anchor 防漂移**：每 12 轮、每次上下文压缩后首轮或跨模型切换时，用当前情境的 `reminder` 提醒一次。旧版没有提醒字段时回退到本情境的 `style_directive`。无痕情境仅在压缩后允许提醒，始终排除记忆。
-5. **同一份人格正文** · 快照加载时生成完整、精简两份正文。MCP、代理和导出共用渲染函数。精简版保留身份、性格底色、关系、语感、本情境和全部规则，不插入对话示例。模型补丁按家族和大小写不敏感的模型名匹配，支持尾部 `%` 或 `*`。优先级数值越小越优先，同级优先精确名称，再选更长前缀。模型别名未命中时回退到该家族最宽的通配补丁。
+5. **同一份人格正文** · 快照加载时生成完整、精简两份正文。MCP 和导出共用渲染函数。精简版保留身份、性格底色、关系、语感、本情境和全部规则，不插入对话示例。模型补丁按家族和大小写不敏感的模型名匹配，支持尾部 `%` 或 `*`。优先级数值越小越优先，同级优先精确名称，再选更长前缀。模型别名未命中时回退到该家族最宽的通配补丁。
 6. **示例选择** · `style_anchors.yaml` 的 `static_limits` 可按模型家族指定 0 至 4 条静态示例。随附配置为 `{default: 0, gemini: 3}`。只选本情境示例，缺少时不借用其他情境。旧配置未指定时普通模型最多 1 条，Gemini 最多 3 条。另有非静态示例时，按主题选首条预算内的匹配项。
 
 ---
@@ -133,7 +127,7 @@
 | `internal/config/` & `internal/app/` | 多路径配置发现（`$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env`）、依赖装配、`DegradedDB` 显式状态、`/healthz`、人类专属 `/admin/api/*` 与 `/admin/` 托管 |
 | `internal/store/` | Goose 迁移（`0001–0010`，28 张 PG18 核心表）、`sqlc` 类型安全查询、事务与 `uuidv7()` 双时态约束 |
 | `internal/persona/` | Git IR 同步（`os.OpenRoot`）、数据驱动自定义章节与 1..N 情境、人类编辑器写入+本地 Commit+热同步、`PersonaOverview` 动态摘要与 6 桶编译器 |
-| `internal/proxy/` | OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、历史净化、`bypassTracker` 与有界采集 |
+| `internal/httpauth/` | HTTP `Origin` 白名单校验与 API Key 常量时间比对公共辅助（`mcp` 与 `internalapi` 复用） |
 | `internal/vault/` | [密匣](VAULT.md) 独立网页与同源 API，PG18 vaults、vault_requests、vault_events 与记忆、档案、做梦和向量索引隔离 |
 | `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、12 个默认入口、37 个完整工具（含 5 个管理员工具）、6 个资源/模板、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
@@ -146,7 +140,7 @@
 ### 8.2 PostgreSQL 18 迁移与核心表组
 
 1. **L0 人格投影与补丁（只读副本）**：`persona_revisions`、`style_anchors`、`model_calibration_patches`（`0001`）。
-2. **对话、情景与跨模型代理状态**：`conversation_turns`、`memory_episodes`（`0001`, `0002`, `0004`）、`proxy_bypass_fingerprints`（`0008`，仅存 SHA-256 指纹与截断哨兵）。
+2. **对话与情景状态**：`conversation_turns`、`memory_episodes`（`0001`, `0002`, `0004`）；迁移 `0008` 保留历史表 `proxy_bypass_fingerprints`（应用层已停止读写，仅保持迁移连续性）。
 3. **L1 双时态图谱与心智模型**：`kg_predicate_registry`、`kg_entities`、`kg_entity_aliases`、`kg_entity_cooccurrences`、`kg_edges`、`mental_models`（`0001–0004`, `0008` 补充 `evidence_session_ids` / `evidence_turn_ids`）。
 4. **L3 规则、墓地、墓碑与遗忘**：`experience_rules`、`memory_tombstones`、`forgotten_sessions`、`memory_edit_proposals`（`0001`, `0003`）。
 5. **异步队列、离线做梦与审计**：`memory_jobs`、`dream_runs`、`dream_proposals`（`0008` 补充直接血缘列）、`retrieval_audit_logs`（`0001`, `0003`, `0004`）。
@@ -158,11 +152,11 @@
 - **双级认证与监听保护**：非回环监听无 `PAVO_MEMORY_API_KEY` 启动即 `fail-closed`；`PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权。`/mcp/legacy` 在 HTTP 层绑定会话主体的同时，通过 `AddReceivingMiddleware` 每次分发从请求头实时重算权限等级与工作模式。
 - **全链路 MemDrift 强工作模式隔离**：满足 `work_*` / `isolation_policy: work_isolated` 模态、工具声明检测、请求头 `X-Pavo-Force-Work-Mode: true` 或环境变量 `PAVO_FORCE_WORK_MODE=true` 之一时，调用方不可降级；强制屏蔽 `personal_life` / `diary` 域的记忆召回、MCP 心智模型与墓地资源、`dream_inspect`/`latest-diary` 入口，以及 KB 搜索、图谱、提案、全 7 类写回执与版本历史快照（按每版自身 `scope_domain` 在同一 `REPEATABLE READ` 快照内过滤）。
 - **KB 8 路径安全阀**：`create`（含 `related_codes` 目标分类联动）、`update`、`append`、`rollback`、`delete`（含 `pending_review` 提案暂存）、`restore`、`manage_links`、`delete_category` 全部纳入权限与分类策略校验，受保护 `rollback` 暂存回执绝不泄露出目标正文。
-- **信任定级、幻觉拦截与遗忘血缘闭环**：无排他冲突的 `assistant_derived` / Worker 抽取默认 `verified` 直接可用，排他事实冲突自动进入 `candidate`；模型可通过 `update_memory` 在对话中直接自纠 L1/L2 记忆；`external_tool_untrusted` / `system_runtime` 来源始终隔离为 `quarantined`；`forgetSession` 同事务删除受影响 `mental_models` 并脱敏/置空 `dream_proposals` 与 `dream_runs` 快照；降级无库启动（`AllowDegradedDB`）下 Dream 全入口返回明确不可用错误，绝不击穿代理进程。
+- **信任定级、幻觉拦截与遗忘血缘闭环**：无排他冲突的 `assistant_derived` / Worker 抽取默认 `verified` 直接可用，排他事实冲突自动进入 `candidate`；模型可通过 `update_memory` 在对话中直接自纠 L1/L2 记忆；`external_tool_untrusted` / `system_runtime` 来源始终隔离为 `quarantined`；`forgetSession` 同事务删除受影响 `mental_models` 并脱敏/置空 `dream_proposals` 与 `dream_runs` 快照；降级无库启动（`AllowDegradedDB`）下 Dream 全入口返回明确不可用错误，绝不击穿网关进程。
 
 ### 经历、经验与当前档案的召回边界
 
-MCP 主动主题查询在时间解析和域过滤后，使用同一租户、有效域及清洗后的查询调用 `RecallArchiveRefs`。只取档案编号、标题、版本和域，不从静默线索扩展查询。档案查询占用原 200ms 内最多 20ms，剩余不足 30ms 时跳过，失败记入 `omitted_diagnostics.archives_unavailable`。引用条目至多占估算内容预算的六分之一。自动注入、代理和历史查询不启用此路径。
+MCP 主动主题查询在时间解析和域过滤后，使用同一租户、有效域及清洗后的查询调用 `RecallArchiveRefs`。只取档案编号、标题、版本和域，不从静默线索扩展查询。档案查询占用原 200ms 内最多 20ms，剩余不足 30ms 时跳过，失败记入 `omitted_diagnostics.archives_unavailable`。引用条目至多占估算内容预算的六分之一。自动注入和历史查询不启用此路径。
 
 经历保留独立的发生时间与记录时间。时间线先按关联深度选择有限节点，再按时间正序展示。仅看经历时关闭图扩展。经验沿用 episode 的检索、衰减和访问统计，通过 thematic_scope=lesson 标识。当前档案独立修订，不参与事实置信度或历史证据计算。
 

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { SpecimenAdminStore } from '../data/specimenAdmin';
 import {
   buildMasksSavePayload,
   cloneMasksConfig,
@@ -152,53 +151,5 @@ describe('mask dream lesson review rules', () => {
     expect(
       validateMaskLessonApproval('晚间对话保持简明扼要，优先输出核心结论而非长篇展开。', summary)
     ).toBeNull();
-  });
-
-  it('supports full specimen store lifecycle for masks and lessons including withdraw', () => {
-    const store = new SpecimenAdminStore();
-    const initial = store.getMasks();
-    expect(initial.revision).toBe('specimen-1');
-
-    const updated = cloneMasksConfig(initial);
-    updated.masks.push({
-      id: 'study_buddy',
-      name: '学习搭子',
-      style: '严谨耐心的学习辅导假面，仅保留技术与学习方法论。',
-      enabled: true,
-      capture: true,
-      dream: false,
-    });
-    updated.bindings.aurabot = 'study_buddy';
-    const saved = store.saveMasks(updated);
-    expect(saved.revision).toBe('specimen-2');
-    expect(saved.bindings.aurabot).toBe('study_buddy');
-    expect(saved.masks.some((m) => m.id === 'study_buddy')).toBe(true);
-
-    const lessons = store.getMaskLessons();
-    const pending = lessons.items.find((i) => i.status === 'pending')!;
-    expect(pending).toBeTruthy();
-
-    expect(() =>
-      store.reviewMaskLesson({ id: pending.id, status: 'approved', lesson: pending.summary })
-    ).toThrow();
-
-    const approvedRes = store.reviewMaskLesson({
-      id: pending.id,
-      status: 'approved',
-      lesson: '深夜架构讨论时优先呈现核心结论与潜在风险点，避免冗长背景铺垫。',
-    });
-    expect(approvedRes).toEqual({ ok: true });
-    expect(store.getMaskLessons().items.find((i) => i.id === pending.id)?.status).toBe('approved');
-
-    // Withdraw approved -> rejected clears active lesson
-    const withdrawRes = store.reviewMaskLesson({
-      id: pending.id,
-      status: 'rejected',
-      lesson: '',
-    });
-    expect(withdrawRes).toEqual({ ok: true });
-    const withdrawn = store.getMaskLessons().items.find((i) => i.id === pending.id);
-    expect(withdrawn?.status).toBe('rejected');
-    expect(withdrawn?.lesson).toBe('');
   });
 });

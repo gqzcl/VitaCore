@@ -3,19 +3,18 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/httpauth"
 )
 
 const privateCacheControl = "private, no-store"
@@ -101,7 +100,7 @@ func (s *Server) HTTPHandler() http.Handler {
 		w.Header().Add("Vary", "Origin")
 		origins := req.Header.Values("Origin")
 		if len(origins) > 0 {
-			if len(origins) != 1 || !originAllowed(origins[0], s.deps.Config.AllowedOrigins) {
+			if len(origins) != 1 || !httpauth.OriginAllowed(origins[0], s.deps.Config.AllowedOrigins) {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
@@ -169,14 +168,14 @@ func (s *Server) HTTPHandler() http.Handler {
 }
 
 func (s *Server) resolveHTTPAuth(header http.Header) (tier core.TrustTier, forceWorkMode bool, principal string, ok bool) {
-	credentials := requestCredentials(header)
+	credentials := httpauth.RequestCredentials(header)
 	cfg := s.deps.Config
 	force := strings.TrimSpace(header.Get("X-Pavo-Force-Work-Mode"))
 	forceWorkMode = cfg.ForceWorkMode || strings.EqualFold(force, "true") || force == "1"
 	switch {
-	case cfg.AdminAPIKey != "" && credentialsMatch(credentials, cfg.AdminAPIKey):
+	case cfg.AdminAPIKey != "" && httpauth.CredentialsMatch(credentials, cfg.AdminAPIKey):
 		return core.TrustUserExplicit, forceWorkMode, "admin", true
-	case cfg.MemoryAPIKey != "" && credentialsMatch(credentials, cfg.MemoryAPIKey):
+	case cfg.MemoryAPIKey != "" && httpauth.CredentialsMatch(credentials, cfg.MemoryAPIKey):
 		return core.TrustAssistantDerived, forceWorkMode, "memory", true
 	case cfg.AdminAPIKey != "" || cfg.MemoryAPIKey != "":
 		return "", forceWorkMode, "", false
@@ -187,64 +186,6 @@ func (s *Server) resolveHTTPAuth(header http.Header) (tier core.TrustTier, force
 		tier = core.TrustAssistantDerived
 	}
 	return tier, forceWorkMode, "anon", true
-}
-
-func originAllowed(origin string, allowedOrigins []string) bool {
-	actual := parseOrigin(origin)
-	if actual == nil {
-		return false
-	}
-	for _, value := range allowedOrigins {
-		allowed := parseOrigin(value)
-		if allowed == nil || actual.Scheme != allowed.Scheme ||
-			!strings.EqualFold(actual.Hostname(), allowed.Hostname()) {
-			continue
-		}
-		if actual.Port() == allowed.Port() {
-			return true
-		}
-		switch strings.ToLower(allowed.Hostname()) {
-		case "localhost", "127.0.0.1", "::1":
-			if allowed.Port() == "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func parseOrigin(value string) *url.URL {
-	if strings.ContainsAny(value, "*, \t\r\n") {
-		return nil
-	}
-	u, err := url.Parse(value)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" ||
-		strings.Contains(value, "#") || strings.HasSuffix(u.Host, ":") {
-		return nil
-	}
-	return u
-}
-
-func requestCredentials(header http.Header) []string {
-	credentials := append([]string{}, header.Values("X-Admin-Api-Key")...)
-	credentials = append(credentials, header.Values("X-Memory-Api-Key")...)
-	for _, value := range header.Values("Authorization") {
-		scheme, token, ok := strings.Cut(value, " ")
-		if ok && strings.EqualFold(scheme, "Bearer") {
-			credentials = append(credentials, strings.TrimSpace(token))
-		}
-	}
-	return credentials
-}
-
-func credentialsMatch(credentials []string, key string) bool {
-	for _, credential := range credentials {
-		if subtle.ConstantTimeCompare([]byte(credential), []byte(key)) == 1 {
-			return true
-		}
-	}
-	return false
 }
 
 type routingEnvelope struct {

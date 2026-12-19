@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import viteConfig from '../../vite.config';
-import { SpecimenAdminStore } from '../data/specimenAdmin';
 import { VitaCoreMcpClient } from './mcpClient';
 import { LiveSource } from './source';
 import { McpClientError, RecallPacket } from './types';
@@ -396,7 +395,7 @@ describe('VitaCoreMcpClient', () => {
     expect(res.structuredContent).toEqual({ detail: 'query_text required' });
   });
 
-  it('supports sync_from_disk in savePersonaRepo for client and specimen store', async () => {
+  it('supports sync_from_disk in savePersonaRepo', async () => {
     let capturedBody: unknown = null;
     const client = new VitaCoreMcpClient({
       fetchImpl: vi.fn(async (_input, init) => {
@@ -415,11 +414,6 @@ describe('VitaCoreMcpClient', () => {
     expect(res.synced).toBe(true);
     expect(capturedBody).toEqual({ files: {}, sync_from_disk: true, git_commit: false });
     client.clearApiKey();
-
-    const specimen = new SpecimenAdminStore();
-    const specRes = specimen.savePersonaRepo({ files: {}, sync_from_disk: true, git_commit: false });
-    expect(specRes.synced).toBe(true);
-    expect(specRes.state.disk_out_of_sync).toBe(false);
   });
 
   it('calls /admin/api/masks and /admin/api/mask-lessons with X-Admin-Api-Key and normalizes payloads', async () => {

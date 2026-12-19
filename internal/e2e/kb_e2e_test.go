@@ -70,7 +70,7 @@ func TestKBArchiveE2E(t *testing.T) {
 	defer cancel()
 
 	tenantID := "test_kb_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	cfg.MemoryAPIKey = "kb-e2e-agent-key"
 	cfg.AdminAPIKey = "kb-e2e-admin-key"
 	cfg.EmbeddingProvider = "openai_compatible"
@@ -283,7 +283,7 @@ func TestKBArchiveV2E2E(t *testing.T) {
 	defer cancel()
 
 	tenantID := "test_kbv2_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	cfg.MemoryAPIKey = "kbv2-e2e-agent-key"
 	cfg.AdminAPIKey = "kbv2-e2e-admin-key"
 	cfg.EmbeddingProvider = "openai_compatible"
@@ -548,7 +548,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 	defer cancel()
 
 	tenantID := "test_kbsec_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	cfg.MemoryAPIKey = "sec-agent-key"
 	cfg.AdminAPIKey = "sec-admin-key"
 

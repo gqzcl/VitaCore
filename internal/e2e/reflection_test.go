@@ -11,7 +11,7 @@ import (
 )
 
 func TestReflectionWorkflowMCP(t *testing.T) {
-	application, tenant := setupIsolatedApp(t, "http://127.0.0.1:1")
+	application, tenant := setupIsolatedApp(t)
 	srv := httptest.NewServer(application.HTTPHandler())
 	t.Cleanup(srv.Close)
 	ctx := t.Context()

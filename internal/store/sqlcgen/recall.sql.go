@@ -705,29 +705,3 @@ func (q *Queries) TouchRecalledEpisodes(ctx context.Context, arg TouchRecalledEp
 	_, err := q.db.Exec(ctx, touchRecalledEpisodes, arg.TenantID, arg.Column2)
 	return err
 }
-
-const updateRetrievalAuditCacheTokens = `-- name: UpdateRetrievalAuditCacheTokens :exec
-UPDATE retrieval_audit_logs
-SET
-    cache_read_tokens  = COALESCE($3::INT, cache_read_tokens),
-    cache_write_tokens = COALESCE($4::INT, cache_write_tokens)
-WHERE tenant_id = $1
-  AND request_id = $2
-`
-
-type UpdateRetrievalAuditCacheTokensParams struct {
-	TenantID         string      `json:"tenant_id"`
-	RequestID        string      `json:"request_id"`
-	CacheReadTokens  pgtype.Int4 `json:"cache_read_tokens"`
-	CacheWriteTokens pgtype.Int4 `json:"cache_write_tokens"`
-}
-
-func (q *Queries) UpdateRetrievalAuditCacheTokens(ctx context.Context, arg UpdateRetrievalAuditCacheTokensParams) error {
-	_, err := q.db.Exec(ctx, updateRetrievalAuditCacheTokens,
-		arg.TenantID,
-		arg.RequestID,
-		arg.CacheReadTokens,
-		arg.CacheWriteTokens,
-	)
-	return err
-}

@@ -30,9 +30,9 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 
 ## 3. 公网暴露 Remote MCP 的路径与鉴权隔离
 
-- **问题风险**：本机 `pavo serve` 单二进制同时挂载了代理网关（`/v1/*`、`/anthropic/*`）、轻量记忆接口（`/internal/*`）、个人管理台（`/admin/`）和 MCP（`/mcp`、`/mcp/legacy`）。若通过 Cloudflare Tunnel、Tailscale Funnel 或反向代理把整个 `127.0.0.1:8080` 直接暴露到公网，会把管理台、代理通道和局部内网接口一并暴露。
+- **问题风险**：本机 `pavo serve` 单二进制同时挂载了轻量记忆接口（`/internal/*`）、个人管理台（`/admin/`）、密匣（`/vault/`）和 MCP（`/mcp`、`/mcp/legacy`）。若通过 Cloudflare Tunnel、Tailscale Funnel 或反向代理把整个 `127.0.0.1:8080` 直接暴露到公网，会把管理台和局部内网接口一并暴露。
 - **工程铁律**：
-  - **路径白名单**：按需逐条增加 [OAuth](OAUTH.md) 和[密匣](VAULT.md) 的限定路径。基础 MCP 公网反代/隧道层**仅允许转发 `/mcp`**（及按需 `/mcp/legacy`）；**严禁暴露 `/admin/`、`/admin/api/*`、`/internal/recall`、`/internal/ingest`、`/v1/*` 与 `/anthropic/*`**。
+  - **路径白名单**：按需逐条增加 [OAuth](OAUTH.md) 和[密匣](VAULT.md) 的限定路径。基础 MCP 公网反代/隧道层**仅允许转发 `/mcp`**（及按需 `/mcp/legacy`）；**严禁暴露 `/admin/`、`/admin/api/*`、`/internal/recall` 与 `/internal/ingest`**。
   - **强制鉴权**：只要开启公网转发，服务端必须配置强随机 `PAVO_MEMORY_API_KEY`（绝不裸奔无鉴权开放个人记忆库），使用 HTTPS 传输，且客户端凭据只能填入平台安全凭据配置栏（禁止发进对话内容）。
   - **严格 CORS 白名单**：`/mcp` 与 `/internal/*` 的 CORS `Access-Control-Allow-Origin` **禁止使用通配符 `*`**，仅精确回显 `PAVO_ALLOWED_ORIGINS` 白名单内匹配的 Origin。
 
@@ -40,7 +40,7 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 
 ## 4. 浏览器扩展或 Hook 注入 `<vitacore_ephemeral>` 的去重与观感防线
 
-- **问题风险**：在桌面代理（轨道 B）之外，如果通过本地 Agent Hooks 或浏览器扩展向大模型注入 `<vitacore_ephemeral>` 记忆块与开场锚点：
+- **问题风险**：通过本地 Agent Hooks 或浏览器扩展向大模型注入 `<vitacore_ephemeral>` 记忆块与开场锚点时：
   1. 聊天历史里如果连续保留每轮注入的 `<vitacore_ephemeral>`，下一轮回流写入时会导致记忆自我污染与数据库重复放大；
   2. 直接拼接到网页聊天框可见 DOM 中发送，会导致用户聊天记录界面充斥系统标签，影响阅读观感。
 - **工程铁律**：

@@ -24,7 +24,6 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
    - 向量列声明无固定维度的 `halfvec`，按 `embedding_model` 建部分表达式 HNSW 索引；检索事务内必设 `SET LOCAL hnsw.iterative_scan = relaxed_order;`。
 3. **中文无损去重哈希**：`turn_chain_hash` 与墓碑 `canonical_key_hash` 必须基于 NFC 规范化完整 UTF-8 计算 SHA-256，严禁剥离非 ASCII 字符。
 4. **热路径零阻塞与 200ms 熔断**：
-   - 透明代理 SSE 必须零缓冲逐包 Flush（`X-Accel-Buffering: no`）。
    - 写路径仅在单事务内原子写入 `conversation_turns` + `memory_jobs`，严禁在 HTTP 主链路同步调用抽取 LLM。
    - 记忆召回路径强制 200ms 硬超时熔断：数据库或 Embedding 抖动时优雅降级透传静态 L0 壳，绝不阻断对话。
 5. **Split-Prefix KV Cache 与 MemDrift 隔离**：
@@ -38,10 +37,12 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `cmd/pavo/`：CLI 与进程入口（`serve`, `worker`, `mcp-stdio`, `sync`, `export-persona`, `recall`, `ingest`, `reembed`, `facts`, `graveyard`, `dream`, `forget`, `kb`）
 - `internal/core/`：零外部依赖的领域模型与接口契约（所有包以此对齐）
 - `internal/config/` 与 `internal/app/`：配置加载与服务装配接线
+- `internal/httpauth/`：HTTP `Origin` 白名单与 API Key 常量时间鉴权公共辅助（供 `mcp` 与 `internalapi` 复用）
 - `internal/internalapi/`：受鉴权与严格白名单 CORS 保护的 `/internal/recall` 与 `/internal/ingest` 轻量端点
-- `internal/store/`：Goose 迁移（`0001–0010`）、sqlc 查询与生成代码
+- `internal/store/`：Goose 迁移、sqlc 查询与生成代码
 - `internal/persona/`：Git IR 同步、数据驱动自定义章节与 1..N 情境、跨模型编译器、多目标导出与 marker 合并、滞回切档、压缩重锚定与 A-Anchor
-- `internal/proxy/`：OpenAI Chat/Responses + Anthropic Messages 透明代理、SSE TeeStream、跨模型历史净化器
+- `internal/vault/`：浏览器端加密密匣独立网页与同源 API
+- `internal/oauth/`：无状态 `/mcp` 的单所有者 OAuth 2.1 授权端点
 - `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、32 工具（含 `update_memory`、18 个 `kb_*` 工具及中文文档目录）、7 只读资源/模板（含 `kb://categories`、`kb://records/{code}` 与 `skill://{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚
@@ -60,4 +61,4 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 ## 经验
 - 当代码改动完成后，在最后编译并重启本地服务，不需要等用户主动提出重启请求。
 - 当功能改动后，需要更新相关文档，包括但不限于用户手册、开发文档、API 文档等。
-- 当代码完成修改后，主动提交到 Git 仓库。
+- 当代码完成修改后，主动提交到 Git 仓库，并推送到 GitHub 远端。

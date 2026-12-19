@@ -118,7 +118,7 @@ type RecallRequest struct {
 	BudgetTokens     int
 	IncludeGraveyard bool
 	RequestID        string
-	AccessTrack      string // "mcp" | "openai_proxy" | "anthropic_proxy"
+	AccessTrack      string // "mcp" | "internal" (DB column also retains historical proxy values)
 	TargetModel      string
 	PersonaCommitSHA string
 	PrefixCacheKey   string

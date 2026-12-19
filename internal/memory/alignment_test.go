@@ -97,7 +97,7 @@ func TestMemoryDBRulesModelsAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := core.RecallRequest{QueryText: "orchard", AllowedScopes: []string{"work", "personal_life"}, HasWorkTools: true,
-		IncludeGraveyard: true, RequestID: uuid.NewString(), AccessTrack: "openai_proxy", TargetModel: "gpt-test",
+		IncludeGraveyard: true, RequestID: uuid.NewString(), AccessTrack: "mcp", TargetModel: "gpt-test",
 		PersonaCommitSHA: "test-commit", PrefixCacheKey: "preliminary-prefix"}
 	packet, err := svc.Recall(ctx, req)
 	if err != nil || packet.Degraded || len(packet.GraveyardWarnings) != 2 ||
@@ -115,21 +115,18 @@ func TestMemoryDBRulesModelsAndAudit(t *testing.T) {
 	if !slices.Equal(got, []string{"rule", "rule", "mental_model"}) {
 		t.Fatalf("explicit rule/model order = %v", got)
 	}
-	if err := svc.RecordRetrievalCacheUsage(ctx, tenant, req.RequestID, 320, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.RecordRetrievalCacheUsage(ctx, tenant, req.RequestID, 0, 40); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.RecordRetrievalPrompt(ctx, tenant, req.RequestID, req.PersonaCommitSHA, "final-prefix"); err != nil {
-		t.Fatal(err)
-	}
 	var access, model, commit, prefix string
-	var read, write int
-	err = pool.QueryRow(ctx, `SELECT access_track,target_model,persona_commit_sha,prefix_cache_key,cache_read_tokens,cache_write_tokens
-		FROM retrieval_audit_logs WHERE tenant_id=$1 AND request_id=$2`, tenant, req.RequestID).Scan(&access, &model, &commit, &prefix, &read, &write)
-	if err != nil || access != req.AccessTrack || model != req.TargetModel || commit != req.PersonaCommitSHA || prefix != "final-prefix" || read != 320 || write != 40 {
-		t.Fatalf("audit = %q %q %q %q %d %d, %v", access, model, commit, prefix, read, write, err)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err = pool.QueryRow(ctx, `SELECT access_track,target_model,persona_commit_sha,prefix_cache_key
+			FROM retrieval_audit_logs WHERE tenant_id=$1 AND request_id=$2`, tenant, req.RequestID).Scan(&access, &model, &commit, &prefix)
+		if err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if err != nil || access != req.AccessTrack || model != req.TargetModel || commit != req.PersonaCommitSHA || prefix != req.PrefixCacheKey {
+		t.Fatalf("audit = %q %q %q %q, %v", access, model, commit, prefix, err)
 	}
 }
 

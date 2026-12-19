@@ -47,7 +47,7 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
   const face = modesFromOverview(ctx.personaOverview).find((f) => f.id === ctx.mode);
   const blocked = ctx.persona?.blocked_domains ?? face?.blocked ?? [];
   const isIncognito = ctx.mode === 'incognito' || face?.isolation === 'incognito' || blocked.includes('*');
-  const hidden = ctx.source.kind !== 'live' || !ctx.capabilities.isAdmin || isIncognito;
+  const hidden = !ctx.capabilities.isAdmin || isIncognito;
 
   useEffect(() => {
     const seq = ++seqRef.current;

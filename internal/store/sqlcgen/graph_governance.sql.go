@@ -742,52 +742,6 @@ func (q *Queries) ListMentalModelsByScopes(ctx context.Context, arg ListMentalMo
 	return items, nil
 }
 
-const listPendingEditProposals = `-- name: ListPendingEditProposals :many
-SELECT proposal_id, tenant_id, scope_domain, target_table, target_id, proposed_change, reason, source_trust_tier, status, created_at, decided_at
-FROM memory_edit_proposals
-WHERE tenant_id = $1
-  AND status = 'pending'
-ORDER BY created_at DESC
-LIMIT $2
-`
-
-type ListPendingEditProposalsParams struct {
-	TenantID string `json:"tenant_id"`
-	Limit    int32  `json:"limit"`
-}
-
-func (q *Queries) ListPendingEditProposals(ctx context.Context, arg ListPendingEditProposalsParams) ([]MemoryEditProposal, error) {
-	rows, err := q.db.Query(ctx, listPendingEditProposals, arg.TenantID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []MemoryEditProposal{}
-	for rows.Next() {
-		var i MemoryEditProposal
-		if err := rows.Scan(
-			&i.ProposalID,
-			&i.TenantID,
-			&i.ScopeDomain,
-			&i.TargetTable,
-			&i.TargetID,
-			&i.ProposedChange,
-			&i.Reason,
-			&i.SourceTrustTier,
-			&i.Status,
-			&i.CreatedAt,
-			&i.DecidedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRulesNeedingEmbedding = `-- name: ListRulesNeedingEmbedding :many
 SELECT rule_id, (title || ' ' || trigger_condition || ' ' || guidance_body)::TEXT AS embed_text, embedding_model
 FROM experience_rules

@@ -127,39 +127,6 @@ func (q *Queries) DeactivatePersonaRevisions(ctx context.Context, arg Deactivate
 	return err
 }
 
-const getActivePersonaRevision = `-- name: GetActivePersonaRevision :one
-SELECT revision_id, tenant_id, persona_id, git_commit_sha, ir_schema_version, ir_payload, immutable_rules, modes_config, canonical_hash, is_active, synced_at
-FROM persona_revisions
-WHERE tenant_id = $1
-  AND persona_id = $2
-  AND is_active = true
-LIMIT 1
-`
-
-type GetActivePersonaRevisionParams struct {
-	TenantID  string `json:"tenant_id"`
-	PersonaID string `json:"persona_id"`
-}
-
-func (q *Queries) GetActivePersonaRevision(ctx context.Context, arg GetActivePersonaRevisionParams) (PersonaRevision, error) {
-	row := q.db.QueryRow(ctx, getActivePersonaRevision, arg.TenantID, arg.PersonaID)
-	var i PersonaRevision
-	err := row.Scan(
-		&i.RevisionID,
-		&i.TenantID,
-		&i.PersonaID,
-		&i.GitCommitSha,
-		&i.IrSchemaVersion,
-		&i.IrPayload,
-		&i.ImmutableRules,
-		&i.ModesConfig,
-		&i.CanonicalHash,
-		&i.IsActive,
-		&i.SyncedAt,
-	)
-	return i, err
-}
-
 const getLatestActivePersonaRevision = `-- name: GetLatestActivePersonaRevision :one
 SELECT revision_id, tenant_id, persona_id, git_commit_sha, ir_schema_version, ir_payload, immutable_rules, modes_config, canonical_hash, is_active, synced_at
 FROM persona_revisions

@@ -273,11 +273,7 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
   };
 
   const triggerAction = (act: PendingAction) => {
-    if (ctx.source.kind === 'live') {
-      setPending(act);
-    } else {
-      void executeAction(act);
-    }
+    setPending(act);
   };
 
   const currentArgsText = activeTool ? (argsByTool[activeTool.name] ?? '{}') : '{}';
@@ -326,14 +322,14 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
   const handleTestClick = () => {
     if (!activeTool || !parsedArgsState.ok) return;
     const acc = activeTool.access_mode ?? 'read';
-    if (ctx.source.kind === 'live' && (acc === 'write' || acc === 'destructive')) {
+    if (acc === 'write' || acc === 'destructive') {
       setConfirmRunTool({ tool: activeTool, parsedArgs: parsedArgsState.value });
       return;
     }
     void runToolTest(activeTool, parsedArgsState.value);
   };
 
-  const needsAdminKey = ctx.source.kind === 'live' && !ctx.capabilities.isAdmin;
+  const needsAdminKey = !ctx.capabilities.isAdmin;
 
   if (loading && !catalog) {
     return (
@@ -365,8 +361,8 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
             <span className={`pill${overrideCount > 0 ? ' warn' : ''}`}>
               已自定义 <b>{overrideCount}</b> 项
             </span>
-            <span className={`pill${ctx.source.kind === 'live' ? ' ok' : ''}`}>
-              测试通道：{ctx.source.kind === 'live' ? '实时 /mcp JSON-RPC' : '样本模拟'}
+            <span className="pill ok">
+              测试通道：实时 /mcp JSON-RPC
             </span>
           </div>
         </div>
@@ -730,7 +726,7 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
                     >
                       {testBusy
                         ? '调用中…'
-                        : ctx.source.kind === 'live' && (activeTool.access_mode === 'write' || activeTool.access_mode === 'destructive')
+                        : activeTool.access_mode === 'write' || activeTool.access_mode === 'destructive'
                           ? '确认并执行实测'
                           : '执行测试'}
                     </button>
@@ -780,7 +776,7 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
                           {activeResult.isError ? 'isError = true' : '调用成功'}
                         </span>
                         <span className="mono">{activeResult.durationMs} ms</span>
-                        <span className="pill">{activeResult.mode === 'live' ? '真实 /mcp 输出' : '样本模拟输出'}</span>
+                        <span className="pill">真实 /mcp 输出</span>
                       </div>
                       <div className="tool-card-actions">
                         <div className="seg-toggle" role="group" aria-label="输出格式视图">

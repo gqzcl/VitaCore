@@ -392,11 +392,6 @@ type VectorEmbedder interface {
 	EmbeddingSpace() string
 }
 
-// RetrievalAuditCacheRecorder updates upstream prompt cache token telemetry on retrieval audit logs.
-type RetrievalAuditCacheRecorder interface {
-	RecordRetrievalCacheUsage(ctx context.Context, tenantID, requestID string, cacheReadTokens, cacheWriteTokens int) error
-}
-
 // DreamService extends DreamEngine with inspection, diary lookup, tenant-aware review, and async job integration.
 type DreamService interface {
 	DreamEngine

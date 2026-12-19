@@ -1,7 +1,6 @@
 import { ExperienceTimeline } from '../components/ExperienceTimeline';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
-import { SPECIMEN_TIMELINE } from '../api/source';
 import type { GraphEdgeDetail, GraphNode, GraphQueryResult } from '../api/types';
 import { GovernancePanel } from '../components/GovernancePanel';
 import { modesFromOverview, SCOPES } from '../data/model';
@@ -73,19 +72,10 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
     return () => clearTimeout(t);
   }, [fetchGraph]);
 
-  // 样本模式下显示完整双时态长条（包含已失效与未来节点），使时间游标能扫过演化历程；实时模式使用服务端切片。
   const timelineEdges = useMemo(() => {
-    const base =
-      ctx.source.kind === 'specimen'
-        ? SPECIMEN_TIMELINE.filter((e) => !blocked.includes('*') && !blocked.includes(e.scope_domain)).filter(
-            (e) =>
-              !submitted ||
-              submitted === '我' ||
-              `${e.src_name}${e.dst_name ?? ''}${e.literal_value ?? ''}${e.fact_sentence}`.includes(submitted)
-          )
-        : graph.edges ?? [];
+    const base = graph.edges ?? [];
     return [...base].sort((a, b) => Date.parse(a.valid_from) - Date.parse(b.valid_from));
-  }, [ctx.source.kind, blocked, submitted, graph.edges]);
+  }, [graph.edges]);
 
   const activeEdges = useMemo(() => {
     return timelineEdges.filter((e) => {

@@ -187,15 +187,6 @@ SET
 WHERE tenant_id = $1
   AND episode_id = $2;
 
--- name: RestoreEdgeState :exec
-UPDATE kg_edges
-SET
-    trust_state   = $3,
-    conflict_flag = $4,
-    system_period = tstzrange(lower(system_period), NULL, '[)')
-WHERE tenant_id = $1
-  AND edge_id = $2;
-
 -- name: ListExistingRulesForDream :many
 SELECT
     rule_id, scope_domain, rule_kind, title, guidance_body,

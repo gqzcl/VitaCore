@@ -1,11 +1,3 @@
--- name: GetActivePersonaRevision :one
-SELECT *
-FROM persona_revisions
-WHERE tenant_id = $1
-  AND persona_id = $2
-  AND is_active = true
-LIMIT 1;
-
 -- name: GetLatestActivePersonaRevision :one
 SELECT *
 FROM persona_revisions

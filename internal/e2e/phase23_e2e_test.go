@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -78,7 +76,7 @@ func TestP23_L1FactEmbeddingAndReembedCLI(t *testing.T) {
 	ctx := context.Background()
 
 	tenantID := "test_p23_reembed_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	cfg.EmbeddingProvider = "openai_compatible"
 	cfg.EmbeddingBaseURL = embedURL
 	cfg.EmbeddingModel = "bge-m3-int8"
@@ -225,7 +223,7 @@ func TestP23_TemporalGovernanceAndGraphCLI(t *testing.T) {
 	ctx := context.Background()
 
 	tenantID := "test_p23_gov_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	application, err := app.New(ctx, cfg, app.Options{})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
@@ -322,112 +320,8 @@ func TestP23_TemporalGovernanceAndGraphCLI(t *testing.T) {
 	}
 }
 
-func TestP23_AnthropicProxyCompactionAndBudget(t *testing.T) {
-	var mu sync.Mutex
-	var captured []map[string]any
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		mu.Lock()
-		captured = append(captured, body)
-		mu.Unlock()
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\"}}\n\n")
-		_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"收到，Anthropic 代理已就绪。\"}}\n\n")
-		_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-	}))
-	defer upstream.Close()
-
-	tenantID := "test_p23_anth_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
-	cfg.UpstreamAnthropicBaseURL = upstream.URL
-	application, err := app.New(context.Background(), cfg, app.Options{})
-	if err != nil {
-		t.Fatalf("app.New: %v", err)
-	}
-	t.Cleanup(application.Close)
-	t.Cleanup(func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = store.CleanupTenantForTest(cleanCtx, application.Pool, tenantID)
-	})
-	if _, err := application.Persona.SyncFromGit(context.Background(), cfg.PersonaRepoDir); err != nil {
-		t.Fatalf("SyncFromGit: %v", err)
-	}
-
-	proxySrv := httptest.NewServer(application.HTTPHandler())
-	defer proxySrv.Close()
-
-	reqBody, _ := json.Marshal(map[string]any{
-		"model":      "claude-sonnet-4-5",
-		"stream":     true,
-		"max_tokens": 512,
-		"system":     "用户额外指令",
-		"messages": []map[string]any{
-			{"role": "user", "content": "继续排查 Go 服务的内存问题"},
-		},
-	})
-	req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/anthropic/v1/messages", bytes.NewReader(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", "sk-ant-secret-key-do-not-persist")
-	req.Header.Set("X-Session-Id", "anth-sess-1")
-	req.Header.Set("X-Persona-Mode", "casual_chat")
-	req.Header.Set("X-Context-Compacted", "true")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("anthropic proxy request: %v", err)
-	}
-	rawResp, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawResp), "Anthropic 代理已就绪") {
-		t.Fatalf("unexpected anthropic response: status=%d body=%s", resp.StatusCode, string(rawResp))
-	}
-
-	// Wait briefly for async ingestion.
-	deadline := time.Now().Add(2 * time.Second)
-	var turns int
-	for time.Now().Before(deadline) {
-		_ = application.Pool.QueryRow(context.Background(),
-			`SELECT COUNT(*) FROM conversation_turns WHERE tenant_id = $1 AND session_id = 'anth-sess-1'`, tenantID).Scan(&turns)
-		if turns >= 2 {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	if turns != 2 {
-		t.Fatalf("expected 2 ingested anthropic turns, got %d", turns)
-	}
-
-	var secretLeaked int
-	_ = application.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM conversation_turns WHERE tenant_id = $1 AND clean_content LIKE '%sk-ant-secret%'`, tenantID).Scan(&secretLeaked)
-	if secretLeaked != 0 {
-		t.Fatalf("anthropic x-api-key leaked to DB!")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(captured) != 1 {
-		t.Fatalf("expected 1 upstream call, got %d", len(captured))
-	}
-	up := captured[0]
-	if maxTok, _ := up["max_tokens"].(float64); maxTok < 4096 {
-		t.Fatalf("expected Bucket 6 max_tokens >= 4096, got %v", up["max_tokens"])
-	}
-	sysJSON, _ := json.Marshal(up["system"])
-	if !strings.Contains(string(sysJSON), `"cache_control":{"type":"ephemeral"}`) {
-		t.Fatalf("expected Anthropic ephemeral cache_control prefix, got %s", string(sysJSON))
-	}
-	msgText := fmt.Sprintf("%v", up["messages"])
-	if !strings.Contains(msgText, "a_anchor") || !strings.Contains(msgText, "anchor-a-casual") {
-		t.Fatalf("expected compaction re-anchor <a_anchor> in user tail, got %s", msgText)
-	}
-}
-
 func TestP23_MCPFullToolsResourcesAndStatefulLegacy(t *testing.T) {
-	application, tenantID := setupIsolatedApp(t, "http://127.0.0.1:1")
+	application, tenantID := setupIsolatedApp(t)
 	ctx := context.Background()
 
 	// Seed a pinned mental model & an active graveyard rule in this isolated tenant.
@@ -561,7 +455,7 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	tenantID := "test_p23_dream_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, "http://127.0.0.1:1")
+	cfg := testConfig(t, tenantID)
 	cfg.AdminAPIKey = "test-dream-admin"
 	cfg.MemoryAPIKey = "test-dream-agent"
 	application, err := app.New(ctx, cfg, app.Options{})
@@ -700,7 +594,7 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 		t.Fatalf("expected dream_run status rolled_back, got %q (err=%v)", runStatus, err)
 	}
 
-	// Also verify `pavo serve` starts cleanly and serves `/anthropic/v1/messages` + `/mcp/legacy`.
+	// Also verify `pavo serve` starts cleanly and serves `/healthz` + `/mcp` + `/mcp/legacy`.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("free port: %v", err)

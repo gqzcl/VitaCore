@@ -29,10 +29,9 @@
   - **混合 RRF 召回 + 时间回溯**：事件和事实都检索向量与词法，图谱最多扩散两跳。同一记忆跨路径累加排名，每路只计一次。可查「昨天发生了什么」「上周 部署」并用 `trace` 核对命中来源。保留双通道、日常遗忘衰减与 200ms 静态 L0 熔断。
   - **跨会话归纳与只读复盘**：自动标出多次出现的做法或结果。用 `pavo recall --reflect` 沿同一会话、图谱和明确因果陈述查找前后证据，区分先后、变化和矛盾。详情见[复盘示例](docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
-- **双轨统一接入（MCP + 透明网关 + Hooks）**
+- **统一接入（MCP + Hooks + `/internal/*`）**
   - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **12 个入口使用 27 项操作**，另有 5 项管理员操作、7 类只读资源/模板，并原生支持 **Skills over MCP**（`io.modelcontextprotocol/skills`）。
-  - **轨道 B（透明反向代理）**：原生转发 OpenAI `/v1/chat/completions`、`/v1/responses`（支持 `store: false` 与 `previous_response_id`）及 Anthropic `/anthropic/v1/messages`，SSE 全程 `X-Accel-Buffering: no` 零缓冲逐包 Flush，并按历史哈希树去重分支回放。
-  - **轨道 C（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
+  - **轨道 B（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
 
 - **个人与 Agent 共享分类知识档案库 (`kb`)**
   - 统一档案卡片 + 分类动态 `field_schema` + 前缀编号（默认 `TECH`/`PROJ`/`SOP`/`EVNT`/`PERS`/`NOTE` 及自定义分类），同时支持结构化字段筛选、Markdown 正文与时间戳追加日志（`entries`）。
@@ -46,7 +45,7 @@
 - **纵深安全与隐私防护闭环**
   - **双级鉴权与会话绑定**：`PAVO_ADMIN_API_KEY`（人类管理员）与 `PAVO_MEMORY_API_KEY`（Agent）严格分权；非回环地址缺少密钥 `fail-closed` 拒绝启动；`/mcp/legacy` 强制主体绑定与逐包重新鉴权。
   - **MemDrift 强工作模式隔离**：`work_*` 模态、携带代码/运维工具、`PAVO_FORCE_WORK_MODE=true` 或请求头 `X-Pavo-Force-Work-Mode: true` 硬性屏蔽 `personal_life` 域（覆盖记忆召回、MCP 资源、Dream、KB 读写回执及历史版本快照）。
-  - **真无痕与血缘级联遗忘**：`X-Memory-Bypass: true` 持久化无明文 SHA-256 指纹并在截断/中断时启用防重放保底；无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
+  - **证据来源与血缘级联遗忘**：无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
 - **内嵌个人管理台 Web UI (`/admin/`)**
   - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供独立的 [07 密匣](docs/VAULT.md) 和 7 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 宪法` / `06 档案`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 37 个 MCP 工具的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
@@ -59,22 +58,22 @@
 flowchart TB
     Clients["Chat Clients / IDE / Coding Agents<br/>Claude Code · Codex · Antigravity · Web UI"]
     subgraph Gateway["VitaCore Single Binary: pavo"]
-        Proxy["Transparent Proxy & /internal/*<br/>OpenAI · Responses · Anthropic · SSE Tee"]
-        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>12 Agent Tools · 6 Resources"]
+        Internal["Internal Hooks API<br/>/internal/recall · /internal/ingest"]
+        MCP["MCP Server<br/>Stateless /mcp · /mcp/legacy · stdio<br/>12 Agent Tools · 7 Resources"]
         Compiler["Cross-Model Compiler<br/>Split-Prefix KV · A-Anchor · Sanitizer"]
         Memory["Memory & KB & Dream Core<br/>A-MAC · Hybrid RRF · 8-Path KB Valve · Light/REM/Deep"]
         AdminWeb["Embedded Web Admin UI (/admin/)"]
     end
     GitL0[("Git L0 Persona Repo (:ro)<br/>persona-repo/")]
-    PG18[("PostgreSQL 18 Single Core<br/>28 Tables · pgvector halfvec<br/>Bitemporal · SKIP LOCKED Jobs · KB")]
+    PG18[("PostgreSQL 18 Single Core<br/>pgvector halfvec · Bitemporal<br/>SKIP LOCKED Jobs · KB · Vault")]
     Worker["Async Background Worker<br/>pavo worker + Nightly Dream Cron"]
     Embed["Local Embedding / LLM<br/>bge-m3-int8 (1024d) · Extraction LLM"]
 
-    Clients --> Proxy
+    Clients --> Internal
     Clients --> MCP
     Clients --> AdminWeb
-    Proxy --> Compiler
-    Proxy --> Memory
+    Internal --> Compiler
+    Internal --> Memory
     MCP --> Memory
     AdminWeb --> MCP
     GitL0 -->|Read-Only Sync| Compiler
@@ -145,35 +144,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 ## 使用方式
 
-### 方式一：作为多模型透明代理网关使用
-
-将任意兼容 OpenAI 或 Anthropic 客户端的 Base URL 指向 `http://127.0.0.1:8080`（或 `/anthropic`），即可无感获得跨模型记忆注入、KV 缓存友好的 Split-Prefix 编译与对话异步沉淀：
-
-- **OpenAI Chat Completions**：`POST http://127.0.0.1:8080/v1/chat/completions`
-- **OpenAI Responses API**：`POST http://127.0.0.1:8080/v1/responses`（默认强制 `store: false`）
-- **Anthropic Messages API**：`POST http://127.0.0.1:8080/anthropic/v1/messages`
-
-常用请求控制头（透传给代理，不会泄露给上游）：
-
-| Header | 说明 |
-| :--- | :--- |
-| `X-Memory-Api-Key` | VitaCore 网关鉴权凭据（当配置了 `PAVO_MEMORY_API_KEY` 或 `PAVO_ADMIN_API_KEY` 时必填） |
-| `X-Memory-Scope` | 指定作用域白名单（如 `work,project,knowledge`；工作模式自动剥离 `personal_life`） |
-| `X-Persona-Mode` | 显式切换人格与隔离情境（支持任意在 `modes.yaml` 定义的情境 ID，如 `work_engineering` / `casual_chat` / `work` / `incognito`） |
-| `X-Pavo-Force-Work-Mode` | 设为 `true` 强制锁死工作域隔离，客户端/模型均无法通过参数降级 |
-| `X-Memory-Bypass` | 设为 `true` 开启单轮真无痕模式：不召回、不注入、不落盘，并持久化指纹防止后续重放 |
-| `X-Memory-Diagnostics` | 设为 `true` 在响应头返回召回耗时、桶占用与降级原因诊断 |
-
-```bash
-curl -N http://127.0.0.1:8080/v1/chat/completions \
-  -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -H "X-Memory-Api-Key: $PAVO_MEMORY_API_KEY" \
-  -H "X-Persona-Mode: casual_chat" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"帮我回忆下上次讨论的分库方案？"}]}'
-```
-
-### 方式二：通过 MCP 接入各类 Agent 与桌面客户端
+### 方式一：通过 MCP 接入各类 Agent 与桌面客户端
 
 需要 OAuth 的远程客户端请参阅 [MCP OAuth 2.1 授权、接入和撤销](docs/OAUTH.md)。
 
@@ -198,7 +169,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 - **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`
 - **Skills over MCP（`io.modelcontextprotocol/skills`）**：默认随服务端发布 `vitacore-memory`、`vitacore-kb`、`vitacore-practices` 3 份可校验工作流技能（支持 `skills/list`、`skills/get`、`resources/directory/read` 与 `resources/read`），并可通过 `PAVO_SKILLS_DIR` 挂载人类只读自定义技能目录（增删改自动热更新，无需重启）。详情见 [Agent 接入与写入指南](docs/MCP_AGENT.md#skills-over-mcpio-modelcontextprotocolskills)。
 
-### 方式三：使用 `pavo` CLI 与内嵌 Web 管理台
+### 方式二：使用 `pavo` CLI 与内嵌 Web 管理台
 
 访问 `http://127.0.0.1:8080/admin/` 打开个人管理台（或开发态在 `web/` 下 `VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev`），填写管理凭据即可在浏览器内存会话内审阅做梦 `Unified Diff`、管理双时态图谱与操作知识档案库。
 
@@ -206,7 +177,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 
 | 命令 | 用途 | 常用示例 |
 | :--- | :--- | :--- |
-| `pavo serve` | 启动统一代理、MCP 与 `/admin/` 网关 | `./bin/pavo serve --listen 127.0.0.1:8080` |
+| `pavo serve` | 启动统一网关（MCP、`/internal/*`、`/admin/` 与 `/vault/`） | `./bin/pavo serve --listen 127.0.0.1:8080` |
 | `pavo worker` | 运行异步记忆抽取、队列回收与夜间做梦调度 | `./bin/pavo worker` |
 | `pavo mcp-stdio` | 以 stdio 运行 MCP Server（默认 `agent` 身份，支持 `--mode`/`--force-work-mode`/`--trust`） | `./bin/pavo mcp-stdio --mode work_engineering --force-work-mode` |
 | `pavo doctor` | 一键自检配置路径、L0 仓库、PG18 迁移、Embedding、网关与冷启动耗时 | `./bin/pavo doctor`（或 `--json` / `--strict`） |
@@ -223,7 +194,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 | `pavo forget` | 遗忘指定记忆、声明或整段会话（含级联清理与墓碑） | `./bin/pavo forget --session s1` |
 | `pavo kb` | 知识档案库全功能 CLI（分类/检索/增改/追加/提案/diff/图谱/导入导出） | `./bin/pavo kb search "排错"` / `history TECH-0001` |
 
-### 方式四：外部客户端 Hooks 与历史归档冷同步
+### 方式三：外部客户端 Hooks 与历史归档冷同步
 
 - **跨项目配置发现**：`pavo` 按 `$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env`（`$XDG_CONFIG_HOME/pavo/env`）顺序加载配置，并相对配置文件目录解析相对 `PAVO_PERSONA_REPO_DIR`，在任意工作目录均可直接启动。
 - **编码 Agent Hooks（`integrations/hooks/` + `pavo hook install`）**：支持 `pavo hook install --agent claude|codex|antigravity --global` 一键将脚本安装到 `~/.local/share/pavo/hooks/`；当设置 `PAVO_URL=http://127.0.0.1:8080` 时，Hook 优先走常驻网关 `/internal/recall` 避免冷启动超时，默认注入死胡同墓地警告并支持 `PAVO_HOOK_DEBUG=1` 写诊断日志。
@@ -251,7 +222,7 @@ VitaCore/
 ├── persona-repo/                    # Git 托管 L0 不可变人格仓库（运行时建议 :ro 挂载）
 ├── integrations/                    # 外部客户端 Hooks 与 ChatGPT/Claude 冷同步工具
 ├── deploy/docker-compose.yml        # PG18 + pgvector（含可选 PGroonga/ParadeDB）编排
-├── internal/                        # 核心 Go 模块（core/config/app/store/persona/proxy/mcp/internalapi/memory/kb/dream/e2e）
+├── internal/                        # 核心 Go 模块（core/config/app/httpauth/store/persona/mcp/oauth/vault/internalapi/memory/kb/dream/e2e）
 └── web/                             # 本地个人管理台前端（Vite + React 19 + TypeScript）
 ```
 

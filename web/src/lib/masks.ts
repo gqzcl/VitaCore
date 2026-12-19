@@ -32,7 +32,7 @@ export const MASK_BINDING_CHANNELS: Array<{
 ];
 
 export const DEFAULT_MASKS_CONFIG: MasksConfig = {
-  revision: 'specimen-1',
+  revision: '',
   masks: [
     {
       id: 'vita',

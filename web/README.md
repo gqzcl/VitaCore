@@ -1,6 +1,6 @@
 # VitaCore (`pavo`) 前端界面 (`web/`)
 
-本目录为 VitaCore 的个人记忆、人格与共享知识档案库界面（Vite + React + TypeScript），通过 Go 后端挂载的 `/healthz`、`/mcp`（及 `/mcp/legacy`）与人类管理员专属的 `/admin/api/*` 接入。未连接真实后端前以明确标注的「样本记忆」演示全部交互；输入运行期 Key 后可无缝切换至本机 `pavo` 实时数据。
+本目录为 VitaCore 的个人记忆、人格与共享知识档案库界面（Vite + React + TypeScript），通过 Go 后端挂载的 `/healthz`、`/mcp`（及 `/mcp/legacy`）与人类管理员专属的 `/admin/api/*` 接入。打开后输入运行期 `PAVO_ADMIN_API_KEY` 或 `PAVO_MEMORY_API_KEY`（或经 Cloudflare Access 自动登录）连接本机 `pavo` 实时数据。
 
 ## 七个房间、独立密匣与诊断抽屉
 
@@ -23,7 +23,7 @@
 - **回忆 → 待审队列**：选择「复盘并尝试暂存提案」并确认后，符合条件的结果才会进入队列。采纳时重新核对证据，若已变更，请驳回过时草稿并重新复盘。采纳后可在提案卡查看独立模型的资源 URI，不会覆盖同名模型或自动置顶。
 - **梦 → 提案卡片**：REM 提案如含跨会话观察，可展开查看来源对话轮次 ID。这里的 ID 不等于召回事件 ID，仍按原流程人工审阅。
 
-样本模式不写入提案。完整的排名、复盘与审批流程请使用已连接本机服务的管理员凭据。参数及证据边界见 [MCP 指南](../docs/MCP_AGENT.md#复盘和跨会话归纳)。
+完整的排名、复盘与审批流程请使用已连接本机服务的管理员凭据。参数及证据边界见 [MCP 指南](../docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
 ## 本地开发
 
@@ -52,7 +52,7 @@ make build-with-web
 ./bin/pavo serve
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「样本记忆」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 37 个工具、提案审批、分类管理、硬删除、正式批量导入与做梦决策）或 `PAVO_MEMORY_API_KEY`。
+访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「未连接 pavo」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 37 个工具、提案审批、分类管理、硬删除、正式批量导入与做梦决策）或 `PAVO_MEMORY_API_KEY`。
 
 ## 验证前端
 

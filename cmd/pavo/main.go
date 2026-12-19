@@ -82,20 +82,14 @@ func printJSON(v any) error {
 }
 
 func newServeCmd(loadCfg func() config.Config) *cobra.Command {
-	var listenAddr, upstreamURL, anthropicUpstreamURL string
+	var listenAddr string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "启动双轨统一网关（MCP 2026/Legacy + OpenAI/Anthropic 透明代理 + 管理 API）",
+		Short: "启动统一网关（MCP 2026/Legacy + /internal/* + 管理 API + 密匣）",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := loadCfg()
 			if listenAddr != "" {
 				cfg.ListenAddr = listenAddr
-			}
-			if upstreamURL != "" {
-				cfg.UpstreamOpenAIBaseURL = upstreamURL
-			}
-			if anthropicUpstreamURL != "" {
-				cfg.UpstreamAnthropicBaseURL = anthropicUpstreamURL
 			}
 			if err := oauth.Validate(cfg); err != nil {
 				return err
@@ -147,8 +141,6 @@ func newServeCmd(loadCfg func() config.Config) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&listenAddr, "listen", "", "监听地址（默认读取 PAVO_LISTEN_ADDR）")
-	cmd.Flags().StringVar(&upstreamURL, "upstream", "", "上游 OpenAI 兼容地址（默认读取 PAVO_UPSTREAM_OPENAI_BASE_URL）")
-	cmd.Flags().StringVar(&anthropicUpstreamURL, "anthropic-upstream", "", "上游 Anthropic 地址（默认读取 PAVO_UPSTREAM_ANTHROPIC_BASE_URL）")
 	return cmd
 }
 

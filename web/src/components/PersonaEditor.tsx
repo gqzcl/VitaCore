@@ -526,7 +526,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
     }
   };
 
-  const needsAdminKey = ctx.source.kind === 'live' && !ctx.capabilities.isAdmin;
+  const needsAdminKey = !ctx.capabilities.isAdmin;
   const canSync =
     Boolean(repo) &&
     !saving &&
@@ -1647,11 +1647,9 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
             : '确认写入 L0 人格 / 宪法并热同步'
         }
         summary={
-          ctx.source.kind === 'live'
-            ? dirtyPaths.length === 0 && hasDiskPendingSync
-              ? `将校验当前 persona-repo 磁盘上的 ${pendingSyncPaths.length || '全部'} 个最新文件，并立即热重载到 PG18 与全页面。`
-              : `将把以下 ${dirtyPaths.length} 个草稿文件写入 persona-repo 磁盘${diskChangedPaths.some((p) => !dirtyPaths.includes(p)) ? '（同时包含磁盘上的未同步变更）' : ''}，经 Go 后端编译校验后立即热重载到 PG18 与全页面。`
-            : `样本模式演示：将更新内存中的 ${pendingSyncPaths.length || dirtyPaths.length} 个 L0 源文件并实时同步到总览与所有房间。`
+          dirtyPaths.length === 0 && hasDiskPendingSync
+            ? `将校验当前 persona-repo 磁盘上的 ${pendingSyncPaths.length || '全部'} 个最新文件，并立即热重载到 PG18 与全页面。`
+            : `将把以下 ${dirtyPaths.length} 个草稿文件写入 persona-repo 磁盘${diskChangedPaths.some((p) => !dirtyPaths.includes(p)) ? '（同时包含磁盘上的未同步变更）' : ''}，经 Go 后端编译校验后立即热重载到 PG18 与全页面。`
         }
         details={[
           ...dirtyPaths.map((p) => `修改文件：${p}`),

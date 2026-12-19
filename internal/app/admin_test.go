@@ -78,11 +78,14 @@ func TestAdminDiskHosting(t *testing.T) {
 		})
 	}
 
-	for _, route := range []string{"/healthz", "/mcp", "/mcp/legacy", "/v1/responses", "/anthropic/v1/messages"} {
+	for _, route := range []string{"/healthz", "/mcp", "/mcp/legacy"} {
 		result := httptest.NewRecorder()
 		handler.ServeHTTP(result, httptest.NewRequest(http.MethodGet, route, nil))
 		if result.Header().Get("Content-Security-Policy") != "" || strings.Contains(result.Body.String(), index) {
 			t.Errorf("%s reached admin handler", route)
+		}
+		if route == "/healthz" && (result.Code != http.StatusOK || result.Body.String() != `{"status":"ok"}`) {
+			t.Errorf("GET /healthz = %d %q, want 200 {\"status\":\"ok\"}", result.Code, result.Body.String())
 		}
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,9 +22,9 @@ import (
 	"github.com/vitacore/vitacore/internal/app"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/internalapi"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/persona"
-	"github.com/vitacore/vitacore/internal/proxy"
 	"github.com/vitacore/vitacore/internal/store"
 )
 
@@ -38,7 +37,7 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
-func testConfig(t *testing.T, tenantID, upstreamURL string) config.Config {
+func testConfig(t *testing.T, tenantID string) config.Config {
 	t.Helper()
 	root := repoRoot(t)
 	// Load env from repo root if running from internal/e2e
@@ -71,7 +70,6 @@ func testConfig(t *testing.T, tenantID, upstreamURL string) config.Config {
 	}
 	cfg.TenantID = tenantID
 	cfg.PersonaRepoDir = filepath.Join(root, "persona-repo")
-	cfg.UpstreamOpenAIBaseURL = upstreamURL
 	cfg.MemoryAPIKey = ""
 	cfg.OAuthIssuer = "" // Exercise the local keyless transport independently of host OAuth settings.
 	cfg.AdminAPIKey = ""
@@ -83,13 +81,13 @@ func testConfig(t *testing.T, tenantID, upstreamURL string) config.Config {
 	return cfg
 }
 
-func setupIsolatedApp(t *testing.T, upstreamURL string) (*app.App, string) {
+func setupIsolatedApp(t *testing.T) (*app.App, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	tenantID := "test_e2e_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	cfg := testConfig(t, tenantID, upstreamURL)
+	cfg := testConfig(t, tenantID)
 	application, err := app.New(ctx, cfg, app.Options{})
 	if err != nil {
 		t.Fatalf("app.New failed (is PG18 up and migrated?): %v", err)
@@ -108,42 +106,27 @@ func setupIsolatedApp(t *testing.T, upstreamURL string) (*app.App, string) {
 	return application, tenantID
 }
 
-func chatRequestJSON(model string, messages []map[string]string, stream bool) []byte {
-	b, _ := json.Marshal(map[string]any{
-		"model":    model,
-		"messages": messages,
-		"stream":   stream,
-	})
-	return b
-}
-
 func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"收到，一切正常。"},"finish_reason":"stop"}]}`)
-	}))
-	defer upstream.Close()
+	application, tenantID := setupIsolatedApp(t)
+	srv := httptest.NewServer(application.HTTPHandler())
+	defer srv.Close()
 
-	application, tenantID := setupIsolatedApp(t, upstream.URL)
-	proxySrv := httptest.NewServer(application.HTTPHandler())
-	defer proxySrv.Close()
-
-	// Measure 25 proxy requests and verify added overhead P95 <= 150ms.
+	// Measure 25 /internal/recall requests and verify P95 <= 150ms.
 	latencies := make([]time.Duration, 0, 25)
 	for i := range 25 {
-		reqBody := chatRequestJSON("gpt-5", []map[string]string{
-			{"role": "user", "content": fmt.Sprintf("第 %d 轮延迟压测：检查系统状态。", i+1)},
-		}, false)
-		req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/v1/chat/completions", bytes.NewReader(reqBody))
+		reqBody, _ := json.Marshal(map[string]any{
+			"query":  fmt.Sprintf("第 %d 轮延迟压测：检查系统状态。", i+1),
+			"scopes": []string{"work"},
+			"mode":   "work_engineering",
+		})
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/internal/recall", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Session-Id", tenantID+"-ec1")
-		req.Header.Set("X-Memory-Diagnostics", "true")
 
 		start := time.Now()
 		resp, err := http.DefaultClient.Do(req)
 		elapsed := time.Since(start)
 		if err != nil {
-			t.Fatalf("proxy request %d failed: %v", i, err)
+			t.Fatalf("internal recall request %d failed: %v", i, err)
 		}
 		_, _ = io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -154,12 +137,12 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 	}
 	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
 	p95 := latencies[int(float64(len(latencies))*0.95)]
-	t.Logf("EC1 Proxy P95 latency (including local mock upstream): %v", p95)
+	t.Logf("EC1 /internal/recall P95 latency: %v", p95)
 	if p95 > 150*time.Millisecond {
 		t.Fatalf("EC1 failed: P95 latency %v exceeds 150ms", p95)
 	}
 
-	// Simulate PG outage (blackhole listener that accepts TCP and never responds) -> circuit breaker <= 200ms, HTTP 200.
+	// Simulate PG outage (blackhole listener that accepts TCP and never responds) -> circuit breaker <= 200ms, HTTP 200 degraded.
 	blackholeLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen blackhole: %v", err)
@@ -178,7 +161,7 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 		}
 	}()
 
-	downCfg := testConfig(t, tenantID, upstream.URL)
+	downCfg := testConfig(t, tenantID)
 	downCfg.DatabaseURL = fmt.Sprintf("postgres://pavo_app:invalid@%s/vitacore?sslmode=disable", blackholeLn.Addr().String())
 	downPool, err := store.NewPool(context.Background(), downCfg.DatabaseURL)
 	if err != nil {
@@ -188,38 +171,42 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 
 	downRetriever := memory.NewPGTRetriever(downPool, nil, 200*time.Millisecond)
 	downCompiler := persona.NewCompiler(nil, downCfg.PersonaRepoDir, tenantID)
-	downHandler := proxy.NewHandler(proxy.Dependencies{
-		Config:    downCfg,
-		Compiler:  downCompiler,
-		Retriever: downRetriever,
-		Defense:   memory.Defense{},
+	downHandler := internalapi.NewHandler(internalapi.Dependencies{
+		Config:           downCfg,
+		Retriever:        downRetriever,
+		Defense:          memory.Defense{},
+		Persona:          downCompiler,
+		DefaultTrustTier: core.TrustAssistantDerived,
 	})
-	downSrv := httptest.NewServer(downHandler.Routes())
+	downSrv := httptest.NewServer(downHandler)
 	defer downSrv.Close()
 
-	reqBody := chatRequestJSON("gpt-5", []map[string]string{
-		{"role": "user", "content": "PG 故障时是否还能正常对话？"},
-	}, false)
-	req, _ := http.NewRequest(http.MethodPost, downSrv.URL+"/v1/chat/completions", bytes.NewReader(reqBody))
+	reqBody, _ := json.Marshal(map[string]any{
+		"query":  "PG 故障时是否还能正常对话？",
+		"scopes": []string{"work"},
+		"mode":   "work_engineering",
+	})
+	req, _ := http.NewRequest(http.MethodPost, downSrv.URL+"/internal/recall", bytes.NewReader(reqBody))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Memory-Diagnostics", "true")
 
 	start := time.Now()
 	resp, err := http.DefaultClient.Do(req)
 	elapsed := time.Since(start)
 	if err != nil {
-		t.Fatalf("degraded proxy request failed: %v", err)
+		t.Fatalf("degraded recall request failed: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected HTTP 200 during PG outage, got %d (%s)", resp.StatusCode, string(body))
 	}
-	if resp.Header.Get("X-VitaCore-Degraded") != "true" {
-		t.Fatalf("expected X-VitaCore-Degraded=true, got %q", resp.Header.Get("X-VitaCore-Degraded"))
+	var parsed struct {
+		Packet struct {
+			Degraded bool `json:"degraded"`
+		} `json:"packet"`
 	}
-	if !strings.Contains(string(body), "收到，一切正常") {
-		t.Fatalf("expected upstream reply preserved, got %s", string(body))
+	if err := json.Unmarshal(body, &parsed); err != nil || !parsed.Packet.Degraded {
+		t.Fatalf("expected packet.degraded=true during PG outage, got err=%v body=%s", err, string(body))
 	}
 	t.Logf("EC1 PG-outage degraded response in %v", elapsed)
 	if elapsed > 350*time.Millisecond {
@@ -227,152 +214,8 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 	}
 }
 
-func TestEC2_TwentyRoundMixedLanguageDedup(t *testing.T) {
-	var round int
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		round++
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"id":"chatcmpl-%d","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"第%d轮ACK：PostgreSQL 18 测试通过。"},"finish_reason":"stop"}]}`, round, round)
-	}))
-	defer upstream.Close()
-
-	application, tenantID := setupIsolatedApp(t, upstream.URL)
-	var ingestMu sync.Mutex
-	var ingestCalls int
-	ingestDone := make(chan struct{}, 30)
-	h := proxy.NewHandler(proxy.Dependencies{
-		Config:    application.Cfg,
-		Compiler:  application.Persona,
-		Retriever: application.Memory,
-		Ingestor:  application.Memory,
-		Defense:   application.Defense,
-		OnIngestDone: func() {
-			ingestMu.Lock()
-			ingestCalls++
-			ingestMu.Unlock()
-			ingestDone <- struct{}{}
-		},
-	})
-	proxySrv := httptest.NewServer(h.Routes())
-	defer proxySrv.Close()
-
-	sessionID := "ec2-bilingual-20rounds"
-	history := make([]map[string]string, 0, 40)
-	for i := 1; i <= 20; i++ {
-		history = append(history, map[string]string{
-			"role":    "user",
-			"content": fmt.Sprintf("第%d轮对话：测试 VitaCore PG18 与 Go 1.26 中文去重逻辑 #%d。", i, i),
-		})
-		req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/v1/chat/completions", bytes.NewReader(chatRequestJSON("deepseek-chat", history, false)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Session-Id", sessionID)
-		req.Header.Set("X-Memory-Scope", "work")
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("round %d request failed: %v", i, err)
-		}
-		_, _ = io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("round %d status %d", i, resp.StatusCode)
-		}
-
-		select {
-		case <-ingestDone:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("round %d ingestion timed out", i)
-		}
-
-		history = append(history, map[string]string{
-			"role":    "assistant",
-			"content": fmt.Sprintf("第%d轮ACK：PostgreSQL 18 测试通过。", i),
-		})
-	}
-
-	var turnCount int
-	if err := application.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2 AND erased_at IS NULL`,
-		tenantID, sessionID).Scan(&turnCount); err != nil {
-		t.Fatalf("count turns: %v", err)
-	}
-	if turnCount != 40 {
-		t.Fatalf("EC2 failed: expected exactly 40 deduplicated turns across 20 cumulative rounds, got %d", turnCount)
-	}
-
-	var distinctHashes int
-	if err := application.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(DISTINCT turn_chain_hash) FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2`,
-		tenantID, sessionID).Scan(&distinctHashes); err != nil {
-		t.Fatalf("count distinct hashes: %v", err)
-	}
-	if distinctHashes != 40 {
-		t.Fatalf("EC2 failed: expected 40 distinct Chinese chain hashes, got %d", distinctHashes)
-	}
-}
-
-func TestEC3_MemoryBypassMode(t *testing.T) {
-	var mu sync.Mutex
-	var upstreamBodies []string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		upstreamBodies = append(upstreamBodies, string(b))
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"bypass-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
-	}))
-	defer upstream.Close()
-
-	application, tenantID := setupIsolatedApp(t, upstream.URL)
-	// Seed a fact to ensure bypass does NOT inject it either.
-	if _, err := application.Memory.RecordInsight(context.Background(), core.InsightInput{
-		TenantID: tenantID, ScopeDomain: "general", Summary: "秘密测试事实 BypassCheck", TrustTier: core.TrustUserExplicit,
-	}); err != nil {
-		t.Fatalf("seed insight: %v", err)
-	}
-
-	proxySrv := httptest.NewServer(application.HTTPHandler())
-	defer proxySrv.Close()
-
-	for i := range 5 {
-		req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/v1/chat/completions", bytes.NewReader(chatRequestJSON("gpt-5", []map[string]string{
-			{"role": "user", "content": fmt.Sprintf("BypassCheck 无痕第 %d 轮", i+1)},
-		}, false)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Memory-Bypass", "true")
-		req.Header.Set("X-Session-Id", "ec3-bypass-sess")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("bypass req %d: %v", i, err)
-		}
-		_, _ = io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("bypass status %d", resp.StatusCode)
-		}
-	}
-
-	time.Sleep(100 * time.Millisecond)
-
-	mu.Lock()
-	defer mu.Unlock()
-	for idx, body := range upstreamBodies {
-		if strings.Contains(body, "<vitacore_ephemeral") || strings.Contains(body, "秘密测试事实") {
-			t.Fatalf("EC3 failed: bypass round %d injected ephemeral/memory content: %s", idx, body)
-		}
-	}
-
-	var turns, jobs int
-	_ = application.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM conversation_turns WHERE tenant_id = $1`, tenantID).Scan(&turns)
-	_ = application.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM memory_jobs WHERE tenant_id = $1`, tenantID).Scan(&jobs)
-	if turns != 0 || jobs != 0 {
-		t.Fatalf("EC3 failed: expected 0 turns and 0 jobs in bypass mode, got turns=%d jobs=%d", turns, jobs)
-	}
-}
-
 func TestEC4_MemDriftWorkModeIsolation(t *testing.T) {
-	application, tenantID := setupIsolatedApp(t, "http://127.0.0.1:1")
+	application, tenantID := setupIsolatedApp(t)
 	ctx := context.Background()
 
 	if _, err := application.Memory.RecordInsight(ctx, core.InsightInput{
@@ -418,7 +261,7 @@ func TestEC4_MemDriftWorkModeIsolation(t *testing.T) {
 
 func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 	root := repoRoot(t)
-	cfg := testConfig(t, "bootstrap", "http://127.0.0.1:1")
+	cfg := testConfig(t, "bootstrap")
 	pool, err := store.NewPool(context.Background(), cfg.DatabaseURL)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
@@ -445,19 +288,6 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 		t.Fatalf("build pavo: %v\n%s", err, string(out))
 	}
 
-	// Mock upstream capturing injected prompt payloads.
-	var mu sync.Mutex
-	var captured []string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		captured = append(captured, string(b))
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"ec5-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"已记下你的架构偏好。"},"finish_reason":"stop"}]}`)
-	}))
-	defer upstream.Close()
-
 	// Find free port for pavo serve.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -469,8 +299,8 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 	procEnv := append(os.Environ(),
 		"PAVO_TENANT_ID="+tenantID,
 		"PAVO_PERSONA_REPO_DIR="+filepath.Join(root, "persona-repo"),
-		"PAVO_UPSTREAM_OPENAI_BASE_URL="+upstream.URL,
 		"PAVO_MEMORY_API_KEY=",
+		"PAVO_ADMIN_API_KEY=",
 		"PAVO_OAUTH_ISSUER=",
 		"PAVO_EMBEDDING_BASE_URL=",
 		"PAVO_EXTRACTION_BASE_URL=",
@@ -537,8 +367,7 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 		t.Fatalf("pavo serve did not become healthy; stderr:\n%s", serveLogs.String())
 	}
 
-	// 3. Connect to real `pavo mcp-stdio --trust admin` subprocess via official MCP SDK client
-	// to verify explicit user-approved insight sharing with `pavo serve` proxy.
+	// 3. Connect to real `pavo mcp-stdio --trust admin` subprocess via official MCP SDK client.
 	stdioCmd := exec.Command(binPath, "mcp-stdio", "--trust", "admin", "--tenant", tenantID)
 	stdioCmd.Dir = root
 	stdioCmd.Env = procEnv
@@ -563,70 +392,67 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 		t.Fatalf("mcp record_insight failed: err=%v res=%+v", err, resA)
 	}
 
-	// 3b. Read Fact A through `pavo serve` OpenAI proxy!
-	reqProxy1, _ := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/v1/chat/completions", bytes.NewReader(chatRequestJSON("gpt-5", []map[string]string{
-		{"role": "user", "content": "查询 Nebula-PG18 项目的代号信息"},
-	}, false)))
-	reqProxy1.Header.Set("Content-Type", "application/json")
-	reqProxy1.Header.Set("X-Session-Id", "ec5-proxy-sess-1")
-	reqProxy1.Header.Set("X-Memory-Scope", "work")
-	reqProxy1.Header.Set("X-Persona-Mode", "work_engineering")
-	resp1, err := http.DefaultClient.Do(reqProxy1)
+	// 3b. Read Fact A through `pavo serve` POST /internal/recall.
+	recallBody, _ := json.Marshal(map[string]any{
+		"query":  "查询 Nebula-PG18 项目的代号信息",
+		"scopes": []string{"work"},
+		"mode":   "work_engineering",
+	})
+	reqRecall, _ := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/internal/recall", bytes.NewReader(recallBody))
+	reqRecall.Header.Set("Content-Type", "application/json")
+	resp1, err := http.DefaultClient.Do(reqRecall)
 	if err != nil {
-		t.Fatalf("proxy read Fact A failed: %v", err)
+		t.Fatalf("internal recall Fact A failed: %v", err)
 	}
-	_, _ = io.ReadAll(resp1.Body)
+	body1, _ := io.ReadAll(resp1.Body)
 	resp1.Body.Close()
-
-	mu.Lock()
-	firstCaptured := ""
-	if len(captured) > 0 {
-		firstCaptured = captured[0]
-	}
-	mu.Unlock()
-	if !strings.Contains(firstCaptured, "项目核心代号是 Nebula-PG18") {
-		t.Fatalf("EC5 failed: Fact A written by mcp-stdio was not injected by pavo serve proxy. captured=%s", firstCaptured)
+	if resp1.StatusCode != http.StatusOK || !strings.Contains(string(body1), "项目核心代号是 Nebula-PG18") {
+		t.Fatalf("EC5 failed: Fact A written by mcp-stdio was not recalled via /internal/recall. status=%d body=%s", resp1.StatusCode, string(body1))
 	}
 
-	// 3c. Write Fact B via `pavo serve` OpenAI proxy, let `pavo worker` extract it, then read via `pavo mcp-stdio`!
-	reqProxy2, _ := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/v1/chat/completions", bytes.NewReader(chatRequestJSON("gpt-5", []map[string]string{
-		{"role": "user", "content": "请记住：我们生产库选型是 AuroraVector18"},
-	}, false)))
-	reqProxy2.Header.Set("Content-Type", "application/json")
-	reqProxy2.Header.Set("X-Session-Id", "ec5-proxy-sess-2")
-	reqProxy2.Header.Set("X-Memory-Scope", "work")
-	reqProxy2.Header.Set("X-Persona-Mode", "work_engineering")
-	resp2, err := http.DefaultClient.Do(reqProxy2)
+	// 3c. Write Fact B via `pavo serve` POST /internal/ingest, let `pavo worker` extract it, then read via `pavo mcp-stdio`!
+	ingestBody, _ := json.Marshal(map[string]any{
+		"session_id":   "ec5-ingest-sess-2",
+		"scope_domain": "work",
+		"channel":      "test",
+		"user_text":    "请记住：我们生产库选型是 AuroraVector18",
+	})
+	reqIngest, _ := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/internal/ingest", bytes.NewReader(ingestBody))
+	reqIngest.Header.Set("Content-Type", "application/json")
+	resp2, err := http.DefaultClient.Do(reqIngest)
 	if err != nil {
-		t.Fatalf("proxy write Fact B failed: %v", err)
+		t.Fatalf("internal ingest Fact B failed: %v", err)
 	}
-	_, _ = io.ReadAll(resp2.Body)
+	body2, _ := io.ReadAll(resp2.Body)
 	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("internal ingest Fact B status=%d body=%s", resp2.StatusCode, string(body2))
+	}
 
 	// Poll `pavo mcp-stdio` recall_memory until worker extracts Fact B (max 8s).
 	foundB := false
 	for range 40 {
-			resB, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-				Name: "recall_memory",
-				Arguments: map[string]any{
-					"query":  "AuroraVector18",
-					"scopes": []string{"work"},
-					"mode":   "work_engineering",
-				},
-			})
-			if err == nil && !resB.IsError {
-				raw, _ := json.Marshal(resB.StructuredContent)
-				if strings.Contains(string(raw), "AuroraVector18") && len(resB.Content) >= 1 {
-					if tc, ok := resB.Content[0].(*mcp.TextContent); ok && strings.Contains(tc.Text, "AuroraVector18") {
-						foundB = true
-						break
-					}
+		resB, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "recall_memory",
+			Arguments: map[string]any{
+				"query":  "AuroraVector18",
+				"scopes": []string{"work"},
+				"mode":   "work_engineering",
+			},
+		})
+		if err == nil && !resB.IsError {
+			raw, _ := json.Marshal(resB.StructuredContent)
+			if strings.Contains(string(raw), "AuroraVector18") && len(resB.Content) >= 1 {
+				if tc, ok := resB.Content[0].(*mcp.TextContent); ok && strings.Contains(tc.Text, "AuroraVector18") {
+					foundB = true
+					break
 				}
 			}
+		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	if !foundB {
-		t.Fatalf("EC5 failed: Fact B written via pavo serve and processed by pavo worker was not recalled via pavo mcp-stdio.\nworker stderr:\n%s", workerLogs.String())
+		t.Fatalf("EC5 failed: Fact B written via /internal/ingest and processed by pavo worker was not recalled via pavo mcp-stdio.\nworker stderr:\n%s", workerLogs.String())
 	}
 
 	// 4. Verify `pavo recall` CLI also sees Fact B.
@@ -639,7 +465,7 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 	}
 
 	// 5. Verify `pavo forget --session` CLI cleans up session.
-	forgetCmd := exec.Command(binPath, "forget", "--tenant", tenantID, "--session", "ec5-proxy-sess-2", "--json")
+	forgetCmd := exec.Command(binPath, "forget", "--tenant", tenantID, "--session", "ec5-ingest-sess-2", "--json")
 	forgetCmd.Dir = root
 	forgetCmd.Env = procEnv
 	forgetOut, err := forgetCmd.CombinedOutput()

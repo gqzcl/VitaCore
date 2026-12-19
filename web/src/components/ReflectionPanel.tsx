@@ -49,7 +49,7 @@ export function ReflectionPanel({ ctx }: { ctx: VitaCtx }) {
       </div>
       <div className="recall-controls">
         <RangeInputs ctx={ctx} fields={fields} change={setFields} reflection />
-        <button type="button" className="stage-btn" disabled={busy || !topic.trim() || ctx.source.kind === 'specimen'}
+        <button type="button" className="stage-btn" disabled={busy || !topic.trim()}
           onClick={() => {
             try {
               searchOptions(fields);

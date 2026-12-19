@@ -8,11 +8,6 @@ export const DREAM_STATUS_ZH: Record<string, string> = {
   partial_applied: '已部分批准',
   discarded: '已驳回',
   rolled_back: '已回滚',
-  // Specimen compatibility values
-  awaiting_review: '等待审阅',
-  accepted: '已全部批准',
-  partially_accepted: '已部分批准',
-  rejected: '已驳回',
 };
 
 export const DREAM_ACTION_ZH: Record<string, string> = {
@@ -23,11 +18,6 @@ export const DREAM_ACTION_ZH: Record<string, string> = {
   upsert_mental_model: '创建或更新心智模型',
   promote_l1_edge: '晋升 L1 事实边',
   lifecycle_demote: '生命周期降级',
-  // Specimen compatibility values
-  merge_episodes: '合并重复情景',
-  create_rule: '蒸馏 L3 规则',
-  update_mental_model: '更新心智模型',
-  archive_episode: '遗忘沉底归档',
 };
 
 export const DREAM_DECISION_ZH: Record<string, string> = {
@@ -51,19 +41,19 @@ export function isRunningRunStatus(status: string | undefined): boolean {
 }
 
 export function isReviewableRunStatus(status: string | undefined): boolean {
-  return status === 'staged' || status === 'awaiting_review';
+  return status === 'staged';
 }
 
 export function isAppliedRunStatus(status: string | undefined): boolean {
-  return status === 'applied' || status === 'accepted';
+  return status === 'applied';
 }
 
 export function isPartialAppliedRunStatus(status: string | undefined): boolean {
-  return status === 'partial_applied' || status === 'partially_accepted';
+  return status === 'partial_applied';
 }
 
 export function isDiscardedRunStatus(status: string | undefined): boolean {
-  return status === 'discarded' || status === 'rejected';
+  return status === 'discarded';
 }
 
 export function isRolledBackRunStatus(status: string | undefined): boolean {

@@ -57,7 +57,7 @@ function makeProposal(overrides: Partial<DreamProposalView> = {}): DreamProposal
 }
 
 describe('dreamRoom status, action, risk, and decision mappings', () => {
-  it('maps all real backend statuses and specimen statuses accurately', () => {
+  it('maps all real backend statuses accurately', () => {
     expect(formatDreamStatus('running')).toBe('整理中');
     expect(formatDreamStatus('staged')).toBe('等待审阅');
     expect(formatDreamStatus('applied')).toBe('已全部批准');
@@ -65,14 +65,7 @@ describe('dreamRoom status, action, risk, and decision mappings', () => {
     expect(formatDreamStatus('discarded')).toBe('已驳回');
     expect(formatDreamStatus('rolled_back')).toBe('已回滚');
 
-    // Specimen compatibility
-    expect(formatDreamStatus('awaiting_review')).toBe('等待审阅');
-    expect(formatDreamStatus('accepted')).toBe('已全部批准');
-    expect(formatDreamStatus('partially_accepted')).toBe('已部分批准');
-    expect(formatDreamStatus('rejected')).toBe('已驳回');
-
     expect(isReviewableRunStatus('staged')).toBe(true);
-    expect(isReviewableRunStatus('awaiting_review')).toBe(true);
     expect(isReviewableRunStatus('running')).toBe(false);
     expect(isReviewableRunStatus('applied')).toBe(false);
     expect(isReviewableRunStatus('discarded')).toBe(false);

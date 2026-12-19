@@ -1519,10 +1519,6 @@ func toCoreRecordFromRow(r sqlcgen.GetKBRecordByIDRow) core.KBRecord {
 	}
 }
 
-func toCoreRecordFromInsert(r sqlcgen.InsertKBRecordRow) core.KBRecord {
-	return toCoreRecordFromRow(sqlcgen.GetKBRecordByIDRow(r))
-}
-
 func toCoreRecordFromUpdate(r sqlcgen.UpdateKBRecordRow) core.KBRecord {
 	return toCoreRecordFromRow(sqlcgen.GetKBRecordByIDRow(r))
 }

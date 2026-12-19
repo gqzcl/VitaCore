@@ -131,14 +131,6 @@ INSERT INTO retrieval_audit_logs (
     $6, $7, $8, $9, $10, $11
 );
 
--- name: UpdateRetrievalAuditCacheTokens :exec
-UPDATE retrieval_audit_logs
-SET
-    cache_read_tokens  = COALESCE(sqlc.narg(cache_read_tokens)::INT, cache_read_tokens),
-    cache_write_tokens = COALESCE(sqlc.narg(cache_write_tokens)::INT, cache_write_tokens)
-WHERE tenant_id = $1
-  AND request_id = $2;
-
 -- name: SearchRelevantMentalModels :many
 SELECT model_page_id, scope_domain, topic_slug, title, markdown_content, updated_at
 FROM mental_models

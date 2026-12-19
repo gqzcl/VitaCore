@@ -24,6 +24,7 @@ interface SystemDrawerProps {
   open: boolean;
   client: VitaCoreMcpClient;
   source: VitaSource;
+  connected: boolean;
   mode: PersonaMode;
   health: { ok: boolean; latencyMs: number } | null;
   tenantOverride: string;
@@ -31,7 +32,7 @@ interface SystemDrawerProps {
   onNamesSaved: () => void;
   onTenantChange: (t: string) => void;
   onConnectLive: (key: string, remember: boolean) => Promise<void>;
-  onSwitchSpecimen: () => void;
+  onDisconnect: () => void;
   onRefreshHealth: () => void;
   onOpenCanon?: (tab: 'masks' | 'overview' | 'persona' | 'tools') => void;
   onClose: () => void;
@@ -42,13 +43,14 @@ export function SystemDrawer(props: SystemDrawerProps) {
     open,
     client,
     source,
+    connected,
     mode,
     health,
     tenantOverride,
     capabilities,
     onTenantChange,
     onConnectLive,
-    onSwitchSpecimen,
+    onDisconnect,
     onRefreshHealth,
     onOpenCanon,
     onClose,
@@ -145,7 +147,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
         <header className="drawer-head">
           <div>
             <div className="eyebrow">系统连接 · MCP 2026-07-28 &amp; 诊断</div>
-            <h3>{source.kind === 'live' ? '已接入 pavo' : '当前运行于样本记忆'}</h3>
+            <h3>{connected ? '已接入 pavo' : '未连接 pavo'}</h3>
           </div>
           <button type="button" className="btn-ghost" onClick={onClose}>
             关闭
@@ -155,7 +157,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
         <section className="drawer-sec">
           <div className="sec-mini-h">
             <span>管理台凭据</span>
-            {source.kind === 'live' && (
+            {connected && (
               <span className={`badge ${capabilities.isAdmin ? 'ok' : ''}`}>
                 {capabilities.isAdmin
                   ? `人类管理员 · ${capabilities.tools.length} 工具`
@@ -166,7 +168,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
           {usesAccessSession() ? <>
             <p className="small">通过 Cloudflare Access 验证身份，自动连接 pavo。管理员密钥保留在服务器上。</p>
             <div className="drawer-row-end">
-              {source.kind !== 'live' && <button className="btn-ink" onClick={() => window.location.reload()}>重新连接</button>}
+              {!connected && <button className="btn-ink" onClick={() => window.location.reload()}>重新连接</button>}
               <a className="link" href="/cdn-cgi/access/logout">退出 Access 登录</a>
             </div>
           </> : <>
@@ -183,7 +185,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
               onChange={(e) => setKeyInput(e.target.value)}
             />
             <button type="submit" className="btn-ink" disabled={connBusy}>
-              {connBusy ? '握手中…' : source.kind === 'live' ? '更新 Key' : '连接 pavo'}
+              {connBusy ? '握手中…' : connected ? '更新 Key' : '连接 pavo'}
             </button>
           </form>
           {canRememberCredential() && (
@@ -193,24 +195,24 @@ export function SystemDrawer(props: SystemDrawerProps) {
             </label>
           )}
           {connErr && <p className="err">{connErr}</p>}
-          {source.kind === 'live' && (
+          {connected && (
             <div className="drawer-row-end">
               <button type="button" className="link" onClick={() => {
                   try {
-                    onSwitchSpecimen();
+                    onDisconnect();
                     setRemember(false);
                   } catch {
                     setConnErr('浏览器无法移除已保存的凭据。');
                   }
                 }}>
-                断开并切回样本记忆
+                断开连接
               </button>
             </div>
           )}
           </>}
         </section>
 
-        {source.kind === 'live' && capabilities.isAdmin ? (
+        {connected && capabilities.isAdmin ? (
           <>
             {!tenantOverride && <ParticipantSettings client={client} onSaved={props.onNamesSaved} />}
             <ExtractionSettings client={client} />
@@ -239,9 +241,9 @@ export function SystemDrawer(props: SystemDrawerProps) {
             <div>
               <small>POST /mcp 握手</small>
               <b>
-                {source.kind === 'live'
+                {connected
                   ? `${capabilities.init?.serverInfo?.name ?? 'pavo'} (${capabilities.init?.protocolVersion ?? '—'})`
-                  : '样本模式未握手'}
+                  : '未握手'}
               </b>
             </div>
           </div>
@@ -253,7 +255,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
             <span className="mono small">{legacyStatus || '兼容有状态会话端点（Mcp-Session-Id）'}</span>
           </div>
 
-          {source.kind === 'live' && (
+          {connected && (
             <div className="tenant-row">
               <label htmlFor="tenant-override">租户覆写 (仅管理员)</label>
               <div className="drawer-form">
@@ -277,7 +279,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
             </div>
           )}
 
-          {source.kind === 'live' && capabilities.tools.length > 0 && (
+          {connected && capabilities.tools.length > 0 && (
             <div className="tools-fold">
               <button type="button" className="link" onClick={() => setShowTools((v) => !v)}>
                 {showTools ? '收起' : '展开'}已暴露工具与资源 ({capabilities.tools.length} 工具 · {capabilities.resources.length} 资源 · {capabilities.templates.length} 模板)

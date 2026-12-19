@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/oauth"
 	"github.com/vitacore/vitacore/internal/persona"
-	"github.com/vitacore/vitacore/internal/proxy"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/vault"
 	"github.com/vitacore/vitacore/web"
@@ -36,7 +36,6 @@ type App struct {
 	Persona     *persona.Compiler
 	Extractor   memory.Extractor
 	Worker      *memory.Worker
-	Proxy       *proxy.Handler
 	MCPHTTP     *mcp.Server
 	MCPStdio    *mcp.Server
 	InternalAPI *internalapi.Handler
@@ -129,14 +128,6 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		}
 	}
 
-	proxyHandler := proxy.NewHandler(proxy.Dependencies{
-		Config:    cfg,
-		Compiler:  compiler,
-		Retriever: memSvc,
-		Ingestor:  memSvc,
-		Defense:   memory.Defense{},
-	})
-
 	mcpHTTP := mcp.NewServer(mcp.Dependencies{
 		Config:           cfg,
 		Pool:             pool,
@@ -190,7 +181,6 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Persona:     compiler,
 		Extractor:   extractor,
 		Worker:      worker,
-		Proxy:       proxyHandler,
 		MCPHTTP:     mcpHTTP,
 		MCPStdio:    mcpStdio,
 		InternalAPI: internalHandler,
@@ -206,14 +196,14 @@ func (a *App) Close() {
 	}
 }
 
-// HTTPHandler routes the proxy, MCP, health check and admin console.
+// HTTPHandler routes MCP, health check, internal API, vault, and admin console.
 func (a *App) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/vault/", vault.New(a.Pool, a.Cfg.TenantID, a.Cfg.OAuthIssuer, a.Cfg.AdminAPIKey))
-	mux.Handle("/v1/chat/completions", a.Proxy)
-	mux.Handle("/v1/responses", a.Proxy)
-	mux.Handle("/anthropic/v1/messages", a.Proxy)
-	mux.Handle("/healthz", a.Proxy)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	})
 	mcpHandler := a.MCPHTTP.HTTPHandler()
 	mux.Handle("/mcp", oauth.Mount(mux, a.Cfg, a.Pool, mcpHandler))
 	mux.Handle("/mcp/legacy", mcpHandler)

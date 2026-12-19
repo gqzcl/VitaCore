@@ -34,13 +34,6 @@ SET one_sentence_sum = $3
 WHERE tenant_id = $1
   AND turn_id = $2;
 
--- name: CountSessionTurns :one
-SELECT COUNT(*)
-FROM conversation_turns
-WHERE tenant_id = $1
-  AND session_id = $2
-  AND erased_at IS NULL;
-
 -- name: EraseTurnsBySession :execrows
 UPDATE conversation_turns
 SET
@@ -146,30 +139,3 @@ SET
 WHERE tenant_id = $1
   AND payload->>'session_id' = sqlc.arg(session_id)::TEXT
   AND status IN ('pending', 'leased');
-
--- name: CountJobsByTenant :one
-SELECT COUNT(*)
-FROM memory_jobs
-WHERE tenant_id = $1;
-
--- name: InsertProxyBypassFingerprint :exec
-INSERT INTO proxy_bypass_fingerprints (
-    tenant_id, session_id, turn_fingerprint
-) VALUES (
-    $1, $2, $3
-)
-ON CONFLICT (tenant_id, session_id, turn_fingerprint) DO NOTHING;
-
--- name: ListProxyBypassFingerprints :many
-SELECT turn_fingerprint
-FROM proxy_bypass_fingerprints
-WHERE tenant_id = $1
-  AND session_id = $2
-ORDER BY created_at DESC
-LIMIT $3;
-
--- name: DeleteProxyBypassFingerprint :exec
-DELETE FROM proxy_bypass_fingerprints
-WHERE tenant_id = $1
-  AND session_id = $2
-  AND turn_fingerprint = $3;
