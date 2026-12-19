@@ -1,37 +1,34 @@
 ---
 name: vitacore-practices
-description: Manage VitaCore habits, evidence-backed practice trials, and safe browser-encrypted Vault requests over MCP without exposing credentials or mutating L0 persona.
+description: Use VitaCore to change briefing reminders, test an assistant habit against real outcomes, or request a private Vault link for credential entry, viewing or GitHub verification.
 metadata:
   category: practices-and-vault
   provider: vitacore
 ---
 
-# VitaCore Habits, Practice Trials, and Vault Workflow
+# VitaCore practices and Vault
 
-Use this workflow to inspect or tune curated habits, run time-boxed habit trials backed by real observations, or initiate secure Vault links when credentials are involved.
+## Choose the task
 
-## 1. Curated Habits (`set_practice`)
+- **Private credentials** — Go straight to [Vault operations](references/vault-operations.md). Use `vault_request`. Never collect credentials in chat or open a Vault link yourself.
+- **A user preference or one-time exception** — Use `recall_memory` and the `vitacore-memory` workflow. Keep one-time exceptions tied to the original situation.
+- **A built-in reminder for future briefings** — Use `set_practice` below. This changes the reminder across the tenant. L0 remains human-owned.
+- **A method to try in one domain** — Use `practice_trial`. Read [trial states and evidence](references/trials.md) before starting, observing or reviewing a trial.
 
-1. Inspect current habit revisions via `vitacore_read({"action": "memory_briefing", "params": {}})`.
-2. Use `expected_revision: 0` if unset, or the current `revision` returned by `memory_briefing`.
-3. Validate with `vitacore_guide`, then apply via `vitacore_write({"action": "set_practice", "params": {"habit": "...", "intensity": "...", "expected_revision": 0}})`:
-   - `habit`: `continuity`, `evidence`, or `curation`
-   - `intensity`: `brief`, `guided`, or `off`
-4. On revision conflict, re-read `memory_briefing` before deciding whether to retry.
+In the compact catalog, route `set_practice`, `practice_trial` and `vault_request` through `vitacore_write`. Use `vitacore_guide` with the same `action` and `params` to check a draft without executing it. Where a named tool is listed directly, pass only its parameters.
 
-## 2. Time-Boxed Habit Trials (`practice_trial`)
+## Read before changing a habit
 
-1. Check `practice_trials` in `memory_briefing` first (at most 2 active/review/kept trials per `scope_domain`).
-2. Start a trial (`1` to `30` days) with `operation: "start"`, `scope_domain`, `occasion` (`resume`, `decision`, `finish`, `correction`), `method` (`check_context`, `verify_result`, `seek_exception`, `review_impression`, `find_thread`), `days`, and `expected_revision`.
-3. After genuinely applying the method, record an evidence node (`memory` or `lesson` in the same domain, eligible for explicit mention) and submit `operation: "observe"` with `result` (`helpful`, `mixed`, `unhelpful`) and `evidence_id`. Never log synthetic observations.
-4. When a trial expires to `review`, check outcomes and counterexamples, then call `keep` (requires at least one still-visible `helpful` observation in the current round), `adjust`, or `drop`.
+Call `vitacore_read({"action":"memory_briefing","params":{}})` without a dated topic. If the session has work tools, include `"has_work_tools":true` in `params`. Startup can hide disabled reminders and a historical briefing omits trials. Check visible scopes, settings and trial revisions. If the relevant section is unavailable, defer changes until you can read it. Preserve the active mode and scope boundaries.
 
-## 3. Vault Requests (`vault_request`)
+## Set a built-in reminder
 
-Whenever a user needs to store, view, or verify a secret/credential:
+Choose `continuity` to resume an earlier thread, `evidence` to check a lesson against outcomes, or `curation` to review archive suggestions. Choose `brief` for a cue, `guided` for steps, or `off` to silence it. Skip writes when the setting already matches.
 
-1. Never ask the user to paste passwords, API keys, tokens, or private keys into chat, memory, or KB archives.
-2. Call `vitacore_write({"action": "vault_request", "params": {"operation": "add"}})` (or `list`, `open`, `github`, `status` as needed).
-3. Hand the returned private URL verbatim to the user. Never open, inspect, automate, or submit the Vault page on the user's behalf.
+If the briefing shows `evidence · off · v2`, this `vitacore_write` example enables guided steps.
 
-For the full Vault operation table and isolation rules, read `references/vault-operations.md`.
+```json
+{"action":"set_practice","params":{"habit":"evidence","intensity":"guided","expected_revision":2}}
+```
+
+Use revision `0` only for a previously unset habit. Confirm the returned habit, intensity and new revision. On conflict, reread the briefing and reconcile the change before retrying.

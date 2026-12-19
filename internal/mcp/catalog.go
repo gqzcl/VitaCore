@@ -36,9 +36,9 @@ var agentActions = map[string]actionSpec{
 	"bootstrap_session": {"", `{}`},
 	"recall_memory":     {"", `{"query":"上次部署决定","include_graveyard":true}`},
 	"record_insight":    {"", `{"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"}`},
-	"update_memory":     {"", `{"memory_id":"<recalled-id>","new_content":"部署后同时验证网关和后台任务。"}`},
+	"update_memory":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","new_content":"仅本次部署需额外检查后台任务。","reason":"明确为一次性例外"}`},
 	"commit_memory":     {"", `{"session_id":"<stable-session-id>","turns":[{"role":"user","content":"<original message>"}]}`},
-	"memory_forget":     {"", `{"memory_id":"<recalled-id>","reason":"用户明确要求永久遗忘"}`},
+	"memory_forget":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","reason":"用户明确要求永久遗忘"}`},
 	"kb_search":         {"", `{"query":"部署流程","limit":5}`},
 	"kb_get_record":     {"", `{"record_code":"TECH-0001"}`},
 
@@ -55,7 +55,7 @@ var agentActions = map[string]actionSpec{
 	"kb_create_record":    {writeTool, `{"category_slug":"tech","title":"网关部署验收","summary":"部署后验证服务可用性","body_markdown":"## 验收步骤\n请求 /healthz，记录响应与版本。仅凭进程状态无法确认服务可用。"}`},
 	"kb_update_record":    {writeTool, `{"record_code":"TECH-0001","expected_version":1,"summary":"部署后验证健康端点和静态资源。","change_note":"补充验收范围"}`},
 	"kb_append_entry":     {writeTool, `{"record_code":"TECH-0001","entry_kind":"milestone","entry_text":"测试环境首次通过健康检查，生产环境待验证。"}`},
-	"propose_memory_edit": {writeTool, `{"target_table":"memory_episodes","target_id":"<recalled-id>","proposed_change":{"summary_text":"<correction>"},"reason":"需要人工复核"}`},
+	"propose_memory_edit": {writeTool, `{"target_table":"memory_episodes","target_id":"00000000-0000-4000-8000-000000000001","proposed_change":{"summary_text":"<correction>"},"reason":"需要人工复核"}`},
 	"reflect_synthesis":   {writeTool, `{"topic":"部署","read_only":true}`},
 	"dream_trigger":       {writeTool, `{}`},
 
@@ -122,26 +122,30 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 
 type actionInput struct {
 	Action string          `json:"action"`
-	Params json.RawMessage `json:"params" jsonschema:"Action arguments as an object. Use vitacore_guide for the schema."`
+	Params json.RawMessage `json:"params" jsonschema:"Inner arguments only. See vitacore_guide(action)."`
 }
 
 type guideInput struct {
-	Action string          `json:"action,omitempty" jsonschema:"An operation such as kb_update_record. Omit to list the available operations."`
-	Params json.RawMessage `json:"params,omitempty" jsonschema:"Optional draft to validate without executing. Never include credentials."`
+	Action string          `json:"action,omitempty" jsonschema:"Operation name for schema and example."`
+	Params json.RawMessage `json:"params,omitempty" jsonschema:"Draft arguments for action. No credentials."`
+	Skill  string          `json:"skill,omitempty" jsonschema:"Built-in workflow instead of action."`
+	File   string          `json:"file,omitempty" jsonschema:"Relative reference from skill. Default SKILL.md."`
 }
 
 func (s *Server) registerAgentCatalog() {
 	guide := s.tool(&mcp.Tool{Name: guideTool,
-		Description: "Find the right operation. With action, get its exact params schema, usage and example. Add params to check a draft without executing it.",
+		Description: "Use {} for the task map. Pass skill for a workflow, or action for its tool, schema and example. Add params to check a draft without executing.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
-		InputSchema: rawJSONSchema[guideInput](&jsonschema.Schema{Type: "object"}),
+		InputSchema: applyEnumProps(rawJSONSchema[guideInput](&jsonschema.Schema{Type: "object"}), map[string]enumProperty{
+			"skill": {values: []any{"vitacore-memory", "vitacore-kb", "vitacore-practices"}},
+		}),
 	})
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "Inspect memory graphs, past failures, consolidation, archive categories, history, links, proposals or exports. Use vitacore_guide({action}) for params.",
-		writeTool:  "Use vault_request to get a private input link. Never collect credentials in chat. Search and read before writing a self-contained archive. Create a distinct topic, update with expected_version or append a dated milestone. For schema, evidence rules and examples call vitacore_guide({action}). Also stages edits, synthesis or consolidation.",
-		manageTool: "Change archive links, trash, restore or roll back a record on request. Inspect history before rollback. Check vitacore_guide({action}) for params.",
+		readTool:   "After recall, trace memory_timeline by anchor_id or query_graph by entity. Read memory_briefing for habit revisions. For KB versions use kb_record_history. See vitacore_guide(action).",
+		writeTool:  "Use vitacore_guide(action) before a grouped write. After kb_get_record, update with expected_version or append a dated entry. Also handles links between memories, habits, reflect_synthesis (read_only=true for analysis) and vault_request (no credentials).",
+		manageTool: "On request, change KB links, trash or restore a dossier, or roll back after kb_record_history. Check the receipt for pending review.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})
 		for _, key := range slices.Sorted(maps.Keys(agentActions)) {
@@ -158,30 +162,17 @@ func (s *Server) registerAgentCatalog() {
 
 func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput) (*mcp.CallToolResult, any, error) {
 	var b strings.Builder
+	if in.Skill != "" {
+		return s.guideSkill(in)
+	}
+	if in.File != "" {
+		return nil, nil, errors.New("supply skill with file")
+	}
 	if in.Action == "" {
 		if len(in.Params) > 0 {
 			return nil, nil, errors.New("supply action with params to check a draft")
 		}
-		b.WriteString("# VitaCore\n\n直接调用常用工具。分组操作传入 {action,params}。用 vitacore_guide({\"action\":\"kb_update_record\"}) 获取示例。")
-		names := slices.Sorted(maps.Keys(agentActions))
-		routes := make(map[string]string, len(names))
-		for _, route := range []string{"", readTool, writeTool, manageTool} {
-			title := route
-			if title == "" {
-				title = "直接调用"
-			}
-			fmt.Fprintf(&b, "\n\n## %s\n", title)
-			for _, name := range names {
-				if agentActions[name].route == route {
-					routes[name] = route
-					if route == "" {
-						routes[name] = name
-					}
-					writeMarkdownBullet(&b, name+" · "+toolDocsRegistry[name].TitleZH)
-				}
-			}
-		}
-		return textResult(b.String()), map[string]any{"routes": routes}, nil
+		return workflowMap()
 	}
 	spec, ok := agentActions[in.Action]
 	if !ok {
@@ -198,18 +189,39 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 	if custom, ok := s.toolOverride(in.Action); ok {
 		desc = custom
 	}
-	tool, example := in.Action, spec.example
+	tool, example := agentEntry(in.Action), spec.example
 	if spec.route != "" {
-		tool = spec.route
 		example = fmt.Sprintf(`{"action":%q,"params":%s}`, in.Action, spec.example)
 	}
-	fmt.Fprintf(&b, "## %s · %s\n\n%s\n\n%s\n\n调用 %s", in.Action, toolDocsRegistry[in.Action].TitleZH, desc, toolDocsRegistry[in.Action].WhenToUseZH, tool)
-	writeCodeBlock(&b, "json", example)
+	skill, related := relatedActions(in.Action)
+	doc := toolDocsRegistry[in.Action]
+	fmt.Fprintf(&b, "## %s · %s\n\n%s\n\n%s", in.Action, doc.TitleZH, desc, doc.WhenToUseZH)
+	if len(in.Params) > 0 {
+		if spec.route == "" {
+			fmt.Fprintf(&b, "\n\n如需执行，直接把原 params 对象传给 %s。", tool)
+		} else {
+			fmt.Fprintf(&b, "\n\n如需执行，把原 {action,params} 传给 %s。", tool)
+		}
+	} else {
+		fmt.Fprintf(&b, "\n\n调用 %s · 示例中的编号、版本和内容请换成实际值", tool)
+		writeCodeBlock(&b, "json", example)
+	}
+	fmt.Fprintf(&b, "\n\n完整流程 vitacore_guide({\"skill\":%q})", skill)
+	if len(related) > 0 {
+		b.WriteString("\n\n相关操作（按需选择）\n")
+		for _, name := range related {
+			entry := agentEntry(name)
+			if entry == name {
+				entry = "直接调用"
+			}
+			writeMarkdownBullet(&b, toolDocsRegistry[name].TitleZH+" · "+entry+" · "+name)
+		}
+	}
 	data, err := json.Marshal(schema)
 	if err != nil {
 		return nil, nil, err
 	}
 	b.WriteString("\n\n参数结构")
 	writeCodeBlock(&b, "json", string(data))
-	return textResult(b.String()), map[string]any{"action": in.Action, "tool": tool, "example": json.RawMessage(example), "input_schema": schema, "checked": len(in.Params) > 0}, nil
+	return textResult(b.String()), map[string]any{"action": in.Action, "tool": tool, "example": json.RawMessage(example), "input_schema": schema, "checked": len(in.Params) > 0, "skill": skill, "related_actions": related}, nil
 }

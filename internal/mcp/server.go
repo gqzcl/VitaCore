@@ -184,23 +184,23 @@ func NewServer(deps Dependencies) *Server {
 	s.mcpServer.AddReceivingMiddleware(s.receive)
 	registerTool(s, &mcp.Tool{
 		Name:        "recall_memory",
-		Description: "Retrieve scoped facts, silent hints and graveyard warnings. For history use '上周 部署', 'last week deployment', or a time_window with a topic or 'timeline'. Omit mode unless switching; use kb_search for project documents.",
+		Description: "Before answering about past decisions, preferences or shared work, search a topic or date range. Retry a miss with the exact term. Follow archive codes with kb_get_record. Keep silent hints private.",
 		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.recallMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "record_insight",
-		Description: "Remember a grounded fact, experience or lesson. Recall first to avoid duplicates. Fact conflicts require review. Use KB tools for standalone reference documents.",
+		Description: "Save one durable insight after recall. Use kind=event for a milestone, fact for a triple. Reuse the source session_id. Check trust and ID, then verify by recall. For corrections use update_memory.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
-			"kind":               {description: "memory (standalone conclusion), fact (grounded triple), event (shared experience), lesson (reusable method), or impression (tentative view of owner, include basis and limits). For documents use kb_search/KB tools.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
+			"kind":               {description: "memory for a conclusion, fact for a triple, event for an experience, lesson for a tested method, impression for a tentative view with limits.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
-			"mention_policy":     {description: "Default explicit_ask_only. Use proactive_ok if safe to bring up unprompted; implicit_only for silent use.", values: []any{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}},
+			"mention_policy":     {description: "Default explicit_ask_only. Reserve proactive_ok for safe unprompted mention.", values: []any{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.recordInsight)
 	registerTool(s, &mcp.Tool{
 		Name:        "update_memory",
-		Description: "Directly update or supersede an existing recalled memory (episode or fact edge) by memory_id when the user changes preferences, updates status, or corrects an outdated detail—without creating a blocking tombstone. Include object_value if the value changed. Verify by recalling the topic again.",
+		Description: "Correct a recalled episode or active fact edge, never an event ID. Supply reason and any changed object_value. Recall again and check the replacement edge. Preserve one-off limits.",
 		InputSchema: enumSchema[updateMemoryInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Optional new disclosure channel (explicit or subconscious).", values: []any{"explicit", "subconscious"}},
 			"mode":               modeProperty,
@@ -209,7 +209,7 @@ func NewServer(deps Dependencies) *Server {
 	}, s.updateMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "memory_forget",
-		Description: "Only on explicit erasure requests. Choose exactly one memory_id, claim or session_id. Blocks re-ingestion. Use update_memory when correcting or updating a preference/fact so the new value is not blocked by a tombstone.",
+		Description: "Explicit erasure only. Choose one memory_id, claim or session_id. Session erasure cascades and blocks re-entry. Use update_memory for corrections.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true)},
 	}, s.forgetMemory)
 	s.registerExtendedTools()
@@ -231,9 +231,9 @@ type recallInput struct {
 	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain retrieval ranks of returned explicit episodes and facts only."`
 	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
 	Mode             string             `json:"mode,omitempty"`
-	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
-	BudgetTokens     int                `json:"budget_tokens,omitempty"`
-	IncludeGraveyard bool               `json:"include_graveyard,omitempty"`
+	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
+	BudgetTokens     int                `json:"budget_tokens,omitempty" jsonschema:"Default 1500, maximum 1800."`
+	IncludeGraveyard bool               `json:"include_graveyard,omitempty" jsonschema:"Include failed approaches before retrying."`
 	TenantID         string             `json:"tenant_id,omitempty"`
 }
 
@@ -283,7 +283,7 @@ type insightInput struct {
 	ImportanceScore   float32    `json:"importance_score,omitempty" jsonschema:"Optional 0.0-1.0 importance weight."`
 	ArousalScore      float32    `json:"arousal_score,omitempty" jsonschema:"Optional 0.0-1.0 emotional salience weight."`
 	SubjectEntity     string     `json:"subject_entity,omitempty" jsonschema:"Graph fact only (kind=fact): subject entity (use User for owner)."`
-	Predicate         string     `json:"predicate,omitempty" jsonschema:"Graph fact only (kind=fact): relationship predicate."`
+	Predicate         string     `json:"predicate,omitempty" jsonschema:"Registered fact predicate, e.g. uses_tech or decided_on."`
 	ObjectValue       string     `json:"object_value,omitempty" jsonschema:"Graph fact only (kind=fact): object value or entity."`
 	IsObjectEntity    bool       `json:"is_object_entity,omitempty" jsonschema:"Graph fact only: true if object_value is an entity node."`
 	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start"`
@@ -391,7 +391,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 }
 
 type updateMemoryInput struct {
-	MemoryID          string     `json:"memory_id" jsonschema:"Copy the ID from recall_memory or query_graph."`
+	MemoryID          string     `json:"memory_id" jsonschema:"Episode ID or current edge ID from recall_memory or query_graph."`
 	NewContent        string     `json:"new_content" jsonschema:"Updated self-contained summary or fact statement."`
 	Reason            string     `json:"reason,omitempty" jsonschema:"Why the memory changed or was corrected."`
 	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Optional new domain (general, work, project, knowledge, personal_life)."`

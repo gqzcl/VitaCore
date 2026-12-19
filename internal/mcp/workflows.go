@@ -1,0 +1,124 @@
+package mcp
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Presentation only. agentActions remains the allowlist and sole source of
+// tool routes. An action may participate in several workflows.
+type workflow struct {
+	Skill   string   `json:"skill"`
+	Task    string   `json:"task"`
+	Actions []string `json:"actions"`
+}
+
+var workflowsByTask = []workflow{
+	{"vitacore-memory", "新会话先加载一次。回忆细节查主题，追溯经过查时间线，核对关系查图谱。", []string{"bootstrap_session", "recall_memory", "memory_timeline", "query_graph"}},
+	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，确认依据后再关联。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
+	{"vitacore-memory", "单条结论或经历直接记。整轮材料只在宿主未采集时提交。", []string{"record_insight", "commit_memory"}},
+	{"vitacore-memory", "纠正先召回，修正后再查。高敏变更可提审，只有明确要求抹除时才遗忘。", []string{"recall_memory", "update_memory", "propose_memory_edit", "memory_forget"}},
+	{"vitacore-memory", "检查离线整理结果，确需新一轮整理才排队。", []string{"dream_inspect", "dream_trigger"}},
+	{"vitacore-kb", "找手册和最新结论。用分类筛选，按编号读正文，沿档案关系追溯。", []string{"kb_list_categories", "kb_search", "kb_get_record", "kb_link_graph"}},
+	{"vitacore-kb", "新主题建档，现状变化修正文，里程碑追加时间线。待审时查提案。", []string{"kb_create_record", "kb_update_record", "kb_append_entry", "kb_list_proposals"}},
+	{"vitacore-kb", "恢复旧版先比对历史。移入回收站的档案用恢复操作找回。", []string{"kb_record_history", "kb_rollback_record", "kb_delete_record", "kb_restore_record"}},
+	{"vitacore-kb", "按需维护档案之间的有向关系，或导出指定范围。", []string{"kb_manage_links", "kb_export_bundle"}},
+	{"vitacore-practices", "先查版本。调整固定提醒用 set_practice，试新方法用 practice_trial。", []string{"memory_briefing", "set_practice", "practice_trial"}},
+	{"vitacore-practices", "密匣只交付本人操作的链接，凭据不要进对话或参数。", []string{"vault_request"}},
+}
+
+func agentEntry(action string) string {
+	if route := agentActions[action].route; route != "" {
+		return route
+	}
+	return action
+}
+
+func workflowMap() (*mcp.CallToolResult, any, error) {
+	var b strings.Builder
+	b.WriteString("# VitaCore · 按任务选入口\n\n按需选择，同行操作不必全部执行。直接工具传原参数，分组工具传 {\"action\":\"操作名\",\"params\":{...}}。\n")
+	b.WriteString("\n查一个操作用 vitacore_guide({\"action\":\"kb_update_record\"})，加 params 只检查草稿。读完整流程用 vitacore_guide({\"skill\":\"vitacore-kb\"})。\n")
+	routes := make(map[string]string, len(agentActions))
+	var skill string
+	for _, group := range workflowsByTask {
+		if skill != group.Skill {
+			skill = group.Skill
+			fmt.Fprintf(&b, "\n## %s\n", skill)
+		}
+		fmt.Fprintf(&b, "\n%s\n", group.Task)
+		for _, name := range group.Actions {
+			entry := agentEntry(name)
+			routes[name] = entry
+			if entry == name {
+				entry = "直接调用"
+			}
+			writeMarkdownBullet(&b, toolDocsRegistry[name].TitleZH+" · "+entry+" · "+name)
+		}
+	}
+	return textResult(b.String()), map[string]any{"routes": routes, "workflows": workflowsByTask}, nil
+}
+
+// Tools-only clients can read the bundled documentation. Keep external
+// PAVO_SKILLS_DIR files, including same-URI overrides, on the resource path.
+func (s *Server) guideSkill(in guideInput) (*mcp.CallToolResult, any, error) {
+	if in.Action != "" || len(in.Params) > 0 {
+		return nil, nil, errors.New("choose skill with optional file, or action with optional params")
+	}
+	if !skillNamePattern.MatchString(in.Skill) {
+		return nil, nil, errors.New("use a built-in skill name from vitacore_guide({})")
+	}
+	root := skillURIScheme + "vitacore/" + in.Skill + "/"
+	skill, ok := s.builtinSkills[root+skillFileName]
+	if !ok {
+		return nil, nil, errors.New("unknown built-in skill. Call vitacore_guide({}) for available skills")
+	}
+	if in.File == "" {
+		in.File = skillFileName
+	}
+	var files []string
+	var body string
+	for _, f := range skill.files {
+		name := strings.TrimPrefix(f.URI, root)
+		if !f.IsText || (name != skillFileName && !(strings.HasPrefix(name, "references/") && strings.HasSuffix(name, ".md"))) {
+			continue
+		}
+		files = append(files, name)
+		if name == in.File {
+			body = string(f.Data)
+		}
+	}
+	if body == "" {
+		return nil, nil, fmt.Errorf("choose a file from %s", strings.Join(files, ", "))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "内置指南 · %s/%s\n\n%s", in.Skill, in.File, body)
+	if in.File == skillFileName {
+		for _, name := range files {
+			if name != skillFileName {
+				fmt.Fprintf(&b, "\nvitacore_guide({\"skill\":%q,\"file\":%q})\n", in.Skill, name)
+			}
+		}
+	}
+	return textResult(b.String()), map[string]any{"source": "builtin", "skill": in.Skill, "file": in.File, "files": files, "body": body}, nil
+}
+
+func relatedActions(action string) (string, []string) {
+	var skill string
+	var related []string
+	for _, g := range workflowsByTask {
+		if !slices.Contains(g.Actions, action) {
+			continue
+		}
+		skill = g.Skill
+		for _, other := range g.Actions {
+			if other != action && !slices.Contains(related, other) {
+				related = append(related, other)
+			}
+		}
+	}
+	return skill, related
+}

@@ -15,19 +15,15 @@ import (
 
 var errKBUnavailable = errors.New("knowledge base service is unavailable: check database availability and run pavo doctor to diagnose")
 
-const kbWritingGuidance = `Writing guidance: Create a readable, self-contained knowledge record around a subject or practical question. Search for related records and read the relevant ones before deciding whether to create a record or update an existing one. Consolidate complementary information, preserve important details, and split only when topics are independently useful. Do not turn conversation turns or arbitrary text chunks into separate active knowledge records. Archive material within VitaCore when needed for provenance; include the useful facts in the dossier itself, so readers do not depend on access to a local file or session.
-
-Distinguish confirmed facts, historical observations, design proposals, inferences, unresolved conflicts and unknowns. Record relevant dates, evidence, version and verification status where available; do not present an old environment snapshot or an assistant's completion claim as current verified state. Keep source attribution and traceable links within VitaCore when possible. Preserve uncertainty and conflicting evidence rather than inventing or silently discarding details. Use clear titles, informative summaries, suitable categories, scope and tags. Write in the user's language and use headings suited to the content rather than a rigid template.
-
-Choose the structure to fit the category: projects — purpose, architecture or capabilities, decisions, current status and verification, open work; tech — context, concepts or diagnosis, confirmed findings, applicable conditions and evidence; sop — goal, prerequisites, concrete steps, verification and relevant recovery; events — time, participants, what happened, decisions, outcomes and follow-up; people — identity and relationship, relevant background, confirmed preferences or interactions and source; notes — the idea, context, evidence and open questions. Include only supported, relevant sections. Update the main body when the current understanding changes; use timeline entries for meaningful dated developments. Use record_insight for an individual durable preference and commit_memory for conversation extraction.`
+const kbWritingGuidance = `Search for related records and read relevant matches first. Maintain one self-contained document per topic in the user's language. Preserve dates, evidence, limits and conflicts. Distinguish confirmed facts from reports, proposals and open questions. Keep credentials out. Choose a live category by purpose, for example projects for status and decisions, tech for findings, sop for reproducible procedures, events for chronology, people for profiles and notes for ideas. Verify the receipt. If pending_review, report the proposal ID and stop dependent changes. Otherwise reread the saved record.`
 
 var (
-	kbStatusValues             = []any{"draft", "active", "archived", "deprecated"}
-	kbSortByValues             = []any{"relevance", "updated_desc", "created_desc", "code_asc"}
-	kbProposalStatusValues     = []any{"pending", "approved", "rejected"}
-	kbExportFormatValues       = []any{"json", "markdown"}
-	deprecatedActiveModeProp   = enumProperty{description: "Deprecated alias for mode. Prefer mode; omit to use the server-configured mode."}
-	kbWorkToolsProp            = enumProperty{description: "Set true when the session has code/ops tools to isolate personal_life (stateless per call)."}
+	kbStatusValues           = []any{"draft", "active", "archived", "deprecated"}
+	kbSortByValues           = []any{"relevance", "updated_desc", "created_desc", "code_asc"}
+	kbProposalStatusValues   = []any{"pending", "approved", "rejected"}
+	kbExportFormatValues     = []any{"json", "markdown"}
+	deprecatedActiveModeProp = enumProperty{description: "Deprecated alias for mode. Prefer mode; omit to use the server-configured mode."}
+	kbWorkToolsProp          = enumProperty{description: "Set true on each call with coding/ops tools to isolate personal_life."}
 )
 
 func coalesceKBMode(mode, activeMode core.PersonaMode) core.PersonaMode {
@@ -40,7 +36,7 @@ func coalesceKBMode(mode, activeMode core.PersonaMode) core.PersonaMode {
 func (s *Server) registerKBTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_list_categories",
-		Description: "List categories, code counters, record counts, and common tags before choosing archive filters. Use kb_search to find individual records.",
+		Description: "Before filing or filtering, check the live category_slug, field_schema and review policy. Use kb_search for the records themselves.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.kbListCategories)
 
@@ -52,7 +48,7 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_search",
-		Description: "Find dossiers and technical notes. Omit query to browse. Copy category_slug from bootstrap or kb_list_categories. Keep the returned search_mode for paging. Use kb_get_record for the full text.",
+		Description: "Find current documents and runbooks. Omit query to browse. Keep filters and search mode when paging. Pass the chosen record_code to kb_get_record. Use recall_memory for experiences.",
 		InputSchema: enumSchema[kbSearchInput](map[string]enumProperty{
 			"mode":         modeProperty,
 			"search_mode":  {description: "Choose combined, text-only, meaning-based, or exact archive-code lookup.", values: []any{"hybrid", "lexical", "semantic", "exact_code"}},
@@ -66,16 +62,16 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:         "kb_get_record",
-		Description:  "Read a full archive record by code or UUID, with links and optional version summaries. Use kb_search when you need to discover the record first.",
+		Description:  "Read one dossier by record_code or record_id. Check its body, timeline and links. Copy current_version to expected_version for updates. include_versions can return older bodies.",
 		InputSchema:  enumSchema[kbGetRecordInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordDetail](&jsonschema.Schema{}),
 	}, s.kbGetRecord)
 
 	registerTool(s, &mcp.Tool{
-		Name:         "kb_create_record",
-		Description:  "Create a classified Markdown dossier or runbook with metadata and a version history. Use kb_update_record for an existing record.\n\n" + kbWritingGuidance,
-		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
+		Name:        "kb_create_record",
+		Description: "Create only a distinct topic. Check kb_list_categories for required metadata and policy. If staged, follow the proposal ID with kb_list_proposals. Otherwise read back the code with kb_get_record.\n\n" + kbWritingGuidance,
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: applyEnumProps(rawJSONSchema[kbCreateInput](&jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}), map[string]enumProperty{
 			"status":       {description: "Record status (default active).", values: kbStatusValues},
 			"scope_domain": {description: "Domain (general, work, project, knowledge, personal_life)."},
@@ -84,9 +80,9 @@ func (s *Server) registerKBTools() {
 	}, s.kbCreateRecord)
 
 	registerTool(s, &mcp.Tool{
-		Name:         "kb_update_record",
-		Description:  "Revise an existing archive record and save a version snapshot. Read the current record first and supply expected_version to avoid overwriting concurrent changes. Use kb_append_entry for timeline events.\n\n" + kbWritingGuidance,
-		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
+		Name:        "kb_update_record",
+		Description: "Use kb_get_record first. Pass its current_version as expected_version and only changed fields. body_markdown replaces the whole body. On conflict reread and merge. For a dated milestone use kb_append_entry.\n\n" + kbWritingGuidance,
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: applyEnumProps(rawJSONSchema[kbUpdateInput](&jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}), map[string]enumProperty{
 			"status":       {description: "Optional new record status.", values: kbStatusValues},
 			"scope_domain": {description: "Optional new domain (general, work, project, knowledge, personal_life)."},
@@ -96,7 +92,7 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:         "kb_record_history",
-		Description:  "Inspect saved record revisions and optionally compare two versions with a unified diff. Use kb_get_record to read only the current record.",
+		Description:  "Inspect revisions before rollback. Set both compare_from_version and compare_to_version for a diff. For past bodies use kb_get_record with include_versions.",
 		InputSchema:  enumSchema[kbHistoryInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecordHistoryResult](&jsonschema.Schema{}),
@@ -104,14 +100,14 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:         "kb_rollback_record",
-		Description:  "Restore the contents of a prior revision by creating a new version. Inspect kb_record_history first and use kb_restore_record for a trashed record.",
+		Description:  "After kb_record_history confirms the requested target_version, restore that content as a new revision. Check for review or verify via kb_get_record. For trash use kb_restore_record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(true)},
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
 	}, s.kbRollbackRecord)
 
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_manage_links",
-		Description: "Add or remove a directed relationship between two archive records. Use kb_link_graph to inspect relationships without changing them.",
+		Description: "Inspect kb_link_graph first. Add or remove a directed link between existing codes. Removing without relation_type drops every link in that direction. Verify affected links or check the staged proposal.",
 		InputSchema: enumSchema[kbManageLinksInput](map[string]enumProperty{
 			"action":        {description: "Add or remove the directed relation from src_code to dst_code.", values: []any{"add", "remove"}},
 			"relation_type": {description: "Link relation (default related; common: related, references, depends_on, supersedes, part_of). Omit on remove to delete all links between src and dst."},
@@ -121,7 +117,7 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:        "kb_append_entry",
-		Description: "Append a meaningful dated log, note, milestone, or incident to an existing record timeline. Include the relevant context, outcome, evidence and verification status when known. Use kb_update_record to keep the main body current when the understanding or status changes; avoid duplicating whole conversations or creating routine activity logs without lasting value.",
+		Description: "Add one dated milestone, note, log or incident with evidence and verification status. Check kb_get_record for duplicates first. This leaves the body and version unchanged. Use kb_update_record for changed guidance.",
 		InputSchema: enumSchema[kbAppendInput](map[string]enumProperty{
 			"entry_kind": {description: "Classify the timeline entry as a log (default), note, milestone, or incident.", values: []any{"log", "note", "milestone", "incident"}},
 		}),
@@ -136,15 +132,15 @@ func (s *Server) registerKBTools() {
 
 	registerTool(s, &mcp.Tool{
 		Name:         "kb_restore_record",
-		Description:  "Move a soft-deleted archive record out of trash. Use kb_rollback_record to restore an earlier version of an active record.",
+		Description:  "Recover a trashed record found by kb_search with deleted_mode=only_deleted. A protected category can require an administrator. For prior contents use kb_rollback_record.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.KBRecord](&jsonschema.Schema{}),
 	}, s.kbRestoreRecord)
 
 	registerTool(s, &mcp.Tool{
-		Name:         "kb_list_proposals",
-		Description:  "List staged archive writes by review status when checking pending changes. Approval or rejection requires an administrator.",
-		InputSchema:  enumSchema[kbListProposalsInput](map[string]enumProperty{
+		Name:        "kb_list_proposals",
+		Description: "After a staged archive write, check its proposal ID and status. Pending means the change is awaiting human review. After approval verify the live record with kb_get_record.",
+		InputSchema: enumSchema[kbListProposalsInput](map[string]enumProperty{
 			"mode":           modeProperty,
 			"active_mode":    deprecatedActiveModeProp,
 			"has_work_tools": kbWorkToolsProp,
@@ -182,9 +178,9 @@ func (s *Server) registerKBTools() {
 	}, s.kbLinkGraph)
 
 	registerTool(s, &mcp.Tool{
-		Name:         "kb_export_bundle",
-		Description:  "Export a scoped archive bundle with categories, records, timeline entries, and links for transfer. Use kb_get_record to read one record.",
-		InputSchema:  enumSchema[kbExportInput](map[string]enumProperty{
+		Name:        "kb_export_bundle",
+		Description: "Export a scoped archive bundle with categories, records, timeline entries, and links for transfer. Use kb_get_record to read one record.",
+		InputSchema: enumSchema[kbExportInput](map[string]enumProperty{
 			"mode":           modeProperty,
 			"active_mode":    deprecatedActiveModeProp,
 			"has_work_tools": kbWorkToolsProp,
@@ -247,7 +243,7 @@ type kbSearchInput struct {
 	DeletedMode     string            `json:"deleted_mode,omitempty"`
 	IncludeBody     bool              `json:"include_body,omitempty"`
 	Mode            core.PersonaMode  `json:"mode,omitempty"`
-	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
+	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
 	UpdatedAfter    *time.Time        `json:"updated_after,omitempty"`
 	UpdatedBefore   *time.Time        `json:"updated_before,omitempty"`
 	SortBy          string            `json:"sort_by,omitempty" jsonschema:"relevance, updated_desc, created_desc, or code_asc"`
@@ -300,7 +296,7 @@ type kbGetRecordInput struct {
 	IncludeLinks    *bool            `json:"include_links,omitempty"`
 	IncludeVersions bool             `json:"include_versions,omitempty"`
 	Mode            core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
+	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
 }
 
 func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbGetRecordInput) (*mcp.CallToolResult, core.KBRecordDetail, error) {
@@ -390,14 +386,14 @@ type kbUpdateInput struct {
 	CategorySlug    *string         `json:"category_slug,omitempty"`
 	Title           *string         `json:"title,omitempty"`
 	Summary         *string         `json:"summary,omitempty"`
-	BodyMarkdown    *string         `json:"body_markdown,omitempty"`
+	BodyMarkdown    *string         `json:"body_markdown,omitempty" jsonschema:"Full merged Markdown replaces the body. Omit to keep it."`
 	Tags            *[]string       `json:"tags,omitempty"`
 	Status          *string         `json:"status,omitempty"`
 	ScopeDomain     *string         `json:"scope_domain,omitempty"`
 	Metadata        json.RawMessage `json:"metadata,omitempty"`
 	ChangeNote      string          `json:"change_note,omitempty"`
 	EditorActor     string          `json:"editor_actor,omitempty"`
-	ExpectedVersion *int32          `json:"expected_version,omitempty"`
+	ExpectedVersion *int32          `json:"expected_version,omitempty" jsonschema:"Copy current_version from kb_get_record. Reread on conflict."`
 	SourceTrustTier string          `json:"source_trust_tier,omitempty" jsonschema:"Ignored by the server"`
 }
 
@@ -447,7 +443,7 @@ type kbHistoryInput struct {
 	CompareFromVersion int32            `json:"compare_from_version,omitempty"`
 	CompareToVersion   int32            `json:"compare_to_version,omitempty"`
 	Mode               core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
+	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
 }
 
 func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in kbHistoryInput) (*mcp.CallToolResult, core.KBRecordHistoryResult, error) {
@@ -509,7 +505,7 @@ type kbManageLinksInput struct {
 	Action       string `json:"action"`
 	SrcCode      string `json:"src_code"`
 	DstCode      string `json:"dst_code"`
-	RelationType string `json:"relation_type,omitempty"`
+	RelationType string `json:"relation_type,omitempty" jsonschema:"On remove, omitting this clears all types from src_code to dst_code."`
 	Note         string `json:"note,omitempty"`
 }
 

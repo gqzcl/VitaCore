@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Server) registerVault() {
-	registerTool(s, &mcp.Tool{Name: "vault_request", Description: "Request a secure external vault page. Never pass passwords, usernames, API keys or tokens. Only opt-in labels and completion status are visible. Show the exact link for the human to open independently. Never open, inspect or fill the vault for them.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.vaultRequest)
+	registerTool(s, &mcp.Tool{Name: "vault_request", Description: "Request a human-operated Vault link. Use list for shared aliases, open or github with an alias, status with a ticket. Work isolation permits only add. Never pass credentials or open the URL. Deliver it privately. Pending is unfinished.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.vaultRequest)
 }
 func (s *Server) vaultRequest(ctx context.Context, _ *mcp.CallToolRequest, in vault.Request) (*mcp.CallToolResult, vault.Response, error) {
 	mode := s.resolveMode(ctx, "")

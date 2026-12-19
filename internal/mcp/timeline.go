@@ -23,10 +23,10 @@ type timelineInput struct {
 
 func (s *Server) registerTimeline() {
 	s.registerPractice()
-	registerTool(s, &mcp.Tool{Name: "memory_timeline", Description: "Read dated experiences and links to memories and lessons. Supply a topic, date, time_window or anchor_id. Reported causes are claims.", InputSchema: enumSchema[timelineInput](map[string]enumProperty{"mode": modeProperty}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}}, s.timeline)
+	registerTool(s, &mcp.Tool{Name: "memory_timeline", Description: "Reconstruct the sequence after recall_memory. Use query or time_window for a period, anchor_id for linked evidence. events_only hides links. Recording time may differ from occurrence.", InputSchema: enumSchema[timelineInput](map[string]enumProperty{"mode": modeProperty}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}}, s.timeline)
 	registerTool(s, &mcp.Tool{
 		Name:        "link_memory",
-		Description: "Connect live nodes in one scope. continues: later event to prior event. supports/challenges: observed event to tested lesson. derived_from/corrects/reported_cause: conclusion/new/cause to source/old/effect. related for association. Never infer causation from sequence.",
+		Description: "Connect distinct live IDs from memory_timeline in one scope. Link later to earlier for continues, observed event to tested lesson for supports/challenges, revised to prior for corrects. Verify direction in the timeline. For documents use kb_manage_links.",
 		InputSchema: enumSchema[memory.Link](map[string]enumProperty{
 			"from":     {description: "UUID of source node (derived item, correction, or stated cause)."},
 			"to":       {description: "UUID of target node (origin/source, old item, or effect)."},

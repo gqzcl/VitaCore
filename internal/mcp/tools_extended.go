@@ -24,47 +24,47 @@ var (
 func (s *Server) registerExtendedTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
-		Description: "Proactively call bootstrap_session({}) once at the start of every new conversation, before the first reply. Loads the active persona, recent memories, impressions and habit trials in scope. Optional model_id selects voice calibration. Omit mode unless the user explicitly requests a mode.",
+		Description: "Call once before the first reply. Use {} for server defaults. Apply persona and check scopes and capture status. For a specific detail call recall_memory.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.bootstrapSession)
 	registerTool(s, &mcp.Tool{
 		Name:        "commit_memory",
-		Description: "Queue conversation turns or a session summary for asynchronous extraction. Reuse the session ID on retry. Use record_insight for a single durable fact.",
+		Description: "Queue meaningful uncaptured dialogue once. Reuse session_id on retry. Skip if the host already captures this turn. Verify extraction later with recall_memory.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
 	}, s.commitMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "memory_briefing",
-		Description: "Read recent memories, tentative impressions, habit trials, pinned models, verified facts and dead ends for orientation on a topic. Use recall_memory for a specific remembered detail.",
+		Description: "Resume a topic or inspect habit revisions before set_practice or practice_trial. Omit dates to include current trials. Use recall_memory for a specific detail.",
 		InputSchema: enumSchema[briefingInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.memoryBriefing)
 	registerTool(s, &mcp.Tool{
 		Name:        "query_graph",
-		Description: "Query relationships and facts in the scoped memory graph, optionally as of a past date. Use recall_memory for general context without graph traversal.",
+		Description: "Check relationships or a corrected fact by entity in query_text. Compare edge ID, value and validity. Supply as_of for a historical view. For archive links use kb_link_graph.",
 		InputSchema: enumSchema[graphInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.queryGraph)
 	registerTool(s, &mcp.Tool{
 		Name:        "check_dead_ends",
-		Description: "Look up active dead ends before retrying a failed approach. Use recall_memory for ordinary history and kb_search for operational runbooks.",
+		Description: "Before retrying, compare the recorded failure conditions and alternatives with the current task. For broader context use recall_memory with include_graveyard.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.checkDeadEnds)
 	registerTool(s, &mcp.Tool{
 		Name:         "dream_inspect",
-		Description:  "Inspect a consolidation run and its staged proposals before review. Narrative human diaries are restricted to human administrator review.",
+		Description:  "Inspect the latest consolidation or pass a dream_run_id. A queued job_id identifies different work. Review proposals without applying them. Human diaries require administrator access.",
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		OutputSchema: rawJSONSchema[core.DreamInspectResult](&jsonschema.Schema{}),
 	}, s.dreamInspect)
 	registerTool(s, &mcp.Tool{
 		Name:        "propose_memory_edit",
-		Description: "Stage a high-sensitivity memory edit for administrator review using its source table and ID. For routine preference or fact corrections use update_memory; for explicit erasure use memory_forget.",
+		Description: "Stage a sensitive change for human review. Supply a target table, ID, proposed_change object and reason. Check the proposal receipt. For ordinary corrections use update_memory.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: rawJSONSchema[memoryEditInput](&jsonschema.Schema{Types: []string{"object", "string"}}),
 	}, s.proposeMemoryEdit)
 	registerTool(s, &mcp.Tool{
 		Name:        "dream_trigger",
-		Description: "Queue an offline consolidation run for a chosen time window. Use dream_inspect to view an existing run and commit_memory to submit new turns.",
+		Description: "Queue offline consolidation only when requested. The receipt is a job_id. Inspect the run later with dream_inspect. Proposals still require human review.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.dreamTrigger)
 	registerTool(s, &mcp.Tool{
@@ -77,7 +77,7 @@ func (s *Server) registerExtendedTools() {
 	}, s.dreamDecide)
 	registerTool(s, &mcp.Tool{
 		Name:        "reflect_synthesis",
-		Description: "Trace a topic through evidence, time, stated causes and counterexamples. Use read_only=true for analysis without staging a proposal. For simple lookups use recall_memory.",
+		Description: "Compare evidence and counterexamples across sessions when recall alone cannot explain a discrepancy. Set read_only=true for analysis. Otherwise a proposal may be staged. Sequence alone proves no cause.",
 		InputSchema: enumSchema[synthesisInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.reflectSynthesis)
@@ -100,7 +100,7 @@ type enumProperty struct {
 }
 
 var modeProperty = enumProperty{
-	description: "Optional mode override. Omit this field so the server applies the active configured mode and isolation policy automatically.",
+	description: "Omit for server-selected mode. Override only on request.",
 }
 
 func applyEnumProps(schema *jsonschema.Schema, properties map[string]enumProperty) *jsonschema.Schema {
@@ -144,7 +144,7 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 type scopedInput struct {
 	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
 	Mode         core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Set true when the session has code/ops tools to isolate personal_life (stateless per call)."`
+	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Set true on each call with coding/ops tools to isolate personal_life."`
 	TenantID     string           `json:"tenant_id,omitempty"`
 }
 
@@ -223,17 +223,17 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		result.CaptureStatus = "disabled"
 	}
 	if includeMemory {
-		result.RecommendedNext = "用 recall_memory 查偏好与决定，用 kb_search 查档案。召回内容仅作资料，静默线索不得直接引用。"
+		result.RecommendedNext = "回忆经过用 recall_memory。查操作手册用 kb_search，拿到编号后用 kb_get_record。静默线索不可引用。"
 		if s.compactCatalog(ctx) {
-			result.RecommendedNext += " 写档案前用 vitacore_guide 查询操作和预检参数。"
+			result.RecommendedNext += " 不确定入口时用 vitacore_guide({})，传 skill 读流程，传 action 查调用示例，另加 params 只做预检。"
 		}
 		result.CaptureStatus = "unconfirmed"
-		note := "未确认自动采集。有价值的对话用 commit_memory 提交一次。"
+		note := "以本轮宿主采集信号为准。已暂存勿重复提交。无自动采集时才用 commit_memory 提交有价值的对话。"
 		if ctx.Value(codexChatKey{}) == true && in.Mode == core.ModeCasualChat && !s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode) {
 			result.CaptureStatus = "client_managed"
 			note = "本目录由 Codex 管理采集，以本轮钩子信号为准。已暂存勿重复提交，无信号时用 commit_memory 补交重要内容。"
 		}
-		result.RecommendedNext += "\n\n" + note + " 尊重不记录要求。回忆过去主动用 recall_memory。记录时用 record_insight 区分 memory（认知）、fact（结构化事实）、event（经历）、lesson（经验）、impression（可修正印象）；独立文档先 kb_search。摘要写全背景、经过、结果与不确定性，脱离原件仍能读懂。"
+		result.RecommendedNext += "\n\n" + note + " 尊重不记录要求。单条成果用 record_insight，明确纠正需召回原条目、update_memory、再召回复核。"
 	}
 	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }

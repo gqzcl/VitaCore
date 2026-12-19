@@ -17,8 +17,8 @@ type practiceInput struct {
 }
 
 func (s *Server) registerPractice() {
-	registerTool(s, &mcp.Tool{Name: "practice_trial", Description: "Compose a scoped habit trial. Start for 1-30 days, observe real outcomes, then keep after expiry with helpful evidence, adjust for a fresh round, or drop. Read memory_briefing for IDs and revisions.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.practiceTrial)
-	registerTool(s, &mcp.Tool{Name: "set_practice", Description: "Choose a tenant-wide routine for future memory briefings. Read memory_briefing first. No changes to L0.", InputSchema: enumSchema[practiceInput](map[string]enumProperty{
+	registerTool(s, &mcp.Tool{Name: "practice_trial", Description: "Test a scoped method after checking memory_briefing. Observe real results using a same-round explicit proactive_ok memory or lesson episode_id. Keep after expiry only with visible helpful evidence. Reread on conflict.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.practiceTrial)
+	registerTool(s, &mcp.Tool{Name: "set_practice", Description: "Change an existing type of tenant-wide reminder using its memory_briefing revision. Use practice_trial to test a method in one scope. L0 stays read-only.", InputSchema: enumSchema[practiceInput](map[string]enumProperty{
 		"habit":     {description: "Method reminder", values: []any{"continuity", "evidence", "curation"}},
 		"intensity": {description: "Disable, short reminder, or steps", values: []any{"off", "brief", "guided"}}}), Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.setPractice)
 }
