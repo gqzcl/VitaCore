@@ -1,10 +1,13 @@
 package memory
 
 import (
+	"strconv"
+	"strings"
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
-	"testing"
 )
 
 func TestTopicPriorityAndSilentCap(t *testing.T) {
@@ -47,5 +50,41 @@ func TestMemoryDBOwnerAndLiteral(t *testing.T) {
 	snap, err := s.ListAdminMemories(ctx, core.AdminMemoriesFilter{Channel: "subconscious"})
 	if err != nil || len(snap.Episodes) != 1 || len(snap.Edges) != 0 {
 		t.Fatal(err, len(snap.Episodes), len(snap.Edges))
+	}
+}
+
+func TestMemoryDBMixedLanguageEventRecall(t *testing.T) {
+	_, svc, _ := integrationMemory(t)
+	ctx := t.Context()
+	const q = "还记得我们给示例项目实现了skills over mcp吗"
+	var details strings.Builder
+	for i := range 100 {
+		details.WriteString("file" + strconv.Itoa(i) + " ")
+	}
+	event := requireInsight(t, svc, core.InsightInput{Kind: "event", ScopeDomain: "work", SessionID: "project", Summary: "项目支持 Skills over MCP。" + details.String()})
+	for _, v := range []struct{ scope, body string }{
+		{"work", "项目支持 XSkills over MCPPlus。"},
+		{"personal_life", "项目支持 Skills over MCP。"},
+	} {
+		requireInsight(t, svc, core.InsightInput{Kind: "event", ScopeDomain: v.scope, SessionID: v.scope, Summary: v.body + details.String()})
+	}
+	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: q, ActiveMode: core.ModeWorkEngineering, BudgetTokens: 1600})
+	if err != nil || len(packet.ExplicitFacts) != 1 || packet.ExplicitFacts[0].ID != event.EventID {
+		t.Fatal(err, packet.ExplicitFacts)
+	}
+	for _, s := range []string{"你还记得吗", "我们在用MCP吗", "is it ok", "想听听a b吗"} {
+		if eventPhrasePattern(s) != "" {
+			t.Fatal(s)
+		}
+	}
+}
+
+func TestNamedEventWithCompetingMemories(t *testing.T) {
+	req := core.RecallRequest{QueryText: "还记得我们给蓝月实现了skills over mcp吗", BudgetTokens: 120}
+	event := core.MemoryItem{ID: uuid.NewString(), Kind: "event", Content: "蓝月实现了 Skills over MCP，已在本机验证。", ScopeDomain: "project", MentionPolicy: "explicit_ask_only", DisclosureChannel: core.ChannelExplicit}
+	related := core.MemoryItem{ID: uuid.NewString(), Kind: "episode", Content: strings.Repeat("蓝月测试。", 12), ScopeDomain: "project", DisclosureChannel: core.ChannelExplicit}
+	p, _ := packRecall(req, []string{"project"}, []core.MemoryItem{related, event}, nil, nil, nil, nil)
+	if len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != event.ID {
+		t.Fatal(p.ExplicitFacts)
 	}
 }

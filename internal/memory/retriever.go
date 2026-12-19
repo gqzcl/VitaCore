@@ -210,8 +210,9 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		}
 		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis,source_session_id FROM experience_events
    WHERE tenant_id=$1 AND scope_domain=ANY($2::text[]) AND ($3::timestamptz IS NULL OR occurred_at>=$3 AND occurred_at<$4)
-   AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10)
-   ORDER BY occurred_at DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search)
+   AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10
+        OR ($7<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7))
+   ORDER BY occurred_at DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search, eventPhrasePattern(query))
 		if err == nil {
 			var events []core.MemoryItem
 			for ev.Next() {
@@ -584,7 +585,19 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 			Content:           strings.Join([]string{rule.Title, rule.TriggerCondition, rule.GuidanceBody}, "\n"),
 			DisclosureChannel: core.ChannelExplicit, MentionPolicy: "proactive_ok", Score: rule.Similarity})
 	}
-	// For topical recall reserve the first slots for ranked memories.
+	// Reserve one slot for a named project experience before generally
+	// related memories can exhaust the budget. Leave historical order intact.
+	if pattern := eventPhrasePattern(req.QueryText); req.TimeWindow == nil && pattern != "" {
+		re := regexp.MustCompile(pattern)
+		for _, item := range items {
+			if item.Kind == "event" && (item.ScopeDomain == "work" || item.ScopeDomain == "project") &&
+				re.MatchString(strings.ToLower(item.Content)) {
+				pack(item)
+				break
+			}
+		}
+	}
+	// For topical recall reserve the remaining slots for ranked memories.
 	// History queries keep chronological evidence first.
 	for _, item := range items {
 		if req.TimeWindow == nil && (item.Kind == "fact" || item.Kind == "episode" || item.Kind == "impression") || req.TimeWindow != nil && item.Kind == "event" {
@@ -622,6 +635,28 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		packet.IncludedTokens += cost
 	}
 	return packet, touched
+}
+
+// Long accounts score poorly against whole questions. Use the longest
+// embedded Latin phrase as an additional candidate, retaining the original
+// mention check and time/scope filters. Only literal alphanumerics and spaces
+// enter the PostgreSQL pattern.
+var latinPhrase = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)+\b`)
+
+func eventPhrasePattern(query string) string {
+	if len(query) > 512 || !strings.ContainsFunc(query, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		return ""
+	}
+	var best string
+	for _, phrase := range latinPhrase.FindAllString(query, -1) {
+		if len(phrase) > len(best) {
+			best = phrase
+		}
+	}
+	if len(best) < 8 || len(best) > 96 {
+		return ""
+	}
+	return "(^|[^a-z0-9])" + strings.ToLower(best) + "([^a-z0-9]|$)"
 }
 
 // Match complete lexical terms so substrings of unrelated Latin words cannot
