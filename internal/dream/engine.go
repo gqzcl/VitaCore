@@ -27,7 +27,8 @@ type Engine struct {
 	tenantID       string
 	now            func() time.Time
 	gate           promotionGate
-	llm            dreamLLM
+	llmMu          sync.RWMutex
+	llmLoader      LLMConfigLoader
 	embeddingMu    sync.RWMutex
 	embedder       core.VectorEmbedder
 	embeddingModel string
@@ -45,7 +46,6 @@ func NewEngine(pool *pgxpool.Pool, cfg config.Config) *Engine {
 	if engine.embeddingModel == "" {
 		engine.embeddingModel = "bge-m3"
 	}
-	engine.llm = dreamLLM{baseURL: cfg.DreamBaseURL, model: cfg.DreamModel, apiKey: cfg.DreamAPIKey}
 	return engine
 }
 
@@ -98,6 +98,10 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 		return "", fmt.Errorf("dream window requires from < to and both timestamps")
 	}
 
+	// Prepare LLM-synthesized mental model drafts OUTSIDE the write transaction so
+	// HTTP calls never hold database write locks.
+	synthesized := e.prepareLLMSynthesis(ctx, tenant, w)
+
 	var runID uuid.UUID
 	var summary diarySummary
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
@@ -129,7 +133,7 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 			return err
 		}
 		runID = run.DreamRunID
-		return e.stage(ctx, tx, q, run, &summary)
+		return e.stage(ctx, tx, q, run, synthesized, &summary)
 	})
 	if err != nil {
 		return "", fmt.Errorf("stage dream: %w", err)

@@ -55,10 +55,12 @@ type pairChange struct {
 
 type evidence struct {
 	SummaryDigest string      `json:"summary_digest,omitempty"`
+	Synthesized   bool        `json:"synthesized,omitempty"`
 	Scope         string      `json:"scope_domain"`
 	Turns         []uuid.UUID `json:"turn_ids"`
 	Quotes        []quoteRef  `json:"quote_refs"`
 	Episodes      []uuid.UUID `json:"episode_ids,omitempty"`
+	Events        []uuid.UUID `json:"event_ids,omitempty"`
 }
 
 type stageData struct {
@@ -71,7 +73,7 @@ type stageData struct {
 	noninteractive map[string]bool
 }
 
-func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run sqlcgen.DreamRun, summary *diarySummary) error {
+func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run sqlcgen.DreamRun, synthesized preSynthesizedModels, summary *diarySummary) error {
 	data, err := loadStageData(ctx, tx, q, run)
 	if err != nil {
 		return err
@@ -80,15 +82,17 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 	if err != nil {
 		return fmt.Errorf("light phase: %w", err)
 	}
-	rem, dropped, err := e.rem(ctx, tx, q, data)
+	rem, dropped, err := e.rem(ctx, tx, q, data, synthesized)
 	if err != nil {
 		return fmt.Errorf("REM phase: %w", err)
 	}
-	standalone, err := stageSummaries(ctx, tx, run)
-	if err != nil {
-		return fmt.Errorf("standalone review: %w", err)
+	if !synthesized.Enabled {
+		standalone, err := stageSummaries(ctx, tx, run)
+		if err != nil {
+			return fmt.Errorf("standalone review: %w", err)
+		}
+		rem = append(rem, standalone...)
 	}
-	rem = append(rem, standalone...)
 	deep, err := data.forgetting(ctx, tx, q, e.now())
 	if err != nil {
 		return fmt.Errorf("deep forgetting pass: %w", err)

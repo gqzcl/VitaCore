@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -355,6 +356,78 @@ func lockCleanTurns(ctx context.Context, tx pgx.Tx, tenant, scope string, ids []
 	return turns, nil
 }
 
+func checkSynthesizedEvidence(ctx context.Context, tx pgx.Tx, tenant string, change modelChange) (map[uuid.UUID]sqlcgen.ConversationTurn, error) {
+	ev := change.Evidence
+	if strings.TrimSpace(change.Title) == "" || strings.TrimSpace(change.TopicSlug) == "" ||
+		strings.TrimSpace(change.Markdown) == "" || strings.TrimSpace(ev.Scope) == "" {
+		return nil, errors.New("synthesized mental model missing required fields")
+	}
+	if len(ev.Turns) == 0 && len(ev.Episodes) == 0 && len(ev.Events) == 0 && len(change.EdgeIDs) == 0 {
+		return nil, errors.New("synthesized mental model has no source evidence")
+	}
+	byID := make(map[uuid.UUID]sqlcgen.ConversationTurn)
+	if len(ev.Turns) > 0 {
+		turns, err := lockCleanTurns(ctx, tx, tenant, ev.Scope, ev.Turns)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range turns {
+			byID[t.ID] = sqlcgen.ConversationTurn{SessionID: t.Session, CleanContent: t.Content}
+		}
+	}
+	if len(ev.Episodes) > 0 {
+		unique := make(map[uuid.UUID]bool, len(ev.Episodes))
+		for _, id := range ev.Episodes {
+			unique[id] = true
+		}
+		rows, err := tx.Query(ctx, `SELECT episode_id FROM memory_episodes e
+			WHERE tenant_id = $1 AND scope_domain = $2 AND episode_id = ANY($3::uuid[])
+			AND lifecycle_state IN ('active','deprioritised') AND trust_state IN ('verified','corroborated')
+			AND source_trust_tier IN ('user_explicit','user_implicit','assistant_derived')
+			AND disclosure_channel = 'explicit' AND mention_policy = 'proactive_ok'
+			AND NOT EXISTS (SELECT 1 FROM forgotten_sessions fs WHERE fs.tenant_id = e.tenant_id AND fs.session_id = e.source_session_id)
+			ORDER BY episode_id FOR SHARE OF e`, tenant, ev.Scope, ev.Episodes)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) != len(unique) {
+			return nil, errors.New("source episodes are unavailable or tainted")
+		}
+	}
+	if len(ev.Events) > 0 {
+		unique := make(map[uuid.UUID]bool, len(ev.Events))
+		for _, id := range ev.Events {
+			unique[id] = true
+		}
+		rows, err := tx.Query(ctx, `SELECT event_id FROM experience_events e
+			WHERE tenant_id = $1 AND scope_domain = $2 AND event_id = ANY($3::uuid[])
+			AND NOT EXISTS (SELECT 1 FROM forgotten_sessions fs WHERE fs.tenant_id = e.tenant_id AND fs.session_id = e.source_session_id)
+			ORDER BY event_id FOR SHARE OF e`, tenant, ev.Scope, ev.Events)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) != len(unique) {
+			return nil, errors.New("source events are unavailable or forgotten")
+		}
+	}
+	blocked, err := tombstonedTexts(ctx, tx, tenant, ev.Scope, []string{change.Title, change.Markdown})
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		return nil, errors.New("synthesized mental model matches a memory tombstone")
+	}
+	return byID, nil
+}
+
 func checkEvidence(ctx context.Context, tx pgx.Tx, tenant string, ev evidence) error {
 	_, err := checkedEvidenceTurns(ctx, tx, tenant, ev)
 	return err
@@ -485,6 +558,8 @@ func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 			return id, errors.New("summary review cannot replace a model")
 		}
 		err = checkSummaries(ctx, tx, tenant, change)
+	} else if change.Evidence.Synthesized {
+		byTurn, err = checkSynthesizedEvidence(ctx, tx, tenant, change)
 	} else {
 		byTurn, err = checkedEvidenceTurns(ctx, tx, tenant, change.Evidence)
 	}

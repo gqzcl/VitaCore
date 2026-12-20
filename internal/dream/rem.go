@@ -191,7 +191,7 @@ type ruleKey struct {
 	scope, kind, title, guidance, abandoned, failure string
 }
 
-func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData) ([]proposal, int, error) {
+func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stageData, synthesized preSynthesizedModels) ([]proposal, int, error) {
 	rules, err := q.ListExistingRulesForDream(ctx, d.tenant)
 	if err != nil {
 		return nil, 0, err
@@ -214,6 +214,14 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 	}
 	groups, dropped := d.observations()
 	var proposals []proposal
+	if synthesized.Enabled {
+		llmProposals, llmDropped, err := stageSynthesizedModels(ctx, tx, d, synthesized, modelsByTopic)
+		if err != nil {
+			return nil, dropped, err
+		}
+		proposals = append(proposals, llmProposals...)
+		dropped += synthesized.Dropped + llmDropped
+	}
 	keys := slices.SortedFunc(maps.Keys(groups), func(a, b topicKey) int {
 		if order := strings.Compare(a.scope, b.scope); order != 0 {
 			return order
@@ -251,14 +259,16 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 			dropped++
 			continue
 		}
-		model, ok, err := stageModel(ctx, tx, d, key, support, modelsByTopic)
-		if err != nil {
-			return nil, dropped, err
-		}
-		if ok {
-			proposals = append(proposals, model)
-		} else {
-			dropped++
+		if !synthesized.Enabled {
+			model, ok, err := stageModel(ctx, tx, d, key, support, modelsByTopic)
+			if err != nil {
+				return nil, dropped, err
+			}
+			if ok {
+				proposals = append(proposals, model)
+			} else {
+				dropped++
+			}
 		}
 
 		claims := make(map[string][]observation)

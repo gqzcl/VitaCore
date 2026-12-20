@@ -44,9 +44,6 @@ type Config struct {
 	ExtractionBaseURL        string
 	ExtractionModel          string
 	ExtractionAPIKey         string
-	DreamBaseURL             string
-	DreamModel               string
-	DreamAPIKey              string
 	DreamCron       string
 	RecallTimeoutMS int
 	MinOutputTokens          int
@@ -195,9 +192,6 @@ func Load() Config {
 		ExtractionBaseURL:        get("PAVO_EXTRACTION_BASE_URL", ""),
 		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-flash"),
 		ExtractionAPIKey:         getOptional("PAVO_EXTRACTION_API_KEY", ""),
-		DreamBaseURL:             get("PAVO_DREAM_BASE_URL", ""),
-		DreamModel:               get("PAVO_DREAM_MODEL", "claude-sonnet-4-5"),
-		DreamAPIKey:              getOptional("PAVO_DREAM_API_KEY", ""),
 		DreamCron:       get("PAVO_DREAM_CRON", "0 3 * * *"),
 		RecallTimeoutMS: recallMS,
 		MinOutputTokens:          minOutTokens,

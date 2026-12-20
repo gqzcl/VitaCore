@@ -116,6 +116,18 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	var dreamService core.DreamService
 	if pool != nil {
 		dreamEngine = dream.NewEngine(pool, cfg)
+		dreamEngine.SetLLMConfigLoader(func(ctx context.Context) (dream.LLMConfig, error) {
+			s, _, err := extractor.load(ctx)
+			if err != nil {
+				return dream.LLMConfig{}, err
+			}
+			return dream.LLMConfig{
+				Enabled: s.Enabled,
+				BaseURL: s.BaseURL,
+				Model:   s.Model,
+				APIKey:  s.Key,
+			}, nil
+		})
 		if embedder != nil {
 			dreamEngine.SetEmbedder(embedder, cfg.EmbeddingModel)
 		}

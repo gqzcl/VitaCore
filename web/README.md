@@ -9,7 +9,7 @@
 | `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-mode` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
 | `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
 | `#/time` | **02 时间** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
-| `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide` |
+| `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 会按域读取当天全部干净输入归纳心智模型提案 |
 | `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
 | `#/canon` | **05 宪法** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为全部 37 个工具与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
 | `#/archive` | **06 档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
@@ -75,7 +75,7 @@ npm run build
 使用管理员凭据登录，在右上角 pavo 状态按钮打开「记忆抽取」，也可直接访问 `/admin/?settings=extraction`。本地规则不调用外部聊天模型。LLM 模式支持 OpenAI 兼容的 Chat Completions 和 JSON Output，可填服务根地址、以 /v1 结尾的地址或完整 /chat/completions URL。DeepSeek Flash 预设使用非思考模式。
 
 - 「测试抽取」只提交一条虚构的读书笔记样例，校验结构化响应，不保存设置、不写记忆。测试会产生一次模型请求。
-- 「保存并启用」后，当前服务租户的 Worker 从下次抽取开始读取配置。脱敏后的真实对话可能包含个人信息，启用前请核对接收方。模型不可用或输出无效时退回本地规则。已处理的历史对话不会自动重跑。
+- 「保存并启用」后，当前服务租户的 Worker 从下次抽取及夜间做梦（Dream）开始共用该配置（不再读取 `PAVO_DREAM_*` LLM 环境变量）。脱敏后的真实对话可能包含个人信息，启用前请核对接收方。模型不可用或输出无效时，抽取退回本地规则，Dream 该域不回退为单句切词模板。已处理的历史对话不会自动重跑。
 - 接口地址不变时，密钥留空表示保留。更换地址需重新输入密钥。切回本地规则可选择同时清除已保存的抽取密钥。管理台设置优先于环境配置，不改写 .env。
 - 设置保存在 PostgreSQL 的 runtime_settings，按租户使用 AES-GCM 加密。网关与 Worker 需配置相同的高熵 PAVO_ADMIN_API_KEY。轮换管理员密钥后需在管理台重新填写抽取配置。接口仅返回是否配置密钥，浏览器不持久化抽取密钥。
 

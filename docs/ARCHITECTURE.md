@@ -92,7 +92,7 @@
    - 检索工作和项目经历时，中文问句中的多词英文名称也可完整匹配原文，避免长摘要稀释整句相似度。仍按原问句检查是否提及该经历，并沿用域与时间过滤。
 2. **夜间三阶段“做梦”（Light → REM → Deep）**：
    - **Light**：扫描交互会话（排除 `cron`/`heartbeat`/`subagent`），近邻去重与更新共现矩阵；
-   - **REM**：主题聚类蒸馏 L3 规则/死胡同与心智模型草稿，逐条回查 `conversation_turns` 原文引证核验（无据丢弃）；
+   - **REM**：动态复用管理页「记忆抽取」配置的 LLM（`runtime_settings` `extraction.v1`，不再读 `PAVO_DREAM_*` 环境变量）：事务外按域读取当天全部干净输入（对话轮次、情景记忆、经历、事实边与已有模型索引）并脱敏后归纳生成精炼心智模型提案（支持审核时校验引用与遗忘级联擦除），同时保留 L3 规则/死胡同与 L1 候选边原文引证核验（未配置 LLM 时回退本地模板）；
    - **Deep**：结构性污点门控硬剔除 `external_untrusted`/`system_runtime`；OpenClaw 六维加权门控（默认 `minScore >= 0.78, minRecall >= 3, minUniqueQueries >= 2`）；心智模型守卫（`maxPriorEntryLossFraction <= 0.25`，失败最多重写 3 次）；执行加权艾宾浩斯遗忘；输出 `DREAMS.md` 人类日记（严禁注入 LLM）与 Unified Diff 停驻 `dream_proposals` 等待人类 `accept / partial_accept / reject / rollback`。
 3. **四大工程坑闭环**：
    - 防投毒（Memory Defense + 不可变 Provenance + 污点硬隔离）

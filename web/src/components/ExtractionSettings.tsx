@@ -53,7 +53,7 @@ export function ExtractionSettings({ client }: { client: VitaCoreMcpClient }) {
         const value = await client.saveExtraction(edit);
         setSaved(value);
         setDraft(draftOf(value));
-        setMessage(value.enabled ? '已保存，新抽取任务将使用 ' + value.model + '。' :
+        setMessage(value.enabled ? '已保存，新抽取任务与夜间做梦（Dream）将复用 ' + value.model + '。' :
           value.has_key ? '已使用本地规则，保留了密钥。' : '已使用本地规则，当前未配置抽取密钥。');
       }
     } catch (e) {
@@ -97,7 +97,7 @@ export function ExtractionSettings({ client }: { client: VitaCoreMcpClient }) {
             <input type="password" value={draft.api_key ?? ''} placeholder={canKeep ? '输入新密钥可替换' : '填写模型服务商提供的密钥'} autoComplete="new-password"
               onChange={(e) => change({ api_key: e.target.value })} />
           </label>
-          <p className="small">测试仅发送虚构样例。启用后，后台会将脱敏后的对话发往该接口，失败时改用本地规则。</p>
+          <p className="small">测试仅发送虚构样例。启用后，后台会将脱敏后的对话发往该接口（记忆抽取与夜间做梦 Dream 共用），失败时退回本地规则。</p>
         </> : <>
           <p className="small">在本机提取记忆，无需调用外部聊天模型。</p>
           {saved.has_key && <label className="extract-clear">
