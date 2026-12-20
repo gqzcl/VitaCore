@@ -145,6 +145,10 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 	if len(result.ActiveScopes) > 0 {
 		b.WriteString("\n\n当前记忆范围 · " + strings.Join(result.ActiveScopes, ", "))
 	}
+	// Keep the turn-level decision ahead of potentially long retrieved data.
+	if result.RecommendedNext != "" {
+		b.WriteString("\n\n" + result.RecommendedNext)
+	}
 	if result.BriefingDegraded {
 		b.WriteString("\n\n记忆简报暂不可用，不能据此判断没有记忆。")
 	} else if !writeBriefingSections(&b, result.MentalModels, result.KeyFacts, result.DeadEnds) {
@@ -177,9 +181,6 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 		b.WriteString("（依次为 category_slug、编号前缀、数量。用 kb_search 检索，kb_get_record 读全文）。")
 	}
 
-	if result.RecommendedNext != "" {
-		b.WriteString("\n\n" + result.RecommendedNext)
-	}
 	return b.String()
 }
 

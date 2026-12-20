@@ -434,21 +434,22 @@ type PersonaExporter interface {
 // BootstrapSessionResult returns a single-shot session opening payload combining L0 persona anchors and scoped memory context.
 type BootstrapSessionResult struct {
 	Continuity
-	Practices        []Practice        `json:"practices,omitempty"`
-	PracticeDegraded bool              `json:"practice_degraded,omitempty"`
-	Reviews          []ArchiveReview   `json:"archive_reviews,omitempty"`
-	CaptureStatus    string            `json:"capture_status,omitempty"`
-	Persona          PersonaContext    `json:"persona"`
-	CompiledShell    string            `json:"compiled_shell"` // Persona text scoped to the active mode.
-	ActiveScopes     []string          `json:"active_scopes"`
-	MentalModels     []MentalModelPage `json:"mental_models"`
-	KeyFacts         []MemoryItem      `json:"key_facts"`
-	DeadEnds         []GraveyardEntry  `json:"dead_ends"`
-	TokenEstimate    int               `json:"token_estimate"`
-	StatelessMode    bool              `json:"stateless_mode"`
-	BriefingDegraded bool              `json:"briefing_degraded,omitempty"`
-	ArchiveDegraded  bool              `json:"archive_degraded,omitempty"`
-	RecommendedNext  string            `json:"recommended_next,omitempty"`
+	Practices         []Practice        `json:"practices,omitempty"`
+	PracticeDegraded  bool              `json:"practice_degraded,omitempty"`
+	Reviews           []ArchiveReview   `json:"archive_reviews,omitempty"`
+	CaptureStatus     string            `json:"capture_status,omitempty"`
+	FallbackSessionID string            `json:"fallback_session_id,omitempty"`
+	Persona           PersonaContext    `json:"persona"`
+	CompiledShell     string            `json:"compiled_shell"` // Persona text scoped to the active mode.
+	ActiveScopes      []string          `json:"active_scopes"`
+	MentalModels      []MentalModelPage `json:"mental_models"`
+	KeyFacts          []MemoryItem      `json:"key_facts"`
+	DeadEnds          []GraveyardEntry  `json:"dead_ends"`
+	TokenEstimate     int               `json:"token_estimate"`
+	StatelessMode     bool              `json:"stateless_mode"`
+	BriefingDegraded  bool              `json:"briefing_degraded,omitempty"`
+	ArchiveDegraded   bool              `json:"archive_degraded,omitempty"`
+	RecommendedNext   string            `json:"recommended_next,omitempty"`
 }
 
 // CommitMemoryResult summarizes asynchronous turn ingestion triggered via MCP commit_memory or internal ingest.

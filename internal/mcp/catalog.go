@@ -38,7 +38,7 @@ var agentActions = map[string]actionSpec{
 	"memory_fs":         {"", `{"op":"grep","path":"/kb","pattern":"PG18"}`},
 	"record_insight":    {"", `{"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"}`},
 	"update_memory":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","new_content":"仅本次部署需额外检查后台任务。","reason":"明确为一次性例外"}`},
-	"commit_memory":     {"", `{"session_id":"<stable-session-id>","turns":[{"role":"user","content":"<original message>"}]}`},
+	"commit_memory":     {"", `{"session_id":"<host-id-or-fallback_session_id>","scope_domain":"project","turns":[{"role":"user","content":"离线地图先试两种缓存策略，等实测再选。"},{"role":"assistant","content":"先比较冷启动耗时和离线命中率。"}]}`},
 	"memory_forget":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","reason":"用户明确要求永久遗忘"}`},
 	"kb_search":         {"", `{"query":"部署流程","limit":5}`},
 	"kb_get_record":     {"", `{"record_code":"TECH-0001"}`},

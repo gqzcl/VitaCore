@@ -163,6 +163,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
   > `pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行；仅本人人工管理会话且确有需要时，才可显式传 `--trust admin` 或设置 `PAVO_STDIO_TRUST=admin`。
 
 - **直接调用** · `bootstrap_session`、`recall_memory`、`memory_fs`、`record_insight`、`update_memory`、`commit_memory`、`memory_forget`、`kb_search`、`kb_get_record`。
+- **[网页与移动端主动记忆](docs/MCP_AGENT.md#网页和移动端没有采集器时)** · 没有自动采集时，模型在答复前主动记下新偏好、决定或值得接续的讨论。没有会话编号可复用首次启动返回的 `fallback_session_id`。是否实际提交取决于客户端和模型的工具调用。
 - **回顾一个主题** · `recall_memory` 会提示相关的当前档案，`memory_timeline` 支持 `events_only` 单看经历。参见[从一次回忆找到共同成果](docs/KNOWLEDGE_BASE.md#从一次回忆找到共同成果)。
 - **按需调用** · `vitacore_guide` 按任务找入口、查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。

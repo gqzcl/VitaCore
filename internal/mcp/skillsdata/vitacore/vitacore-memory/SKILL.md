@@ -28,13 +28,15 @@ If recall is empty, degraded or only finds a later discussion, retry with the fe
 
 Call listed tools directly. For grouped actions, `vitacore_guide({"action":"memory_timeline"})` gives the route and schema.
 
-## Decide whether to write
+## Before each final reply
 
-Respect opt-outs and incognito mode. Omit secrets, routine chatter and tool dumps.
+Proactively preserve new material useful next time. Do not wait for a reminder or an end-of-chat event. Respect opt-outs, incognito mode and host restrictions. Skip secrets, routine chatter and tool dumps. Keep personal material in `personal_life` only when allowed. Never move it into another domain to get around isolation.
+
+Check this turn's host signal first. A staged or managed turn needs no transcript call. Otherwise, including web and mobile sessions with `capture_status=unconfirmed`, choose one write for the same information. Use the host's `session_id` when supplied. If absent, reuse the original bootstrap's `fallback_session_id` for this conversation and its retries.
 
 - **An explicit correction** needs a direct update even under automatic capture. Recall the exact episode or current fact edge, call `update_memory` with `memory_id`, `new_content`, `reason` and any changed `object_value`, then recall again. Check the graph for changed facts. Preserve the original conditions of one-off exceptions.
 - **One new insight** goes to `record_insight` after checking for duplicates. Use `event` for what happened, `lesson` for a tested method, `memory` for a conclusion, `fact` for an evidenced triple or `impression` for a tentative view. Use `vitacore-practices` to test a habit.
-- **A meaningful exchange** without automatic capture goes to `commit_memory` once with role-labelled turns and a stable `session_id`. With automatic capture, leave extraction to the worker. For a confirmed milestone that needs immediate recording, reuse the supplied `session_id` with `record_insight`.
+- **A discussion worth resuming** goes to `commit_memory` once, even if still open. Send only new, relevant excerpts of actual turns with the original roles. Keep distinctive names, alternatives and open questions. Never fabricate a reply or turn a proposal into an accepted decision. With automatic capture, leave extraction to the worker. For a confirmed milestone that needs immediate recording, reuse the supplied `session_id` with `record_insight`.
 - **Explicit erasure** uses `memory_forget` with exactly one target. Prefer the exact ID. Check the impact before removing a whole session.
 
 For call shapes, IDs, evidence links, write verification and offline review, read [Memory fields and receipts](references/memory-kinds.md). For virtual directory paths, line-sliced reads, exact/regex grep and MCP resource browsing, read [Virtual Markdown filesystem](references/filesystem.md).

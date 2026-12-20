@@ -24,13 +24,13 @@ var (
 func (s *Server) registerExtendedTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
-		Description: "Call once before the first reply. Use {} for server defaults. Apply persona and check scopes and capture status. For a specific detail call recall_memory.",
+		Description: "Call once before the first reply. Use {} for defaults. Apply persona, check scopes and follow the writeback guidance each turn.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.bootstrapSession)
 	registerTool(s, &mcp.Tool{
 		Name:        "commit_memory",
-		Description: "Queue meaningful uncaptured dialogue once. Reuse session_id on retry. Skip if the host already captures this turn. Verify extraction later with recall_memory.",
+		Description: "Before replying, proactively queue a discussion worth resuming, even if undecided. Skip host capture, incognito and opt-outs. Retry with the same session_id and turns.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
 	}, s.commitMemory)
 	registerTool(s, &mcp.Tool{
@@ -227,13 +227,7 @@ func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, i
 		if s.compactCatalog(ctx) {
 			result.RecommendedNext += " 不确定入口时用 vitacore_guide({})，传 skill 读流程，传 action 查调用示例，另加 params 只做预检。"
 		}
-		result.CaptureStatus = "unconfirmed"
-		note := "以本轮宿主采集信号为准。已暂存勿重复提交。无自动采集时才用 commit_memory 提交有价值的对话。"
-		if ctx.Value(codexChatKey{}) == true && in.Mode == core.ModeCasualChat && !s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode) {
-			result.CaptureStatus = "client_managed"
-			note = "本目录由 Codex 管理采集，以本轮钩子信号为准。已暂存勿重复提交，无信号时用 commit_memory 补交重要内容。"
-		}
-		result.RecommendedNext += "\n\n" + note + " 尊重不记录要求。单条成果用 record_insight，明确纠正需召回原条目、update_memory、再召回复核。"
+		s.addWritebackGuidance(ctx, in, &result)
 	}
 	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }
@@ -244,11 +238,12 @@ type commitTurnInput struct {
 }
 
 type commitMemoryInput struct {
-	SessionID   string            `json:"session_id,omitempty" jsonschema:"Reuse this ID when retrying a submission."`
-	ScopeDomain string            `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
-	Summary     string            `json:"summary,omitempty" jsonschema:"Used when no turn has content."`
-	Turns       []commitTurnInput `json:"turns,omitempty"`
-	Channel     string            `json:"channel,omitempty"`
+	SessionID    string            `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id. Reuse on retry."`
+	HasWorkTools bool              `json:"has_work_tools,omitempty"`
+	ScopeDomain  string            `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
+	Summary      string            `json:"summary,omitempty" jsonschema:"User material only if turns are empty."`
+	Turns        []commitTurnInput `json:"turns,omitempty"`
+	Channel      string            `json:"channel,omitempty"`
 }
 
 func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in commitMemoryInput) (*mcp.CallToolResult, core.CommitMemoryResult, error) {
@@ -271,7 +266,7 @@ func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in co
 		template.Channel = "mcp"
 	}
 	mode := s.resolveMode(ctx, "")
-	if len(core.ResolveEffectiveScopes([]string{template.ScopeDomain}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))) == 0 {
+	if len(core.ResolveEffectiveScopes([]string{template.ScopeDomain}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))) == 0 {
 		return nil, result, errors.New("conversation scope is outside the active mode boundaries")
 	}
 	records := make([]core.TurnIngestRecord, 0, len(in.Turns))

@@ -20,7 +20,7 @@ type workflow struct {
 var workflowsByTask = []workflow{
 	{"vitacore-memory", "新会话只启动一次。项目和功能名查记忆，查先后用时间线，核对原话才搜 /sessions 并读命中行，关系查图谱。证据足够即可停止。", []string{"bootstrap_session", "recall_memory", "memory_timeline", "memory_fs", "query_graph"}},
 	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，用时间线中的同域 ID 关联证据。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
-	{"vitacore-memory", "单条结论或经历先查重再记录。整轮材料只在宿主未采集时提交。", []string{"record_insight", "commit_memory"}},
+	{"vitacore-memory", "未采集时在答复前主动记。单条结论或经历先查重，值得接续的讨论按角色提交一次。已托管不重交，无痕或拒绝记录时跳过。", []string{"record_insight", "commit_memory"}},
 	{"vitacore-memory", "纠正先召回，修正后再查。高敏变更可提审，只有明确要求抹除时才遗忘。", []string{"recall_memory", "update_memory", "propose_memory_edit", "memory_forget"}},
 	{"vitacore-memory", "检查离线整理结果，确需新一轮整理才排队。", []string{"dream_inspect", "dream_trigger"}},
 	{"vitacore-kb", "找手册和最新结论。用分类筛选，按编号读正文，沿档案关系追溯。", []string{"kb_list_categories", "kb_search", "kb_get_record", "kb_link_graph"}},

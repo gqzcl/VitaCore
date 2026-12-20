@@ -13,6 +13,29 @@
 - `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 33 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 38 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
+### 网页和移动端没有采集器时
+
+接入 MCP 后，模型在每轮答复前主动判断有没有值得下次接着聊的新内容，无需等用户说「记住」或等会话结束。服务端只能处理客户端实际发来的调用，无法旁听未提交的聊天。客户端可能要求确认写操作，拒绝后不应换工具重试。
+
+1. 先排除无痕、用户拒绝记录、宿主禁止写入、凭据和寒暄。按实际内容选 `scope_domain`，私人内容只写允许的 `personal_life`，不能改投 `general`。有代码或运维工具时，`commit_memory`、`record_insight`、`update_memory` 同样传 `has_work_tools:true`。
+2. 以本轮宿主信号为准。已暂存、已安排采集的轮次跳过对话提交。启动返回的 `capture_status` 为 `unconfirmed` 表示服务端未知，`client_managed` 表示本地目录匹配，两者都不是本轮回执。没有宿主接管时按下一步主动写。无痕为 `disabled`，仅看人格（`include_memory:false`）不返回写入提示。
+3. 想保留讨论过程、备选方案或未决点时，调用一次 `commit_memory`，按原角色保留必要的新片段和可检索的专名。还未发出的答复不编成原话。单条明确偏好、决定或经历，查重后用 `record_insight`。同一内容不两头写。明确纠正即使有采集也要召回、`update_memory`、复查。
+4. 写入沿用宿主提供的 `session_id`。没有时，把本次对话首次启动返回的 `fallback_session_id` 作为 `session_id`。该值也在可读正文里。每次启动会生成新值，重试要用原编号和相同内容，不要重新启动。它只用于血缘归组，不代表有写权限或已入库。
+
+例如讨论离线地图缓存时，用户还没做决定也可以保留讨论。替换示例编号和内容后直接调用 `commit_memory`。
+
+```json
+{
+  "session_id": "<宿主编号或首次启动返回的编号>",
+  "scope_domain": "project",
+  "turns": [
+    {"role": "user", "content": "离线地图先试 LRU 和 LFU，等实测再选。"}
+  ]
+}
+```
+
+回执 `turns_ingested` 是新增条数。排队后可用 `memory_fs` 在 `/sessions` 核对原文，等 Worker 处理后再用 `recall_memory` 查长期记忆。未定案的讨论可能仅保留原文。
+
 ### 只支持工具调用时如何读技能
 
 默认目录里，直接列出的工具传自身参数。其余操作先在 `vitacore_guide({})` 查入口，按需读流程或查单个操作。以追溯一次试用的实际结果为例。

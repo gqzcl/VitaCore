@@ -152,7 +152,7 @@ Omit `mode` in tool calls unless switching explicitly.
 **项目采集**默认关闭。可在绝对路径 PAVO_CONFIG 指向的配置文件中设置 `PAVO_CODEX_PROJECT_ROOT=/home/user/workspace/code`。只匹配其直属项目目录，不含更深子目录和指向外部的符号链接。沿用下列钩子及聊天根目录参数，但使用独立的 -work 队列，写入 work 而非 personal_life，不执行个人召回。允许 casual_chat、work_engineering、work_analysis；无痕模式禁止采集。仅在 UserPromptSubmit 成功暂存后由同轮 Stop 提交，修改配置前已开始的轮次不会自动回补。
 
 1. 构建 pavo。为这三个事件各配置一个 command hook，分别给 3、4、2 秒超时。以下给出默认布局的命令，在 hooks.json 中使用展开后的绝对路径。保留现有 hooks 并按 Codex 的提示审核新命令。
-2. 在 Codex 的 vitacore stdio MCP 环境也配置相同的 PAVO_CODEX_CHAT_ROOT 与 PAVO_CONFIG。bootstrap_session 返回的 capture_status 为 client_managed 时，实际是否已暂存以本轮 UserPromptSubmit 的提示为准。其他客户端默认为 unconfirmed。无痕模式为 disabled，不提供记忆指引。
+2. 在 Codex 的 vitacore stdio MCP 环境也配置相同的 PAVO_CODEX_CHAT_ROOT 与 PAVO_CONFIG。bootstrap_session 返回的 capture_status 为 client_managed 时，实际是否已暂存以本轮 UserPromptSubmit 的提示为准。其他客户端默认为 unconfirmed。无痕模式为 disabled，不提供记忆指引。未托管的轮次走[模型主动写入](../../docs/MCP_AGENT.md#网页和移动端没有采集器时)。若使用静默采集器，在对应宿主规则中声明覆盖范围，避免模型重复提交。
 3. 按本机路径检查 deploy/vitacore-codex-retry.service 与对应 timer，放入 ~/.config/systemd/user 后启用 timer。可手动给下列命令追加 --retry 进行补投。
 
 ```sh

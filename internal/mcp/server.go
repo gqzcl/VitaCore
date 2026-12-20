@@ -207,7 +207,7 @@ func NewServer(deps Dependencies) *Server {
 	}, s.recallMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "record_insight",
-		Description: "Save one durable insight after recall. Use kind=event for a milestone, fact for a triple. Reuse the source session_id. Check trust and ID, then verify by recall. For corrections use update_memory.",
+		Description: "Proactively save one new preference, decision or milestone after recall. Verify ID and trust. For corrections use update_memory.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
 			"kind":               {description: "memory for a conclusion, fact for a triple, event for an experience, lesson for a tested method, impression for a tentative view with limits.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
 			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
@@ -290,12 +290,13 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 }
 
 type insightInput struct {
+	HasWorkTools      bool       `json:"has_work_tools,omitempty"`
 	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method; impression for a tentative view of the owner. For documents use kb_search and KB tools."`
 	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
 	Summary           string     `json:"summary" jsonschema:"Self-contained account; use {{owner}}/{{agent}} for current pair. Include context, reason, outcome and caveats."`
 	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
 	ThematicScope     string     `json:"thematic_scope,omitempty" jsonschema:"Optional sub-topic (auto-set for memory, impression, event or lesson)."`
-	SessionID         string     `json:"session_id,omitempty" jsonschema:"Optional stable session ID for grouping and cross-session synthesis."`
+	SessionID         string     `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
 	MentionPolicy     string     `json:"mention_policy,omitempty"`
 	ImportanceScore   float32    `json:"importance_score,omitempty" jsonschema:"0.0-1.0 importance."`
@@ -367,7 +368,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 		scope = "general"
 	}
 	mode := s.resolveMode(ctx, "")
-	if len(core.ResolveEffectiveScopes([]string{scope}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))) == 0 {
+	if len(core.ResolveEffectiveScopes([]string{scope}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))) == 0 {
 		return nil, core.InsightResult{}, errors.New("memory scope is outside the active mode boundaries")
 	}
 	result, err := s.deps.Memory.RecordInsight(ctx, core.InsightInput{
@@ -409,6 +410,7 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 }
 
 type updateMemoryInput struct {
+	HasWorkTools      bool       `json:"has_work_tools,omitempty"`
 	MemoryID          string     `json:"memory_id" jsonschema:"Episode or active edge ID from recall_memory/query_graph."`
 	NewContent        string     `json:"new_content" jsonschema:"Updated self-contained summary or fact statement."`
 	Reason            string     `json:"reason,omitempty" jsonschema:"Why the memory changed or was corrected."`
@@ -442,7 +444,7 @@ func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in up
 		return nil, core.MemoryUpdateResult{}, errors.New("disclosure_channel must be explicit or subconscious")
 	}
 	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
-	allowedScopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	allowedScopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))
 	if len(allowedScopes) == 0 {
 		return nil, core.MemoryUpdateResult{}, errors.New("memory updates are disabled in incognito mode")
 	}

@@ -92,8 +92,8 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_write",
 		AccessMode:        "write",
 		FunctionSummaryZH: "将一轮或多轮原始对话/会话总结写入 conversation_turns，并在同事务投递异步抽取任务，避免阻塞当前响应；支持按 session_id 幂等去重。",
-		WhenToUseZH:       "仅在宿主未采集本轮时提交一次。排队回执只证明已提交，稍后用 recall_memory 核实抽取结果。",
-		ParamsSummaryZH:   "session_id（建议复用以去重）、turns（role+content 列表）或 summary、scope_domain",
+		WhenToUseZH:       "无宿主采集时，在答复前主动提交值得接续的讨论，未定案也可保留。已暂存、无痕或要求不记录时跳过。排队仅证明已提交，抽取结果另用 recall_memory 核实。",
+		ParamsSummaryZH:   "session_id（优先宿主提供，否则沿用启动时的 fallback_session_id）、turns（按原角色保留必要片段）或用户材料 summary、scope_domain、has_work_tools",
 	},
 	"propose_memory_edit": {
 		TitleZH:           "提议修正已有记忆（暂存提案）",
