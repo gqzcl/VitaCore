@@ -845,6 +845,49 @@ export interface AdminMemoriesSnapshot {
   routing?: MemoryRoutingRecord[];
 }
 
+export type TimelineNodeKind = 'event' | 'memory' | 'lesson' | 'fact' | 'rule';
+export type TimelineLinkRelation =
+  | 'derived_from'
+  | 'related'
+  | 'corrects'
+  | 'reported_cause'
+  | 'continues'
+  | 'supports'
+  | 'challenges';
+export type TimelineOrder = 'desc' | 'asc';
+
+export interface TimelineNode {
+  id: string;
+  kind: TimelineNodeKind;
+  summary: string;
+  scope: string;
+  occurred_at: string;
+  recorded_at: string;
+  time_basis?: string;
+  supporting_events?: number;
+  challenging_events?: number;
+}
+
+export interface TimelineLink {
+  from: string;
+  to: string;
+  relation: TimelineLinkRelation;
+}
+
+export interface TimelineCursor {
+  occurred_at: string;
+  id: string;
+}
+
+export interface AdminTimelinePage {
+  nodes: TimelineNode[];
+  links: TimelineLink[];
+  total: number;
+  has_more: boolean;
+  next_cursor?: TimelineCursor;
+  order: TimelineOrder;
+}
+
 export interface ExtractionConfig {
   enabled: boolean;
   base_url: string;

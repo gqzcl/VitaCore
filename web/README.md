@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-mode` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
 | `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
-| `#/time` | **02 时间** | `query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
+| `#/time` | **02 时间** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
 | `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide` |
 | `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
 | `#/canon` | **05 宪法** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为全部 37 个工具与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |

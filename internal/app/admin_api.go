@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vitacore/vitacore/internal/core"
@@ -113,6 +114,8 @@ func (a *App) adminAPIHandler() http.Handler {
 			a.handleAdminMCPTools(w, r)
 		case "/admin/api/memories":
 			a.handleAdminMemories(w, r)
+		case "/admin/api/timeline":
+			a.handleAdminTimeline(w, r)
 		case "/admin/api/memories/episode":
 			a.handleAdminMemoryEpisode(w, r)
 		case "/admin/api/memories/edge":
@@ -390,6 +393,119 @@ func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAdminJSON(w, http.StatusOK, snap)
+}
+
+func (a *App) resolveAdminTimelineScopes(r *http.Request, requestedMode string) []string {
+	mode := core.PersonaMode(strings.TrimSpace(requestedMode))
+	if mode == "" && a.Persona != nil {
+		mode = a.Persona.ActiveDefaultMode()
+	}
+	if mode == "" {
+		mode = core.PersonaMode(strings.TrimSpace(a.Cfg.DefaultMode))
+	}
+	var isolation string
+	if a.Persona != nil {
+		isolation = a.Persona.ModeIsolation(mode)
+	}
+	if isolation == "" {
+		switch {
+		case mode == core.ModeIncognito:
+			isolation = "incognito"
+		case string(mode) == "work" || strings.HasPrefix(string(mode), "work_"):
+			isolation = "work_isolated"
+		default:
+			isolation = "full"
+		}
+	}
+	forceHeader := strings.TrimSpace(r.Header.Get("X-Pavo-Force-Work-Mode"))
+	forceWork := a.Cfg.ForceWorkMode || strings.EqualFold(forceHeader, "true") || forceHeader == "1"
+	policyMode := mode
+	if isolation == "incognito" {
+		policyMode = core.ModeIncognito
+	}
+	hasWork := forceWork || isolation == "work_isolated"
+	return core.ResolveEffectiveScopes(nil, policyMode, hasWork)
+}
+
+func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	q := r.URL.Query()
+	limit := 20
+	if q.Has("limit") {
+		parsed, err := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+		if err != nil || parsed < 1 || parsed > 50 {
+			writeAdminError(w, http.StatusBadRequest, "limit must be between 1 and 50")
+			return
+		}
+		limit = parsed
+	}
+	order := strings.ToLower(strings.TrimSpace(q.Get("order")))
+	switch order {
+	case "", "desc", "asc":
+	default:
+		writeAdminError(w, http.StatusBadRequest, "order must be desc or asc")
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(q.Get("kind")))
+	switch kind {
+	case "", "event", "memory", "lesson", "fact", "rule":
+	default:
+		writeAdminError(w, http.StatusBadRequest, "invalid kind")
+		return
+	}
+	anchor := strings.TrimSpace(q.Get("anchor_id"))
+	if anchor != "" {
+		if _, err := uuid.Parse(anchor); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "anchor_id must be a valid UUID")
+			return
+		}
+	}
+	cursorAtRaw := strings.TrimSpace(q.Get("cursor_at"))
+	cursorIDRaw := strings.TrimSpace(q.Get("cursor_id"))
+	var cursor *memory.TimelineCursor
+	if cursorAtRaw != "" || cursorIDRaw != "" {
+		if cursorAtRaw == "" || cursorIDRaw == "" {
+			writeAdminError(w, http.StatusBadRequest, "cursor_at and cursor_id must be provided together")
+			return
+		}
+		cursorAt, err := time.Parse(time.RFC3339Nano, cursorAtRaw)
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "cursor_at must be valid RFC3339 timestamp")
+			return
+		}
+		if _, err := uuid.Parse(cursorIDRaw); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "cursor_id must be a valid UUID")
+			return
+		}
+		cursor = &memory.TimelineCursor{OccurredAt: cursorAt, ID: cursorIDRaw}
+	}
+	query := strings.TrimSpace(q.Get("q"))
+	if len(query) > 512 {
+		writeAdminError(w, http.StatusBadRequest, "q exceeds 512 bytes")
+		return
+	}
+	if !a.ensureAdminMemoryReady(w) {
+		return
+	}
+	scopes := a.resolveAdminTimelineScopes(r, q.Get("mode"))
+	page, err := a.Memory.ReadAdminTimeline(r.Context(), memory.AdminTimelineFilter{
+		Scopes: scopes,
+		Query:  query,
+		Anchor: anchor,
+		Kind:   kind,
+		Order:  order,
+		Limit:  limit,
+		Cursor: cursor,
+	})
+	if err != nil {
+		writeAdminError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeAdminJSON(w, http.StatusOK, page)
 }
 
 func (a *App) handleAdminMemoryEpisode(w http.ResponseWriter, r *http.Request) {

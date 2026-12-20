@@ -487,3 +487,109 @@ func TestRuntimeModeReportsRecallFuseTelemetry(t *testing.T) {
 		t.Fatalf("other tenant should have no observation yet: %+v", other)
 	}
 }
+
+func TestAdminTimelineAuthValidationAndIsolation(t *testing.T) {
+	repoDir := copyPersonaFixture(t)
+	application, err := New(t.Context(), config.Config{
+		PersonaRepoDir: repoDir,
+		AdminAPIKey:    "admin-secret",
+		MemoryAPIKey:   "agent-secret",
+		AllowedOrigins: []string{"http://127.0.0.1:5173"},
+	}, Options{SkipDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	h := application.HTTPHandler()
+
+	// Missing key -> 401
+	req401 := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
+	rec401 := httptest.NewRecorder()
+	h.ServeHTTP(rec401, req401)
+	if rec401.Code != http.StatusUnauthorized {
+		t.Fatalf("missing key status = %d, want 401", rec401.Code)
+	}
+
+	// Agent key -> 403
+	req403 := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
+	req403.Header.Set("X-Memory-Api-Key", "agent-secret")
+	rec403 := httptest.NewRecorder()
+	h.ServeHTTP(rec403, req403)
+	if rec403.Code != http.StatusForbidden {
+		t.Fatalf("agent key status = %d, want 403", rec403.Code)
+	}
+
+	// Bad Origin -> 403
+	reqBadOrigin := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
+	reqBadOrigin.Header.Set("Origin", "https://evil.example")
+	reqBadOrigin.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recBadOrigin := httptest.NewRecorder()
+	h.ServeHTTP(recBadOrigin, reqBadOrigin)
+	if recBadOrigin.Code != http.StatusForbidden {
+		t.Fatalf("bad origin status = %d, want 403", recBadOrigin.Code)
+	}
+
+	// Non-GET -> 405
+	reqPost := httptest.NewRequest(http.MethodPost, "/admin/api/timeline", nil)
+	reqPost.Header.Set("X-Admin-Api-Key", "admin-secret")
+	recPost := httptest.NewRecorder()
+	h.ServeHTTP(recPost, reqPost)
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405", recPost.Code)
+	}
+
+	// Validation errors -> 400
+	for _, q := range []string{
+		"limit=0",
+		"limit=51",
+		"limit=abc",
+		"order=newest",
+		"kind=unknown",
+		"anchor_id=not-a-uuid",
+		"cursor_at=2026-12-20T00:00:00Z",
+		"cursor_id=00000000-0000-0000-0000-000000000001",
+		"cursor_at=bad-time&cursor_id=00000000-0000-0000-0000-000000000001",
+		"cursor_at=2026-12-20T00:00:00Z&cursor_id=bad-id",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/timeline?"+q, nil)
+		req.Header.Set("X-Admin-Api-Key", "admin-secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("GET /admin/api/timeline?%s status = %d (%s), want 400", q, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Valid request with SkipDB -> 503
+	req503 := httptest.NewRequest(http.MethodGet, "/admin/api/timeline?order=desc&limit=15", nil)
+	req503.Header.Set("X-Admin-Api-Key", "admin-secret")
+	rec503 := httptest.NewRecorder()
+	h.ServeHTTP(rec503, req503)
+	if rec503.Code != http.StatusServiceUnavailable {
+		t.Fatalf("SkipDB status = %d (%s), want 503", rec503.Code, rec503.Body.String())
+	}
+
+	// Scope isolation checks
+	plainReq := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
+	if got := application.resolveAdminTimelineScopes(plainReq, "incognito"); len(got) != 0 {
+		t.Fatalf("incognito scopes = %v, want empty", got)
+	}
+	for _, s := range application.resolveAdminTimelineScopes(plainReq, "work_engineering") {
+		if s == "personal_life" || s == "diary" {
+			t.Fatalf("work_engineering leaked private scope: %q", s)
+		}
+	}
+	forceReq := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
+	forceReq.Header.Set("X-Pavo-Force-Work-Mode", "true")
+	for _, s := range application.resolveAdminTimelineScopes(forceReq, "casual_chat") {
+		if s == "personal_life" || s == "diary" {
+			t.Fatalf("X-Pavo-Force-Work-Mode leaked private scope: %q", s)
+		}
+	}
+	application.Cfg.ForceWorkMode = true
+	for _, s := range application.resolveAdminTimelineScopes(plainReq, "casual_chat") {
+		if s == "personal_life" || s == "diary" {
+			t.Fatalf("ForceWorkMode leaked private scope: %q", s)
+		}
+	}
+}

@@ -496,4 +496,35 @@ describe('VitaCoreMcpClient', () => {
     });
     client.clearApiKey();
   });
+
+  it('serializes getAdminTimeline query params', async () => {
+    const seen: string[] = [];
+    const client = new VitaCoreMcpClient({
+      fetchImpl: vi.fn(async (input) => {
+        seen.push(String(input));
+        return jsonResponse({ nodes: [], links: [], total: 0, has_more: false, order: 'desc' });
+      }),
+    });
+    client.setApiKey('admin-key-tl');
+    await client.getAdminTimeline({
+      mode: 'casual_chat',
+      q: '蓝月',
+      kind: 'event',
+      order: 'desc',
+      limit: 15,
+      cursor_at: '2026-12-20T12:00:00.123456Z',
+      cursor_id: '00000000-0000-0000-0000-000000000001',
+    });
+    expect(seen).toHaveLength(1);
+    const parsed = new URL(seen[0], 'http://127.0.0.1:8080');
+    expect(parsed.pathname).toBe('/admin/api/timeline');
+    expect(parsed.searchParams.get('mode')).toBe('casual_chat');
+    expect(parsed.searchParams.get('q')).toBe('蓝月');
+    expect(parsed.searchParams.get('kind')).toBe('event');
+    expect(parsed.searchParams.get('order')).toBe('desc');
+    expect(parsed.searchParams.get('limit')).toBe('15');
+    expect(parsed.searchParams.get('cursor_at')).toBe('2026-12-20T12:00:00.123456Z');
+    expect(parsed.searchParams.get('cursor_id')).toBe('00000000-0000-0000-0000-000000000001');
+    client.clearApiKey();
+  });
 });

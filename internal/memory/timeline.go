@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +32,30 @@ type Timeline struct {
 	Archives []core.ArchiveRef `json:"archives,omitempty"`
 	Nodes    []Node            `json:"nodes"`
 	Links    []Link            `json:"links"`
+}
+
+type TimelineCursor struct {
+	OccurredAt time.Time `json:"occurred_at"`
+	ID         string    `json:"id"`
+}
+
+type AdminTimelineFilter struct {
+	Scopes []string
+	Query  string
+	Anchor string
+	Kind   string // "", "event", "memory", "lesson", "fact", "rule"
+	Order  string // "desc" (default) or "asc"
+	Limit  int    // default 20, clamped 1..50
+	Cursor *TimelineCursor
+}
+
+type AdminTimelinePage struct {
+	Nodes      []Node          `json:"nodes"`
+	Links      []Link          `json:"links"`
+	Total      int             `json:"total"`
+	HasMore    bool            `json:"has_more"`
+	NextCursor *TimelineCursor `json:"next_cursor,omitempty"`
+	Order      string          `json:"order"`
 }
 
 // Keep links directional but support bounded traversal in either direction.
@@ -136,6 +162,227 @@ func (s *Service) ReadTimeline(ctx context.Context, scopes []string, query, anch
 			req := core.RecallRequest{TenantID: tenant, QueryText: string(topic[:min(160, len(topic))]), IncludeArchives: true}
 			out.Archives, _, _ = s.archiveRefs(ctx, req, []string{n.Scope}, nil)
 			break
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFilter) (AdminTimelinePage, error) {
+	order := strings.ToLower(strings.TrimSpace(filter.Order))
+	if order == "" {
+		order = "desc"
+	}
+	if order != "desc" && order != "asc" {
+		return AdminTimelinePage{}, errors.New("order must be desc or asc")
+	}
+	kind := strings.ToLower(strings.TrimSpace(filter.Kind))
+	switch kind {
+	case "", "event", "memory", "lesson", "fact", "rule":
+	default:
+		return AdminTimelinePage{}, errors.New("invalid timeline kind")
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	out := AdminTimelinePage{Nodes: []Node{}, Links: []Link{}, Order: order}
+	if len(filter.Scopes) == 0 {
+		return out, nil
+	}
+	if s.pool == nil {
+		return out, errMemoryDB
+	}
+	anchor := strings.TrimSpace(filter.Anchor)
+	if anchor != "" {
+		if _, err := uuid.Parse(anchor); err != nil {
+			return out, errors.New("invalid anchor_id")
+		}
+		tl, err := s.ReadTimeline(ctx, filter.Scopes, "", anchor, 30, true, nil, false)
+		if err != nil {
+			return out, err
+		}
+		if order == "desc" {
+			slices.SortFunc(tl.Nodes, func(a, b Node) int {
+				if c := b.OccurredAt.Compare(a.OccurredAt); c != 0 {
+					return c
+				}
+				return cmp.Compare(b.ID, a.ID)
+			})
+		}
+		out.Nodes = tl.Nodes
+		out.Links = tl.Links
+		out.Total = len(tl.Nodes)
+		return out, nil
+	}
+
+	query, _ := s.clean(strings.TrimSpace(filter.Query))
+	if len(query) > 512 {
+		return out, errors.New("invalid query")
+	}
+	var cursorAt time.Time
+	var cursorID uuid.UUID
+	hasCursor := false
+	if filter.Cursor != nil {
+		if filter.Cursor.OccurredAt.IsZero() {
+			return out, errors.New("invalid cursor")
+		}
+		parsedID, err := uuid.Parse(strings.TrimSpace(filter.Cursor.ID))
+		if err != nil {
+			return out, errors.New("invalid cursor")
+		}
+		cursorAt = filter.Cursor.OccurredAt
+		cursorID = parsedID
+		hasCursor = true
+	}
+
+	query, window := resolveRecallTime(query, core.RecallRequest{}, time.Now())
+	if !window.Valid() {
+		return out, errors.New("invalid time window or query")
+	}
+	var lo, hi *time.Time
+	if window != nil {
+		lo, hi = &window.Start, &window.End
+	}
+	tenant := s.tenant("")
+
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	names, err := ReadParticipants(ctx, sqlcgen.New(tx), tenant)
+	if err != nil {
+		return out, err
+	}
+	canonQuery := names.canonicalQuery(query, filter.Scopes)
+
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_chain_nodes n
+		WHERE n.tenant_id = $1
+			AND n.scope_domain = ANY($2::text[])
+			AND ($3 = '' OR n.kind = $3)
+			AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
+			AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))`,
+		tenant, filter.Scopes, kind, query, canonQuery, lo, hi,
+	).Scan(&out.Total); err != nil {
+		return out, err
+	}
+
+	var rows pgx.Rows
+	switch {
+	case order == "desc" && hasCursor:
+		rows, err = tx.Query(ctx, `SELECT n.id, n.kind, n.scope_domain, n.summary, n.occurred_at, n.recorded_at, coalesce(e.time_basis, '')
+			FROM memory_chain_nodes n
+			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
+			WHERE n.tenant_id = $1
+				AND n.scope_domain = ANY($2::text[])
+				AND ($3 = '' OR n.kind = $3)
+				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
+				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
+				AND (n.occurred_at, n.id) < ($8, $9::uuid)
+			ORDER BY n.occurred_at DESC, n.id DESC
+			LIMIT $10`,
+			tenant, filter.Scopes, kind, query, canonQuery, lo, hi, cursorAt, cursorID, limit+1,
+		)
+	case order == "desc" && !hasCursor:
+		rows, err = tx.Query(ctx, `SELECT n.id, n.kind, n.scope_domain, n.summary, n.occurred_at, n.recorded_at, coalesce(e.time_basis, '')
+			FROM memory_chain_nodes n
+			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
+			WHERE n.tenant_id = $1
+				AND n.scope_domain = ANY($2::text[])
+				AND ($3 = '' OR n.kind = $3)
+				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
+				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
+			ORDER BY n.occurred_at DESC, n.id DESC
+			LIMIT $8`,
+			tenant, filter.Scopes, kind, query, canonQuery, lo, hi, limit+1,
+		)
+	case order == "asc" && hasCursor:
+		rows, err = tx.Query(ctx, `SELECT n.id, n.kind, n.scope_domain, n.summary, n.occurred_at, n.recorded_at, coalesce(e.time_basis, '')
+			FROM memory_chain_nodes n
+			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
+			WHERE n.tenant_id = $1
+				AND n.scope_domain = ANY($2::text[])
+				AND ($3 = '' OR n.kind = $3)
+				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
+				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
+				AND (n.occurred_at, n.id) > ($8, $9::uuid)
+			ORDER BY n.occurred_at ASC, n.id ASC
+			LIMIT $10`,
+			tenant, filter.Scopes, kind, query, canonQuery, lo, hi, cursorAt, cursorID, limit+1,
+		)
+	default:
+		rows, err = tx.Query(ctx, `SELECT n.id, n.kind, n.scope_domain, n.summary, n.occurred_at, n.recorded_at, coalesce(e.time_basis, '')
+			FROM memory_chain_nodes n
+			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
+			WHERE n.tenant_id = $1
+				AND n.scope_domain = ANY($2::text[])
+				AND ($3 = '' OR n.kind = $3)
+				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
+				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
+			ORDER BY n.occurred_at ASC, n.id ASC
+			LIMIT $8`,
+			tenant, filter.Scopes, kind, query, canonQuery, lo, hi, limit+1,
+		)
+	}
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+
+	ids := make([]uuid.UUID, 0, limit+1)
+	for rows.Next() {
+		var n Node
+		var id uuid.UUID
+		if err := rows.Scan(&id, &n.Kind, &n.Scope, &n.Summary, &n.OccurredAt, &n.RecordedAt, &n.Basis); err != nil {
+			return out, err
+		}
+		n.ID = id.String()
+		n.Summary = names.render(n.Summary, n.Scope)
+		out.Nodes = append(out.Nodes, n)
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+
+	if len(out.Nodes) > limit {
+		out.HasMore = true
+		out.Nodes = out.Nodes[:limit]
+		ids = ids[:limit]
+		last := out.Nodes[limit-1]
+		out.NextCursor = &TimelineCursor{OccurredAt: last.OccurredAt, ID: last.ID}
+	}
+
+	if len(ids) > 0 {
+		lrows, err := tx.Query(ctx, `SELECT l.from_id, l.to_id, l.relation
+			FROM memory_links l
+			JOIN memory_chain_nodes nf ON nf.tenant_id = $1 AND nf.id = l.from_id AND nf.scope_domain = ANY($2::text[])
+			JOIN memory_chain_nodes nt ON nt.tenant_id = $1 AND nt.id = l.to_id AND nt.scope_domain = ANY($2::text[])
+			WHERE l.tenant_id = $1
+				AND nf.scope_domain = nt.scope_domain
+				AND (l.from_id = ANY($3::uuid[]) OR l.to_id = ANY($3::uuid[]))
+			ORDER BY l.created_at DESC, l.from_id, l.to_id, l.relation`,
+			tenant, filter.Scopes, ids,
+		)
+		if err != nil {
+			return out, err
+		}
+		defer lrows.Close()
+		for lrows.Next() {
+			var fromID, toID uuid.UUID
+			var rel string
+			if err := lrows.Scan(&fromID, &toID, &rel); err != nil {
+				return out, err
+			}
+			out.Links = append(out.Links, Link{From: fromID.String(), To: toID.String(), Relation: rel})
+		}
+		if err := lrows.Err(); err != nil {
+			return out, err
 		}
 	}
 	return out, nil

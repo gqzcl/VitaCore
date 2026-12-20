@@ -1,5 +1,6 @@
 import {
   type AdminMemoriesSnapshot,
+  type AdminTimelinePage,
   type ExtractionConfig,
   type ExtractionEdit,
   type ForgetResult,
@@ -24,6 +25,8 @@ import {
   PersonaRepoState,
   RuntimeModeState,
   SavePersonaResult,
+  type TimelineNodeKind,
+  type TimelineOrder,
 } from './types';
 
 interface JsonRpcErrorPayload {
@@ -461,6 +464,32 @@ export class VitaCoreMcpClient {
     if (params.include_quarantined) qs.set('include_quarantined', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return this.adminJson<AdminMemoriesSnapshot>(`/admin/api/memories${suffix}`, { method: 'GET' }, options);
+  }
+
+  async getAdminTimeline(
+    params: {
+      mode?: string;
+      q?: string;
+      anchor_id?: string;
+      kind?: TimelineNodeKind | '';
+      order?: TimelineOrder;
+      limit?: number;
+      cursor_at?: string;
+      cursor_id?: string;
+    } = {},
+    options?: McpRequestOptions
+  ): Promise<AdminTimelinePage> {
+    const qs = new URLSearchParams();
+    if (params.mode) qs.set('mode', params.mode);
+    if (params.q) qs.set('q', params.q);
+    if (params.anchor_id) qs.set('anchor_id', params.anchor_id);
+    if (params.kind) qs.set('kind', params.kind);
+    if (params.order) qs.set('order', params.order);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.cursor_at) qs.set('cursor_at', params.cursor_at);
+    if (params.cursor_id) qs.set('cursor_id', params.cursor_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.adminJson<AdminTimelinePage>(`/admin/api/timeline${suffix}`, { method: 'GET' }, options);
   }
 
   async updateAdminEpisode(
