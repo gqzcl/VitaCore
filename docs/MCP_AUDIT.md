@@ -104,7 +104,7 @@ VitaCore 提供可选的**本机独立私有 JSONL 审计日志**（默认关闭
 3. **显式 Opt-Out**：HTTP 请求携带 `X-Pavo-No-Audit: true`（或 `1` / `yes`）时，跳过当次审计写入。
 4. **鉴权头与密钥**
    - 不记录任何 HTTP 请求头原文。
-   - 对参数、输出文本与错误消息应用 `memory.Defense` 密钥/高熵凭据脱敏（API Key、Bearer Token、JWT、私钥、数据库 DSN 等）及敏感 JSON 键名屏蔽（`authorization`、`x-memory-api-key`、`x-admin-api-key`、`api_key`、`secret`、`token`、`password`、`cookie` 等）。
+   - 对参数、输出文本与错误消息复用 `memory.Defense` 高置信度密钥正则脱敏（PEM 私钥、显式前缀 API Key/Token、JWT、含明文密码的数据库 DSN 等；不做通用高熵或宽泛键值匹配），并对 HTTP 鉴权头 JSON 键名进行屏蔽（`authorization`、`proxy-authorization`、`x-memory-api-key`、`x-admin-api-key`、`x-api-key`、`cookie`、`set-cookie`）。
 5. **密匣（Vault）**
    - `vault_request` 调用（无论直接调用还是通过 `vitacore_write` 分组调用）**完全跳过审计写入**。
    - `vitacore_guide` 传入 `action: "vault_request"` 时屏蔽 `params`；任意文本中出现的 `/vault/#<ticket>` 链接与 `ticket` / `vault_url` 字段均会被替换为 `[REDACTED_VAULT_URL]` / `[REDACTED_VAULT]`。

@@ -98,26 +98,12 @@ var (
 
 var secretKeyNames = map[string]bool{
 	"authorization":       true,
+	"proxy-authorization": true,
 	"x-memory-api-key":    true,
 	"x-admin-api-key":     true,
 	"x-api-key":           true,
-	"api_key":             true,
-	"apikey":              true,
-	"secret":              true,
-	"secret_key":          true,
-	"client_secret":       true,
-	"access_token":        true,
-	"refresh_token":       true,
-	"id_token":            true,
-	"token":               true,
-	"password":            true,
-	"passwd":              true,
-	"private_key":         true,
-	"credential":          true,
-	"credentials":         true,
 	"cookie":              true,
 	"set-cookie":          true,
-	"proxy-authorization": true,
 }
 
 var vaultKeyNames = map[string]bool{

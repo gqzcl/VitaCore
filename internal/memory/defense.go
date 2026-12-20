@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"math"
-	"math/bits"
 	"regexp"
 	"sort"
 	"strings"
@@ -62,81 +60,78 @@ func (Defense) StripInvisibleAndCDATA(s string) string {
 	return strings.NewReplacer("<![CDATA[", "", "]]>", "").Replace(s)
 }
 
-var secretPatterns = func() []*regexp.Regexp {
-	patterns := []string{
-		`sk-[A-Za-z0-9_-]{16,}`,
-		`sk-proj-[A-Za-z0-9_-]{16,}`,
-		`sk-ant-[A-Za-z0-9_-]{16,}`,
-		`(?:AKIA|ASIA)[A-Z0-9]{16}`,
-		`(?i)["']?\baws_secret_access_key["']?\s*[:=]\s*["']?[A-Za-z0-9/+]{40}`,
-		`ghp_[A-Za-z0-9]{20,}`,
-		`gho_[A-Za-z0-9]{20,}`,
-		`ghs_[A-Za-z0-9]{20,}`,
-		`github_pat_[A-Za-z0-9_]{20,}`,
-		`glpat-[A-Za-z0-9_-]{15,}`,
-		`xoxb-[A-Za-z0-9-]{10,}`,
-		`xoxp-[A-Za-z0-9-]{10,}`,
-		`sk_live_[A-Za-z0-9]{16,}`,
-		`rk_live_[A-Za-z0-9]{16,}`,
-		`AIza[A-Za-z0-9_-]{35}`,
-		`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+`,
-		`eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`,
-		`(?s)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)`,
-		`(?i)\b(?:postgres(?:ql)?|mysql|rediss?)://[^\s:/@]*:[^\s/@]+@[^\s<>"']+`,
-		`hf_[A-Za-z0-9]{16,}`,
-		`(?:bot)?[0-9]{6,12}:[A-Za-z0-9_-]{30,}`,
-		`SK[0-9a-fA-F]{32}`,
-		`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}`,
-		`(?i)["']?\b(?:[a-z0-9_-]*[_-])?(?:api[_-]?key|secret(?:[_-](?:key|token))?|(?:access[_-]?)?token|password|passwd)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])+"|'(?:\\.|[^'\\])+'|[^\s,;{}\[\]"'，。；]+)`,
+type secretRule struct {
+	re         *regexp.Regexp
+	leftBound  func(byte) bool
+	rightBound func(byte) bool
+}
+
+func isTokenChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+func isTokenOrColonChar(b byte) bool {
+	return isTokenChar(b) || b == ':'
+}
+
+func isBase64SecretChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '/' || b == '+'
+}
+
+var secretRules = func() []secretRule {
+	specs := []struct {
+		pattern    string
+		leftBound  func(byte) bool
+		rightBound func(byte) bool
+	}{
+		{`sk-proj-[A-Za-z0-9_-]{16,}`, isTokenChar, nil},
+		{`sk-ant-[A-Za-z0-9_-]{16,}`, isTokenChar, nil},
+		{`sk-svcacct-[A-Za-z0-9_-]{16,}`, isTokenChar, nil},
+		{`sk-[A-Za-z0-9]{20,}`, isTokenChar, isTokenChar},
+		{`(?:AKIA|ASIA)[A-Z0-9]{16}`, isTokenChar, isTokenChar},
+		{`(?i)["']?\baws_secret_access_key["']?\s*[:=]\s*["']?[A-Za-z0-9/+]{40}`, nil, isBase64SecretChar},
+		{`ghp_[A-Za-z0-9]{20,}`, isTokenChar, nil},
+		{`gho_[A-Za-z0-9]{20,}`, isTokenChar, nil},
+		{`ghs_[A-Za-z0-9]{20,}`, isTokenChar, nil},
+		{`ghu_[A-Za-z0-9]{20,}`, isTokenChar, nil},
+		{`github_pat_[A-Za-z0-9_]{20,}`, isTokenChar, nil},
+		{`glpat-[A-Za-z0-9_-]{15,}`, isTokenChar, nil},
+		{`xoxb-[A-Za-z0-9-]{10,}`, isTokenChar, nil},
+		{`xoxp-[A-Za-z0-9-]{10,}`, isTokenChar, nil},
+		{`sk_live_[A-Za-z0-9]{16,}`, isTokenChar, nil},
+		{`rk_live_[A-Za-z0-9]{16,}`, isTokenChar, nil},
+		{`AIza[A-Za-z0-9_-]{35}`, isTokenChar, isTokenChar},
+		{`eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`, isTokenChar, nil},
+		{`(?s)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)`, nil, nil},
+		{`(?i)\b(?:postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqp)://[^\s:/@<>$]*:[^\s/@<>$]+@[^\s<>"']+`, nil, nil},
+		{`hf_[A-Za-z0-9]{16,}`, isTokenChar, nil},
+		{`(?:bot)?[0-9]{8,12}:[A-Za-z0-9_-]{30,}`, isTokenOrColonChar, nil},
+		{`SK[0-9a-fA-F]{32}`, isTokenChar, isTokenChar},
+		{`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}`, isTokenChar, nil},
 	}
-	regexes := make([]*regexp.Regexp, 0, len(patterns))
-	for _, pattern := range patterns {
-		regexes = append(regexes, regexp.MustCompile(pattern))
+	rules := make([]secretRule, 0, len(specs))
+	for _, spec := range specs {
+		rules = append(rules, secretRule{
+			re:         regexp.MustCompile(spec.pattern),
+			leftBound:  spec.leftBound,
+			rightBound: spec.rightBound,
+		})
 	}
-	return regexes
+	return rules
 }()
 
 const redactedSecret = "[REDACTED_SECRET]"
 
-var entropyToken = regexp.MustCompile(`[A-Za-z0-9_~+/.=:@!#$%^&*?|-]{24,}`)
-
-func hasSecretEntropy(s string) bool {
-	var counts [128]int
-	var classes uint
-	for i := range len(s) {
-		b := s[i]
-		counts[b]++
-		switch {
-		case b >= 'A' && b <= 'Z':
-			classes |= 1
-		case b >= 'a' && b <= 'z':
-			classes |= 2
-		case b >= '0' && b <= '9':
-			classes |= 4
-		default:
-			classes |= 8
-		}
-	}
-	if bits.OnesCount(classes) < 3 {
-		return false
-	}
-	var entropy float64
-	for _, count := range counts {
-		if count > 0 {
-			p := float64(count) / float64(len(s))
-			entropy -= p * math.Log2(p)
-		}
-	}
-	return entropy >= 4.2
-}
-
 func (Defense) RedactSecrets(s string) (string, int) {
 	var matches [][]int
-	for _, pattern := range secretPatterns {
-		matches = append(matches, pattern.FindAllStringIndex(s, -1)...)
-	}
-	for _, loc := range entropyToken.FindAllStringIndex(s, -1) {
-		if hasSecretEntropy(s[loc[0]:loc[1]]) {
+	for _, rule := range secretRules {
+		for _, loc := range rule.re.FindAllStringIndex(s, -1) {
+			if rule.leftBound != nil && loc[0] > 0 && rule.leftBound(s[loc[0]-1]) {
+				continue
+			}
+			if rule.rightBound != nil && loc[1] < len(s) && rule.rightBound(s[loc[1]]) {
+				continue
+			}
 			matches = append(matches, loc)
 		}
 	}

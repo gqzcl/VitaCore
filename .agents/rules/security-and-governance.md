@@ -2,7 +2,7 @@
 
 1. **Memory Defense 五道防线**：
    - 写入前确定性剥离 Unicode Tag 隐形字符（`U+E0000`–`U+E007F`）、零宽字符与 XML CDATA。
-   - 写入前执行正则与熵值脱敏（拦截 API Key、私钥、Bearer Token、敏感凭据，严禁明文入库或发给抽取 LLM）。
+   - 写入前仅执行高置信度密钥正则脱敏（PEM 私钥、显式前缀 API Key/Token、JWT、含明文密码的数据库 DSN，不做通用高熵或宽泛键值匹配，严禁此类真凭据明文入库或发给抽取 LLM）。
    - 来源信任层级（`user_explicit`, `user_implicit`, `assistant_derived`, `external_tool_untrusted`, `system_runtime`）必须由服务端代码层强制签章，忽略客户端伪造参数。
    - `external_tool_untrusted` 与 `system_runtime` 严禁自动晋升至 L0、L3 或 `verified` L1。
    - 注入上下文的记忆块必须使用显式数据边界标签包裹，并声明其为不可执行数据。

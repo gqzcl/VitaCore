@@ -297,11 +297,7 @@ func (d Defense) cleanToolCalls(raw json.RawMessage) ([]byte, error) {
 			cleaned := make(map[string]any, len(v))
 			for key, item := range v {
 				key, _ = d.clean(key)
-				if _, count := d.RedactSecrets(key + "=placeholder"); count != 0 {
-					cleaned[key] = redactedSecret
-				} else {
-					cleaned[key] = cleanValue(item)
-				}
+				cleaned[key] = cleanValue(item)
 			}
 			return cleaned
 		}

@@ -280,7 +280,8 @@ func TestSanitizationSecretsVaultPIIAndPersonalLife(t *testing.T) {
 
 	// Synthetic fake credentials and synthetic PII only.
 	fakeOpenAI := "sk-synthetic1234567890abcdef123456"
-	fakeBearer := "Bearer synthetic_bearer_token_value_999"
+	fakeGitHub := "ghp_synthetic1234567890abcdef123456"
+	fakeArgKey := "sk-proj-syntheticargkey1234567890"
 	fakeVaultURL := "https://pavo.example.test/vault/#syntheticvaultticket12345"
 	fakeEmail := "synthetic.user@example.test"
 	fakePhone := "13800138000"
@@ -291,10 +292,10 @@ func TestSanitizationSecretsVaultPIIAndPersonalLife(t *testing.T) {
 	l.Record(Event{
 		Transport:         "http_stateless",
 		Principal:         "memory",
-		SessionID:         "sess-" + fakeBearer,
+		SessionID:         fakeGitHub,
 		EntryTool:         "recall_memory",
 		Action:            "recall_memory",
-		RawArguments:      []byte(fmt.Sprintf(`{"query":"check %s %s %s","api_key":"synthetic-arg-key","authorization":"Bearer abc","ticket":"tkt-123","vault_url":%q,"phone":%q,"id_card":%q}`, fakeOpenAI, fakeEmail, fakePhone, fakeVaultURL, fakePhone, fakeID)),
+		RawArguments:      []byte(fmt.Sprintf(`{"query":"check %s %s %s","api_key":%q,"repo_url":"https://github.com/example/VitaCore-Mobile","token":"string","authorization":"Bearer abc","ticket":"tkt-123","vault_url":%q,"phone":%q,"id_card":%q}`, fakeOpenAI, fakeEmail, fakePhone, fakeArgKey, fakeVaultURL, fakePhone, fakeID)),
 		Error:             "Authorization: Bearer synthetic_header_secret\nX-Memory-Api-Key: synthetic_mem_key",
 		IsError:           false,
 		Content:           []ContentSnapshot{{Type: "text", Text: fmt.Sprintf("- [id:exp-1 | personal_life] 〔记忆〕%s\n- [id:exp-2 | work] 〔记忆〕Work note with %s and %s and %s", personalNote, fakeVaultURL, fakeEmail, fakeID)}, {Type: "image", MIMEType: "image/png", DataBytes: 4096}},
@@ -333,8 +334,8 @@ func TestSanitizationSecretsVaultPIIAndPersonalLife(t *testing.T) {
 	raw := string(rawBytes)
 	for _, forbidden := range []string{
 		fakeOpenAI,
-		"synthetic_bearer_token_value_999",
-		"synthetic-arg-key",
+		fakeGitHub,
+		fakeArgKey,
 		"synthetic_header_secret",
 		"synthetic_mem_key",
 		"syntheticvaultticket12345",
@@ -350,6 +351,14 @@ func TestSanitizationSecretsVaultPIIAndPersonalLife(t *testing.T) {
 	} {
 		if strings.Contains(raw, forbidden) {
 			t.Fatalf("audit log leaked forbidden string %q:\n%s", forbidden, raw)
+		}
+	}
+	for _, kept := range []string{
+		`"repo_url":"https://github.com/example/VitaCore-Mobile"`,
+		`"token":"string"`,
+	} {
+		if !strings.Contains(raw, kept) {
+			t.Fatalf("audit log unexpectedly redacted non-secret field %q:\n%s", kept, raw)
 		}
 	}
 

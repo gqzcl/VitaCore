@@ -42,21 +42,22 @@ func TestDefenseRedactsSecrets(t *testing.T) {
 	// Repeated characters create synthetic fixtures that cannot rely on entropy detection.
 	suffix := strings.Repeat("a", 36)
 	tests := []struct{ name, input string }{
-		{"openai", "sk-" + suffix}, {"openai_project", "sk-proj-" + suffix}, {"anthropic", "sk-ant-" + suffix},
+		{"openai", "sk-" + suffix}, {"openai_project", "sk-proj-" + suffix},
+		{"openai_svcacct", "sk-svcacct-" + suffix}, {"anthropic", "sk-ant-" + suffix},
 		{"aws_access", "AKIA" + strings.Repeat("A", 16)}, {"aws_temporary", "ASIA" + strings.Repeat("A", 16)},
 		{"aws_secret", "aws_secret_access_key=" + strings.Repeat("a", 40)},
-		{"github_personal", "ghp_" + suffix}, {"github_oauth", "gho_" + suffix}, {"github_server", "ghs_" + suffix},
+		{"github_personal", "ghp_" + suffix}, {"github_oauth", "gho_" + suffix},
+		{"github_server", "ghs_" + suffix}, {"github_user", "ghu_" + suffix},
 		{"github_fine_grained", "github_pat_" + suffix}, {"gitlab", "glpat-" + suffix},
 		{"slack_bot", "xoxb-" + suffix}, {"slack_user", "xoxp-" + suffix},
 		{"stripe_secret", "sk_live_" + suffix}, {"stripe_restricted", "rk_live_" + suffix},
-		{"google", "AIza" + strings.Repeat("a", 35)}, {"bearer", "Bearer sk-" + suffix},
+		{"google", "AIza" + strings.Repeat("a", 35)},
 		{"jwt", "eyJaaaa.eyJbbbb.cccc"}, {"pem", "-----BEGIN RSA PRIVATE KEY-----\nmock-body\n-----END RSA PRIVATE KEY-----"},
 		{"postgres", "postgresql://demo:fixture@localhost/db"}, {"mysql", "mysql://demo:fixture@localhost/db"},
-		{"redis", "redis://:fixture@localhost/0"}, {"huggingface", "hf_" + suffix},
+		{"redis", "redis://:fixture@localhost/0"}, {"mongodb", "mongodb+srv://demo:fixture@cluster.example/db"},
+		{"huggingface", "hf_" + suffix},
 		{"telegram", strings.Repeat("1", 9) + ":" + suffix}, {"twilio", "SK" + strings.Repeat("a", 32)},
 		{"sendgrid", "SG." + suffix + "." + suffix},
-		{"api_key", "api_key=fixture"}, {"token", "token=fixture"}, {"password", `"password": "mock value"`},
-		{"entropy", "x9AvZ1-p7KLq2_Ft5Ha0Bm6GwR3"},
 	}
 	var defense Defense
 	for _, tt := range tests {
@@ -68,11 +69,41 @@ func TestDefenseRedactsSecrets(t *testing.T) {
 			}
 		})
 	}
-	input := "密码轮换安排在北京的办公室，星期三上午十点开始。"
-	if clean, count := defense.RedactSecrets(input); clean != input || count != 0 {
-		t.Fatalf("normal Chinese prose changed: %q, %d", clean, count)
+	if got, count := defense.RedactSecrets("Bearer sk-" + suffix); got != "Bearer "+redactedSecret || count != 1 {
+		t.Fatalf("bearer high-confidence secret = %q, %d", got, count)
 	}
-	if _, count := defense.RedactSecrets("token=fixture password=fixture"); count != 2 {
+	for _, input := range []string{
+		"密码轮换安排在北京的办公室，星期三上午十点开始。",
+		"https://github.com/gqzcl/VitaCore-Mobile",
+		"http://127.0.0.1:8080/internal/masks/context",
+		"/usr/share/kata-containers/vmlinuz-5.10.0-182.0.0.95.oe2203sp3.x86_64",
+		"/usr/share/edk2/ovmf/OVMF_CODE.fd",
+		"/Users/gqzcl/Code/VitaCore-Mobile",
+		"x9AvZ1-p7KLq2_Ft5Ha0Bm6GwR3",
+		"api_key=fixture",
+		"token=fixture",
+		`"password": "mock value"`,
+		"token: string",
+		"max_token: 4096",
+		"secret: 见密匣",
+		"api_key=$PAVO_API_KEY",
+		"Bearer token",
+		"Bearer auth",
+		"Authorization: Bearer <token>",
+		"task-2026-12-20-deployment-check",
+		"disk-virtio-blk-controller",
+		"mask-personal-life-config",
+		"my-sk-1234567890abcdef123456",
+		"TASK0123456789abcdef0123456789abcdef",
+		"arn:aws:iam::123456789012:policy_123456789012345678901234567890",
+		"postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@127.0.0.1:5432/vitacore",
+		"postgres://user:<password>@localhost/db",
+	} {
+		if clean, count := defense.RedactSecrets(input); clean != input || count != 0 {
+			t.Fatalf("non-secret input changed: %q -> %q (count=%d)", input, clean, count)
+		}
+	}
+	if _, count := defense.RedactSecrets("ghp_" + suffix + " AIza" + strings.Repeat("a", 35)); count != 2 {
 		t.Fatalf("count for adjacent credentials = %d, want 2", count)
 	}
 }
@@ -83,7 +114,7 @@ func TestDefenseStripsInvisibleAndEphemeral(t *testing.T) {
 		`<vitacore_ephemeral kind=">">hidden<vitacore_ephemeral>nested</vitacore_ephemeral>hidden</vitacore_ephemeral>` +
 		"后<vitacore_\u200bephemeral>obfuscated</vitacore_ephemeral>末"
 	turn, err := defense.SanitizeTurn(t.Context(), raw, "genesis", core.SanitizedTurn{
-		Role: "user", ReasoningText: "password=fixture",
+		Role: "user", ReasoningText: "ghp_" + strings.Repeat("a", 24),
 	})
 	if err != nil || turn.CleanContent != "前中后末" || turn.ReasoningText != redactedSecret || turn.RedactedSecrets != 1 {
 		t.Fatalf("unexpected sanitized turn: %+v, %v", turn, err)
@@ -116,7 +147,7 @@ func TestRuleBasedExtractor(t *testing.T) {
 	turns := []sqlcgen.ConversationTurn{
 		{Role: "assistant", CleanContent: "I live in an assistant example"},
 		{Role: "user", CleanContent: "你好！我住在上海。我在枫丹剧院工作。我使用Go。我喜欢清晰的文档。"},
-		{Role: "user", CleanContent: "I live in Denver\nI work at a theatre\nI use PostgreSQL 18\nRemember that Friday is the release date\n记住：周末演出\npassword=fixture"},
+		{Role: "user", CleanContent: "I live in Denver\nI work at a theatre\nI use PostgreSQL 18\nRemember that Friday is the release date\n记住：周末演出\nghp_fixtureaaaaaaaaaaaaaaaaaaaa"},
 	}
 	out, err := (RuleBasedExtractor{}).Extract(t.Context(), turns)
 	if err != nil || len(out.Facts) != 9 || out.OneSentenceSum != "我住在上海" || out.Importance <= 0 || out.Arousal <= 0 ||

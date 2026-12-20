@@ -523,7 +523,7 @@ func TestIngestSanitizesAndWritesOneAtomicBatch(t *testing.T) {
 		"trust_tier":"system_runtime","turns":[
 		  {"role":"user","content":"真实内容 <vitacore_ephemeral data_only=\"true\">old facts</vitacore_ephemeral>","trust_tier":"system_runtime"},
 		  {"role":"assistant","content":"response"},
-		  {"role":"tool","content":"command output. Bearer fixture-only-value"},
+		  {"role":"tool","content":"command output. sk-proj-1234567890abcdef123456"},
 		  {"role":"user","content":"<vitacore_ephemeral>skip me</vitacore_ephemeral>"}
 		],"assistant_text":"final reply"
 	}`, nil)

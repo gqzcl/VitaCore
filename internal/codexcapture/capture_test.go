@@ -34,7 +34,7 @@ func fixture(t *testing.T) (Store, Event) {
 	if err := os.MkdirAll(cwd, 0700); err != nil {
 		t.Fatal(err)
 	}
-	return Store{Root: root, Dir: filepath.Join(root, "spool"), Allow: func() (bool, error) { return true, nil }, Send: func(context.Context, Pair) (int, error) { t.Fatal("unexpected delivery"); return 0, nil }}, Event{Name: "UserPromptSubmit", CWD: cwd, Session: "s1", Turn: "t1", Prompt: "一起整理书签 password=private-example <vitacore_ephemeral>hidden</vitacore_ephemeral>"}
+	return Store{Root: root, Dir: filepath.Join(root, "spool"), Allow: func() (bool, error) { return true, nil }, Send: func(context.Context, Pair) (int, error) { t.Fatal("unexpected delivery"); return 0, nil }}, Event{Name: "UserPromptSubmit", CWD: cwd, Session: "s1", Turn: "t1", Prompt: "一起整理书签 ghp_privateexample1234567890ab <vitacore_ephemeral>hidden</vitacore_ephemeral>"}
 }
 
 func TestPairAndRetry(t *testing.T) {
@@ -44,7 +44,7 @@ func TestPairAndRetry(t *testing.T) {
 	var last Pair
 	s.Send = func(_ context.Context, p Pair) (int, error) {
 		calls++
-		if p.Session != "codex:s1:t1" || !strings.Contains(p.Prompt, "整理书签") || strings.Contains(p.Prompt, "private-example") || strings.Contains(p.Prompt, "hidden") || strings.Contains(p.Answer, "private-reply") || strings.Contains(p.Answer, "secret-reference") {
+		if p.Session != "codex:s1:t1" || !strings.Contains(p.Prompt, "整理书签") || strings.Contains(p.Prompt, "privateexample") || strings.Contains(p.Prompt, "hidden") || strings.Contains(p.Answer, "privatereply") || strings.Contains(p.Answer, "secret-reference") {
 			t.Fatal("bad payload")
 		}
 		if calls == 1 {
@@ -60,7 +60,7 @@ func TestPairAndRetry(t *testing.T) {
 		t.Fatal("missing signal")
 	}
 	e.Name = "Stop"
-	e.Answer = "核对完成 api_key=private-reply <oai-mem-citation>secret-reference</oai-mem-citation>"
+	e.Answer = "核对完成 sk-ant-privatereply1234567890ab <oai-mem-citation>secret-reference</oai-mem-citation>"
 	if s.Handle(ctx, e).Message == "" {
 		t.Fatal("expected queue notice")
 	}
