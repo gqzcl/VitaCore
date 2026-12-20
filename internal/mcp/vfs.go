@@ -24,12 +24,12 @@ var errExplorerUnavailable = errors.New("virtual memory filesystem is unavailabl
 type memoryFSInput struct {
 	scopedInput
 	Op        string `json:"op" jsonschema:"ls, read, or grep."`
-	Path      string `json:"path,omitempty" jsonschema:"Path (default /)."`
-	Pattern   string `json:"pattern,omitempty" jsonschema:"Grep text."`
-	Regex     bool   `json:"regex,omitempty" jsonschema:"Regex grep."`
-	StartLine int    `json:"start_line,omitempty" jsonschema:"Start line."`
-	Limit     int    `json:"limit,omitempty" jsonschema:"Max items."`
-	Offset    int    `json:"offset,omitempty" jsonschema:"Offset."`
+	Path      string `json:"path,omitempty" jsonschema:"Dir for ls/grep (default /); .md file for read."`
+	Pattern   string `json:"pattern,omitempty" jsonschema:"Required for op=grep only."`
+	Regex     bool   `json:"regex,omitempty" jsonschema:"For op=grep: RE2 regex."`
+	StartLine int    `json:"start_line,omitempty" jsonschema:"For op=read: 1-based line (use grep line_hint)."`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Max lines (read) or items (ls/grep)."`
+	Offset    int    `json:"offset,omitempty" jsonschema:"For op=ls/grep: paging offset."`
 }
 
 type memoryFSResult struct {
@@ -42,7 +42,7 @@ type memoryFSResult struct {
 func (s *Server) registerVFS() {
 	registerTool(s, &mcp.Tool{
 		Name:        "memory_fs",
-		Description: "Find exact words in /sessions or /kb logs with grep, then read at line_hint. Use ls to explore. For meaning use recall_memory.",
+		Description: "Find exact words in /sessions or /kb with grep, then read from start_line (grep line_hint). Use ls to browse; recall_memory for meaning.",
 		InputSchema: enumSchema[memoryFSInput](map[string]enumProperty{
 			"op":   {description: "ls, read, or grep.", values: []any{"ls", "read", "grep"}},
 			"mode": modeProperty,

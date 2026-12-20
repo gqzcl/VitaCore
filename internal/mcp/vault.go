@@ -13,7 +13,7 @@ import (
 func (s *Server) registerVault() {
 	registerTool(s, &mcp.Tool{
 		Name:        "vault_request",
-		Description: "Request a human-operated Vault link. Use list for shared aliases, open or github with an alias, status with a ticket. Work isolation permits only add. Never pass credentials or open the URL. Deliver it privately. Pending is unfinished.",
+		Description: "Request a human-operated Vault link. Use list for shared aliases, open or github with an alias, status with a ticket. Work isolation permits only add. Never pass credentials or open the URL. Deliver it privately. Pending or claimed is unfinished; disabled in incognito.",
 		InputSchema: enumSchema[vault.Request](map[string]enumProperty{
 			"operation":      {values: []any{"list", "add", "open", "github", "status"}, description: "Never include a credential."},
 			"has_work_tools": {description: "Set true with coding/ops tools. Only add is available then."},

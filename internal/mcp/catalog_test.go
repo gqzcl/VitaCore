@@ -62,6 +62,51 @@ func TestAgentCatalogCoverageAndExamples(t *testing.T) {
 			t.Errorf("wrong guide for %s: %+v", tool.Name, out)
 		}
 	}
+	toolsByName := make(map[string]*mcp.Tool, len(listing.Tools))
+	for _, tool := range listing.Tools {
+		toolsByName[tool.Name] = tool
+	}
+	propDesc := func(toolName, propName string) string {
+		data, err := json.Marshal(toolsByName[toolName].InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string
+			}
+		}
+		if err := json.Unmarshal(data, &schema); err != nil {
+			t.Fatal(err)
+		}
+		return schema.Properties[propName].Description
+	}
+	for _, tc := range []struct {
+		tool, prop string
+		wants      []string
+	}{
+		{"record_insight", "summary", []string{"{{owner}}", "{{agent}}"}},
+		{"record_insight", "subject_entity", []string{"User", "{{owner}}"}},
+		{"memory_fs", "pattern", []string{"grep"}},
+		{"memory_fs", "regex", []string{"grep"}},
+		{"memory_fs", "start_line", []string{"read", "line_hint"}},
+		{"memory_fs", "offset", []string{"ls/grep"}},
+		{"kb_get_record", "record_code", []string{"record_id"}},
+		{"kb_get_record", "record_id", []string{"record_code"}},
+		{"memory_forget", "memory_id", []string{"claim/session_id"}},
+		{"memory_forget", "claim", []string{"memory_id/session_id"}},
+		{"memory_forget", "session_id", []string{"memory_id/claim"}},
+	} {
+		desc := propDesc(tc.tool, tc.prop)
+		for _, want := range tc.wants {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s.%s description %q missing %q", tc.tool, tc.prop, desc, want)
+			}
+		}
+	}
+	if desc := toolsByName["memory_fs"].Description; !strings.Contains(desc, "start_line") || !strings.Contains(desc, "line_hint") {
+		t.Errorf("memory_fs description %q should bridge line_hint to start_line", desc)
+	}
 }
 
 func TestAgentGroupedCalls(t *testing.T) {

@@ -15,6 +15,30 @@ import (
 func TestGuideTaskMapAndRelatedActions(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustAssistantDerived)
 	ctx, session := connectStatelessMCP(t, deps)
+	indexRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: guideTool, Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexText := modelText(t, guideTool, indexRes)
+	for _, want := range []string{"kb://categories", "memory://graveyard/active", "vitacore://fs/{+path}"} {
+		if !strings.Contains(indexText, want) {
+			t.Errorf("vitacore_guide({}) missing resource %s", want)
+		}
+	}
+	if strings.Contains(indexText, latestDiaryResourceURI) {
+		t.Errorf("vitacore_guide({}) must not advertise admin-only %s", latestDiaryResourceURI)
+	}
+	updateGuide, err := session.CallTool(ctx, &mcp.CallToolParams{Name: guideTool, Arguments: map[string]any{"action": "kb_update_record"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateText := modelText(t, guideTool, updateGuide)
+	if !strings.Contains(updateText, toolDocsRegistry["kb_update_record"].TitleZH) {
+		t.Errorf("vitacore_guide(kb_update_record) missing Chinese title: %s", updateText)
+	}
+	if strings.Contains(updateText, toolDocsRegistry["kb_update_record"].WhenToUseZH) {
+		t.Errorf("vitacore_guide(kb_update_record) duplicated WhenToUseZH: %s", updateText)
+	}
 	index := callTool[struct {
 		Routes    map[string]string
 		Workflows []workflow

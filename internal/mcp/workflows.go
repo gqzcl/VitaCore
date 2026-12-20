@@ -59,6 +59,7 @@ func workflowMap() (*mcp.CallToolResult, any, error) {
 			writeMarkdownBullet(&b, toolDocsRegistry[name].TitleZH+" · "+entry+" · "+name)
 		}
 	}
+	b.WriteString("\n## 只读资源（MCP Resources）\n\n支持 `resources/read` 的客户端也可直接读取：`kb://categories`（分类与字段定义）、`kb://records/{code}`（单篇档案）、`memory://graveyard/active`（活跃避坑记录）、`memory://mental-models/{slug}`（心智模型）、`vitacore://fs/{+path}`（只读虚拟文件系统）。需要传 `has_work_tools` 或 `scopes` 筛选时仍优先调用对应工具。\n")
 	return textResult(b.String()), map[string]any{"routes": routes, "workflows": workflowsByTask}, nil
 }
 

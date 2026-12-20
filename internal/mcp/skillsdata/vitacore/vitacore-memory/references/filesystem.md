@@ -20,7 +20,7 @@
 
 - **Explore** with `memory_fs({"op":"ls","path":"/"})` or read `/INDEX.md` for a map. Use directory paths for ls. Page at most 200 entries with `offset`.
 - **Read a known file** with `memory_fs({"op":"read","path":"/kb/TECH-0001.md","start_line":1,"limit":20})`. Lines start at 1 and pages hold up to 400 lines. When `has_more` is true, use `end_line + 1` as the next `start_line`. Keep the original path (including aliases), mode, scopes, work flag and page size. Never use `offset` for read.
-- **Find evidence** with `memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`. For a quote use a rare substring in `/sessions`. Default matching is case-insensitive literal. Use `regex: true` only for alternatives or patterns (RE2, 256 bytes). Copy the returned path. Read from `max(1, line_hint - 3)` with `limit: 7` to verify context. A hint refers to the rendered file and can shift after updates. If absent, inspect the file by pages.
+- **Find evidence** with `memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`. For a quote use a rare substring in `/sessions`. Default matching is case-insensitive literal. Use `regex: true` only for alternatives or patterns (RE2, 256 bytes). Copy the returned path. Read with `start_line: max(1, line_hint - 3)` and `limit: 7` to verify context. A hint refers to the rendered file and can shift after updates. If absent, inspect the file by pages.
 - **Check coverage** before drawing conclusions. Use `offset` for more hits (up to 100 per page). A session contributes up to three matching turns and the scan is bounded per source. `truncated` means pagination alone may miss evidence. Refine the phrase or read the file. Session files cover at most 500 turns.
 
 ## MCP resources and directory browsing

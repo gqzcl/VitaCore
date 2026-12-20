@@ -249,6 +249,18 @@ func (p Participants) Render(text, scope string) string {
 func (p Participants) CanonicalQuery(q string, scopes []string) string {
 	return p.canonicalQuery(q, scopes)
 }
+func normalizeFactSubject(subject string) string {
+	trimmed := strings.TrimSpace(subject)
+	switch trimmed {
+	case "{{owner}}":
+		return "User"
+	case "{{agent}}":
+		return "Assistant"
+	default:
+		return trimmed
+	}
+}
+
 func (p Participants) edge(e *core.GraphEdgeDetail) {
 	if e.SrcName == "User" {
 		e.SrcName = p.Owner

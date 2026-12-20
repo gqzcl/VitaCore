@@ -28,13 +28,22 @@ const (
 
 func (s *Server) registerResources() {
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
-		Name: "L0 persona context", URITemplate: personaResourcePrefix + "{mode}", MIMEType: "application/json",
+		Name:        "L0 persona context",
+		Description: "Read-only compiled L0 persona context for the specified mode.",
+		URITemplate: personaResourcePrefix + "{mode}",
+		MIMEType:    "application/json",
 	}, s.personaResource)
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
-		Name: "Mental model", URITemplate: mentalModelResourcePrefix + "{slug}", MIMEType: "text/markdown",
+		Name:        "Mental model",
+		Description: "Synthesized L1 mental model Markdown page in the active scope.",
+		URITemplate: mentalModelResourcePrefix + "{slug}",
+		MIMEType:    "text/markdown",
 	}, s.mentalModelResource)
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
-		Name: "Knowledge archive record", URITemplate: kbRecordResourcePrefix + "{code}", MIMEType: "text/markdown",
+		Name:        "Knowledge archive record",
+		Description: "Full Markdown dossier with metadata, timeline log and links (supports old-code aliases).",
+		URITemplate: kbRecordResourcePrefix + "{code}",
+		MIMEType:    "text/markdown",
 	}, s.kbRecordResource)
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
 		Name:        "Agent skill file",
@@ -48,14 +57,23 @@ func (s *Server) registerResources() {
 		MIMEType:    "text/markdown",
 	}, s.vfsResource)
 	s.mcpServer.AddResource(&mcp.Resource{
-		Name: "Latest dream diary", URI: latestDiaryResourceURI, MIMEType: "text/markdown",
+		Name:        "Latest dream diary",
+		Description: "Latest offline dream narrative diary (administrator/human review only; restricted in work mode).",
+		URI:         latestDiaryResourceURI,
+		MIMEType:    "text/markdown",
 		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},
 	}, s.latestDiaryResource)
 	s.mcpServer.AddResource(&mcp.Resource{
-		Name: "Active graveyard", URI: activeGraveyardResourceURI, MIMEType: "application/json",
+		Name:        "Active graveyard",
+		Description: "Active dead-end / failed-approach warnings in the current scope (JSON).",
+		URI:         activeGraveyardResourceURI,
+		MIMEType:    "application/json",
 	}, s.activeGraveyardResource)
 	s.mcpServer.AddResource(&mcp.Resource{
-		Name: "Knowledge archive categories", URI: kbCategoriesResourceURI, MIMEType: "application/json",
+		Name:        "Knowledge archive categories",
+		Description: "Live knowledge archive categories, field schemas, write policies and top tags (JSON).",
+		URI:         kbCategoriesResourceURI,
+		MIMEType:    "application/json",
 	}, s.kbCategoriesResource)
 }
 

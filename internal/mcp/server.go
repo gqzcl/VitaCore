@@ -242,14 +242,14 @@ func NewServer(deps Dependencies) *Server {
 }
 
 type recallInput struct {
-	IncludeArchives  *bool              `json:"include_archives,omitempty" jsonschema:"Suggest current dossier titles for undated topics (default true)."`
+	IncludeArchives  *bool              `json:"include_archives,omitempty" jsonschema:"Suggest dossier titles for undated topics (default true)."`
 	Query            string             `json:"query"`
-	TimeWindow       *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Filter episodes by occurrence and facts by validity overlap. Overrides date inference."`
-	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates including timezone offset."`
-	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain retrieval ranks of returned explicit episodes and facts only."`
-	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
+	TimeWindow       *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Filter by occurrence/validity; overrides date inference."`
+	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates with tz offset."`
+	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain ranks of returned explicit items."`
+	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Domains: general, work, project, knowledge, personal_life."`
 	Mode             string             `json:"mode,omitempty"`
-	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
+	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"True with code/ops tools to hide personal_life."`
 	BudgetTokens     int                `json:"budget_tokens,omitempty" jsonschema:"Default 1500, maximum 1800."`
 	IncludeGraveyard bool               `json:"include_graveyard,omitempty" jsonschema:"Include failed approaches before retrying."`
 	TenantID         string             `json:"tenant_id,omitempty"`
@@ -292,18 +292,18 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 type insightInput struct {
 	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method; impression for a tentative view of the owner. For documents use kb_search and KB tools."`
 	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
-	Summary           string     `json:"summary" jsonschema:"Self-contained account. Include context, stated reason, outcome and caveats. Never depend on a file path."`
-	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Domain (general, work, project, knowledge, personal_life; default general)."`
+	Summary           string     `json:"summary" jsonschema:"Self-contained account; use {{owner}}/{{agent}} for current pair. Include context, reason, outcome and caveats."`
+	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
 	ThematicScope     string     `json:"thematic_scope,omitempty" jsonschema:"Optional sub-topic (auto-set for memory, impression, event or lesson)."`
 	SessionID         string     `json:"session_id,omitempty" jsonschema:"Optional stable session ID for grouping and cross-session synthesis."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
 	MentionPolicy     string     `json:"mention_policy,omitempty"`
-	ImportanceScore   float32    `json:"importance_score,omitempty" jsonschema:"Optional 0.0-1.0 importance weight."`
-	ArousalScore      float32    `json:"arousal_score,omitempty" jsonschema:"Optional 0.0-1.0 emotional salience weight."`
-	SubjectEntity     string     `json:"subject_entity,omitempty" jsonschema:"Graph fact only (kind=fact): subject entity (use User for owner)."`
+	ImportanceScore   float32    `json:"importance_score,omitempty" jsonschema:"0.0-1.0 importance."`
+	ArousalScore      float32    `json:"arousal_score,omitempty" jsonschema:"0.0-1.0 emotional salience."`
+	SubjectEntity     string     `json:"subject_entity,omitempty" jsonschema:"For kind=fact: subject entity (literal User for owner, not {{owner}})."`
 	Predicate         string     `json:"predicate,omitempty" jsonschema:"Registered fact predicate, e.g. uses_tech or decided_on."`
-	ObjectValue       string     `json:"object_value,omitempty" jsonschema:"Graph fact only (kind=fact): object value or entity."`
-	IsObjectEntity    bool       `json:"is_object_entity,omitempty" jsonschema:"Graph fact only: true if object_value is an entity node."`
+	ObjectValue       string     `json:"object_value,omitempty" jsonschema:"For kind=fact: object value or entity."`
+	IsObjectEntity    bool       `json:"is_object_entity,omitempty" jsonschema:"For kind=fact: true if object_value is an entity node."`
 	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start"`
 	ValidTo           *time.Time `json:"valid_to,omitempty" jsonschema:"RFC3339 validity end"`
 	SourceTrustTier   string     `json:"source_trust_tier,omitempty" jsonschema:"Ignored by the server"`
@@ -409,18 +409,18 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 }
 
 type updateMemoryInput struct {
-	MemoryID          string     `json:"memory_id" jsonschema:"Episode ID or current edge ID from recall_memory or query_graph."`
+	MemoryID          string     `json:"memory_id" jsonschema:"Episode or active edge ID from recall_memory/query_graph."`
 	NewContent        string     `json:"new_content" jsonschema:"Updated self-contained summary or fact statement."`
 	Reason            string     `json:"reason,omitempty" jsonschema:"Why the memory changed or was corrected."`
-	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Optional new domain (general, work, project, knowledge, personal_life)."`
+	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"New domain: general, work, project, knowledge, personal_life."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
-	ImportanceScore   *float32   `json:"importance_score,omitempty" jsonschema:"Optional 0.0-1.0 importance weight."`
-	ArousalScore      *float32   `json:"arousal_score,omitempty" jsonschema:"Optional 0.0-1.0 emotional salience weight."`
-	ObjectValue       string     `json:"object_value,omitempty" jsonschema:"Required when a fact edge's value changed so the graph triple stays in sync."`
+	ImportanceScore   *float32   `json:"importance_score,omitempty" jsonschema:"0.0-1.0 importance."`
+	ArousalScore      *float32   `json:"arousal_score,omitempty" jsonschema:"0.0-1.0 emotional salience."`
+	ObjectValue       string     `json:"object_value,omitempty" jsonschema:"Required if a fact edge value changed."`
 	IsObjectEntity    *bool      `json:"is_object_entity,omitempty"`
 	ObjectEntityType  string     `json:"object_entity_type,omitempty"`
-	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start for edge replacement"`
-	ValidTo           *time.Time `json:"valid_to,omitempty" jsonschema:"RFC3339 validity end for edge replacement"`
+	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start."`
+	ValidTo           *time.Time `json:"valid_to,omitempty" jsonschema:"RFC3339 validity end."`
 	Mode              string     `json:"mode,omitempty"`
 	TenantID          string     `json:"tenant_id,omitempty"`
 }
@@ -485,10 +485,10 @@ func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in up
 }
 
 type forgetInput struct {
-	MemoryID    string `json:"memory_id,omitempty"`
-	Claim       string `json:"claim,omitempty"`
-	SessionID   string `json:"session_id,omitempty"`
-	ScopeDomain string `json:"scope_domain,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
+	MemoryID    string `json:"memory_id,omitempty" jsonschema:"Target ID (exclusive with claim/session_id)."`
+	Claim       string `json:"claim,omitempty" jsonschema:"Claim text (exclusive with memory_id/session_id)."`
+	SessionID   string `json:"session_id,omitempty" jsonschema:"Session ID; cascades (exclusive with memory_id/claim)."`
+	ScopeDomain string `json:"scope_domain,omitempty" jsonschema:"Domain filter: general, work, project, knowledge, personal_life."`
 	Reason      string `json:"reason,omitempty"`
 }
 

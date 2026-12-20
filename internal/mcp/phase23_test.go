@@ -188,11 +188,19 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 	if annotations == nil || !slices.Equal(annotations.Audience, []mcp.Role{"user"}) {
 		t.Errorf("latest dream diary annotations = %+v", annotations)
 	}
+	for _, resource := range list.Resources {
+		if strings.TrimSpace(resource.Description) == "" {
+			t.Errorf("resource %s missing description", resource.URI)
+		}
+	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
 	if err != nil || len(templates.ResourceTemplates) != 5 {
 		t.Fatalf("resources/templates/list = %+v (%v)", templates, err)
 	}
 	for _, template := range templates.ResourceTemplates {
+		if strings.TrimSpace(template.Description) == "" {
+			t.Errorf("template %s missing description", template.URITemplate)
+		}
 		if template.URITemplate != "persona://l0/{mode}" &&
 			template.URITemplate != "memory://mental-models/{slug}" &&
 			template.URITemplate != "kb://records/{code}" &&

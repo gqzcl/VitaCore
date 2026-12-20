@@ -359,7 +359,7 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	in.Predicate, _ = s.Defense.clean(in.Predicate)
 	in.ObjectValue, _ = s.Defense.clean(in.ObjectValue)
 	in.ObjectEntityType, _ = s.Defense.clean(in.ObjectEntityType)
-	in.SubjectEntity = strings.TrimSpace(in.SubjectEntity)
+	in.SubjectEntity = normalizeFactSubject(in.SubjectEntity)
 	in.Predicate = strings.TrimSpace(in.Predicate)
 	in.ObjectValue = strings.TrimSpace(in.ObjectValue)
 	in.ObjectEntityType = strings.TrimSpace(in.ObjectEntityType)

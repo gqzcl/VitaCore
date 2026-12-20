@@ -199,7 +199,7 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 	}
 	skill, related := relatedActions(in.Action)
 	doc := toolDocsRegistry[in.Action]
-	fmt.Fprintf(&b, "## %s · %s\n\n%s\n\n%s", in.Action, doc.TitleZH, desc, doc.WhenToUseZH)
+	fmt.Fprintf(&b, "## %s · %s\n\n%s", in.Action, doc.TitleZH, desc)
 	if len(in.Params) > 0 {
 		if spec.route == "" {
 			fmt.Fprintf(&b, "\n\n如需执行，直接把原 params 对象传给 %s。", tool)

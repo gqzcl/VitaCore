@@ -118,3 +118,60 @@ func TestMemoryDBForgetRenderedParticipant(t *testing.T) {
 		t.Fatal("forgotten summary returned")
 	}
 }
+
+func TestNormalizeFactSubject(t *testing.T) {
+	cases := map[string]string{
+		"{{owner}}":     "User",
+		"  {{owner}}  ": "User",
+		"{{agent}}":     "Assistant",
+		"User":          "User",
+		"VitaCore":      "VitaCore",
+		"":              "",
+	}
+	for in, want := range cases {
+		if got := normalizeFactSubject(in); got != want {
+			t.Errorf("normalizeFactSubject(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMemoryDBNormalizeFactSubject(t *testing.T) {
+	pool, s, tenant := integrationMemory(t)
+	ctx := t.Context()
+	if _, err := SaveParticipants(ctx, pool, tenant, Participants{Owner: "猫师傅", Agent: "小薇"}); err != nil {
+		t.Fatal(err)
+	}
+	first := requireInsight(t, s, core.InsightInput{
+		Kind:          "fact",
+		SessionID:     "subj-norm-1",
+		ScopeDomain:   "personal_life",
+		Summary:       "{{owner}}目前住在杭州。",
+		SubjectEntity: "{{owner}}",
+		Predicate:     "lives_in",
+		ObjectValue:   "杭州",
+		TrustTier:     core.TrustAssistantDerived,
+	})
+	if first.EdgeID == "" {
+		t.Fatal("expected created edge ID")
+	}
+	var srcName string
+	if err := pool.QueryRow(ctx, `SELECT e.canonical_name FROM kg_edges g JOIN kg_entities e ON e.entity_id = g.src_entity_id WHERE g.tenant_id=$1 AND g.edge_id=$2`, tenant, first.EdgeID).Scan(&srcName); err != nil {
+		t.Fatal(err)
+	}
+	if srcName != "User" {
+		t.Fatalf("persisted subject entity = %q, want User", srcName)
+	}
+	second := requireInsight(t, s, core.InsightInput{
+		Kind:          "fact",
+		SessionID:     "subj-norm-2",
+		ScopeDomain:   "personal_life",
+		Summary:       "{{owner}}现在住在上海。",
+		SubjectEntity: "User",
+		Predicate:     "lives_in",
+		ObjectValue:   "上海",
+		TrustTier:     core.TrustAssistantDerived,
+	})
+	if !second.ConflictFlag {
+		t.Fatalf("expected exclusive-predicate conflict when second write uses User, got %+v", second)
+	}
+}

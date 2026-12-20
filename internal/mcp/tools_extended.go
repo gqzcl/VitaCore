@@ -100,7 +100,7 @@ type enumProperty struct {
 }
 
 var modeProperty = enumProperty{
-	description: "Omit for server-selected mode. Override only on request.",
+	description: "Omit for server mode; override only on request.",
 }
 
 func applyEnumProps(schema *jsonschema.Schema, properties map[string]enumProperty) *jsonschema.Schema {
@@ -142,9 +142,9 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 }
 
 type scopedInput struct {
-	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Optional domain filter (general, work, project, knowledge, personal_life)."`
+	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Domains: general, work, project, knowledge, personal_life."`
 	Mode         core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
+	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"True with code/ops tools to hide personal_life."`
 	TenantID     string           `json:"tenant_id,omitempty"`
 }
 
@@ -155,10 +155,10 @@ type briefingInput struct {
 
 type bootstrapInput struct {
 	briefingInput
-	ModelID       string `json:"model_id,omitempty" jsonschema:"Optional target model for tone calibration. Omit for neutral text. Does not change the active mode."`
+	ModelID       string `json:"model_id,omitempty" jsonschema:"Optional model for tone calibration; does not change mode."`
 	Compact       bool   `json:"compact,omitempty"`
-	IncludeShell  *bool  `json:"include_shell,omitempty" jsonschema:"Include the L0 persona text (defaults to true; pass false only when L0 is already loaded)"`
-	IncludeMemory *bool  `json:"include_memory,omitempty" jsonschema:"Include the scoped memory briefing and archive index (defaults to true)"`
+	IncludeShell  *bool  `json:"include_shell,omitempty" jsonschema:"Include L0 persona (default true)."`
+	IncludeMemory *bool  `json:"include_memory,omitempty" jsonschema:"Include memory briefing and archive index (default true)."`
 }
 
 func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
@@ -245,7 +245,7 @@ type commitTurnInput struct {
 
 type commitMemoryInput struct {
 	SessionID   string            `json:"session_id,omitempty" jsonschema:"Reuse this ID when retrying a submission."`
-	ScopeDomain string            `json:"scope_domain,omitempty" jsonschema:"Domain (general, work, project, knowledge, personal_life; default general)."`
+	ScopeDomain string            `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
 	Summary     string            `json:"summary,omitempty" jsonschema:"Used when no turn has content."`
 	Turns       []commitTurnInput `json:"turns,omitempty"`
 	Channel     string            `json:"channel,omitempty"`
