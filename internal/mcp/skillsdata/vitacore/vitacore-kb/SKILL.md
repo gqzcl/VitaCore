@@ -12,7 +12,7 @@ Use `recall_memory` for past decisions and `kb_search` for the current procedure
 
 ## Find the right record
 
-- With a code, call `kb_get_record({"record_code":"TECH-0001"})`. Otherwise use `kb_search` with a topic, then open relevant hits. Omit `query` to browse. An empty memory search says nothing about the archive.
+- With a code, call `kb_get_record({"record_code":"TECH-0001"})`. Otherwise use `kb_search` with a topic, then open relevant hits. Omit `query` to browse. An empty memory search says nothing about the archive. For exact literal or regex search across dossiers, tags and timeline entries—or line-sliced reading—you can also use `memory_fs` with `path: "/kb"` (or read `vitacore://fs/kb/...`); all writes still go through `kb_*`.
 - Check the current body, status, scope and timeline. Use the returned canonical code after an alias redirect. For a lookup, answer with the applicable guidance, record code, version and any unresolved limits. Stop there.
 - Keep the selected mode. In a coding or operations session set `has_work_tools: true` on reads that accept it. Never broaden access to resolve a miss.
 

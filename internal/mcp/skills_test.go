@@ -316,8 +316,14 @@ func TestBuiltinSkillsConformanceAndVerification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resources/directory/read(references): %v", err)
 	}
-	if len(refDir.Resources) != 1 || refDir.Resources[0].URI != "skill://vitacore/vitacore-memory/references/memory-kinds.md" {
+	if len(refDir.Resources) != 2 ||
+		refDir.Resources[0].URI != "skill://vitacore/vitacore-memory/references/filesystem.md" ||
+		refDir.Resources[1].URI != "skill://vitacore/vitacore-memory/references/memory-kinds.md" {
 		t.Fatalf("references dir = %+v", refDir.Resources)
+	}
+	fsDoc, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://vitacore/vitacore-memory/references/filesystem.md"})
+	if err != nil || len(fsDoc.Contents) != 1 || !strings.Contains(fsDoc.Contents[0].Text, "Virtual Markdown filesystem") {
+		t.Fatalf("read filesystem reference failed: err=%v res=%+v", err, fsDoc)
 	}
 
 	// Error handling per SEP-2640 (-32602 Invalid params).
@@ -590,7 +596,7 @@ func TestSkillsHotReloadWithoutRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, err := mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{URI: "skill://vitacore/vitacore-memory/SKILL.md"})
-	if err != nil || len(restored.Skill.Resources) != 2 || restored.Skill.Frontmatter["description"] == "Custom local memory workflow" {
+	if err != nil || len(restored.Skill.Resources) != 3 || restored.Skill.Frontmatter["description"] == "Custom local memory workflow" {
 		t.Fatalf("built-in skill not restored after removing override: %+v (%v)", restored, err)
 	}
 

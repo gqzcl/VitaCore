@@ -20,7 +20,7 @@
 3. `vitacore_guide({"action":"practice_trial"})` 给出实际入口 `tool`、参数结构、示例、所属技能和 `related_actions`。相关操作按需选用。先查当前简报，复核证据时用 `memory_timeline`，仅查询时到此为止。
 4. 需要登记且有合格依据时，可在 `action` 旁加 `params` 检查草稿。`checked: true` 只代表格式通过。实际登记须将同一个对象提交给 `vitacore_write`，并核对回执。
 
-`skill` 与 `action` 两种用法互斥。此入口只读内置版本（`source: "builtin"`）。外部技能及同名覆盖按下文的原生扩展读取。完整目录直接调用操作名，只传内层参数。
+`skill` 与 `action` 两种用法互斥。此入口只读内置版本（`source: "builtin"`）。虚拟 Markdown 文件系统的目录布局、行切片、正则检索与隔离边界也可通过 `vitacore_guide({"skill":"vitacore-memory","file":"references/filesystem.md"})` 读取。外部技能及同名覆盖按下文的原生扩展读取。完整目录直接调用操作名，只传内层参数。
 
 ## 人格预览
 
@@ -148,7 +148,7 @@
   - `resources/directory/read`：按目录 URI（不含末尾斜杠，如 `skill://vitacore`、`skill://vitacore/vitacore-memory`）非递归列出直接子项，子目录以 `mimeType: "inode/directory"` 标出；非目录或未知 URI 返回 `-32602`。
   - `resources/read`：通过资源模板 `skill://{+path}` 按需读取任意技能正文与参考文件，返回字节与清单 `size` / `digest` 逐字节一致。
 - **内置技能**：随二进制内嵌 3 份可验证静态技能（均附 `references/` 参考文档）：
-  - `skill://vitacore/vitacore-memory/SKILL.md`：记忆启动、时间/语义召回、分类写入、自纠验证、复盘与遗忘流程。
+  - `skill://vitacore/vitacore-memory/SKILL.md`：记忆启动、时间/语义召回、分类写入、自纠验证、复盘与遗忘流程（附 `references/memory-kinds.md` 与 `references/filesystem.md`）。
   - `skill://vitacore/vitacore-kb/SKILL.md`：知识档案检索、预检、乐观锁更新、追加进展与回滚流程。
   - `skill://vitacore/vitacore-practices/SKILL.md`：习惯调整、限时试用与密匣安全录入流程。
 - **人类自管扩展目录（只读、自动热更新）**：可选配置 `PAVO_SKILLS_DIR` 指向本机人类维护的 Agent Skills 目录（相对路径按配置文件目录解析）。每次访问时通过 `os.OpenRoot` 按目录元数据指纹增量检测变更，增删改技能文件或后续新建该目录均自动热更新、无需重启服务（要求 `frontmatter.name` 与父目录名一致，跳过隐藏文件与符号链接，单技能上限 512 文件 / 16 MiB，支持嵌套技能与同名 URI 覆写）。Agent 与 MCP 均无技能写入权限。

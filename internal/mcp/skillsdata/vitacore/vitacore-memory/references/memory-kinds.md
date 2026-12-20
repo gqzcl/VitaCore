@@ -9,6 +9,7 @@ In the compact catalog, send grouped actions with exactly `action` and `params`.
 - For a chronological list, use `vitacore_read({"action":"memory_timeline","params":{"query":"deployment","events_only":true}})`. To see up to two hops of evidence, omit `events_only` and supply `anchor_id`. A recording time or period start can stand in for an unknown occurrence time.
 - For prior failures alone, read `check_dead_ends` with a `query`. Check whether the same failure conditions still hold before retrying.
 - For a fact, use `vitacore_read({"action":"query_graph","params":{"query_text":"deployment"}})`. For cross-session analysis, use `vitacore_write({"action":"reflect_synthesis","params":{"topic":"deployment","read_only":true}})`. Omitting `read_only` can stage a proposal.
+- For browsing `/INDEX.md`, daily logs, full models, exact or regex `grep`, and sanitized `/sessions/` transcripts, call `memory_fs` directly in either catalog. See [Virtual Markdown filesystem](filesystem.md).
 
 ## Save one account
 

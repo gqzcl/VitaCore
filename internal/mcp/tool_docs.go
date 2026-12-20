@@ -44,7 +44,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_read",
 		AccessMode:        "read",
 		FunctionSummaryZH: "在 PostgreSQL 18 之上的只读虚拟 Markdown 视图，提供 ls / read（按行切片）/ grep（字面或 RE2 正则）探索 /INDEX.md、/kb、/models、/memories 与脱敏交互 /sessions。",
-		WhenToUseZH:       "想自主逛目录、通读完整档案或心智模型、精确字面/正则搜索或下钻核对原始交互对话时使用；日常快路径仍优先 recall_memory。",
+		WhenToUseZH:       "想自主逛目录、通读完整档案或心智模型、精确字面/正则搜索或下钻核对原始交互对话时使用；日常快路径仍优先 recall_memory。有代码或运维工具时传 has_work_tools: true。详细路径与参数边界见 vitacore_guide({\"skill\":\"vitacore-memory\",\"file\":\"references/filesystem.md\"})。",
 		ParamsSummaryZH:   "op（ls / read / grep）、path（默认 /）、pattern（grep 必填）、regex、start_line、limit、offset、scopes、mode、has_work_tools",
 	},
 	"memory_briefing": {

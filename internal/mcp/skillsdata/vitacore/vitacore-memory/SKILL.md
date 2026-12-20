@@ -1,6 +1,6 @@
 ---
 name: vitacore-memory
-description: Use VitaCore MCP to start a session, resume shared work, trace prior decisions or experiences, and save, correct or explicitly erase memories.
+description: Use VitaCore MCP to start a session, resume shared work, trace prior decisions or experiences, browse the read-only virtual Markdown filesystem, and save, correct or explicitly erase memories.
 metadata:
   category: memory
   provider: vitacore
@@ -34,4 +34,4 @@ Respect opt-outs and incognito mode. Omit secrets, routine chatter and tool dump
 - **A meaningful exchange** without automatic capture goes to `commit_memory` once with role-labelled turns and a stable `session_id`. With automatic capture, leave extraction to the worker. For a confirmed milestone that needs immediate recording, reuse the supplied `session_id` with `record_insight`.
 - **Explicit erasure** uses `memory_forget` with exactly one target. Prefer the exact ID. Check the impact before removing a whole session.
 
-For call shapes, IDs, evidence links, write verification and offline review, read [Memory fields and receipts](references/memory-kinds.md).
+For call shapes, IDs, evidence links, write verification and offline review, read [Memory fields and receipts](references/memory-kinds.md). For virtual directory paths, line-sliced reads, exact/regex grep and MCP resource browsing, read [Virtual Markdown filesystem](references/filesystem.md).

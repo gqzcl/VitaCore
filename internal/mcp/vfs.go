@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -49,7 +50,59 @@ func (s *Server) registerVFS() {
 	}, s.memoryFS)
 }
 
+func checkMemoryFSInput(in memoryFSInput) error {
+	op := strings.ToLower(strings.TrimSpace(in.Op))
+	normPath, err := vfs.NormalizePath(in.Path)
+	if err != nil {
+		return err
+	}
+	if in.StartLine < 0 || in.Limit < 0 || in.Offset < 0 {
+		return errors.New("start_line, limit and offset must be nonnegative")
+	}
+	hasPattern := strings.TrimSpace(in.Pattern) != ""
+	switch op {
+	case "ls":
+		if hasPattern || in.Regex || in.StartLine > 0 {
+			return errors.New("ls does not accept pattern, regex or start_line")
+		}
+		return nil
+	case "read":
+		if hasPattern || in.Regex || in.Offset > 0 {
+			return errors.New("read does not accept pattern, regex or offset")
+		}
+		switch normPath {
+		case "/", "/kb", "/models", "/memories", "/sessions",
+			"/memories/daily", "/memories/lessons", "/memories/impressions",
+			"/memories/facts", "/memories/graveyard":
+			return errors.New(`read requires a file path such as /INDEX.md (use op="ls" for directories)`)
+		}
+		return nil
+	case "grep":
+		if in.StartLine > 0 {
+			return errors.New("grep does not accept start_line")
+		}
+		pat := strings.TrimSpace(in.Pattern)
+		if pat == "" {
+			return errors.New("pattern must not be blank for grep")
+		}
+		if len(pat) > 256 {
+			return errors.New("pattern exceeds 256 bytes")
+		}
+		if in.Regex {
+			if _, err := regexp.Compile("(?i)" + pat); err != nil {
+				return fmt.Errorf("invalid regex: %w", err)
+			}
+		}
+		return nil
+	default:
+		return errors.New("op must be ls, read, or grep")
+	}
+}
+
 func (s *Server) memoryFS(ctx context.Context, _ *mcp.CallToolRequest, in memoryFSInput) (*mcp.CallToolResult, memoryFSResult, error) {
+	if err := checkMemoryFSInput(in); err != nil {
+		return nil, memoryFSResult{}, err
+	}
 	if s.deps.Explorer == nil {
 		return nil, memoryFSResult{}, errExplorerUnavailable
 	}

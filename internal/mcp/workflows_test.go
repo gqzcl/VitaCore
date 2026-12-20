@@ -39,6 +39,7 @@ func TestGuideTaskMapAndRelatedActions(t *testing.T) {
 		}
 	}
 	requiredLinks := map[string][]string{
+		"memory_fs":        {"recall_memory", "memory_timeline", "kb_get_record"},
 		"kb_update_record": {"kb_get_record", "kb_list_proposals"},
 		"update_memory":    {"recall_memory", "query_graph"},
 		"practice_trial":   {"memory_briefing", "record_insight", "memory_timeline"},

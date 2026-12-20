@@ -109,9 +109,9 @@ func (s *Server) guideSkill(in guideInput) (*mcp.CallToolResult, any, error) {
 // Link prerequisites, alternatives and verification reads explicitly. Being in
 // the same task group does not make every action a useful next step.
 var relatedByAction = map[string][]string{
-	"bootstrap_session":   {"recall_memory", "kb_search", "memory_briefing"},
+	"bootstrap_session":   {"recall_memory", "memory_fs", "kb_search", "memory_briefing"},
 	"recall_memory":       {"memory_timeline", "query_graph", "memory_fs", "kb_search"},
-	"memory_fs":           {"recall_memory", "memory_timeline", "kb_get_record"},
+	"memory_fs":           {"recall_memory", "memory_timeline", "kb_search", "kb_get_record"},
 	"memory_timeline":     {"recall_memory", "link_memory", "reflect_synthesis"},
 	"query_graph":         {"recall_memory", "update_memory", "kb_link_graph"},
 	"check_dead_ends":     {"recall_memory", "kb_search"},
@@ -125,7 +125,7 @@ var relatedByAction = map[string][]string{
 	"dream_inspect":       {"recall_memory"},
 	"dream_trigger":       {"dream_inspect"},
 	"kb_list_categories":  {"kb_search", "kb_create_record"},
-	"kb_search":           {"kb_get_record", "kb_list_categories", "recall_memory"},
+	"kb_search":           {"kb_get_record", "kb_list_categories", "memory_fs", "recall_memory"},
 	"kb_get_record":       {"kb_link_graph", "kb_record_history", "kb_update_record", "kb_append_entry"},
 	"kb_link_graph":       {"kb_get_record", "kb_manage_links"},
 	"kb_create_record":    {"kb_search", "kb_list_categories", "kb_list_proposals", "kb_get_record"},
