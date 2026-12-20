@@ -174,6 +174,10 @@ func NewServer(deps Dependencies) *Server {
 				case *mcp.ListToolsRequest, *mcp.ServerRequest[*mcp.DiscoverParams]:
 					cache.CacheScope = "private"
 				case *mcp.ReadResourceRequest:
+					if r.Params != nil && strings.HasPrefix(r.Params.URI, vfsResourcePrefix) {
+						cache.CacheScope = "private"
+						cache.TTLMs = 0
+					}
 					if r.Params != nil && strings.HasPrefix(r.Params.URI, skillURIScheme) {
 						cache.CacheScope = skillCacheScope
 						cache.TTLMs = skillsTTL
@@ -185,7 +189,7 @@ func NewServer(deps Dependencies) *Server {
 	s.mcpServer.AddReceivingMiddleware(s.receive)
 	registerTool(s, &mcp.Tool{
 		Name:        "recall_memory",
-		Description: "Before answering about past decisions, preferences or shared work, search a topic or date range. Retry a miss with the exact term. Follow archive codes with kb_get_record. Keep silent hints private.",
+		Description: "Recall preferences or shared work by project and feature or date. If only later discussion appears, try the feature alone. Follow codes with kb_get_record. Keep silent hints private.",
 		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.recallMemory)

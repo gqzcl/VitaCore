@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -282,6 +283,27 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 	if regexGrep.Grep == nil || regexGrep.Grep.TotalMatches < 2 {
 		t.Fatalf("regex grep unexpected: %+v", regexGrep.Grep)
 	}
+	// A model following a grep hit should see the matched line, not the
+	// corresponding line in the underlying SQL column.
+	for _, term := range []string{
+		"VFSMarkerWorkDoc", "vfstagonly", "VFSMilestoneEntryMarker", "VFSModelWorkMarker",
+		"VFSProactiveEpisodeMarker", "VFSExplicitAskOnlyMarker", "VFSProactiveLessonMarker",
+		"VFSProactiveImpressionMarker", "VFSEventWorkMarker", "VFSFactWorkMarker",
+		"VFSRuleWorkMarker", "VFSGraveyardWorkMarker", "VFSWorkTurnMarker", "VFSWorkTurnReply",
+	} {
+		result := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "grep", "pattern": term})
+		if len(result.Grep.Matches) == 0 {
+			t.Errorf("no match for %s", term)
+		}
+		for _, hit := range result.Grep.Matches {
+			page := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{
+				"op": "read", "path": hit.Path, "start_line": hit.LineHint, "limit": 1,
+			})
+			if hit.LineHint == 0 || !strings.Contains(page.Read.Content, term) {
+				t.Errorf("%s:%d expected %q, got %q", hit.Path, hit.LineHint, term, page.Read.Content)
+			}
+		}
+	}
 	secretGrep := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "grep", "pattern": "Secret"})
 	if secretGrep.Grep == nil || secretGrep.Grep.TotalMatches != 0 {
 		t.Fatalf("work mode grep leaked secret items: %+v", secretGrep.Grep)
@@ -318,4 +340,92 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 		t.Fatalf("incognito ls not empty: %+v", incogLS.List)
 	}
 	callKBToolError(t, ctx, incogClient, "memory_fs", map[string]any{"op": "read", "path": "/INDEX.md"})
+}
+
+func TestVFSNavigation(t *testing.T) {
+	application, tenant := setupIsolatedApp(t)
+	ctx := t.Context()
+	if _, err := application.KB.ListTaxonomy(ctx, tenant, 10, false); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/kb/tech/TECH-1002.md"
+	_, err := application.KB.CreateRecord(ctx, core.KBCreateRecordInput{
+		TenantID: tenant, CategorySlug: "tech", RecordCode: "TECH-1002", Title: "导航测试", Summary: "长档案",
+		BodyMarkdown: strings.Repeat("正文\n", 456) + "CHECK_457\n" + strings.Repeat("续行\n", 62) + "LAST_LINE",
+		ScopeDomain:  "work", TrustTier: core.TrustUserExplicit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = application.Pool.Exec(ctx, `INSERT INTO conversation_turns
+		(tenant_id, session_id, session_kind, scope_domain, channel, role, clean_content, source_trust_tier, turn_chain_hash, created_at)
+		SELECT $1,'repeat','interactive','work','codex','user','同一行','user_explicit',
+		'repeat_'||i,now()+i*interval '1 second' FROM generate_series(1,5) i`, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(application.HTTPHandler())
+	t.Cleanup(srv.Close)
+	client := connectVFSMCP(t, ctx, srv.URL+"/mcp")
+	continuation := func(text string) map[string]any {
+		t.Helper()
+		_, raw, _ := strings.Cut(text, "memory_fs(")
+		args, _, _ := strings.Cut(raw, ")`")
+		var out map[string]any
+		if err := json.Unmarshal([]byte(args), &out); err != nil {
+			t.Fatalf("bad continuation %q: %v", args, err)
+		}
+		return out
+	}
+	first, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "memory_fs", Arguments: map[string]any{
+		"op": "read", "path": "/INDEX.md", "scopes": []string{"work"}, "limit": 4, "has_work_tools": true, "mode": "casual_chat",
+	}})
+	if err != nil || first.IsError {
+		t.Fatalf("read: %v %+v", err, first)
+	}
+	next := continuation(first.Content[0].(*mcp.TextContent).Text)
+	if next["mode"] != "casual_chat" || next["has_work_tools"] != true || next["path"] != "/INDEX.md" || next["limit"] != float64(4) {
+		t.Fatalf("incomplete continuation: %v", next)
+	}
+	page := callKBTool[vfsToolOut](t, ctx, client, "memory_fs", next).Read
+	scopes, _ := next["scopes"].([]any)
+	if page.StartLine != 5 || page.EndLine != 8 || len(scopes) != 1 || scopes[0] != "work" {
+		t.Fatalf("unexpected next page: %+v", page)
+	}
+	resource, err := client.ReadResource(ctx, &mcp.ReadResourceParams{URI: "vitacore://fs" + path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, ok := resource.Meta["vitacore/vfs"].(map[string]any)
+	if !ok || meta["has_more"] != true || meta["next_start_line"] != float64(401) || resource.CacheScope != "private" {
+		t.Fatalf("long resource: meta=%v scope=%q", resource.Meta, resource.CacheScope)
+	}
+	tail := callKBTool[vfsToolOut](t, ctx, client, "memory_fs", continuation(resource.Contents[0].Text)).Read
+	if tail.StartLine != 401 || tail.HasMore || !strings.Contains(tail.Content, "LAST_LINE") || meta["total_lines"] != float64(tail.EndLine) {
+		t.Fatalf("incomplete tail: %d-%d/%d", tail.StartLine, tail.EndLine, tail.TotalLines)
+	}
+	for _, tc := range []struct {
+		path, pattern, want string
+		count               int
+	}{
+		{path, "CHECK_[0-9]+", "CHECK_457", 1},
+		{"/sessions/repeat.md", "同一行", "同一行", 3},
+	} {
+		hits := callKBTool[vfsToolOut](t, ctx, client, "memory_fs", map[string]any{
+			"op": "grep", "regex": true, "pattern": tc.pattern, "path": tc.path,
+		}).Grep
+		if len(hits.Matches) != tc.count || hits.Truncated != (tc.count == 3) {
+			t.Fatalf("unexpected results: %+v", hits)
+		}
+		seen := map[int]bool{}
+		for _, hit := range hits.Matches {
+			line := callKBTool[vfsToolOut](t, ctx, client, "memory_fs", map[string]any{
+				"op": "read", "path": hit.Path, "start_line": hit.LineHint, "limit": 1,
+			}).Read
+			if seen[hit.LineHint] || !strings.Contains(line.Content, tc.want) {
+				t.Errorf("bad hint: %+v => %q", hit, line.Content)
+			}
+			seen[hit.LineHint] = true
+		}
+	}
 }

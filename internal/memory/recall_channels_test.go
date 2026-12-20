@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/core"
@@ -73,7 +74,7 @@ func TestMemoryDBMixedLanguageEventRecall(t *testing.T) {
 		t.Fatal(err, packet.ExplicitFacts)
 	}
 	for _, s := range []string{"你还记得吗", "我们在用MCP吗", "is it ok", "想听听a b吗"} {
-		if eventPhrasePattern(s) != "" {
+		if namedEventTopic(core.RecallRequest{QueryText: s}).phrase != "" {
 			t.Fatal(s)
 		}
 	}
@@ -86,5 +87,40 @@ func TestNamedEventWithCompetingMemories(t *testing.T) {
 	p, _ := packRecall(req, []string{"project"}, []core.MemoryItem{related, event}, nil, nil, nil, nil)
 	if len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != event.ID {
 		t.Fatal(p.ExplicitFacts)
+	}
+}
+
+func TestMemoryDBNamedProjectBeforeEventLimit(t *testing.T) {
+	_, svc, _ := integrationMemory(t)
+	now := time.Now()
+	add := func(minutes int, scope, text string) string {
+		at := now.Add(-time.Duration(minutes) * time.Minute)
+		return requireInsight(t, svc, core.InsightInput{Kind: "event", ScopeDomain: scope,
+			OccurredAt: &at, SessionID: "topic-" + strconv.Itoa(minutes), Summary: text}).EventID
+	}
+	original := add(30, "project", "为 CloudAtlas 首次实现 Tool Sync Protocol，已联调。")
+	for i := 2; i <= 12; i++ {
+		add(i, "work", "其他项目跟进 Tool Sync Protocol，第"+strconv.Itoa(i)+"次。")
+	}
+	recent := add(1, "work", "CloudAtlasPlus 讨论 Tool Sync Protocol，提供 cloudatlas://fs 和 cloudatlas_guide。")
+	add(0, "personal_life", "CloudAtlas 支持 Tool Sync Protocol。")
+	window := &core.RecallWindow{Start: now.Add(-time.Hour), End: now.Add(time.Minute)}
+	for _, tc := range []struct {
+		query  string
+		window *core.RecallWindow
+		want   string
+	}{
+		{"还记得我们给cloudatlas实现了tool sync protocol吗", nil, original},
+		{"CloudAtlas Tool Sync Protocol", nil, original},
+		{"还记得 tool sync protocol 吗", nil, recent},
+		{"还记得我们给cloudatlas实现了tool sync protocol吗", window, recent},
+	} {
+		p, err := svc.Recall(t.Context(), core.RecallRequest{QueryText: tc.query, ActiveMode: core.ModeWorkEngineering, TimeWindow: tc.window, BudgetTokens: 160})
+		if err != nil || len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != tc.want {
+			t.Errorf("query %q window %v: %v, expected %s, got %+v", tc.query, tc.window, err, tc.want, p.ExplicitFacts)
+		}
+	}
+	if namedEventTopic(core.RecallRequest{Automatic: true, QueryText: "CloudAtlas Tool Sync Protocol"}).phrase != "" {
+		t.Error("automatic recall expanded an identifier query")
 	}
 }

@@ -208,11 +208,15 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		if req.TimeWindow != nil {
 			lo, hi = &req.TimeWindow.Start, &req.TimeWindow.End
 		}
+		// Rank before LIMIT so a run of recent discussions of the feature
+		// alone cannot crowd out the event for the requested project.
+		topic := namedEventTopic(req)
 		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis,source_session_id FROM experience_events
    WHERE tenant_id=$1 AND scope_domain=ANY($2::text[]) AND ($3::timestamptz IS NULL OR occurred_at>=$3 AND occurred_at<$4)
    AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10
-        OR ($7<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7))
-   ORDER BY occurred_at DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search, eventPhrasePattern(query))
+        OR ($7<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7 AND (NOT $9 OR lower(process_text) ~ $8)))
+   ORDER BY ($8<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7 AND lower(process_text) ~ $8) DESC,
+            occurred_at DESC, event_id DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search, topic.phrase, topic.qualifier, topic.requireQualifier)
 		if err == nil {
 			var events []core.MemoryItem
 			for ev.Next() {
@@ -587,11 +591,18 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 	}
 	// Reserve one slot for a named project experience before generally
 	// related memories can exhaust the budget. Leave historical order intact.
-	if pattern := eventPhrasePattern(req.QueryText); req.TimeWindow == nil && pattern != "" {
-		re := regexp.MustCompile(pattern)
+	if topic := namedEventTopic(req); req.TimeWindow == nil && topic.phrase != "" {
+		re := regexp.MustCompile(topic.phrase)
+		var required *regexp.Regexp
+		if topic.requireQualifier {
+			required = regexp.MustCompile(topic.qualifier)
+		}
 		for _, item := range items {
-			if item.Kind == "event" && (item.ScopeDomain == "work" || item.ScopeDomain == "project") &&
-				re.MatchString(strings.ToLower(item.Content)) {
+			if item.Kind != "event" || (item.ScopeDomain != "work" && item.ScopeDomain != "project") {
+				continue
+			}
+			text := strings.ToLower(item.Content)
+			if re.MatchString(text) && (required == nil || required.MatchString(text)) {
 				pack(item)
 				break
 			}
@@ -641,22 +652,67 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 // embedded Latin phrase as an additional candidate, retaining the original
 // mention check and time/scope filters. Only literal alphanumerics and spaces
 // enter the PostgreSQL pattern.
-var latinPhrase = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)+\b`)
+var (
+	latinPhrase     = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)+\b`)
+	latinTerm       = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]{2,63}\b`)
+	eventIdentifier = regexp.MustCompile(`[a-z][A-Z]|[A-Z]{2}|[a-zA-Z][0-9]`)
+)
 
-func eventPhrasePattern(query string) string {
-	if len(query) > 512 || !strings.ContainsFunc(query, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
-		return ""
+type eventTopic struct {
+	phrase, qualifier string
+	requireQualifier  bool
+}
+
+func namedEventTopic(req core.RecallRequest) eventTopic {
+	query := strings.TrimSpace(req.QueryText)
+	if len(query) > 512 {
+		return eventTopic{}
 	}
-	var best string
-	for _, phrase := range latinPhrase.FindAllString(query, -1) {
-		if len(phrase) > len(best) {
-			best = phrase
+	var phrase string
+	for _, part := range latinPhrase.FindAllString(query, -1) {
+		if len(part) > len(phrase) {
+			phrase = part
 		}
 	}
-	if len(best) < 8 || len(best) > 96 {
-		return ""
+	if len(phrase) < 8 || len(phrase) > 96 {
+		return eventTopic{}
 	}
-	return "(^|[^a-z0-9])" + strings.ToLower(best) + "([^a-z0-9]|$)"
+	bounded := func(term string) string {
+		return "(^|[^a-z0-9])" + strings.ToLower(term) + "([^a-z0-9]|$)"
+	}
+	// A URI scheme or a tool-name prefix alone is weak evidence that
+	// the account is about that project.
+	labelPattern := func(term string) string {
+		return "(^|[^a-z0-9_-])" + strings.ToLower(term) + "([^a-z0-9_:-]|$)"
+	}
+	topic := eventTopic{phrase: bounded(phrase)}
+	historical := req.TimeWindow != nil || req.AsOfTime != nil
+	if strings.ContainsFunc(query, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		if !historical && !req.Automatic {
+			// An extra label outside the phrase is a preference, never a
+			// filter. Older records may omit the project or host name.
+			var label string
+			for _, term := range latinTerm.FindAllString(strings.Replace(query, phrase, " ", 1), -1) {
+				if len(term) > len(label) {
+					label = term
+				}
+			}
+			if label != "" {
+				topic.qualifier = labelPattern(label)
+			}
+		}
+		return topic
+	}
+	// In a compact identifier query ("CloudAtlas Tool Sync Protocol"),
+	// the name and feature can be separated by a verb in the event.
+	if historical || req.Automatic || query != phrase || !eventIdentifier.MatchString(phrase) {
+		return eventTopic{}
+	}
+	first, rest, _ := strings.Cut(phrase, " ")
+	if len(first) >= 3 && len(rest) >= 8 && strings.Count(rest, " ") >= 2 {
+		topic = eventTopic{phrase: bounded(rest), qualifier: labelPattern(first), requireQualifier: true}
+	}
+	return topic
 }
 
 // Match complete lexical terms so substrings of unrelated Latin words cannot

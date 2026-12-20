@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -41,7 +42,7 @@ type memoryFSResult struct {
 func (s *Server) registerVFS() {
 	registerTool(s, &mcp.Tool{
 		Name:        "memory_fs",
-		Description: "Browse memories, dossiers, models and transcripts as read-only Markdown. Read /INDEX.md, ls /, grep text, or read with start_line.",
+		Description: "Find exact words in /sessions or /kb logs with grep, then read at line_hint. Use ls to explore. For meaning use recall_memory.",
 		InputSchema: enumSchema[memoryFSInput](map[string]enumProperty{
 			"op":   {description: "ls, read, or grep.", values: []any{"ls", "read", "grep"}},
 			"mode": modeProperty,
@@ -62,6 +63,9 @@ func checkMemoryFSInput(in memoryFSInput) error {
 	hasPattern := strings.TrimSpace(in.Pattern) != ""
 	switch op {
 	case "ls":
+		if strings.HasSuffix(normPath, ".md") {
+			return errors.New(`ls requires a directory (use op="read" for Markdown files)`)
+		}
 		if hasPattern || in.Regex || in.StartLine > 0 {
 			return errors.New("ls does not accept pattern, regex or start_line")
 		}
@@ -70,10 +74,7 @@ func checkMemoryFSInput(in memoryFSInput) error {
 		if hasPattern || in.Regex || in.Offset > 0 {
 			return errors.New("read does not accept pattern, regex or offset")
 		}
-		switch normPath {
-		case "/", "/kb", "/models", "/memories", "/sessions",
-			"/memories/daily", "/memories/lessons", "/memories/impressions",
-			"/memories/facts", "/memories/graveyard":
+		if !strings.HasSuffix(normPath, ".md") {
 			return errors.New(`read requires a file path such as /INDEX.md (use op="ls" for directories)`)
 		}
 		return nil
@@ -133,7 +134,11 @@ func (s *Server) memoryFS(ctx context.Context, _ *mcp.CallToolRequest, in memory
 		if err != nil {
 			return nil, memoryFSResult{}, err
 		}
-		return textResult(formatVFSReadText(res)), memoryFSResult{Op: "read", Read: &res}, nil
+		in.HasWorkTools = work
+		if !s.isAdmin(ctx) {
+			in.TenantID = ""
+		}
+		return textResult(formatVFSReadText(res, in)), memoryFSResult{Op: "read", Read: &res}, nil
 
 	case "grep":
 		res, err := s.deps.Explorer.Grep(ctx, core.VFSGrepRequest{
@@ -192,7 +197,15 @@ func formatVFSListText(res core.VFSListResult) string {
 	return b.String()
 }
 
-func formatVFSReadText(res core.VFSReadResult) string {
+// Keep the original path (including aliases) and visibility constraints. An
+// alias can add a redirect note, shifting line numbers in the canonical path.
+func readContinuation(in memoryFSInput, end int) string {
+	in.Op, in.StartLine = "read", end+1
+	args, _ := json.Marshal(in)
+	return fmt.Sprintf("\n> 在同一连接保留原范围续读 `memory_fs(%s)`。\n", args)
+}
+
+func formatVFSReadText(res core.VFSReadResult, in memoryFSInput) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s", res.Path)
 	if res.ScopeDomain != "" {
@@ -206,7 +219,7 @@ func formatVFSReadText(res core.VFSReadResult) string {
 		}
 	}
 	if res.HasMore {
-		fmt.Fprintf(&b, "\n> 后续内容请继续调用 `memory_fs({\"op\":\"read\",\"path\":%q,\"start_line\":%d})`。\n", res.Path, res.EndLine+1)
+		b.WriteString(readContinuation(in, res.EndLine))
 	}
 	if res.Truncated {
 		b.WriteString("\n> 注：原始记录较长，已按上限截取前段内容。\n")
@@ -253,7 +266,7 @@ func formatVFSGrepText(res core.VFSGrepResult) string {
 		fmt.Fprintf(&b, "\n> 还有更多命中，继续翻页请传 `offset=%d`。\n", next)
 	}
 	if res.Truncated {
-		b.WriteString("\n> 注：部分层已达扫描上限，建议缩小 `path` 或使用更精确的关键词。\n")
+		b.WriteString("\n> 搜索达到扫描上限或单会话 3 条命中上限，可缩小路径、细化关键词或直接阅读对应文件。\n")
 	}
 	return b.String()
 }
@@ -272,9 +285,10 @@ func (s *Server) vfsResource(ctx context.Context, req *mcp.ReadResourceRequest) 
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
 	mode := s.resolveMode(ctx, "")
+	work := s.effectiveWorkForMode(ctx, false, mode)
 	res, err := s.deps.Explorer.Read(ctx, core.VFSReadRequest{
 		TenantID: s.tenant(ctx, ""), Path: normPath,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, false, mode),
+		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: work,
 		StartLine: 1, Limit: 400,
 	})
 	if errors.Is(err, core.ErrVFSNotFound) || errors.Is(err, core.ErrVFSIsDir) || errors.Is(err, core.ErrVFSInvalidPath) {
@@ -283,7 +297,21 @@ func (s *Server) vfsResource(ctx context.Context, req *mcp.ReadResourceRequest) 
 	if err != nil {
 		return nil, err
 	}
-	return textResource(res.Content), nil
+	out := textResource(res.Content)
+	if res.HasMore || res.Truncated {
+		page := map[string]any{"end_line": res.EndLine, "total_lines": res.TotalLines,
+			"has_more": res.HasMore, "truncated": res.Truncated}
+		out.Meta = mcp.Meta{"vitacore/vfs": page}
+		if res.HasMore {
+			page["next_start_line"] = res.EndLine + 1
+			in := memoryFSInput{Path: normPath, Limit: 400, scopedInput: scopedInput{HasWorkTools: work}}
+			out.Contents[0].Text += fmt.Sprintf("\n\n> 资源仅显示前 %d 行，共 %d 行。", res.EndLine, res.TotalLines) + readContinuation(in, res.EndLine)
+		}
+		if res.Truncated {
+			out.Contents[0].Text += "\n\n> 原始会话已达读取上限，仅显示前段记录。\n"
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) readVFSDirectory(ctx context.Context, uri, cursor string) (*ReadResourceDirectoryResult, error) {

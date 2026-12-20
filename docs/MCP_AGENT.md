@@ -34,12 +34,14 @@
 | --- | --- |
 | 启动 | `bootstrap_session({})` |
 | 回忆偏好、既往决定和失败经验 | `recall_memory({"query":"部署约定","include_graveyard":true})` |
-| 自主浏览目录、精确 grep 或翻阅原文 | `memory_fs({"op":"read","path":"/INDEX.md"})` / `ls` / `grep` |
+| 查事情的先后 | `vitacore_read({"action":"memory_timeline","params":{"query":"部署","events_only":true}})` |
+| 核对原话或档案中的具体词句 | `memory_fs({"op":"grep","path":"/sessions","pattern":"部署约定"})`，档案日志改搜 `/kb`，按返回的路径和 `line_hint` 读上下文 |
+| 浏览未知目录 | `memory_fs({"op":"read","path":"/INDEX.md"})` 看概况，或 `ls` 列指定目录 |
 | 记住单条长期事实 | `record_insight({"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"})` |
 | 修正旧记忆 | 先召回，用情景或当前事实边 ID 调用 `update_memory`。值变更时同步 `object_value`，再召回并用 `query_graph` 核对 |
 | 提交对话 | 无自动回写时用 `commit_memory`，传 `turns` 或 `summary`。重试复用 `session_id` |
 | 明确要求永久遗忘 | `memory_forget` 只填一个目标，`memory_id`、`claim` 或 `session_id`。整段会话会级联清理并阻断再摄入 |
-| 查档案 | `kb_search` 找编号，`kb_get_record` 读正文、版本、关联与时间线 |
+| 查档案 | 已有编号直接用 `kb_get_record`，缺编号先用 `kb_search` |
 | 查用法或检查草稿 | `vitacore_guide` 可带 `action`，再带 `params` 可预检 |
 | 查图谱、分类、历史等 | `vitacore_read` |
 | 写档案、记里程碑、提交整理任务 | `vitacore_write` |
@@ -155,7 +157,9 @@
 
 ## 虚拟 Markdown 文件系统（`memory_fs` 与 `vitacore://fs/{+path}`）
 
-当 `recall_memory` 的单轮打包结果不够用，或希望像翻阅本地 Markdown 目录一样自主探索时，可使用只读工具 `memory_fs`（与 200ms 热路径解耦，单只读事务 2s 超时）或 `vitacore://fs/{+path}` 资源模板与 `resources/directory/read`（`vitacore://fs`、`vitacore://fs/kb` 等，不带末尾斜杠）：
+回忆具体经历时，先用项目名和功能名查 `recall_memory`。如果结果足够，直接回答。只召回后续讨论时，可改查功能名或用时间线核对日期。需要核实原话时，直接搜最有辨识度的片段。已知路径可以直接读，跳过目录。
+
+`memory_fs` 是独立的只读视图，每次读取使用 2 秒超时的只读事务。客户端也能通过 `vitacore://fs/{+path}` 和 `resources/directory/read` 读取（目录如 `vitacore://fs`、`vitacore://fs/kb`，不带末尾斜杠）。
 
 - **路径布局**：
   - `/INDEX.md`：实时总览地图（目录计数、心智模型、近期档案、每日日志、仅 `proactive_ok` 的主动要点与最近对话）。
@@ -167,5 +171,8 @@
 - **常用调用**：
   - 列目录：`memory_fs({"op":"ls","path":"/"})` 或 CLI `pavo fs ls /`
   - 读文档（按行切片）：`memory_fs({"op":"read","path":"/INDEX.md","start_line":1,"limit":120})` 或 CLI `pavo fs read /INDEX.md --limit 120`
-  - 精确/正则搜索：`memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`、`{"op":"grep","pattern":"foo|bar","regex":true}` 或 CLI `pavo fs grep PG18 --path /kb`
+  - 搜索可用 `memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`、`{"op":"grep","pattern":"foo|bar","regex":true}` 或 CLI `pavo fs grep PG18 --path /kb`。
+  - `line_hint` 从渲染后的第 1 行算起。按相同范围和返回路径，从命中前几行开始读。文档更新后行号可能变化。无法定位时省略行号。
+  - `ls` 与 `grep` 用 `offset` 翻页。每个会话最多命中 3 条。若 `truncated` 为真，缩小范围或直接读文件，翻页不能越过扫描上限。
+  - `read` 的 `has_more` 为真时，在同一连接保留原路径、模式、域、工作隔离标志和页长，只把 `start_line` 改成 `end_line + 1`。资源首屏最多 400 行。长文件在正文后提示续读，程序可查看 `_meta["vitacore/vfs"].next_start_line`。
 - **隔离边界**：所有操作严格只读，遵循 `MemDrift` 与模态隔离（`incognito` 全空，`work_*` / `has_work_tools: true` 硬屏蔽 `personal_life`），绝不暴露 `subconscious`、`implicit_only`、`candidate`、`quarantined`、`forgotten`、密匣、`DREAMS.md` 或 L0 人格文件。

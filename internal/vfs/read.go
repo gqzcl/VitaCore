@@ -31,157 +31,152 @@ func (s *Service) Read(ctx context.Context, req core.VFSReadRequest) (core.VFSRe
 		return core.VFSReadResult{}, core.ErrVFSIsDir
 	}
 	tenant := s.tenant(req.TenantID)
-	parts := splitPath(p)
-
-	var (
-		fullContent string
-		title       string
-		scopeDomain string
-		canonPath   = p
-		truncated   bool
-	)
-
+	var doc core.VFSReadResult
 	err = s.withReadTx(ctx, func(txCtx context.Context, tx pgx.Tx, q *sqlcgen.Queries) error {
-		names := readParticipants(txCtx, q, tenant)
-		switch len(parts) {
-		case 1:
-			if parts[0] == "INDEX.md" {
-				title = "VitaCore Index"
-				fullContent, err = s.renderIndexMD(txCtx, tx, tenant, scopes, names)
-				return err
-			}
-			return core.ErrVFSNotFound
-
-		case 2:
-			switch parts[0] {
-			case "kb":
-				if !hasMDFileSuffix(parts[1]) {
-					var exists bool
-					if err := tx.QueryRow(txCtx, `SELECT EXISTS(SELECT 1 FROM kb_categories WHERE tenant_id=$1 AND slug=$2)`, tenant, parts[1]).Scan(&exists); err == nil && exists {
-						return core.ErrVFSIsDir
-					}
-					return core.ErrVFSNotFound
-				}
-				code := strings.TrimSuffix(parts[1], ".md")
-				canonPath, title, scopeDomain, fullContent, err = s.renderKBRecordMD(txCtx, tx, tenant, scopes, "", code)
-				return err
-			case "models":
-				if slices.Contains(scopes, parts[1]) {
-					return core.ErrVFSIsDir
-				}
-				return core.ErrVFSNotFound
-			case "sessions":
-				if !hasMDFileSuffix(parts[1]) {
-					return core.ErrVFSNotFound
-				}
-				sessID, decErr := DecodeSegment(strings.TrimSuffix(parts[1], ".md"))
-				if decErr != nil {
-					return decErr
-				}
-				title, scopeDomain, fullContent, truncated, err = s.renderSessionMD(txCtx, tx, tenant, scopes, names, sessID)
-				return err
-			default:
-				return core.ErrVFSNotFound
-			}
-
-		case 3:
-			switch parts[0] {
-			case "kb":
-				if !hasMDFileSuffix(parts[2]) {
-					return core.ErrVFSNotFound
-				}
-				code := strings.TrimSuffix(parts[2], ".md")
-				canonPath, title, scopeDomain, fullContent, err = s.renderKBRecordMD(txCtx, tx, tenant, scopes, parts[1], code)
-				return err
-			case "models":
-				if !slices.Contains(scopes, parts[1]) || !hasMDFileSuffix(parts[2]) {
-					return core.ErrVFSNotFound
-				}
-				slug, decErr := DecodeSegment(strings.TrimSuffix(parts[2], ".md"))
-				if decErr != nil {
-					return decErr
-				}
-				scopeDomain = parts[1]
-				title, fullContent, err = s.renderModelMD(txCtx, tx, tenant, names, parts[1], slug)
-				return err
-			case "memories":
-				if !hasMDFileSuffix(parts[2]) {
-					return core.ErrVFSNotFound
-				}
-				switch parts[1] {
-				case "daily":
-					m := dailyFileRe.FindStringSubmatch(parts[2])
-					if m == nil {
-						return core.ErrVFSNotFound
-					}
-					title = "Daily Memory Log · " + m[1]
-					fullContent, err = s.renderDailyMD(txCtx, tx, tenant, scopes, names, m[1])
-					return err
-				case "lessons":
-					scope := strings.TrimSuffix(parts[2], ".md")
-					if !slices.Contains(scopes, scope) {
-						return core.ErrVFSNotFound
-					}
-					scopeDomain = scope
-					title = "Lessons · " + scope
-					fullContent, err = s.renderLessonsMD(txCtx, tx, tenant, scopes, names, scope)
-					return err
-				case "impressions":
-					scope := strings.TrimSuffix(parts[2], ".md")
-					if !slices.Contains(scopes, scope) {
-						return core.ErrVFSNotFound
-					}
-					scopeDomain = scope
-					title = "Impressions · " + scope
-					fullContent, err = s.renderImpressionsMD(txCtx, tx, tenant, scopes, names, scope)
-					return err
-				case "facts":
-					scope := strings.TrimSuffix(parts[2], ".md")
-					if !slices.Contains(scopes, scope) {
-						return core.ErrVFSNotFound
-					}
-					scopeDomain = scope
-					title = "Facts · " + scope
-					fullContent, err = s.renderFactsMD(txCtx, tx, tenant, scopes, names, scope)
-					return err
-				case "graveyard":
-					scope := strings.TrimSuffix(parts[2], ".md")
-					if !slices.Contains(scopes, scope) {
-						return core.ErrVFSNotFound
-					}
-					scopeDomain = scope
-					title = "Graveyard · " + scope
-					fullContent, err = s.renderGraveyardMD(txCtx, tx, tenant, names, scope)
-					return err
-				default:
-					return core.ErrVFSNotFound
-				}
-			default:
-				return core.ErrVFSNotFound
-			}
-
-		default:
-			return core.ErrVFSNotFound
-		}
+		doc.Path = p
+		return (documentRenderer{Service: s}).render(txCtx, tx, tenant, scopes, readParticipants(txCtx, q, tenant), &doc)
 	})
 	if err != nil {
 		return core.VFSReadResult{}, err
 	}
-	sliced, start, end, total, hasMore := sliceLines(fullContent, req.StartLine, req.Limit)
-	return core.VFSReadResult{
-		Path:        canonPath,
-		Title:       title,
-		ScopeDomain: scopeDomain,
-		Content:     sliced,
-		StartLine:   start,
-		EndLine:     end,
-		TotalLines:  total,
-		HasMore:     hasMore,
-		Truncated:   truncated,
-	}, nil
+	doc.Content, doc.StartLine, doc.EndLine, doc.TotalLines, doc.HasMore = sliceLines(doc.Content, req.StartLine, req.Limit)
+	return doc, nil
 }
 
-func (s *Service) renderIndexMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants) (string, error) {
+// Grep reuses the exact Markdown renderer, within the same visibility snapshot.
+// Ordinary reads leave hits nil and do not build a source index.
+type documentRenderer struct {
+	*Service
+	hits map[string]*grepCandidate
+}
+
+func (s documentRenderer) render(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, doc *core.VFSReadResult) error {
+	p := doc.Path
+	parts := splitPath(p)
+	var err error
+	switch len(parts) {
+	case 1:
+		if parts[0] == "INDEX.md" {
+			doc.Title = "VitaCore Index"
+			doc.Content, err = s.renderIndexMD(ctx, tx, tenant, scopes, names)
+			return err
+		}
+		return core.ErrVFSNotFound
+
+	case 2:
+		switch parts[0] {
+		case "kb":
+			if !hasMDFileSuffix(parts[1]) {
+				var exists bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM kb_categories WHERE tenant_id=$1 AND slug=$2)`, tenant, parts[1]).Scan(&exists); err == nil && exists {
+					return core.ErrVFSIsDir
+				}
+				return core.ErrVFSNotFound
+			}
+			code := strings.TrimSuffix(parts[1], ".md")
+			doc.Path, doc.Title, doc.ScopeDomain, doc.Content, err = s.renderKBRecordMD(ctx, tx, tenant, scopes, "", code)
+			return err
+		case "models":
+			if slices.Contains(scopes, parts[1]) {
+				return core.ErrVFSIsDir
+			}
+			return core.ErrVFSNotFound
+		case "sessions":
+			if !hasMDFileSuffix(parts[1]) {
+				return core.ErrVFSNotFound
+			}
+			sessID, decErr := DecodeSegment(strings.TrimSuffix(parts[1], ".md"))
+			if decErr != nil {
+				return decErr
+			}
+			doc.Title, doc.ScopeDomain, doc.Content, doc.Truncated, err = s.renderSessionMD(ctx, tx, tenant, scopes, names, sessID)
+			return err
+		default:
+			return core.ErrVFSNotFound
+		}
+
+	case 3:
+		switch parts[0] {
+		case "kb":
+			if !hasMDFileSuffix(parts[2]) {
+				return core.ErrVFSNotFound
+			}
+			code := strings.TrimSuffix(parts[2], ".md")
+			doc.Path, doc.Title, doc.ScopeDomain, doc.Content, err = s.renderKBRecordMD(ctx, tx, tenant, scopes, parts[1], code)
+			return err
+		case "models":
+			if !slices.Contains(scopes, parts[1]) || !hasMDFileSuffix(parts[2]) {
+				return core.ErrVFSNotFound
+			}
+			slug, decErr := DecodeSegment(strings.TrimSuffix(parts[2], ".md"))
+			if decErr != nil {
+				return decErr
+			}
+			doc.ScopeDomain = parts[1]
+			doc.Title, doc.Content, err = s.renderModelMD(ctx, tx, tenant, names, parts[1], slug)
+			return err
+		case "memories":
+			if !hasMDFileSuffix(parts[2]) {
+				return core.ErrVFSNotFound
+			}
+			switch parts[1] {
+			case "daily":
+				m := dailyFileRe.FindStringSubmatch(parts[2])
+				if m == nil {
+					return core.ErrVFSNotFound
+				}
+				doc.Title = "Daily Memory Log · " + m[1]
+				doc.Content, err = s.renderDailyMD(ctx, tx, tenant, scopes, names, m[1])
+				return err
+			case "lessons":
+				scope := strings.TrimSuffix(parts[2], ".md")
+				if !slices.Contains(scopes, scope) {
+					return core.ErrVFSNotFound
+				}
+				doc.ScopeDomain = scope
+				doc.Title = "Lessons · " + scope
+				doc.Content, err = s.renderLessonsMD(ctx, tx, tenant, scopes, names, scope)
+				return err
+			case "impressions":
+				scope := strings.TrimSuffix(parts[2], ".md")
+				if !slices.Contains(scopes, scope) {
+					return core.ErrVFSNotFound
+				}
+				doc.ScopeDomain = scope
+				doc.Title = "Impressions · " + scope
+				doc.Content, err = s.renderImpressionsMD(ctx, tx, tenant, scopes, names, scope)
+				return err
+			case "facts":
+				scope := strings.TrimSuffix(parts[2], ".md")
+				if !slices.Contains(scopes, scope) {
+					return core.ErrVFSNotFound
+				}
+				doc.ScopeDomain = scope
+				doc.Title = "Facts · " + scope
+				doc.Content, err = s.renderFactsMD(ctx, tx, tenant, scopes, names, scope)
+				return err
+			case "graveyard":
+				scope := strings.TrimSuffix(parts[2], ".md")
+				if !slices.Contains(scopes, scope) {
+					return core.ErrVFSNotFound
+				}
+				doc.ScopeDomain = scope
+				doc.Title = "Graveyard · " + scope
+				doc.Content, err = s.renderGraveyardMD(ctx, tx, tenant, names, scope)
+				return err
+			default:
+				return core.ErrVFSNotFound
+			}
+		default:
+			return core.ErrVFSNotFound
+		}
+
+	default:
+		return core.ErrVFSNotFound
+	}
+}
+
+func (s documentRenderer) renderIndexMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants) (string, error) {
 	now := time.Now().In(time.Local)
 	var b strings.Builder
 	b.WriteString("---\n")
@@ -388,7 +383,7 @@ func (s *Service) renderIndexMD(ctx context.Context, tx pgx.Tx, tenant string, s
 	return b.String(), nil
 }
 
-func (s *Service) renderKBRecordMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, expectedCat, rawCode string) (canonPath, title, scope, content string, err error) {
+func (s documentRenderer) renderKBRecordMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, expectedCat, rawCode string) (canonPath, title, scope, content string, err error) {
 	code := strings.ToUpper(strings.TrimSpace(rawCode))
 	if code == "" {
 		return "", "", "", "", core.ErrVFSNotFound
@@ -472,6 +467,7 @@ func (s *Service) renderKBRecordMD(ctx context.Context, tx pgx.Tx, tenant string
 		b.WriteByte('\n')
 	}
 
+	s.locate(recordCode, &b, 0)
 	var pretty bytes.Buffer
 	if raw := bytes.TrimSpace(metadata); len(raw) > 0 && json.Indent(&pretty, raw, "", "  ") == nil {
 		if val := pretty.String(); val != "{}" && val != "null" {
@@ -479,29 +475,32 @@ func (s *Service) renderKBRecordMD(ctx context.Context, tx pgx.Tx, tenant string
 		}
 	}
 
-	entryRows, err := tx.Query(ctx, `SELECT entry_kind, entry_text, created_at
+	entryRows, err := tx.Query(ctx, `SELECT entry_id::text, entry_kind, entry_text, created_at
 		FROM kb_record_entries
 		WHERE tenant_id=$1 AND record_id=$2
 		ORDER BY created_at ASC, entry_id ASC`, tenant, recordID)
 	if err != nil {
 		return "", "", "", "", err
 	}
-	var entryLines []string
+	firstEntry := true
 	for entryRows.Next() {
-		var kind, text string
+		var entryID, kind, text string
 		var ts time.Time
-		if err := entryRows.Scan(&kind, &text, &ts); err != nil {
+		if err := entryRows.Scan(&entryID, &kind, &text, &ts); err != nil {
 			entryRows.Close()
 			return "", "", "", "", err
 		}
-		entryLines = append(entryLines, fmt.Sprintf("- %s (%s) %s", ts.In(time.Local).Format(time.RFC3339), kind, strings.ReplaceAll(text, "\n", "\n  ")))
+		if firstEntry {
+			b.WriteString("\n## Timeline Log\n\n")
+			firstEntry = false
+		}
+		start := b.Len()
+		fmt.Fprintf(&b, "- %s (%s) %s\n", ts.In(time.Local).Format(time.RFC3339), kind, strings.ReplaceAll(text, "\n", "\n  "))
+		s.locate(entryID, &b, start)
 	}
 	entryRows.Close()
 	if err := entryRows.Err(); err != nil {
 		return "", "", "", "", err
-	}
-	if len(entryLines) > 0 {
-		b.WriteString("\n## Timeline Log\n\n" + strings.Join(entryLines, "\n") + "\n")
 	}
 
 	linkRows, err := tx.Query(ctx, `SELECT 'out' AS dir, r.category_slug, r.record_code, r.title, l.relation_type
@@ -540,7 +539,7 @@ func (s *Service) renderKBRecordMD(ctx context.Context, tx pgx.Tx, tenant string
 	return canonPath, title, scope, b.String(), nil
 }
 
-func (s *Service) renderModelMD(ctx context.Context, tx pgx.Tx, tenant string, names memory.Participants, scope, slug string) (title, content string, err error) {
+func (s documentRenderer) renderModelMD(ctx context.Context, tx pgx.Tx, tenant string, names memory.Participants, scope, slug string) (title, content string, err error) {
 	var body string
 	var ver, evCnt int
 	var pinned bool
@@ -571,6 +570,7 @@ func (s *Service) renderModelMD(ctx context.Context, tx pgx.Tx, tenant string, n
 	if !strings.HasSuffix(rendered, "\n") {
 		b.WriteByte('\n')
 	}
+	s.locate(slug, &b, 0)
 	return title, b.String(), nil
 }
 
@@ -620,7 +620,7 @@ type dailyEntry struct {
 	timeBasis  string
 }
 
-func (s *Service) renderDailyMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, day string) (string, error) {
+func (s documentRenderer) renderDailyMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, day string) (string, error) {
 	dayStart, err := time.ParseInLocation("2006-01-02", day, time.Local)
 	if err != nil {
 		return "", core.ErrVFSNotFound
@@ -716,7 +716,9 @@ func (s *Service) renderDailyMD(ctx context.Context, tx pgx.Tx, tenant string, s
 		if prefix := formatQQPrefix(e.sessionID); prefix != "" {
 			body = prefix + body
 		}
+		start := b.Len()
 		fmt.Fprintf(&b, "\n%s\n", body)
+		s.locate(e.id.String(), &b, start)
 		if links := linkMap[e.id]; len(links) > 0 {
 			b.WriteString("\n关联：" + strings.Join(links, "；") + "\n")
 		}
@@ -724,7 +726,7 @@ func (s *Service) renderDailyMD(ctx context.Context, tx pgx.Tx, tenant string, s
 	return b.String(), nil
 }
 
-func (s *Service) renderLessonsMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, scope string) (string, error) {
+func (s documentRenderer) renderLessonsMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, scope string) (string, error) {
 	ruleRows, err := tx.Query(ctx, `SELECT rule_id, rule_kind, title, trigger_condition, guidance_body, created_at
 		FROM experience_rules
 		WHERE tenant_id=$1 AND scope_domain=$2
@@ -812,8 +814,10 @@ func (s *Service) renderLessonsMD(ctx context.Context, tx pgx.Tx, tenant string,
 	if len(rules) > 0 {
 		b.WriteString("\n## L3 经验规则\n")
 		for _, r := range rules {
+			start := b.Len()
 			fmt.Fprintf(&b, "\n### %s\n\n- id: `%s`\n- kind: `%s`\n- created_at: %s\n- trigger: %s\n\n%s\n",
 				r.title, r.id, r.kind, r.at.In(time.Local).Format(time.RFC3339), r.trigger, r.guidance)
+			s.locate(r.id, &b, start)
 		}
 	}
 	if len(lessons) > 0 {
@@ -828,13 +832,15 @@ func (s *Service) renderLessonsMD(ctx context.Context, tx pgx.Tx, tenant string,
 			if visSessions[l.sessionID] {
 				fmt.Fprintf(&b, "- source: `/sessions/%s.md`\n", EncodeSegment(l.sessionID))
 			}
+			start := b.Len()
 			fmt.Fprintf(&b, "\n%s\n", names.Render(l.text, scope))
+			s.locate(l.id, &b, start)
 		}
 	}
 	return b.String(), nil
 }
 
-func (s *Service) renderImpressionsMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, scope string) (string, error) {
+func (s documentRenderer) renderImpressionsMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, scope string) (string, error) {
 	rows, err := tx.Query(ctx, `SELECT episode_id, summary_text, source_session_id, mention_policy::text, occurred_at
 		FROM memory_episodes
 		WHERE tenant_id=$1 AND scope_domain=$2 AND thematic_scope='impression'
@@ -883,12 +889,14 @@ func (s *Service) renderImpressionsMD(ctx context.Context, tx pgx.Tx, tenant str
 		if visSessions[it.sessionID] {
 			fmt.Fprintf(&b, "- source: `/sessions/%s.md`\n", EncodeSegment(it.sessionID))
 		}
+		start := b.Len()
 		fmt.Fprintf(&b, "\n%s\n", names.Render(it.text, scope))
+		s.locate(it.id, &b, start)
 	}
 	return b.String(), nil
 }
 
-func (s *Service) renderFactsMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, scope string) (string, error) {
+func (s documentRenderer) renderFactsMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, scope string) (string, error) {
 	rows, err := tx.Query(ctx, `SELECT g.edge_id, src.canonical_name, g.predicate,
 			COALESCE(dst.canonical_name, ''), COALESCE(g.literal_value, ''),
 			g.fact_sentence, lower(g.valid_period), upper(g.valid_period), upper_inf(g.valid_period),
@@ -973,13 +981,15 @@ func (s *Service) renderFactsMD(ctx context.Context, tx pgx.Tx, tenant string, s
 			if visSessions[f.sessionID] {
 				line += fmt.Sprintf(" · source `/sessions/%s.md`", EncodeSegment(f.sessionID))
 			}
+			start := b.Len()
 			b.WriteString(line + "\n")
+			s.locate(f.id, &b, start)
 		}
 	}
 	return b.String(), nil
 }
 
-func (s *Service) renderGraveyardMD(ctx context.Context, tx pgx.Tx, tenant string, _ memory.Participants, scope string) (string, error) {
+func (s documentRenderer) renderGraveyardMD(ctx context.Context, tx pgx.Tx, tenant string, _ memory.Participants, scope string) (string, error) {
 	rows, err := tx.Query(ctx, `SELECT rule_id, title, trigger_condition, guidance_body,
 			COALESCE(abandoned_approach, ''), COALESCE(failure_reason, ''),
 			COALESCE(effort_burned, 0), COALESCE(working_alternative, ''), created_at
@@ -992,8 +1002,7 @@ func (s *Service) renderGraveyardMD(ctx context.Context, tx pgx.Tx, tenant strin
 	}
 	defer rows.Close()
 	var b strings.Builder
-	count := 0
-	var sections strings.Builder
+	var sections []struct{ id, text string }
 	for rows.Next() {
 		var id uuid.UUID
 		var title, trigger, guidance, abandoned, reason, alt string
@@ -1002,29 +1011,34 @@ func (s *Service) renderGraveyardMD(ctx context.Context, tx pgx.Tx, tenant strin
 		if err := rows.Scan(&id, &title, &trigger, &guidance, &abandoned, &reason, &effort, &alt, &created); err != nil {
 			return "", err
 		}
-		count++
-		fmt.Fprintf(&sections, "\n## %s\n\n- id: `%s`\n- created_at: %s\n- effort_burned: %d\n- 触发条件：%s\n- 失败方案：%s\n- 失败原因：%s\n- 替代方案：%s\n",
+		var section strings.Builder
+		fmt.Fprintf(&section, "\n## %s\n\n- id: `%s`\n- created_at: %s\n- effort_burned: %d\n- 触发条件：%s\n- 失败方案：%s\n- 失败原因：%s\n- 替代方案：%s\n",
 			title, id.String(), created.In(time.Local).Format(time.RFC3339), effort, trigger, abandoned, reason, alt)
 		if strings.TrimSpace(guidance) != "" {
-			fmt.Fprintf(&sections, "\n%s\n", guidance)
+			fmt.Fprintf(&section, "\n%s\n", guidance)
 		}
+		sections = append(sections, struct{ id, text string }{id.String(), section.String()})
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	if count == 0 {
+	if len(sections) == 0 {
 		return "", core.ErrVFSNotFound
 	}
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "scope_domain: %s\n", scope)
-	fmt.Fprintf(&b, "count: %d\n", count)
+	fmt.Fprintf(&b, "count: %d\n", len(sections))
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# %s 死胡同墓地\n", scope)
-	b.WriteString(sections.String())
+	for _, part := range sections {
+		start := b.Len()
+		b.WriteString(part.text)
+		s.locate(part.id, &b, start)
+	}
 	return b.String(), nil
 }
 
-func (s *Service) renderSessionMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, sessionID string) (title, scopeDomain, content string, truncated bool, err error) {
+func (s documentRenderer) renderSessionMD(ctx context.Context, tx pgx.Tx, tenant string, scopes []string, names memory.Participants, sessionID string) (title, scopeDomain, content string, truncated bool, err error) {
 	rows, err := tx.Query(ctx, `SELECT t.turn_id, t.scope_domain, t.channel, t.role, t.clean_content, t.created_at
 		FROM conversation_turns t
 		WHERE t.tenant_id=$1 AND t.session_id=$2 AND t.scope_domain=ANY($3::text[])
@@ -1037,6 +1051,7 @@ func (s *Service) renderSessionMD(ctx context.Context, tx pgx.Tx, tenant string,
 		return "", "", "", false, err
 	}
 	type turnRow struct {
+		id                         uuid.UUID
 		scope, channel, role, text string
 		at                         time.Time
 	}
@@ -1044,9 +1059,8 @@ func (s *Service) renderSessionMD(ctx context.Context, tx pgx.Tx, tenant string,
 	scopeSet := make(map[string]bool)
 	chanSet := make(map[string]bool)
 	for rows.Next() {
-		var id uuid.UUID
 		var tr turnRow
-		if err := rows.Scan(&id, &tr.scope, &tr.channel, &tr.role, &tr.text, &tr.at); err != nil {
+		if err := rows.Scan(&tr.id, &tr.scope, &tr.channel, &tr.role, &tr.text, &tr.at); err != nil {
 			rows.Close()
 			return "", "", "", false, err
 		}
@@ -1139,7 +1153,10 @@ func (s *Service) renderSessionMD(ctx context.Context, tx pgx.Tx, tenant string,
 	for i, tr := range turns {
 		clean := s.defense.StripEphemeralBlocks(tr.text)
 		clean = names.Render(clean, tr.scope)
-		fmt.Fprintf(&b, "\n### Turn %d · %s · %s\n\n%s\n", i+1, tr.role, tr.at.In(time.Local).Format(time.RFC3339), clean)
+		fmt.Fprintf(&b, "\n### Turn %d · %s · %s\n\n", i+1, tr.role, tr.at.In(time.Local).Format(time.RFC3339))
+		start := b.Len()
+		b.WriteString(clean + "\n")
+		s.locate(tr.id.String(), &b, start)
 	}
 	if truncated {
 		fmt.Fprintf(&b, "\n> 注：本会话轮次超过 %d 条，仅展示前 %d 条。\n", maxSessionTurns, maxSessionTurns)

@@ -19,7 +19,32 @@ import (
 
 type grepCandidate struct {
 	priority int
+	anchor   string
 	match    core.VFSGrepMatch
+}
+
+// Use the matched source line as a locator, scoped to its record. Markdown
+// headings, synthetic frontmatter, and other turns change the absolute line.
+// Copy only a bounded fragment, not the entire underlying document.
+func sourceAnchor(text string, start int) string {
+	start = min(start, len(text))
+	lo := strings.LastIndexByte(text[:start], '\n') + 1
+	hi := len(text)
+	if n := strings.IndexByte(text[start:], '\n'); n >= 0 {
+		hi = start + n
+	}
+	return strings.Clone(strings.TrimSpace(text[max(lo, start-96):min(hi, start+160)]))
+}
+
+func (s documentRenderer) locate(ref string, b *strings.Builder, start int) {
+	hit := s.hits[ref]
+	if hit == nil || hit.anchor == "" {
+		return
+	}
+	doc := b.String()
+	if offset := strings.Index(doc[start:], hit.anchor); offset >= 0 {
+		hit.match.LineHint = 1 + strings.Count(doc[:start+offset], "\n")
+	}
 }
 
 func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGrepResult, error) {
@@ -139,20 +164,21 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 		if canonical == "" {
 			canonical = pattern
 		}
+		// Match against the original bytes. Case conversion can change byte
+		// offsets in Unicode text and shift the snippet or source anchor.
+		matcher := re
+		if matcher == nil {
+			matcher, err = regexp.Compile("(?i)" + regexp.QuoteMeta(pattern))
+			if err != nil {
+				return err
+			}
+		}
 		matchText := func(text string) (bool, int, int) {
-			if re != nil {
-				idx := re.FindStringIndex(text)
-				if idx == nil {
-					return false, 0, 0
-				}
-				return true, idx[0], idx[1]
+			idx := matcher.FindStringIndex(text)
+			if idx == nil {
+				return false, 0, 0
 			}
-			lowerText := strings.ToLower(text)
-			lowerPat := strings.ToLower(pattern)
-			if i := strings.Index(lowerText, lowerPat); i >= 0 {
-				return true, i, i + len(lowerPat)
-			}
-			return false, 0, 0
+			return true, idx[0], idx[1]
 		}
 
 		// 1. KB records (priority 0)
@@ -189,20 +215,25 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 				}
 				haystack := title + "\n" + summary + "\n" + body
 				ok, sIdx, eIdx := matchText(haystack)
-				if !ok && strings.Contains(strings.ToLower(code), strings.ToLower(pattern)) {
+				var anchor string
+				if ok {
+					anchor = sourceAnchor(haystack, sIdx)
+				} else if cOK, _, _ := matchText(code); cOK {
 					ok, sIdx, eIdx = true, 0, min(len(haystack), len(pattern))
+					anchor = code
 				}
 				if !ok && len(tags) > 0 {
 					tagStr := strings.Join(tags, " ")
 					if tOk, _, _ := matchText(tagStr); tOk {
+						anchor = sourceAnchor("tags: ["+strings.Join(tags, ", ")+"]", 0)
 						ok, sIdx, eIdx = true, 0, min(len(haystack), 120)
 					}
 				}
 				if ok {
-					snip, line := extractSnippet(haystack, sIdx, eIdx, 180)
-					candidates = append(candidates, grepCandidate{priority: 0, match: core.VFSGrepMatch{
+					snip := extractSnippet(haystack, sIdx, eIdx, 180)
+					candidates = append(candidates, grepCandidate{anchor: anchor, priority: 0, match: core.VFSGrepMatch{
 						Path: "/kb/" + cat + "/" + code + ".md", Kind: "kb", ScopeDomain: sc,
-						RecordRef: code, Snippet: snip, Timestamp: timePtr(updated), LineHint: line,
+						RecordRef: code, Snippet: snip, Timestamp: timePtr(updated),
 					}})
 				}
 			}
@@ -246,10 +277,10 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 					return err
 				}
 				if ok, sIdx, eIdx := matchText(eText); ok {
-					snip, line := extractSnippet(eText, sIdx, eIdx, 180)
-					candidates = append(candidates, grepCandidate{priority: 0, match: core.VFSGrepMatch{
+					snip := extractSnippet(eText, sIdx, eIdx, 180)
+					candidates = append(candidates, grepCandidate{anchor: sourceAnchor(eText, sIdx), priority: 0, match: core.VFSGrepMatch{
 						Path: "/kb/" + cat + "/" + code + ".md", Kind: "kb_entry", ScopeDomain: sc,
-						RecordRef: eID.String(), Snippet: fmt.Sprintf("[%s] %s", eKind, snip), Timestamp: timePtr(eAt), LineHint: line,
+						RecordRef: eID.String(), Snippet: fmt.Sprintf("[%s] %s", eKind, snip), Timestamp: timePtr(eAt),
 					}})
 				}
 			}
@@ -292,16 +323,18 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 				}
 				rendered := title + "\n" + names.Render(body, sc)
 				ok, sIdx, eIdx := matchText(rendered)
-				if !ok {
-					if sOk, _, _ := matchText(slug); sOk {
-						ok, sIdx, eIdx = true, 0, min(len(rendered), 120)
-					}
+				var anchor string
+				if ok {
+					anchor = sourceAnchor(rendered, sIdx)
+				} else if sOk, _, _ := matchText(slug); sOk {
+					anchor = slug
+					ok, sIdx, eIdx = true, 0, min(len(rendered), 120)
 				}
 				if ok {
-					snip, line := extractSnippet(rendered, sIdx, eIdx, 180)
-					candidates = append(candidates, grepCandidate{priority: 1, match: core.VFSGrepMatch{
+					snip := extractSnippet(rendered, sIdx, eIdx, 180)
+					candidates = append(candidates, grepCandidate{anchor: anchor, priority: 1, match: core.VFSGrepMatch{
 						Path: "/models/" + sc + "/" + EncodeSegment(slug) + ".md", Kind: "mental_model", ScopeDomain: sc,
-						RecordRef: slug, Snippet: snip, Timestamp: timePtr(updated), LineHint: line,
+						RecordRef: slug, Snippet: snip, Timestamp: timePtr(updated),
 					}})
 				}
 			}
@@ -352,14 +385,14 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 				}
 				haystack := strings.TrimSpace(strings.Join([]string{title, trigger, guidance, aban, reason, alt}, "\n"))
 				if ok, sIdx, eIdx := matchText(haystack); ok {
-					snip, line := extractSnippet(haystack, sIdx, eIdx, 180)
+					snip := extractSnippet(haystack, sIdx, eIdx, 180)
 					target := "/memories/lessons/" + sc + ".md"
 					if kind == "graveyard" {
 						target = "/memories/graveyard/" + sc + ".md"
 					}
-					candidates = append(candidates, grepCandidate{priority: 2, match: core.VFSGrepMatch{
+					candidates = append(candidates, grepCandidate{anchor: sourceAnchor(haystack, sIdx), priority: 2, match: core.VFSGrepMatch{
 						Path: target, Kind: kind, ScopeDomain: sc,
-						RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at), LineHint: line,
+						RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at),
 					}})
 				}
 			}
@@ -408,10 +441,10 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 				}
 				rendered := names.Render(sent, sc)
 				if ok, sIdx, eIdx := matchText(rendered); ok {
-					snip, line := extractSnippet(rendered, sIdx, eIdx, 180)
-					candidates = append(candidates, grepCandidate{priority: 3, match: core.VFSGrepMatch{
+					snip := extractSnippet(rendered, sIdx, eIdx, 180)
+					candidates = append(candidates, grepCandidate{anchor: sourceAnchor(rendered, sIdx), priority: 3, match: core.VFSGrepMatch{
 						Path: "/memories/facts/" + sc + ".md", Kind: "fact", ScopeDomain: sc,
-						RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at), LineHint: line,
+						RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at),
 					}})
 				}
 			}
@@ -467,17 +500,18 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 					rows.Close()
 					return err
 				}
-				if perSess[sessID] >= maxGrepPerSess {
-					continue
-				}
 				stripped := s.defense.StripEphemeralBlocks(text)
 				rendered := names.Render(stripped, sc)
 				if ok, sIdx, eIdx := matchText(rendered); ok {
+					if perSess[sessID] >= maxGrepPerSess {
+						res.Truncated = true
+						continue
+					}
 					perSess[sessID]++
-					snip, line := extractSnippet(rendered, sIdx, eIdx, 180)
-					candidates = append(candidates, grepCandidate{priority: 5, match: core.VFSGrepMatch{
+					snip := extractSnippet(rendered, sIdx, eIdx, 180)
+					candidates = append(candidates, grepCandidate{anchor: sourceAnchor(rendered, sIdx), priority: 5, match: core.VFSGrepMatch{
 						Path: "/sessions/" + EncodeSegment(sessID) + ".md", Kind: "session_turn", ScopeDomain: sc,
-						RecordRef: id.String(), Snippet: fmt.Sprintf("[%s] %s", role, snip), Timestamp: timePtr(at), LineHint: line,
+						RecordRef: id.String(), Snippet: fmt.Sprintf("[%s] %s", role, snip), Timestamp: timePtr(at),
 					}})
 				}
 			}
@@ -489,34 +523,49 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 				res.Truncated = true
 			}
 		}
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if candidates[i].priority != candidates[j].priority {
+				return candidates[i].priority < candidates[j].priority
+			}
+			var ti, tj time.Time
+			if candidates[i].match.Timestamp != nil {
+				ti = *candidates[i].match.Timestamp
+			}
+			if candidates[j].match.Timestamp != nil {
+				tj = *candidates[j].match.Timestamp
+			}
+			if !ti.Equal(tj) {
+				return ti.After(tj)
+			}
+			return candidates[i].match.Path < candidates[j].match.Path
+		})
+
+		// Resolve only the returned page and render each distinct path once. Never
+		// use a second transaction or let a narrower grep path change read scopes.
+		var page []grepCandidate
+		page, res.TotalMatches, res.HasMore = paginate(candidates, res.Offset, limit)
+		paths := make(map[string]map[string]*grepCandidate)
+		for i := range page {
+			m := page[i].match
+			if paths[m.Path] == nil {
+				paths[m.Path] = make(map[string]*grepCandidate)
+			}
+			paths[m.Path][m.RecordRef] = &page[i]
+		}
+		for path, hits := range paths {
+			renderer := documentRenderer{Service: s, hits: hits}
+			if err := renderer.render(txCtx, tx, tenant, scopes, names, &core.VFSReadResult{Path: path}); err != nil && !errors.Is(err, core.ErrVFSNotFound) {
+				return err
+			}
+		}
+		for _, hit := range page {
+			res.Matches = append(res.Matches, hit.match)
+		}
 		return nil
 	})
 	if err != nil {
 		return core.VFSGrepResult{}, err
 	}
-
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority != candidates[j].priority {
-			return candidates[i].priority < candidates[j].priority
-		}
-		var ti, tj time.Time
-		if candidates[i].match.Timestamp != nil {
-			ti = *candidates[i].match.Timestamp
-		}
-		if candidates[j].match.Timestamp != nil {
-			tj = *candidates[j].match.Timestamp
-		}
-		if !ti.Equal(tj) {
-			return ti.After(tj)
-		}
-		return candidates[i].match.Path < candidates[j].match.Path
-	})
-
-	matches := make([]core.VFSGrepMatch, len(candidates))
-	for i, c := range candidates {
-		matches[i] = c.match
-	}
-	res.Matches, res.TotalMatches, res.HasMore = paginate(matches, res.Offset, limit)
 	return res, nil
 }
 
@@ -608,10 +657,10 @@ func (s *Service) grepEpisodesAndEvents(
 			rendered = prefix + rendered
 		}
 		if ok, sIdx, eIdx := matchText(rendered); ok {
-			snip, line := extractSnippet(rendered, sIdx, eIdx, 180)
-			*out = append(*out, grepCandidate{priority: prio, match: core.VFSGrepMatch{
+			snip := extractSnippet(rendered, sIdx, eIdx, 180)
+			*out = append(*out, grepCandidate{anchor: sourceAnchor(rendered, sIdx), priority: prio, match: core.VFSGrepMatch{
 				Path: target, Kind: kind, ScopeDomain: sc,
-				RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at), LineHint: line,
+				RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at),
 			}})
 		}
 	}
@@ -661,10 +710,10 @@ func (s *Service) grepEpisodesAndEvents(
 			rendered = prefix + rendered
 		}
 		if ok, sIdx, eIdx := matchText(rendered); ok {
-			snip, line := extractSnippet(rendered, sIdx, eIdx, 180)
-			*out = append(*out, grepCandidate{priority: 4, match: core.VFSGrepMatch{
+			snip := extractSnippet(rendered, sIdx, eIdx, 180)
+			*out = append(*out, grepCandidate{anchor: sourceAnchor(rendered, sIdx), priority: 4, match: core.VFSGrepMatch{
 				Path: "/memories/daily/" + at.In(time.Local).Format("2006-01-02") + ".md", Kind: "event", ScopeDomain: sc,
-				RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at), LineHint: line,
+				RecordRef: id.String(), Snippet: snip, Timestamp: timePtr(at),
 			}})
 		}
 	}

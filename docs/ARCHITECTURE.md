@@ -184,7 +184,8 @@ MCP 主动主题查询在时间解析和域过滤后，使用同一租户、有�
 在 PostgreSQL 18 之上提供不改变存储底座、不新增表结构的只读探索层，与 200ms 热路径 `recall_memory` 解耦（单 `REPEATABLE READ` 只读事务 2s 超时）。通过 MCP `memory_fs`、`vitacore://fs/{+path}`、`resources/directory/read` 与 CLI `pavo fs` 暴露：
 - 虚拟目录树：`/INDEX.md`（实时总览地图，主动要点仅含 `proactive_ok`）、`/kb/<category>/<CODE>.md`（支持旧编号重定向与相关档案路径）、`/models/<scope>/<slug>.md`、`/memories/{daily,lessons,impressions,facts,graveyard}`（本地时区安全分桶）与 `/sessions/<session_id>.md`（仅限未擦除、非遗忘会话的 `interactive` `user`/`assistant` 脱敏轮次，剥离瞬态 `<vitacore_ephemeral>` 块）。
 - 严格安全与隐私隔离：全路径执行 `ResolveEffectiveScopes`（`incognito` 全空，`work_*`/`has_work_tools`/`PAVO_FORCE_WORK_MODE`/`X-Pavo-Force-Work-Mode` 硬屏蔽 `personal_life` 与 `diary`）；排除 `subconscious`、`implicit_only`、`do_not_mention`、`never_cross_domain`、`candidate`、`quarantined`、`rejected`、`forgotten`、`external_tool_untrusted`、`system_runtime`、`cron`/`heartbeat`/`subagent`，不挂载密匣、`DREAMS.md` 或 L0 `persona-repo/`。
-- 参与者渲染与检索：`memory.Participants.Render` / `CanonicalQuery` 统一渲染真实称呼并支持按当前称呼检索存储模板；正则 `grep` 每层扫描上限 1000 行并按会话最多 3 条截断防淹没。
+- 参与者渲染与检索沿用 `memory.Participants.Render` / `CanonicalQuery`。每层最多扫描 1000 条候选，每会话最多返回 3 个命中，超过时标记 `truncated`。对当前页的每个路径只渲染一次，在同一快照内按记录 ID 和匹配行片段定位，`line_hint` 对应文件行号。资源首屏最多 400 行，超过时附续读提示及 `_meta["vitacore/vfs"]`。
+- 独立的 200ms 召回路径对中英混合问题提取连续英文短语。显式主题查询中，工作或项目域经历同时包含独立项目名和功能短语时，在选取 8 条候选前优先。带标识符的短英文查询也能识别被动词隔开的项目名与功能名。保留原域过滤、显式提及检查和预算，历史时间窗不按项目重排。
 
 `memory_links` 复用同域和有效节点校验。写入延续关系时在租户写锁内校验时间与环路。实践结果以部分唯一索引互斥，重复写同一结果幂等。显式非历史 MCP 召回只在预算内查已显示的节点，额外查询上限 15ms，保留总计 200ms 熔断。时间线按本次可见边统计，关系不会改变信任等级。回退 0014 会移除新增关系和习惯设置。
 

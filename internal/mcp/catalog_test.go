@@ -102,6 +102,8 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{readTool, "kb_list_proposals", `{"active_mode":"casual_chat"}`, "active_mode"},
 		{guideTool, "kb_update_record", `{"record_code":"x","summary":"new"}`, "expected_version"},
 		{guideTool, "memory_fs", `{"op":"ls","path":"/../secret"}`, "invalid vfs path"},
+		{guideTool, "memory_fs", `{"op":"ls","path":"/INDEX.md"}`, "directory"},
+		{guideTool, "memory_fs", `{"op":"read","path":"/kb/tech"}`, "file path"},
 		{guideTool, "memory_fs", `{"op":"ls","pattern":"x"}`, "pattern"},
 		{guideTool, "memory_fs", `{"op":"ls","start_line":2}`, "start_line"},
 		{guideTool, "memory_fs", `{"op":"grep"}`, "pattern"},

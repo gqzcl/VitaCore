@@ -11,14 +11,14 @@ import (
 
 func TestNormalizePath(t *testing.T) {
 	valid := map[string]string{
-		"":              "/",
-		".":             "/",
-		"/":             "/",
-		"///":           "/",
-		"kb/tech":       "/kb/tech",
-		"/kb/tech/":     "/kb/tech",
-		"/kb//tech///":  "/kb/tech",
-		"/INDEX.md":     "/INDEX.md",
+		"":                "/",
+		".":               "/",
+		"/":               "/",
+		"///":             "/",
+		"kb/tech":         "/kb/tech",
+		"/kb/tech/":       "/kb/tech",
+		"/kb//tech///":    "/kb/tech",
+		"/INDEX.md":       "/INDEX.md",
 		"/models/工作/页.md": "/models/工作/页.md",
 	}
 	for in, want := range valid {
@@ -97,19 +97,19 @@ func TestSliceLines(t *testing.T) {
 	}
 }
 
-func TestExtractSnippetAndLineHint(t *testing.T) {
+func TestExtractSnippet(t *testing.T) {
 	text := "第一行\n第二行\n这里有一个关键目标关键词在中间\n第四行"
 	idx := strings.Index(text, "关键目标关键词")
-	snip, line := extractSnippet(text, idx, idx+len("关键目标关键词"), 40)
-	if line != 3 || !strings.Contains(snip, "关键目标关键词") {
-		t.Fatalf("extractSnippet = (%q, %d)", snip, line)
+	snip := extractSnippet(text, idx, idx+len("关键目标关键词"), 40)
+	if !strings.Contains(snip, "关键目标关键词") {
+		t.Fatalf("extractSnippet = %q", snip)
 	}
 
 	long := strings.Repeat("甲", 100) + "NEEDLE" + strings.Repeat("乙", 100)
 	nIdx := strings.Index(long, "NEEDLE")
-	snip, line = extractSnippet(long, nIdx, nIdx+len("NEEDLE"), 40)
-	if line != 1 || !strings.Contains(snip, "NEEDLE") || !strings.HasPrefix(snip, "…") || !strings.HasSuffix(snip, "…") {
-		t.Fatalf("long extractSnippet = (%q, %d)", snip, line)
+	snip = extractSnippet(long, nIdx, nIdx+len("NEEDLE"), 40)
+	if !strings.Contains(snip, "NEEDLE") || !strings.HasPrefix(snip, "…") || !strings.HasSuffix(snip, "…") {
+		t.Fatalf("long extractSnippet = %q", snip)
 	}
 }
 

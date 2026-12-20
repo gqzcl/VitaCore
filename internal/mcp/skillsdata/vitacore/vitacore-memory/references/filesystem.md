@@ -1,6 +1,6 @@
 # Virtual Markdown filesystem
 
-`memory_fs` is a direct read-only tool in both the compact and full catalogs. Use `recall_memory` for fast hybrid recall. Use `memory_fs` when you want to browse the directory map, run exact literal or RE2 regex `grep`, read full Markdown documents with line slicing, or inspect sanitized interactive transcripts.
+`memory_fs` is read-only and direct in both catalogs. Use `recall_memory` for a topic, `memory_timeline` for order and `kb_get_record` for a known dossier. Use this tool for literal evidence, transcripts or a section of a long file. Skip the index when you know a path or phrase.
 
 ## Virtual tree
 
@@ -18,13 +18,14 @@
 
 ## Operations
 
-- **List a directory** — `memory_fs({"op":"ls","path":"/"})` defaults to `/`. `limit` accepts up to 200 entries; advance `offset` when `has_more` is true. Omit `pattern`, `regex` and `start_line`.
-- **Read a file by lines** — `memory_fs({"op":"read","path":"/INDEX.md","start_line":1,"limit":120})` requires a file path, not a directory. Line numbers are 1-based and `limit` accepts up to 400 lines. Continue with the reported `start_line` when `has_more` is true. Omit `pattern`, `regex` and `offset`.
-- **Search across files** — `memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})` runs case-insensitive literal matching by default across bodies, participant display labels, KB tags and KB timeline entries. Add `"regex":true` for Go RE2 regex (up to 256 bytes), `limit` up to 100 hits and `offset` for pagination. Omit `start_line`. Sessions cap at 3 hits each, and regex scans cap at 1000 rows per layer.
+- **Explore** with `memory_fs({"op":"ls","path":"/"})` or read `/INDEX.md` for a map. Use directory paths for ls. Page at most 200 entries with `offset`.
+- **Read a known file** with `memory_fs({"op":"read","path":"/kb/TECH-0001.md","start_line":1,"limit":20})`. Lines start at 1 and pages hold up to 400 lines. When `has_more` is true, use `end_line + 1` as the next `start_line`. Keep the original path (including aliases), mode, scopes, work flag and page size. Never use `offset` for read.
+- **Find evidence** with `memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`. For a quote use a rare substring in `/sessions`. Default matching is case-insensitive literal. Use `regex: true` only for alternatives or patterns (RE2, 256 bytes). Copy the returned path. Read from `max(1, line_hint - 3)` with `limit: 7` to verify context. A hint refers to the rendered file and can shift after updates. If absent, inspect the file by pages.
+- **Check coverage** before drawing conclusions. Use `offset` for more hits (up to 100 per page). A session contributes up to three matching turns and the scan is bounded per source. `truncated` means pagination alone may miss evidence. Refine the phrase or read the file. Session files cover at most 500 turns.
 
 ## MCP resources and directory browsing
 
-Clients that support MCP resources can read `vitacore://fs/{+path}` directly (for example `vitacore://fs/INDEX.md`). Clients that support `io.modelcontextprotocol/skills` can browse `vitacore://fs` and subdirectories such as `vitacore://fs/kb` through `resources/directory/read` without a trailing slash. Responses are private and uncached.
+Read `vitacore://fs/{+path}` directly when the client supports resources. A long resource includes a notice after line 400. Continue via `memory_fs` at the suggested line or `_meta["vitacore/vfs"].next_start_line`. With `resources/directory/read`, list `vitacore://fs` or `vitacore://fs/kb` without a trailing slash. Responses are private and uncached.
 
 ## Boundaries
 

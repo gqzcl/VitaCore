@@ -36,7 +36,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_read",
 		AccessMode:        "read",
 		FunctionSummaryZH: "结合语义向量、词法全文、图谱关系与时间衰减（Ebbinghaus），返回双通道结果：可引用事实（explicit_facts）、静默校准线索（subconscious_hints）与死胡同警告。",
-		WhenToUseZH:       "回答用户偏好、既往技术决策、个人习惯或历史上下文前调用；检索结构化项目文档/手册请改用 kb_search。",
+		WhenToUseZH:       "问偏好或既往决定时查项目名与功能名。只找到后续讨论时改用功能名或按日期查 memory_timeline。查当前手册用 kb_search，已有编号直接用 kb_get_record。",
 		ParamsSummaryZH:   "query（如「上周 部署」「昨天发生了什么」）、time_window（RFC3339 start 含、end 不含）、query_timestamp（相对日期基准）、trace（显式结果命中排名）、scopes、budget_tokens、include_graveyard",
 	},
 	"memory_fs": {
@@ -44,7 +44,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_read",
 		AccessMode:        "read",
 		FunctionSummaryZH: "在 PostgreSQL 18 之上的只读虚拟 Markdown 视图，提供 ls / read（按行切片）/ grep（字面或 RE2 正则）探索 /INDEX.md、/kb、/models、/memories 与脱敏交互 /sessions。",
-		WhenToUseZH:       "想自主逛目录、通读完整档案或心智模型、精确字面/正则搜索或下钻核对原始交互对话时使用；日常快路径仍优先 recall_memory。有代码或运维工具时传 has_work_tools: true。详细路径与参数边界见 vitacore_guide({\"skill\":\"vitacore-memory\",\"file\":\"references/filesystem.md\"})。",
+		WhenToUseZH:       "查原话 grep /sessions，查档案原文、标签和日志 grep /kb，按返回路径和 line_hint 读上下文。已知文件直接 read，漫游才看 /INDEX.md。保留原范围和工作隔离。详见 vitacore-memory 的 references/filesystem.md。",
 		ParamsSummaryZH:   "op（ls / read / grep）、path（默认 /）、pattern（grep 必填）、regex、start_line、limit、offset、scopes、mode、has_work_tools",
 	},
 	"memory_briefing": {

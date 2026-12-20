@@ -35,7 +35,7 @@ var agentActions = map[string]actionSpec{
 	"link_memory":       {writeTool, `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"derived_from"}`},
 	"bootstrap_session": {"", `{}`},
 	"recall_memory":     {"", `{"query":"上次部署决定","include_graveyard":true}`},
-	"memory_fs":         {"", `{"op":"read","path":"/INDEX.md"}`},
+	"memory_fs":         {"", `{"op":"grep","path":"/kb","pattern":"PG18"}`},
 	"record_insight":    {"", `{"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"}`},
 	"update_memory":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","new_content":"仅本次部署需额外检查后台任务。","reason":"明确为一次性例外"}`},
 	"commit_memory":     {"", `{"session_id":"<stable-session-id>","turns":[{"role":"user","content":"<original message>"}]}`},

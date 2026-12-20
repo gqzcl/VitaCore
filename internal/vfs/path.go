@@ -137,7 +137,7 @@ func sliceLines(content string, startLine, limit int) (sliced string, start, end
 	return strings.Join(lines[startLine-1:end], "\n"), startLine, end, total, hasMore
 }
 
-func extractSnippet(text string, matchStart, matchEnd, maxRunes int) (snippet string, lineHint int) {
+func extractSnippet(text string, matchStart, matchEnd, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = 180
 	}
@@ -153,7 +153,6 @@ func extractSnippet(text string, matchStart, matchEnd, maxRunes int) (snippet st
 	if matchEnd > len(text) {
 		matchEnd = len(text)
 	}
-	lineHint = 1 + strings.Count(text[:matchStart], "\n")
 
 	runes := []rune(text)
 	rStart := utf8.RuneCountInString(text[:matchStart])
@@ -186,8 +185,7 @@ func extractSnippet(text string, matchStart, matchEnd, maxRunes int) (snippet st
 	if windowEnd < len(runes) {
 		b.WriteRune('…')
 	}
-	cleaned := strings.Join(strings.Fields(b.String()), " ")
-	return cleaned, lineHint
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 func compactPreview(text string, maxRunes int) string {
