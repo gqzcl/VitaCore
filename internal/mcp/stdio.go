@@ -25,6 +25,7 @@ func (s *Server) RunStdioProfile(ctx context.Context, profile string) error {
 	default:
 		return errors.New("profile must be agent or full")
 	}
+	ctx = context.WithValue(ctx, auditTransportContextKey{}, "stdio")
 	if cwd, err := os.Getwd(); err == nil && codexcapture.Matches(os.Getenv("PAVO_CODEX_CHAT_ROOT"), cwd) {
 		ctx = context.WithValue(ctx, codexChatKey{}, true)
 	}

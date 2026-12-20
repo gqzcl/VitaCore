@@ -72,3 +72,45 @@ func TestLoadConfigSearchOrderAndRelativePersonaDir(t *testing.T) {
 		t.Fatalf("global relative persona dir = %q", cfg.PersonaRepoDir)
 	}
 }
+
+func TestLoadMCPAuditConfigDefaultsAndRelativePath(t *testing.T) {
+	explicitDir := t.TempDir()
+	cfgFile := filepath.Join(explicitDir, "audit.env")
+	if err := os.WriteFile(cfgFile, []byte("PAVO_MCP_AUDIT_PATH=./audit-logs/\nPAVO_MCP_AUDIT_MAX_SIZE_MB=25\nPAVO_MCP_AUDIT_MAX_BACKUPS=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PAVO_CONFIG", cfgFile)
+	t.Setenv("PAVO_MCP_AUDIT_PATH", "")
+	t.Setenv("PAVO_MCP_AUDIT_MAX_SIZE_MB", "")
+	t.Setenv("PAVO_MCP_AUDIT_MAX_BACKUPS", "")
+
+	if Load().MCPAuditPath != "" {
+		t.Fatal("an explicitly empty environment value must disable file-configured audit")
+	}
+	if err := os.Unsetenv("PAVO_MCP_AUDIT_PATH"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Load()
+	wantDir := filepath.Join(explicitDir, "audit-logs") + string(filepath.Separator)
+	if cfg.MCPAuditPath != wantDir {
+		t.Fatalf("MCPAuditPath = %q, want %q", cfg.MCPAuditPath, wantDir)
+	}
+	if cfg.MCPAuditMaxSizeMB != 25 || cfg.MCPAuditMaxBackups != 0 || !cfg.MCPAuditNoBackups {
+		t.Fatalf("MCPAudit size=%d backups=%d noBackups=%t, want 25, 0, true", cfg.MCPAuditMaxSizeMB, cfg.MCPAuditMaxBackups, cfg.MCPAuditNoBackups)
+	}
+
+	// Default disabled when empty.
+	emptyFile := filepath.Join(explicitDir, "empty.env")
+	if err := os.WriteFile(emptyFile, []byte("PAVO_TENANT_ID=default\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PAVO_CONFIG", emptyFile)
+	cfg = Load()
+	if cfg.MCPAuditPath != "" {
+		t.Fatalf("expected MCPAuditPath disabled by default, got %q", cfg.MCPAuditPath)
+	}
+	if cfg.MCPAuditMaxSizeMB != 10 || cfg.MCPAuditMaxBackups != 5 {
+		t.Fatalf("unexpected defaults: size=%d backups=%d", cfg.MCPAuditMaxSizeMB, cfg.MCPAuditMaxBackups)
+	}
+}

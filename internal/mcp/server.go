@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/mcpaudit"
 )
 
 type mcpTool = mcp.Tool
@@ -29,12 +30,15 @@ type Dependencies struct {
 	Dream            core.DreamService
 	KnowledgeBase    core.KnowledgeBaseService
 	Explorer         core.ExplorerService
+	Audit            *mcpaudit.Logger
 }
 
 // Server exposes VitaCore tools and read-only resources over HTTP or stdio.
 type Server struct {
 	deps                Dependencies
 	mcpServer           *mcp.Server
+	audit               *mcpaudit.Logger
+	ownsAudit           bool
 	overrideMu          sync.RWMutex
 	defaultDescriptions map[string]string
 	agent               agentCatalog
@@ -155,8 +159,16 @@ func NewServer(deps Dependencies) *Server {
 	if strings.TrimSpace(deps.Config.SkillsDir) != "" {
 		skillsTTL = 0
 	}
+	auditLogger := deps.Audit
+	ownsAudit := false
+	if auditLogger == nil && strings.TrimSpace(deps.Config.MCPAuditPath) != "" {
+		auditLogger = mcpaudit.New(AuditOptionsFromConfig(deps.Config))
+		ownsAudit = auditLogger != nil
+	}
 	s := &Server{
-		deps: deps,
+		deps:      deps,
+		audit:     auditLogger,
+		ownsAudit: ownsAudit,
 		mcpServer: mcp.NewServer(&mcp.Implementation{
 			Name: "vitacore-pavo", Version: "0.1.0",
 		}, &mcp.ServerOptions{

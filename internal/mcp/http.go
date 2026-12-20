@@ -144,12 +144,17 @@ func (s *Server) HTTPHandler() http.Handler {
 		}
 		if qMode := strings.TrimSpace(req.URL.Query().Get("mode")); qMode != "" {
 			req = req.WithContext(context.WithValue(req.Context(), clientModeContextKey{}, core.PersonaMode(qMode)))
+			if s.audit != nil && s.effectivePolicyMode(core.PersonaMode(qMode)) == core.ModeIncognito {
+				req = req.WithContext(context.WithValue(req.Context(), auditPrivateContextKey{}, true))
+			}
 		}
 		response := &privateResponseWriter{ResponseWriter: w}
 		if !isLegacy {
+			req = req.WithContext(context.WithValue(req.Context(), auditTransportContextKey{}, "http_stateless"))
 			stateless.ServeHTTP(response, req)
 			return
 		}
+		req = req.WithContext(context.WithValue(req.Context(), auditTransportContextKey{}, "http_legacy"))
 		if sessionID == "" {
 			response.onCommit = func(status int) {
 				if id := w.Header().Get("Mcp-Session-Id"); id != "" && status == http.StatusOK {

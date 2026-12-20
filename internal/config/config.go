@@ -31,6 +31,10 @@ type Config struct {
 	ForceWorkMode            bool
 	PersonaRepoDir           string
 	SkillsDir                string
+	MCPAuditPath             string
+	MCPAuditMaxSizeMB        int
+	MCPAuditMaxBackups       int
+	MCPAuditNoBackups        bool
 	LexicalBackend           string
 	EmbeddingProvider        string
 	EmbeddingBaseURL         string
@@ -119,6 +123,29 @@ func Load() Config {
 		}
 	}
 
+	// An explicitly empty environment value opts this process out even
+	// when the shared configuration enables audit.
+	mcpAuditPath := strings.TrimSpace(getOptional("PAVO_MCP_AUDIT_PATH", ""))
+	if _, ok := os.LookupEnv("PAVO_MCP_AUDIT_PATH"); !ok &&
+		mcpAuditPath != "" && !filepath.IsAbs(mcpAuditPath) && configPath != "" {
+		if dir := filepath.Dir(configPath); dir != "" && dir != "." {
+			trailingSep := strings.HasSuffix(mcpAuditPath, "/") || strings.HasSuffix(mcpAuditPath, string(filepath.Separator))
+			mcpAuditPath = filepath.Clean(filepath.Join(dir, mcpAuditPath))
+			if trailingSep && !strings.HasSuffix(mcpAuditPath, string(filepath.Separator)) {
+				mcpAuditPath += string(filepath.Separator)
+			}
+		}
+	}
+	mcpAuditMaxSizeMB, err := strconv.Atoi(strings.TrimSpace(get("PAVO_MCP_AUDIT_MAX_SIZE_MB", "10")))
+	if err != nil || mcpAuditMaxSizeMB <= 0 {
+		mcpAuditMaxSizeMB = 10
+	}
+	mcpAuditMaxBackups, err := strconv.Atoi(strings.TrimSpace(get("PAVO_MCP_AUDIT_MAX_BACKUPS", "5")))
+	if err != nil || mcpAuditMaxBackups < 0 {
+		mcpAuditMaxBackups = 5
+	}
+	mcpAuditNoBackups := mcpAuditMaxBackups == 0
+
 	stdioTrust := strings.ToLower(strings.TrimSpace(get("PAVO_STDIO_TRUST", "agent")))
 	if stdioTrust == "" {
 		stdioTrust = "agent"
@@ -155,6 +182,10 @@ func Load() Config {
 		ForceWorkMode:            forceWorkMode,
 		PersonaRepoDir:           personaDir,
 		SkillsDir:                skillsDir,
+		MCPAuditPath:             mcpAuditPath,
+		MCPAuditMaxSizeMB:        mcpAuditMaxSizeMB,
+		MCPAuditMaxBackups:       mcpAuditMaxBackups,
+		MCPAuditNoBackups:        mcpAuditNoBackups,
 		LexicalBackend:           get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
 		EmbeddingProvider:        embeddingProvider,
 		EmbeddingBaseURL:         getOptional("PAVO_EMBEDDING_BASE_URL", embeddingBaseURL),

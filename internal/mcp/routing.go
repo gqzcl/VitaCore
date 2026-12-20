@@ -36,7 +36,13 @@ func (s *Server) receive(next mcp.MethodHandler) mcp.MethodHandler {
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 			switch call.Params.Name {
 			case readTool, writeTool, manageTool:
-				return s.dispatch(ctx, call, next)
+				return s.auditedToolCall(ctx, call, func(callCtx context.Context) (mcp.Result, error) {
+					return s.dispatch(callCtx, call, next)
+				})
+			default:
+				return s.auditedToolCall(ctx, call, func(callCtx context.Context) (mcp.Result, error) {
+					return next(callCtx, method, req)
+				})
 			}
 		}
 		res, err := next(ctx, method, req)

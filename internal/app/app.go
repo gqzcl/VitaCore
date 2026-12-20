@@ -16,6 +16,7 @@ import (
 	"github.com/vitacore/vitacore/internal/internalapi"
 	"github.com/vitacore/vitacore/internal/kb"
 	"github.com/vitacore/vitacore/internal/mcp"
+	"github.com/vitacore/vitacore/internal/mcpaudit"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/oauth"
 	"github.com/vitacore/vitacore/internal/persona"
@@ -40,6 +41,7 @@ type App struct {
 	Worker      *memory.Worker
 	MCPHTTP     *mcp.Server
 	MCPStdio    *mcp.Server
+	MCPAudit    *mcpaudit.Logger
 	InternalAPI *internalapi.Handler
 	DegradedDB  bool
 	DBInitError string
@@ -131,6 +133,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		}
 	}
 
+	mcpAudit := mcpaudit.New(mcp.AuditOptionsFromConfig(cfg))
 	mcpHTTP := mcp.NewServer(mcp.Dependencies{
 		Config:           cfg,
 		Pool:             pool,
@@ -140,6 +143,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Dream:            dreamService,
 		KnowledgeBase:    kbSvc,
 		Explorer:         vfsSvc,
+		Audit:            mcpAudit,
 		DefaultTrustTier: core.TrustAssistantDerived,
 	})
 	stdioTier := opts.StdioTrustTier
@@ -160,6 +164,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Dream:            dreamService,
 		KnowledgeBase:    kbSvc,
 		Explorer:         vfsSvc,
+		Audit:            mcpAudit,
 		DefaultTrustTier: stdioTier,
 	})
 	if rt := mcpHTTP.RuntimeDefaultMode(); rt != "" {
@@ -189,15 +194,22 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Worker:      worker,
 		MCPHTTP:     mcpHTTP,
 		MCPStdio:    mcpStdio,
+		MCPAudit:    mcpAudit,
 		InternalAPI: internalHandler,
 		DegradedDB:  degradedDB,
 		DBInitError: dbInitErr,
 	}, nil
 }
 
-// Close releases underlying database connections.
+// Close releases underlying audit writer and database connections.
 func (a *App) Close() {
-	if a != nil && a.Pool != nil {
+	if a == nil {
+		return
+	}
+	if a.MCPAudit != nil {
+		_ = a.MCPAudit.Close()
+	}
+	if a.Pool != nil {
 		a.Pool.Close()
 	}
 }
