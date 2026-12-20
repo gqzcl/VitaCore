@@ -51,7 +51,7 @@ server {
         sub_filter '</head>' '<meta name="pavo-access" content="owner"></head>';
         proxy_pass http://127.0.0.1:8080;
     }
-    location ~ ^/admin/api/(masks|mask-lessons|persona(/overview)?|runtime-mode|participants(/event)?|extraction(/test)?|mcp-tools|memories(/(episode|edge|proposal))?)$ {
+    location ~ ^/admin/api/(masks|mask-lessons|persona(/overview)?|runtime-mode|participants(/event)?|extraction(/test)?|mcp-tools|memories(/(episode|edge|proposal))?|timeline)$ {
         proxy_pass http://127.0.0.1:8080;
     }
     location ~ ^/mcp(/legacy)?$ {
