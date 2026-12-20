@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/codexcapture"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -37,14 +39,14 @@ func captureModeAllowed(configured, runtime string) bool {
 	return (configured == casual || runtime == casual) && (configured == "" || configured == casual) && (runtime == "" || runtime == casual)
 }
 
-// AllowsCodexCapture fails closed when the runtime privacy setting cannot be
-// checked. Only the local hook uses this path, never a caller-supplied mode.
+// AllowsCodexCapture fails closed if the runtime policy cannot be checked.
 func (s *Server) AllowsCodexCapture(ctx context.Context) (bool, error) {
 	return s.AllowsCodexScope(ctx, false)
 }
 
 func (s *Server) AllowsCodexScope(ctx context.Context, project bool) (bool, error) {
-	if s.deps.Pool == nil || (!project && s.deps.Config.ForceWorkMode) || s.callerTier(ctx) != core.TrustAssistantDerived {
+	if s.deps.Pool == nil || s.callerTier(ctx) != core.TrustAssistantDerived ||
+		s.effectivePolicyMode(s.resolveMode(ctx, "")) == core.ModeIncognito {
 		return false, nil
 	}
 	row, err := sqlcgen.New(s.deps.Pool).GetRuntimeSetting(ctx, sqlcgen.GetRuntimeSettingParams{TenantID: s.tenantID(), SettingKey: runtimeDefaultModeSettingKey})
@@ -62,6 +64,30 @@ func (s *Server) AllowsCodexScope(ctx context.Context, project bool) (bool, erro
 		return s.deps.Config.DefaultMode != "" || row.SettingValue != "", nil
 	}
 	return captureModeAllowed(s.deps.Config.DefaultMode, row.SettingValue) && s.modeIsolation(core.ModeCasualChat) == "full" && !s.effectiveWorkForMode(ctx, false, core.ModeCasualChat), nil
+}
+
+// An opt-in hook uses MCP metadata to request a stricter check than ordinary
+// tool calls. The probe carries no transcript. Repeat the check on delivery.
+func (s *Server) remoteCapturePolicy(ctx context.Context, req *mcp.CallToolRequest, workTools bool) (scope string, allowed bool, err error) {
+	if req == nil || req.Params == nil {
+		return "", false, nil
+	}
+	value, ok := req.Params.Meta[codexcapture.CaptureMeta]
+	if !ok {
+		return "", false, nil
+	}
+	scope, _ = value.(string)
+	if scope != "personal_life" && scope != "work" {
+		return "", false, errors.New("invalid capture scope")
+	}
+	if req.GetExtra() == nil || s.deps.Config.MemoryAPIKey == "" || s.deps.Pool == nil {
+		return "", false, errors.New("authenticated remote capture unavailable")
+	}
+	if workTools && scope == "personal_life" {
+		return scope, false, nil
+	}
+	allowed, err = s.AllowsCodexScope(ctx, scope == "work")
+	return scope, allowed, err
 }
 
 // CaptureCodexPair deliberately reuses the agent MCP ingestion and its lineage,

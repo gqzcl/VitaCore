@@ -15,6 +15,8 @@
 
 5. 重启网关。检查无凭据 POST /mcp 返回 401 和 WWW-Authenticate，发现地址返回 200，公网 /admin/ 和 /internal/ 不可达。
 
+Codex 桌面另有可选的[设备密钥远程采集](REMOTE_CAPTURE.md)。网页和移动端可直接使用[模型主动写入](MCP_AGENT.md#网页和移动端没有采集器时)，无需配置设备密钥。
+
 ## 设置固定账号
 
 在服务器本机管理台打开「假面 → OAuth 登录」，使用现有管理员凭据设置一个独立的账号和 15–128 个字符的密码。没有默认密码。管理接口 `/admin/api/oauth-owner` 要求回环来源及管理员密钥。GET 仅读取账号名和签发来源，PUT 接受 username、password，DELETE 关闭密码登录。重设和关闭密码不撤销已发出的令牌，可另用下方撤销命令处理。

@@ -147,6 +147,8 @@ Omit `mode` in tool calls unless switching explicitly.
 
 ## Codex 桌面自动采集
 
+Mac 等远程设备可选用 [HTTPS MCP 采集](../../docs/REMOTE_CAPTURE.md)，无需本地数据库。以下为直连本地数据库的配置。
+
 `pavo hook codex` 接收 Codex 原生的 UserPromptSubmit、Stop 和 Interrupt 事件。日常聊天仅匹配真实路径 `$PAVO_CODEX_CHAT_ROOT/YYYY-MM-DD/<chat>` 且服务端默认情境为允许个人记忆的 casual_chat。不要在同一目录再启用旧的 notify 或 Companion 写回。该入口不扫描聊天历史。
 
 **项目采集**默认关闭。可在绝对路径 PAVO_CONFIG 指向的配置文件中设置 `PAVO_CODEX_PROJECT_ROOT=/home/user/workspace/code`。只匹配其直属项目目录，不含更深子目录和指向外部的符号链接。沿用下列钩子及聊天根目录参数，但使用独立的 -work 队列，写入 work 而非 personal_life，不执行个人召回。允许 casual_chat、work_engineering、work_analysis；无痕模式禁止采集。仅在 UserPromptSubmit 成功暂存后由同轮 Stop 提交，修改配置前已开始的轮次不会自动回补。

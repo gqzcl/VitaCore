@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -124,7 +125,7 @@ func clean(text string) string {
 
 func isPrivate(text string) bool {
 	text = strings.ToLower(text)
-	for _, phrase := range []string{"不要记录", "不要记住", "不要写入记忆", "别记住", "别记录", "这段不要记", "无痕模式", "don't remember", "do not remember", "do not save this"} {
+	for _, phrase := range []string{"不要记录", "不要记住", "不要写入记忆", "别记住", "别记录", "这段不要记", "不要保存", "别保存", "不入库", "无痕模式", "/incognito", "don't remember", "do not remember", "do not save this", "don't save this", "do not record", "don't record", "qq-cat-sandbox"} {
 		if strings.Contains(text, phrase) {
 			return true
 		}
@@ -247,24 +248,29 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 			return Output{Message: "VitaCore 本轮暂存失败，未提交。"}
 		}
 		os.Remove(pending)
-		if !s.deliver(ctx, queue, p) {
+		if policyErr != nil || !s.deliver(ctx, queue, p, true) {
 			return Output{Message: "VitaCore 本轮已在本地排队，尚未确认入库。"}
 		}
 	}
 	return Output{}
 }
 
-func (s Store) deliver(ctx context.Context, path string, p Pair) bool {
+func (s Store) deliver(ctx context.Context, path string, p Pair, checked bool) bool {
 	if p.Answer == "" || !s.Accepts(p.CWD) {
 		return false
 	}
-	if allowed, err := s.Allow(); err != nil {
-		return false
-	} else if !allowed {
-		// A later mode switch must not resurrect cancelled content.
-		return os.Remove(path) == nil
+	if !checked {
+		if allowed, err := s.Allow(); err != nil {
+			return false
+		} else if !allowed {
+			// A later mode switch must not resurrect cancelled content.
+			return os.Remove(path) == nil
+		}
 	}
 	count, err := s.Send(ctx, p)
+	if errors.Is(err, errCancelled) {
+		return os.Remove(path) == nil
+	}
 	if err != nil {
 		return false
 	}
@@ -321,7 +327,7 @@ func (s Store) Retry(ctx context.Context) (left int, err error) {
 		}
 		if ext == ".queue" {
 			p, ok := read(path)
-			if !ok || !s.deliver(ctx, path, p) {
+			if !ok || !s.deliver(ctx, path, p, false) {
 				left++
 			}
 		}

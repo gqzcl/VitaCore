@@ -106,6 +106,7 @@ func TestBoundaries(t *testing.T) {
 	}
 	for _, change := range []func(*Event){
 		func(e *Event) { e.Mode = "plan" }, func(e *Event) { e.Turn = "" }, func(e *Event) { e.Agent = "child" },
+		func(e *Event) { e.Prompt = "这轮不要保存" }, func(e *Event) { e.Prompt = "qq-cat-sandbox" },
 		func(e *Event) { e.Prompt = "#不记录 私密" }, func(e *Event) { e.Prompt = "本轮不要记录" }, func(e *Event) { e.CWD = outside },
 	} {
 		v := e

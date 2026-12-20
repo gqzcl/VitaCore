@@ -199,6 +199,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 ### 方式三：外部客户端 Hooks 与历史归档冷同步
 
 - **跨项目配置发现**：`pavo` 按 `$PAVO_CONFIG` → `./.env` → `~/.config/pavo/env`（`$XDG_CONFIG_HOME/pavo/env`）顺序加载配置，并相对配置文件目录解析相对 `PAVO_PERSONA_REPO_DIR`，在任意工作目录均可直接启动。
+- **[Codex 桌面远程采集](docs/REMOTE_CAPTURE.md)** · 可选的 `pavo hook codex --remote-config` 通过 HTTPS MCP 提交指定目录的问答。支持不发正文的策略检查和本地补投。
 - **编码 Agent Hooks（`integrations/hooks/` + `pavo hook install`）**：支持 `pavo hook install --agent claude|codex|antigravity --global` 一键将脚本安装到 `~/.local/share/pavo/hooks/`；当设置 `PAVO_URL=http://127.0.0.1:8080` 时，Hook 优先走常驻网关 `/internal/recall` 避免冷启动超时，默认注入死胡同墓地警告并支持 `PAVO_HOOK_DEBUG=1` 写诊断日志。
   > Antigravity 的 `Stop` hook 缺少最终答复。需要自动采集时可单独启用 [桌面记录采集器](integrations/antigravity/capture.py) 与配套定时器。它等待顶层会话空闲且记录同步后，将完整问答交给 Worker。已由宿主采集的轮次无需再用 `commit_memory` 重交。
 - **合作成果复核**。启用抽取模型后，工作和项目中的单轮问答如被初筛或模型跳过，但助手报告了交付或验证结果，Worker 可结合本会话近期提问再判断一次。复核仅能生成注明助手报告的经历。管理台分流记录可查看“会话复核”原因。详见[异步摄入流程](docs/ARCHITECTURE.md)。

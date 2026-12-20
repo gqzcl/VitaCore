@@ -13,6 +13,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/codexcapture"
 	"github.com/vitacore/vitacore/internal/core"
 )
 
@@ -161,8 +162,16 @@ type bootstrapInput struct {
 	IncludeMemory *bool  `json:"include_memory,omitempty" jsonschema:"Include memory briefing and archive index (default true)."`
 }
 
-func (s *Server) bootstrapSession(ctx context.Context, _ *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
+func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
 	var result core.BootstrapSessionResult
+	if scope, allowed, err := s.remoteCapturePolicy(ctx, req, in.HasWorkTools); err != nil {
+		return nil, result, err
+	} else if scope != "" {
+		r := textResult("Codex capture policy only.")
+		r.Meta = mcp.Meta{codexcapture.CaptureMeta: allowed}
+		result.StatelessMode = true
+		return r, result, nil
+	}
 	in.Mode = s.resolveMode(ctx, in.Mode)
 	if in.Mode == "" {
 		in.Mode = core.ModeCasualChat
@@ -246,8 +255,22 @@ type commitMemoryInput struct {
 	Channel      string            `json:"channel,omitempty"`
 }
 
-func (s *Server) commitMemory(ctx context.Context, _ *mcp.CallToolRequest, in commitMemoryInput) (*mcp.CallToolResult, core.CommitMemoryResult, error) {
+func (s *Server) commitMemory(ctx context.Context, req *mcp.CallToolRequest, in commitMemoryInput) (*mcp.CallToolResult, core.CommitMemoryResult, error) {
 	var result core.CommitMemoryResult
+	if scope, allowed, err := s.remoteCapturePolicy(ctx, req, in.HasWorkTools); err != nil {
+		return nil, result, err
+	} else if scope != "" {
+		if !allowed {
+			r := textResult("Codex capture cancelled by policy.")
+			r.Meta = mcp.Meta{codexcapture.CaptureMeta: false}
+			return r, result, nil
+		}
+		if scope != in.ScopeDomain || in.Channel != "codex" || !strings.HasPrefix(in.SessionID, "codex:") ||
+			len(in.Turns) != 2 || in.Turns[0].Role != "user" || in.Turns[1].Role != "assistant" ||
+			strings.TrimSpace(in.Turns[0].Content) == "" || strings.TrimSpace(in.Turns[1].Content) == "" {
+			return nil, result, errors.New("expected a complete Codex exchange in the checked scope")
+		}
+	}
 	if protectedEditTarget.MatchString(in.SessionID) || protectedEditTarget.MatchString(in.ScopeDomain) {
 		return nil, result, errors.New("L0 persona and immutable rules are read-only")
 	}

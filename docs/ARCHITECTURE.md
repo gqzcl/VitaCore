@@ -61,6 +61,7 @@
   - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格正文与作用域内的记忆简报，传入可选 `model_id` 时按家族校准。原始编译壳可通过 `persona://l0/{mode}` 查看。简报和档案索引在 200 ms 共享预算内独立标记降级。
   - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 9 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 13 个入口；完整目录 33 项，管理员 38 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
+  - [Codex 远程采集](REMOTE_CAPTURE.md) 与普通模型写入共用 HTTPS `/mcp`。客户端在 `tools/call` 的 `params._meta` 设置 `io.vitacore/codex-capture`（值为 `work` 或 `personal_life`），先用 `bootstrap_session` 做无正文策略探测，同名结果元数据须为 true。投递前再次探测，`commit_memory` 处理时再校验 Agent 身份、情境、域与角色配对。此标记只收紧限制，不能授予权限。无额外路由或数据库变更。
 - **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 38 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
   - 无采集器时由客户端模型在答复前主动选择写入。默认指令与启动正文都提供[写入规则](MCP_AGENT.md#网页和移动端没有采集器时)。启动返回随机 `fallback_session_id`，只作缺少宿主会话编号时的归组建议，不建服务端会话、不写记忆、不改静态人格。工作隔离按每次请求生效。
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`memory_fs`、`query_graph`、`check_dead_ends`、`dream_inspect`（强工作模式下屏蔽）
