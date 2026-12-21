@@ -698,3 +698,36 @@ func TestDreamPG18QueueAndReject(t *testing.T) {
 		t.Fatalf("rolled-back window was not restaged: %+v, %v", restarted.Run, err)
 	}
 }
+
+func TestSynthesizedStandaloneEdgeRequiresLivePairedEpisode(t *testing.T) {
+	db := openDreamDB(t)
+	entity := db.insert(t, "INSERT INTO kg_entities(tenant_id,scope_domain,canonical_name,entity_type) VALUES($1,'work','Atlas','tool') RETURNING entity_id")
+	const sentence = "Atlas uses a verified local release key."
+	edge := db.graphEdge(t, entity, "release", "assistant_derived", sentence, []uuid.UUID{}...)
+	db.exec(t, "UPDATE kg_edges SET trust_state='verified', mention_policy='proactive_ok',disclosure_channel='explicit' WHERE tenant_id=$1")
+	check := func(want int, sessions ...string) {
+		t.Helper()
+		tx, err := db.pool.Begin(db.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(db.ctx)
+		got, err := priorModelEdges(db.ctx, tx, db.tenant, "work", []uuid.UUID{edge}, sessions)
+		if err != nil || len(got) != want {
+			t.Fatalf("eligible=%v want %d err=%v", got, want, err)
+		}
+	}
+	check(0, "release")
+	db.episode(t, "release", "release", "assistant_derived", sentence, db.now, false)
+	db.exec(t, "UPDATE memory_episodes SET trust_state='verified',mention_policy='proactive_ok',disclosure_channel='explicit' WHERE tenant_id=$1")
+	check(0)
+	check(0, "other")
+	check(1, "release")
+	db.exec(t, "UPDATE memory_episodes SET summary_text='corrected' WHERE tenant_id=$1")
+	check(0, "release")
+	db.exec(t, "UPDATE memory_episodes SET summary_text=$2,mention_policy='implicit_only' WHERE tenant_id=$1", sentence)
+	check(0, "release")
+	db.exec(t, "UPDATE memory_episodes SET mention_policy='proactive_ok' WHERE tenant_id=$1")
+	db.exec(t, "UPDATE kg_edges SET source_turn_ids=ARRAY[uuidv7()] WHERE tenant_id=$1")
+	check(0, "release")
+}

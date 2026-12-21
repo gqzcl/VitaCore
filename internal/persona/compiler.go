@@ -3,6 +3,7 @@ package persona
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vitacore/vitacore/internal/core"
 )
@@ -286,4 +288,23 @@ func (s *snapshot) patchForModel(family, id string) modelPatch {
 		return best
 	}
 	return fallback
+}
+
+// ReadActiveContext resolves the latest human-owned revision for a separate
+// background process without changing the compiler or the global mode.
+func (c *Compiler) ReadActiveContext(ctx context.Context, mode core.PersonaMode, model string) (core.PersonaContext, string, error) {
+	if c.pool == nil {
+		p, err := c.GetPersonaContextForModel(ctx, mode, model)
+		return p, c.ModeIsolation(p.ActiveMode), err
+	}
+	s, err := c.loadActiveRevision(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s = c.active.Load()
+	} else if err != nil {
+		return core.PersonaContext{}, "", err
+	}
+	view := &Compiler{loadErr: c.loadErr}
+	view.active.Store(s)
+	p, err := view.GetPersonaContextForModel(ctx, mode, model)
+	return p, view.ModeIsolation(p.ActiveMode), err
 }

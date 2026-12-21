@@ -111,6 +111,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 	}
 	compiler := persona.NewCompiler(pool, cfg.PersonaRepoDir, cfg.TenantID)
 	extractor := &runtimeExtractor{pool: pool, cfg: cfg}
+	extractor.read = extractor.background(compiler, memSvc, kbSvc)
 	worker := memory.NewWorkerForTenant(pool, extractor, embedder, cfg.TenantID)
 	var dreamEngine *dream.Engine
 	var dreamService core.DreamService
@@ -122,10 +123,11 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 				return dream.LLMConfig{}, err
 			}
 			return dream.LLMConfig{
-				Enabled: s.Enabled,
-				BaseURL: s.BaseURL,
-				Model:   s.Model,
-				APIKey:  s.Key,
+				Background: extractor.read,
+				Enabled:    s.Enabled,
+				BaseURL:    s.BaseURL,
+				Model:      s.Model,
+				APIKey:     s.Key,
 			}, nil
 		})
 		if embedder != nil {

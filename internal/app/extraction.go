@@ -60,6 +60,7 @@ func extractionCipher(cfg config.Config) (cipher.AEAD, error) {
 }
 
 type runtimeExtractor struct {
+	read memory.BackgroundReader
 	cfg  config.Config
 	pool *pgxpool.Pool
 }
@@ -118,7 +119,9 @@ func (e *runtimeExtractor) Extract(ctx context.Context, turns []sqlcgen.Conversa
 	if err != nil || !s.Enabled {
 		return (memory.RuleBasedExtractor{}).Extract(ctx, turns)
 	}
-	return memory.NewLLMExtractor(s.BaseURL, s.Model, s.Key).Extract(ctx, turns)
+	llm := memory.NewLLMExtractor(s.BaseURL, s.Model, s.Key)
+	llm.Background = e.read
+	return llm.Extract(ctx, turns)
 }
 
 func (e *runtimeExtractor) ReviewOutcome(ctx context.Context, input memory.OutcomeInput) (memory.OutcomeReview, error) {
@@ -126,7 +129,9 @@ func (e *runtimeExtractor) ReviewOutcome(ctx context.Context, input memory.Outco
 	if err != nil || !s.Enabled {
 		return memory.OutcomeReview{}, err
 	}
-	return memory.NewLLMExtractor(s.BaseURL, s.Model, s.Key).ReviewOutcome(ctx, input)
+	llm := memory.NewLLMExtractor(s.BaseURL, s.Model, s.Key)
+	llm.Background = e.read
+	return llm.ReviewOutcome(ctx, input)
 }
 
 type extractionEdit struct {
@@ -180,7 +185,7 @@ func (a *App) handleExtraction(w http.ResponseWriter, r *http.Request) {
 	}
 	test := r.URL.Path == "/admin/api/extraction/test"
 	ctx := r.Context()
-	e := runtimeExtractor{a.Cfg, a.Pool}
+	e := runtimeExtractor{cfg: a.Cfg, pool: a.Pool}
 	old, source, err := e.load(ctx)
 	if err != nil && source != "locked" {
 		writeAdminError(w, 503, "无法读取抽取设置")

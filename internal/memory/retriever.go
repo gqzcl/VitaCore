@@ -54,6 +54,16 @@ func NewPGTRetriever(pool *pgxpool.Pool, embedder Embedder, timeout time.Duratio
 }
 
 func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+	return r.recall(ctx, req, true, nil)
+}
+
+// RecallBackground shares ranking and disclosure with MCP without inflating
+// retrieval counters, reinforcement, audit history or user-facing telemetry.
+func (r *PGTRetriever) RecallBackground(ctx context.Context, req core.RecallRequest, excludeIDs map[string]bool) (core.RecallPacket, error) {
+	return r.recall(ctx, req, false, excludeIDs)
+}
+
+func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, observe bool, backgroundExclusions map[string]bool) (core.RecallPacket, error) {
 	start := time.Now()
 	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
 	if len(scopes) == 0 {
@@ -74,7 +84,9 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 	degraded := func() (core.RecallPacket, error) {
 		packet := core.RecallPacket{Degraded: true, LatencyMS: time.Since(start).Milliseconds(),
 			OmittedDiagnostics: map[string]int{"degraded_timeout_or_db": 1}}
-		r.recordRecallObservation(req, packet)
+		if observe {
+			r.recordRecallObservation(req, packet)
+		}
 		return packet, nil
 	}
 	if r.pool == nil || ctx.Err() != nil {
@@ -244,6 +256,10 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 			items = append(events, items...)
 		}
 	}
+	// Do not let today's REM sources crowd older context out of the budget.
+	if len(backgroundExclusions) > 0 {
+		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return backgroundExclusions[item.ID] })
+	}
 	for i := range items {
 		if match := qqOrigin.FindStringSubmatch(origins[items[i].ID]); match != nil {
 			items[i].Content = "〔QQ 私聊 · " + match[1] + " / " + match[2] + "〕" + items[i].Content
@@ -270,8 +286,10 @@ func (r *PGTRetriever) Recall(ctx context.Context, req core.RecallRequest) (core
 		packet.OmittedDiagnostics[embedReason] = 1
 	}
 	packet.LatencyMS = time.Since(start).Milliseconds()
-	r.recordRecallObservation(req, packet)
-	r.auditRecall(req, scopes, packet, included)
+	if observe {
+		r.recordRecallObservation(req, packet)
+		r.auditRecall(req, scopes, packet, included)
+	}
 	return packet, nil
 }
 

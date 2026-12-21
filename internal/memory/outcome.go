@@ -16,10 +16,11 @@ import (
 
 // Earlier requests can resolve the topic, but cannot supply evidence for a new result.
 type OutcomeInput struct {
-	Previous   []string `json:"previous_requests,omitempty"`
-	Request    string   `json:"current_request"`
-	Answer     string   `json:"current_answer"`
-	Candidates []string `json:"evidence_lines"`
+	Tenant, Scope string   `json:"-"`
+	Previous      []string `json:"previous_requests,omitempty"`
+	Request       string   `json:"current_request"`
+	Answer        string   `json:"current_answer"`
+	Candidates    []string `json:"evidence_lines"`
 }
 
 type OutcomeReview struct {
@@ -39,7 +40,7 @@ evidence_lines 是从 current_answer 选出的候选原文。选择最能证明�
 有新成果时返回 {"kind":"event","result":"项目名、功能名、本次改变、提交号、交付或验证结果与未验证限制","line":1}。result 用中文简述，保留原文中的提交号，直接从项目名写起，服务端会标注报告者，不代用户发言，不推断用户偏好，不把报告写成独立核实。`
 
 func (e *LLMExtractor) ReviewOutcome(ctx context.Context, input OutcomeInput) (OutcomeReview, error) {
-	raw, err := e.completeJSON(ctx, outcomeInstructions, input)
+	raw, err := e.completeJSON(ctx, outcomeInstructions, input, BackgroundRequest{Tenant: input.Tenant, Scope: input.Scope, Query: input.Request + " " + input.Answer})
 	if err != nil {
 		return OutcomeReview{}, err
 	}
@@ -72,7 +73,7 @@ func (w *Worker) reviewSkippedOutcome(ctx context.Context, turns []sqlcgen.Conve
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	u := turns[0]
-	input := OutcomeInput{Request: u.CleanContent, Answer: turns[1].CleanContent}
+	input := OutcomeInput{Tenant: u.TenantID, Scope: u.ScopeDomain, Request: u.CleanContent, Answer: turns[1].CleanContent}
 	// Select evidence locally so Markdown normalization by the model cannot
 	// break quote matching or introduce a line from a previous exchange.
 	for line := range strings.SplitSeq(input.Answer, "\n") {

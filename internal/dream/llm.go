@@ -14,20 +14,24 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vitacore/vitacore/internal/memory"
 )
 
 // LLMConfig holds the dynamically loaded LLM endpoint reused by Dream (typically from extraction settings).
 type LLMConfig struct {
-	Enabled bool
-	BaseURL string
-	Model   string
-	APIKey  string
+	Background memory.BackgroundReader
+	Enabled    bool
+	BaseURL    string
+	Model      string
+	APIKey     string
 }
 
 // LLMConfigLoader resolves the current LLM configuration at Dream runtime so changes take effect without restart.
 type LLMConfigLoader func(ctx context.Context) (LLMConfig, error)
 
 type dreamLLM struct {
+	background             memory.BackgroundReader
+	tenant                 string
 	baseURL, model, apiKey string
 }
 
@@ -61,9 +65,10 @@ func (e *Engine) activeLLM(ctx context.Context) (dreamLLM, bool) {
 		return dreamLLM{}, false
 	}
 	return dreamLLM{
-		baseURL: baseURL,
-		model:   model,
-		apiKey:  strings.TrimSpace(cfg.APIKey),
+		background: cfg.Background,
+		baseURL:    baseURL,
+		model:      model,
+		apiKey:     strings.TrimSpace(cfg.APIKey),
 	}, true
 }
 

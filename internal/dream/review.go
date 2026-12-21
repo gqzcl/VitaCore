@@ -570,7 +570,11 @@ func applyModel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 	sessions, turns := quoteLineage(change.Evidence.Quotes, byTurn)
 	sessions = append(sessions, change.EvidenceSessionIDs...)
 	turns = append(turns, change.EvidenceTurnIDs...)
-	eligible, err := priorModelEdges(ctx, tx, tenant, change.Evidence.Scope, change.EdgeIDs)
+	var standaloneSessions []string
+	if change.Evidence.Synthesized {
+		standaloneSessions = change.EvidenceSessionIDs
+	}
+	eligible, err := priorModelEdges(ctx, tx, tenant, change.Evidence.Scope, change.EdgeIDs, standaloneSessions)
 	if err != nil {
 		return id, err
 	}

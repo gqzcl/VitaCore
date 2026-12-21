@@ -411,7 +411,7 @@ func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev ev
 	change.Title = prior.Title
 	change.Pinned = prior.IsPinnedBriefing
 	change.EvidenceCount = max(prior.EvidenceCount, change.EvidenceCount)
-	priorEdges, err := priorModelEdges(ctx, tx, d.tenant, key.scope, prior.SourceEdgeIds)
+	priorEdges, err := priorModelEdges(ctx, tx, d.tenant, key.scope, prior.SourceEdgeIds, nil)
 	if err != nil {
 		return proposal{}, false, err
 	}
@@ -453,7 +453,10 @@ func groundedModelEdges(ctx context.Context, tx pgx.Tx, d stageData, scope strin
 
 // Historical links may be retained only when all of their lineage is still
 // eligible. Current proposals require their own, independently verified quotes.
-func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids []uuid.UUID) ([]uuid.UUID, error) {
+// Only synthesized pages may cite a standalone insight. Require the exact live
+// episode paired with the edge in a session already covered by the proposal.
+// Missing or erased turns on a turn-backed edge never take this branch.
+func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids []uuid.UUID, standaloneSessions []string) ([]uuid.UUID, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -461,7 +464,23 @@ func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids [
 		WHERE e.tenant_id = $1 AND e.scope_domain = $2 AND e.edge_id = ANY($3::uuid[])
 		AND upper_inf(e.system_period) AND e.trust_state IN ('verified', 'corroborated') AND NOT e.conflict_flag
 		AND e.source_trust_tier IN ('user_explicit', 'user_implicit', 'assistant_derived')
-		AND cardinality(e.source_turn_ids) > 0 AND NOT EXISTS (
+		AND ((cardinality(e.source_turn_ids) = 0
+			AND e.source_session_id <> '' AND e.source_session_id = ANY($4::text[])
+			AND e.disclosure_channel='explicit' AND e.mention_policy='proactive_ok'
+			AND e.valid_period @> now() AND trim(e.fact_sentence)<>''
+			AND EXISTS (
+				SELECT 1 FROM memory_episodes m WHERE m.tenant_id=e.tenant_id
+				AND m.scope_domain=e.scope_domain AND m.source_session_id=e.source_session_id
+				AND m.summary_text=e.fact_sentence AND cardinality(m.source_turn_ids)=0
+				AND m.lifecycle_state='active' AND m.trust_state IN ('verified','corroborated')
+				AND m.source_trust_tier=e.source_trust_tier
+				AND m.disclosure_channel='explicit' AND m.mention_policy='proactive_ok'
+				FOR SHARE OF m
+			) AND NOT EXISTS (
+				SELECT 1 FROM conversation_turns t WHERE t.tenant_id=e.tenant_id
+				AND t.session_id=e.source_session_id AND t.session_kind<>'interactive'
+			)
+		) OR (cardinality(e.source_turn_ids) > 0 AND NOT EXISTS (
 			SELECT 1 FROM unnest(e.source_turn_ids) AS source(turn_id)
 			WHERE NOT EXISTS (
 				SELECT 1 FROM conversation_turns t
@@ -470,9 +489,9 @@ func priorModelEdges(ctx context.Context, tx pgx.Tx, tenant, scope string, ids [
 				AND t.session_kind = 'interactive' AND t.erased_at IS NULL
 				AND t.source_trust_tier IN ('user_explicit', 'user_implicit', 'assistant_derived')
 			)
-		) AND NOT EXISTS (
+		))) AND NOT EXISTS (
 			SELECT 1 FROM forgotten_sessions s WHERE s.tenant_id = e.tenant_id AND s.session_id = e.source_session_id
-		) ORDER BY e.edge_id`, tenant, scope, ids)
+		) ORDER BY e.edge_id FOR SHARE OF e`, tenant, scope, ids, standaloneSessions)
 	if err != nil {
 		return nil, err
 	}
