@@ -144,6 +144,13 @@ describe('dreamRoom dates and real minutes formatting', () => {
 });
 
 describe('dreamRoom evidence counting and run modification summaries', () => {
+  it('does not count the placeholder on synthesized quotes as a conversation turn', () => {
+    const p = makeProposal({
+      after_state: { evidence: { quote_refs: [{ text: '参考摘录', turn_id: '00000000-0000-0000-0000-000000000000' }] } },
+    });
+    expect(summarizeProposalEvidence(p)).toMatchObject({ turnCount: 0, quoteCount: 1 });
+  });
+
   it('counts quotes, turn lineage, sessions, and explicit evidence_count across proposal types', () => {
     const modelProp = makeProposal({
       action_type: 'upsert_mental_model',

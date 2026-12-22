@@ -3,11 +3,11 @@ import type { VitaCtx } from '../App';
 import type { DreamInspectResult, DreamProposalView, DreamRunSummary, Observation } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Observations } from '../components/MemoryEvidence';
+import { modelLines, planDecision, previewProposal } from '../lib/dreamReview';
 import { modesFromOverview } from '../data/model';
 import {
   DEFAULT_POLL_MAX_ATTEMPTS,
   decisionBadgeTone,
-  formatDreamAction,
   formatDreamDecision,
   formatDreamRisk,
   formatDreamStatus,
@@ -35,9 +35,9 @@ interface PollingState {
 
 const STAGE_LABEL: Record<Stage, string> = {
   all: '全部阶段',
-  light: 'Light · 扫描与去重',
-  rem: 'REM · 聚类蒸馏 + 原文核验',
-  deep: 'Deep · 污点/OpenClaw 门控 · 遗忘',
+  light: '去重与关联',
+  rem: '归纳与核对',
+  deep: '记忆整理',
 };
 
 function renderInlineBold(line: string) {
@@ -63,14 +63,6 @@ function DiaryBlocks({ text }: { text: string }) {
       })}
     </div>
   );
-}
-
-function stateEntries(val: unknown): Array<[string, string]> {
-  if (!val || typeof val !== 'object') return [];
-  return Object.entries(val as Record<string, unknown>).map(([k, v]) => [
-    k,
-    typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v),
-  ]);
 }
 
 export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
@@ -130,7 +122,9 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           latestSeenRunRef.current = cloned.run;
         }
         setDream(cloned);
-        setExcluded(new Set());
+        setExcluded(prev => new Set(cloned?.proposals?.filter(
+          p => p.decision === 'pending' && prev.has(p.proposal_id)
+        ).map(p => p.proposal_id)));
         setConfirm(null);
         setRawDiary(null);
       } catch (e) {
@@ -168,9 +162,14 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
   );
 
   const reviewable = useMemo(() => proposals.filter((p) => p.decision === 'pending'), [proposals]);
-  const gatedCount = overview?.gatedCount ?? 0;
-  const approvedCount = reviewable.filter((p) => !excluded.has(p.proposal_id)).length;
-  const excludedCount = reviewable.filter((p) => excluded.has(p.proposal_id)).length;
+  const plan = planDecision(reviewable, excluded);
+  const hasModelDrafts = reviewable.some(p => p.action_type === 'upsert_mental_model');
+  const entireList = stage === 'all' && view === 'proposals';
+  const decisionDetails = confirm && confirm !== 'trigger' ? reviewable.map(p => {
+    const item = previewProposal(p);
+    const subject = item.title || item.body;
+    return `${excluded.has(p.proposal_id) ? '驳回' : '采纳'} · ${item.action}　${subject.slice(0, 60)}${subject.length > 60 ? '…' : ''}`;
+  }) : [];
 
   const toggleExclude = (id: string) => {
     setExcluded((prev) => {
@@ -318,29 +317,29 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       return;
     }
 
-    if (!dream || !overview?.canReview) return;
+    if (!dream || !overview?.canReview || !entireList || kind !== plan.action || busy || loading) return;
     cancelPolling();
     const gen = ++decideGenRef.current;
     const targetRunId = dream.run.dream_run_id;
-    const excludeList = Array.from(excluded);
     setBusy(true);
     try {
-      await ctx.source.decideDream(targetRunId, kind, excludeList);
+      await ctx.source.decideDream(targetRunId, kind, plan.ids);
       if (gen !== decideGenRef.current) return;
       setNotice(
         kind === 'reject'
           ? '已整轮驳回本轮提案，记忆库未发生修改。'
           : kind === 'partial_accept'
-            ? `已提交部分批准决策（应用 ${approvedCount} 条，排除 ${excludedCount} 条），单事务落库生效。`
-            : `已提交全部批准决策（应用 ${reviewable.length} 条待审提案），单事务落库生效。`
+            ? `本轮已采纳 ${plan.count} 条，驳回 ${plan.ids.length} 条。`
+            : `已采纳本轮全部 ${reviewable.length} 条提案。`
       );
-      await load(runIdQuery.trim() || targetRunId, {
+      await load(targetRunId, {
         preserveNotice: true,
         updateLatest: !runIdQuery.trim(),
       });
       if (gen === decideGenRef.current) setConfirm(null);
     } catch (e) {
       if (gen !== decideGenRef.current) return;
+      setConfirm(null);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       if (gen === decideGenRef.current) setBusy(false);
@@ -360,28 +359,21 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
     <div className="dream-room">
       <header className="dream-head">
         <div>
-          <div className="eyebrow">夜间整理 · Light → REM → Deep · 离线只读 Diff 审阅</div>
-          <h1>今夜的梦，醒来之后由你拍板</h1>
+          <h1>梦境审阅</h1>
           {dream && overview && (
             <div className="dream-meta">
               <span className={`badge ${runTone}`.trim()}>{formatDreamStatus(dream.run.status)}</span>
-              <code>{dream.run.dream_run_id}</code>
-              <span>窗口 {formatDreamWindow(dream.run.watermark_from, dream.run.watermark_to)}</span>
               {hasRealTimestamp(dream.run.started_at) && (
                 <span>生成 {formatDreamTimestamp(dream.run.started_at)}</span>
               )}
               {hasRealTimestamp(dream.run.decided_at) && (
                 <span>裁决 {formatDreamTimestamp(dream.run.decided_at)}</span>
               )}
-              <span className="chip">
-                待审 {overview.pendingCount}/{overview.totalProposals}
-              </span>
-              <span className="chip">证据 {overview.totalEvidenceCount} 条</span>
             </div>
           )}
         </div>
         <div className="dream-actions">
-          <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading}>
+          <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading || busy}>
             刷新
           </button>
           <button
@@ -405,7 +397,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
               }
             }}
           >
-            {rawDiary !== null ? '收起日记资源' : 'latest-diary 资源'}
+            {rawDiary !== null ? '收起日记资源' : '最新日记原文'}
           </button>
           <button
             type="button"
@@ -413,40 +405,44 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
             onClick={() => setConfirm('trigger')}
             disabled={busy || isIncognito}
           >
-            入队一次做梦
+            发起做梦
           </button>
         </div>
       </header>
 
-      <form
-        className="dream-lookup"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void load(runIdQuery);
-        }}
-      >
-        <input
-          value={runIdQuery}
-          onChange={(e) => setRunIdQuery(e.target.value)}
-          placeholder="按 dream_run_id 检索历史做梦运行（留空即取最新）"
-          aria-label="按 dream_run_id 检索"
-        />
-        <button type="submit" className="btn-ghost" disabled={loading}>
-          查询运行
-        </button>
-        {runIdQuery && (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setRunIdQuery('');
-              void load('');
-            }}
-          >
-            回到最新
+      <details className="dream-history">
+        <summary>查看运行编号与历史梦境</summary>
+        {dream && <p>本轮编号 <code>{dream.run.dream_run_id}</code>　整理范围 {formatDreamWindow(dream.run.watermark_from, dream.run.watermark_to)}</p>}
+        <form
+          className="dream-lookup"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void load(runIdQuery);
+          }}
+        >
+          <input
+            value={runIdQuery}
+            onChange={(e) => setRunIdQuery(e.target.value)}
+            placeholder="输入运行编号，留空查看最新一轮"
+            aria-label="按 dream_run_id 检索"
+          />
+          <button type="submit" className="btn-ghost" disabled={loading}>
+            查询运行
           </button>
-        )}
-      </form>
+          {runIdQuery && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setRunIdQuery('');
+                void load('');
+              }}
+            >
+              回到最新
+            </button>
+          )}
+        </form>
+      </details>
 
       {rawDiary !== null && <pre className="res-inline">{rawDiary}</pre>}
 
@@ -500,29 +496,40 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           <p>
             {isWorkRestricted || isIncognito
               ? '当前处于工作 / 无痕模式，dream_inspect 与个人日记被 MemDrift 边界自动屏蔽。'
-              : '还没有生成做梦运行记录，或数据库尚处于初始状态（记忆库未发生做梦修改）。你可以点右上角「入队一次做梦」手动触发。'}
+              : '还没有生成做梦运行记录，或数据库尚处于初始状态（记忆库未发生做梦修改）。你可以点右上角「发起做梦」手动触发。'}
           </p>
         </div>
       ) : (
         <>
-          <div className="panel" role="status">
-            <div className="dream-meta">
-              <span
-                className={
-                  overview.modificationTone === 'applied'
-                    ? 'badge ok'
-                    : overview.modificationTone === 'rolled_back'
-                      ? 'badge red'
-                      : 'badge'
-                }
-              >
-                {overview.hasAppliedChanges ? '记忆库已修改' : '记忆库未修改'}
-              </span>
-              <strong>{overview.modificationHeadline}</strong>
-              <span className="small">{overview.modificationDetail}</span>
+          {overview.canReview ? (
+            <p className="dream-instructions">
+              <strong>待审 {overview.pendingCount} 条</strong>　
+              {hasModelDrafts
+                ? '心智模型会作为日后回答的参考。请核对要点有没有误解原意、漏掉条件。'
+                : '请核对下面的变更是否符合你的意图。'}
+              提交时只采纳勾选项，未勾选的会被驳回。
+              {overview.autoAppliedCount > 0 && `另有 ${overview.autoAppliedCount} 条已自动应用。`}
+              {overview.gatedCount > 0 && `另有 ${overview.gatedCount} 条已拦截，不参与审批。`}
+            </p>
+          ) : (
+            <div className="panel" role="status">
+              <div className="dream-meta">
+                <span
+                  className={
+                    overview.modificationTone === 'applied'
+                      ? 'badge ok'
+                      : overview.modificationTone === 'rolled_back'
+                        ? 'badge red'
+                        : 'badge'
+                  }
+                >
+                  {overview.hasAppliedChanges ? '记忆库已修改' : '记忆库未修改'}
+                </span>
+                <strong>{overview.modificationHeadline}</strong>
+                <span className="small">{overview.modificationDetail}</span>
+              </div>
             </div>
-          </div>
-
+          )}
           <div className="stage-bar" role="tablist" aria-label="做梦三阶段筛选">
             {(['all', 'light', 'rem', 'deep'] as Stage[]).map((s) => (
               <button
@@ -531,7 +538,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                 role="tab"
                 aria-selected={stage === s}
                 className={stage === s ? 'on' : ''}
-                onClick={() => setStage(s)}
+                onClick={() => { setStage(s); setView('proposals'); }}
               >
                 <span>{STAGE_LABEL[s]}</span>
                 <b>{counts[s]}</b>
@@ -540,37 +547,15 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           </div>
 
           <div className="dream-spread">
-            <article className="diary-sheet">
-              <header className="diary-head">
-                <div>
-                  <span className="mono">DREAMS.md</span>
-                  <h2>梦境日记</h2>
-                </div>
-                <span className="human-only-badge">仅限人类阅读 · 严禁注入 LLM</span>
-              </header>
-              {dream.narrative_diary ? (
-                <DiaryBlocks text={dream.narrative_diary} />
-              ) : (
-                <p className="small">本次做梦未生成叙事日记。</p>
-              )}
-              <footer className="diary-foot">
-                Deep 阶段结构性剔除 <code>external_untrusted</code> 与 <code>system_runtime</code> 污点记忆；OpenClaw 六维门控默认要求综合分 ≥ 0.78、召回 ≥ 3 次、独立查询 ≥ 2 次。
-              </footer>
-            </article>
-
             <section className="proposals-pane">
               <div className="panel-h">
-                <span>
-                  待审提案 · dream_proposals ({filtered.length}
-                  {stage !== 'all' ? ` / 共 ${proposals.length}` : ''} · 待审 {overview.pendingCount} · 证据{' '}
-                  {overview.totalEvidenceCount})
-                </span>
+                <span>{view === 'diff' ? '整轮差异' : `变更提案（${filtered.length}）`}</span>
                 <div className="seg">
                   <button type="button" className={view === 'proposals' ? 'on' : ''} onClick={() => setView('proposals')}>
                     提案卡片
                   </button>
-                  <button type="button" className={view === 'diff' ? 'on' : ''} onClick={() => setView('diff')}>
-                    Unified Diff
+                  <button type="button" className={view === 'diff' ? 'on' : ''} onClick={() => { setView('diff'); setStage('all'); }}>
+                    原始差异
                   </button>
                 </div>
               </div>
@@ -623,6 +608,8 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                       key={p.proposal_id}
                       p={p}
                       canReview={overview.canReview}
+                      rolledBack={dream.run.status === 'rolled_back'}
+                      disabled={busy || !!confirm || !!polling}
                       excluded={excluded.has(p.proposal_id)}
                       onToggle={() => toggleExclude(p.proposal_id)}
                     />
@@ -630,77 +617,62 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                 </div>
               )}
 
-              {overview.isReviewableStatus && (
+              {overview.canReview && (
                 <div className="decision-wrap">
-                  {overview.canReview ? (
-                    <div className="decision-bar">
-                      <span className="mono">
-                        待审 <b>{overview.pendingCount}</b> · 批准 <b>{approvedCount}</b> · 排除 <b>{excludedCount}</b>
-                        {gatedCount > 0 && (
-                          <>
-                            {' '}
-                            · 门控拦截 <b>{gatedCount}</b>
-                          </>
-                        )}
-                      </span>
+                  <div className="decision-bar">
+                    <span aria-live="polite">
+                      整轮将采纳 <b>{plan.count}</b> 条，驳回 <b>{plan.ids.length}</b> 条
+                    </span>
+                    {entireList ? (
                       <div className="decision-btns">
-                        <button type="button" className="btn-ghost" onClick={() => setConfirm('reject')} disabled={busy}>
-                          整轮驳回
+                        <button
+                          type="button" className="btn-ghost" disabled={busy || !!confirm || !!polling}
+                          onClick={() => setExcluded(new Set(plan.ids.length ? [] : reviewable.map(p => p.proposal_id)))}
+                        >
+                          {plan.ids.length ? '全选' : '取消全选'}
                         </button>
                         <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={() => setConfirm('partial_accept')}
-                          disabled={busy || excludedCount === 0 || approvedCount === 0}
-                          title={
-                            excludedCount === 0
-                              ? '先在上方排除至少 1 条提案以启用部分批准'
-                              : approvedCount === 0
-                                ? '所有待审提案均已排除，请至少保留 1 条或直接点「整轮驳回」'
-                                : undefined
-                          }
+                          type="button" className={plan.count ? 'btn-ink' : 'btn-seal'}
+                          onClick={() => setConfirm(plan.action)} disabled={busy || !!confirm || !!polling}
                         >
-                          部分批准
-                        </button>
-                        <button type="button" className="btn-ink" onClick={() => setConfirm('accept')} disabled={busy}>
-                          全部批准
+                          {plan.label}
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="decision-bar">
-                      <span className="mono">
-                        待审 <b>0</b> · 本轮无可审阅提案，无需审批，记忆库未发生修改。
-                      </span>
-                    </div>
-                  )}
+                    ) : (
+                      <button type="button" className="btn-ghost" onClick={() => { setStage('all'); setView('proposals'); }}>
+                        返回全部提案核对并提交
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
               <ConfirmDialog
-                open={Boolean(confirm && confirm !== 'trigger')}
+                open={confirm === plan.action && entireList}
                 danger={confirm === 'reject'}
                 busy={busy}
-                title={
-                  confirm === 'accept'
-                    ? '确认全部批准做梦提案'
-                    : confirm === 'partial_accept'
-                      ? '确认部分批准做梦提案'
-                      : '确认驳回本轮做梦提案'
-                }
-                summary={
-                  confirm === 'accept'
-                    ? `将批准全部 ${reviewable.length} 条待审提案${gatedCount > 0 ? `（门控拦截的 ${gatedCount} 条不会晋升）` : ''}。`
-                    : confirm === 'partial_accept'
-                      ? `将批准 ${approvedCount} 条，排除 ${excludedCount} 条。`
-                      : '将驳回本轮全部待审提案，记忆库保持原样。'
-                }
-                details={['需人类管理员权限 PAVO_ADMIN_API_KEY。', '若需回滚可执行 pavo dream rollback <dream-run-id>。']}
-                confirmLabel="确认执行"
+                title="确认本轮审阅结果"
+                summary={plan.summary}
+                details={decisionDetails}
+                confirmLabel={plan.label}
                 onConfirm={() => confirm && confirm !== 'trigger' && void execute(confirm)}
                 onCancel={() => setConfirm(null)}
               />
             </section>
+            <article className="diary-sheet">
+              <header className="diary-head">
+                <div>
+                  <span className="mono">DREAMS.md</span>
+                  <h2>梦境日记</h2>
+                </div>
+                <span className="human-only-badge">仅供你阅读</span>
+              </header>
+              {dream.narrative_diary ? (
+                <DiaryBlocks text={dream.narrative_diary} />
+              ) : (
+                <p className="small">本次做梦未生成叙事日记。</p>
+              )}
+            </article>
           </div>
         </>
       )}
@@ -711,14 +683,17 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
 function ProposalCard(props: {
   p: DreamProposalView;
   canReview: boolean;
+  rolledBack: boolean;
+  disabled: boolean;
   excluded: boolean;
   onToggle: () => void;
 }) {
   const { p, canReview, excluded, onToggle } = props;
   const isGated = p.decision === 'gated';
-  const before = stateEntries(p.before_state);
-  const after = stateEntries(p.after_state);
-  const evidence = summarizeProposalEvidence(p);
+  const item = previewProposal(p);
+  const pending = canReview && p.decision === 'pending';
+  const applied = !props.rolledBack && (p.decision === 'accepted' || p.decision === 'auto_applied');
+  const [showRaw, setShowRaw] = useState(false);
   const patterns = p.phase === 'rem' ? (p.after_state as { patterns?: Observation[] } | null)?.patterns : undefined;
   const showPatterns =
     Array.isArray(patterns) &&
@@ -737,54 +712,53 @@ function ProposalCard(props: {
     <article className={`proposal-card ${isGated ? 'gated' : ''} ${excluded ? 'excluded' : ''}`}>
       <header className="pc-head">
         <div className="pc-tags">
-          <span className={`phase-pill p-${p.phase}`}>{p.phase.toUpperCase()}</span>
-          <b>{formatDreamAction(p.action_type)}</b>
-          <code>{p.target_table}</code>
-          <span className={`risk ${isHighRiskLevel(p.risk_level) ? 'r-high' : `r-${p.risk_level}`}`}>
-            {formatDreamRisk(p.risk_level)}
-          </span>
-          <span className="chip mute">{formatEvidenceLabel(evidence)}</span>
-          {canReview && p.decision === 'pending' && <span className="badge">待审阅</span>}
+          <b>{item.action}</b>
+          {item.scope && <span>{item.scope}</span>}
+          {isHighRiskLevel(p.risk_level) && <span className="risk r-high">{formatDreamRisk(p.risk_level)}</span>}
         </div>
         {isGated ? (
           <span className="gated-stamp">门控拦截 · 未通过</span>
-        ) : canReview && p.decision === 'pending' ? (
-          <button type="button" className={`pick-btn ${excluded ? 'off' : 'on'}`} onClick={onToggle}>
-            {excluded ? '✕ 本轮排除' : '✓ 纳入批准'}
+        ) : pending ? (
+          <button type="button" aria-pressed={!excluded} disabled={props.disabled} aria-label={`采纳${item.action} ${item.title || item.body.slice(0, 32)}`} className={`pick-btn ${excluded ? 'off' : 'on'}`} onClick={onToggle}>
+            {excluded ? '将驳回' : '✓ 已勾选'}
           </button>
         ) : (
-          <span className={`badge ${decisionTone}`.trim()}>{formatDreamDecision(p.decision)}</span>
+          <span className={`badge ${decisionTone}`.trim()}>{props.rolledBack && p.decision === 'accepted' ? '已回滚' : formatDreamDecision(p.decision)}</span>
         )}
       </header>
 
-      <div className="pc-diff">
-        {before.map(([k, v]) => (
-          <div key={`b-${k}`} className="pc-kv del">
-            <span>− {k}</span>
-            <p>{v}</p>
-          </div>
-        ))}
-        {after
-          .filter(([key]) => !showPatterns || key !== 'patterns')
-          .map(([k, v]) => (
-            <div key={`a-${k}`} className="pc-kv add">
-              <span>+ {k}</span>
-              <p>{v}</p>
-            </div>
-          ))}
+      <div className="pc-preview">
+        <p className="pc-effect">
+          {pending ? (item.isModel ? '采纳后写入' : '采纳后') : applied ? '已采纳内容' : '提案内容'}
+          {item.effect && ' · ' + item.effect}
+        </p>
+        {item.title && <h3>{item.title}</h3>}
+        {item.body && item.isModel ? modelLines(item.body, item.title).map(({ heading, content }, index) =>
+          heading ? <h4 key={index}>{content}</h4> : <p key={index}>{content}</p>
+        ) : <p>{item.body || '缺少可预览的正文，请先核对技术详情。'}</p>}
       </div>
-
-      {showPatterns && <Observations items={patterns} />}
-      {(() => {
-        const quotes = (p.evidence_quotes ?? []).filter((q) => typeof q === 'string' && q.trim().length > 0);
-        return quotes.length > 0 ? (
-          <div className="pc-quotes">
-            {quotes.map((q, i) => (
-              <span key={i}>「{q}」</span>
-            ))}
-          </div>
-        ) : null;
-      })()}
+      <div className="pc-sources">
+        {item.previous && (
+          <details>
+            <summary>原版本{item.previousTitle && item.previousTitle !== item.title && ' · ' + item.previousTitle}</summary>
+            <p>{item.previous}</p>
+          </details>
+        )}
+        {(item.quotes.length > 0 || showPatterns) && (
+          <details>
+            <summary>查看依据{item.quotes.length > 0 && `（${item.quotes.length} 条引文）`}</summary>
+            {item.quotes.map((q, i) => <blockquote key={i}>{q}</blockquote>)}
+            {showPatterns && <Observations items={patterns} />}
+          </details>
+        )}
+        <details onToggle={event => setShowRaw(event.currentTarget.open)}>
+          <summary>技术详情</summary>
+          {showRaw && <>
+            <p>{formatEvidenceLabel(summarizeProposalEvidence(p))}</p>
+            <pre>{JSON.stringify(p, null, 2)}</pre>
+          </>}
+        </details>
+      </div>
     </article>
   );
 }
