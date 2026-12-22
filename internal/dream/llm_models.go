@@ -37,23 +37,30 @@ var synthesisHTTPClient = &http.Client{
 }
 
 type dailyInputItem struct {
-	Ref        string      `json:"ref"`
-	Kind       string      `json:"kind"` // turn, episode, event, edge
-	ID         uuid.UUID   `json:"-"`
-	SessionID  string      `json:"-"`
-	TurnIDs    []uuid.UUID `json:"-"`
-	Role       string      `json:"role,omitempty"`
-	OccurredAt string      `json:"occurred_at"`
-	Text       string      `json:"text"`
+	at          time.Time
+	Exchange    string      `json:"exchange,omitempty"`
+	PreviousRef string      `json:"previous_reply_ref,omitempty"`
+	Ref         string      `json:"ref"`
+	Kind        string      `json:"kind"` // turn, episode, event, edge
+	ID          uuid.UUID   `json:"-"`
+	SessionID   string      `json:"-"`
+	TurnIDs     []uuid.UUID `json:"-"`
+	Role        string      `json:"role,omitempty"`
+	OccurredAt  string      `json:"occurred_at"`
+	Text        string      `json:"text"`
 }
 
 type existingModelBrief struct {
-	TopicSlug string `json:"topic_slug"`
-	Title     string `json:"title"`
-	Preview   string `json:"preview"`
+	sessions     []string
+	originalSlug string
+	TopicSlug    string `json:"topic_slug"`
+	Title        string `json:"title"`
+	Preview      string `json:"preview"`
 }
 
 type dailyScopeInput struct {
+	stream    string
+	Mask      string               `json:"mask,omitempty"`
 	Scope     string               `json:"scope_domain"`
 	DateLabel string               `json:"date"`
 	Items     []dailyInputItem     `json:"items"`
@@ -70,6 +77,8 @@ type synthesizedModelDraft struct {
 }
 
 type resolvedModelDraft struct {
+	Contexts      []quoteContext
+	stream        string
 	Scope         string
 	Slug          string
 	Title         string
@@ -157,6 +166,9 @@ func (e *Engine) prepareLLMSynthesis(ctx context.Context, tenant string, w windo
 		slog.Warn("dream daily input collection failed", "err", err)
 		return out
 	}
+	// Preserve the original per-domain review limit. Take the first proposal
+	// from each conversation before taking a second one from any of them.
+	batches := make(map[string][][]resolvedModelDraft)
 	for _, sc := range inputs {
 		drafts, dropped, err := llm.synthesizeModels(ctx, sc)
 		out.Dropped += dropped
@@ -166,7 +178,21 @@ func (e *Engine) prepareLLMSynthesis(ctx context.Context, tenant string, w windo
 			continue
 		}
 		if len(drafts) > 0 {
-			out.ByScope[sc.Scope] = drafts
+			batches[sc.Scope] = append(batches[sc.Scope], drafts)
+		}
+	}
+	for scope, groups := range batches {
+		for i := 0; i < maxModelsPerScope; i++ {
+			for _, group := range groups {
+				if i >= len(group) {
+					continue
+				}
+				if len(out.ByScope[scope]) >= maxModelsPerScope {
+					out.Dropped++
+					continue
+				}
+				out.ByScope[scope] = append(out.ByScope[scope], group[i])
+			}
 		}
 	}
 	return out
@@ -207,7 +233,7 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 		if sc, ok := byScope[scope]; ok {
 			return sc
 		}
-		sc := &dailyScopeInput{Scope: scope, DateLabel: dateLabel, byRef: make(map[string]dailyInputItem)}
+		sc := &dailyScopeInput{Scope: scope, DateLabel: dateLabel}
 		byScope[scope] = sc
 		return sc
 	}
@@ -247,6 +273,8 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 		}
 		rlen := utf8.RuneCountInString(clean)
 		if scopeTurnBudget[tr.Scope]+rlen > maxScopeTurnRunes {
+			// Do not bridge omitted messages by filling the budget with older short turns.
+			scopeTurnBudget[tr.Scope] = maxScopeTurnRunes
 			continue
 		}
 		tr.Text = clean
@@ -260,12 +288,11 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 			ref := fmt.Sprintf("T%d", i+1)
 			item := dailyInputItem{
 				Ref: ref, Kind: "turn", ID: tr.ID, SessionID: tr.Session,
-				TurnIDs: []uuid.UUID{tr.ID}, Role: tr.Role,
+				TurnIDs: []uuid.UUID{tr.ID}, Role: tr.Role, at: tr.At,
 				OccurredAt: tr.At.In(time.Local).Format("2006-01-02 15:04"),
 				Text:       tr.Text,
 			}
 			sc.Items = append(sc.Items, item)
-			sc.byRef[ref] = item
 		}
 	}
 
@@ -313,7 +340,6 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 			Text: clean,
 		}
 		sc.Items = append(sc.Items, item)
-		sc.byRef[ref] = item
 	}
 
 	// 3. Experience events.
@@ -347,7 +373,6 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 			Text: clean,
 		}
 		sc.Items = append(sc.Items, item)
-		sc.byRef[ref] = item
 	}
 
 	// 4. Verified KG edges.
@@ -386,7 +411,6 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 			Text: clean,
 		}
 		sc.Items = append(sc.Items, item)
-		sc.byRef[ref] = item
 	}
 
 	if len(byScope) == 0 {
@@ -400,7 +424,7 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 	}
 	slices.Sort(scopes)
 
-	modelRows, err := tx.Query(ctx, `SELECT scope_domain, topic_slug, title, markdown_content
+	modelRows, err := tx.Query(ctx, `SELECT scope_domain, topic_slug, title, markdown_content,evidence_session_ids
 		FROM mental_models
 		WHERE tenant_id = $1 AND scope_domain = ANY($2::text[])
 		ORDER BY updated_at DESC, model_page_id DESC`, tenant, scopes)
@@ -409,6 +433,7 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 	}
 	type modelRec struct {
 		Scope, Slug, Title, MD string
+		Sessions               []string
 	}
 	models, err := pgx.CollectRows(modelRows, pgx.RowToStructByPos[modelRec])
 	if err != nil {
@@ -420,15 +445,49 @@ func (e *Engine) collectDailyScopeInputs(ctx context.Context, tenant string, w w
 			continue
 		}
 		sc.Existing = append(sc.Existing, existingModelBrief{
-			TopicSlug: m.Slug,
-			Title:     sanitizeDreamText(m.Title),
-			Preview:   truncateRunes(sanitizeDreamText(m.MD), 320),
+			TopicSlug: m.Slug, sessions: m.Sessions,
+			Title:   sanitizeDreamText(m.Title),
+			Preview: truncateRunes(sanitizeDreamText(m.MD), 320),
 		})
 	}
 
 	out := make([]dailyScopeInput, 0, len(scopes))
 	for _, s := range scopes {
-		out = append(out, *byScope[s])
+		sc := byScope[s]
+		// A derived record can include turn IDs from another source. Do not
+		// trust its primary session alone when the underlying turns disagree.
+		var lineage []uuid.UUID
+		for _, item := range sc.Items {
+			if item.Kind != "turn" {
+				lineage = append(lineage, item.TurnIDs...)
+			}
+		}
+		if len(lineage) > 0 {
+			rows, err := tx.Query(ctx, `SELECT turn_id,session_id FROM conversation_turns WHERE tenant_id=$1 AND turn_id=ANY($2::uuid[])`, tenant, lineage)
+			if err != nil {
+				return nil, err
+			}
+			streams := make(map[uuid.UUID]string)
+			var id uuid.UUID
+			var session string
+			_, err = pgx.ForEachRow(rows, []any{&id, &session}, func() error { streams[id] = streamOf(session); return nil })
+			if err != nil {
+				return nil, err
+			}
+			sc.Items = slices.DeleteFunc(sc.Items, func(item dailyInputItem) bool {
+				if item.Kind == "turn" {
+					return false
+				}
+				stream := streamOf(item.SessionID)
+				for _, id := range item.TurnIDs {
+					if actual, found := streams[id]; found && actual != stream {
+						return true
+					}
+				}
+				return false
+			})
+		}
+		out = append(out, splitDialogueInputs(*sc)...)
 	}
 	return out, nil
 }
@@ -443,7 +502,8 @@ const synthesisSystemPrompt = `现在进行夜间记忆整理（Dream REM）。�
 4. 每条提案给出 2–6 条凝练、自足、脱离原对话也能看懂的中文要点 points（包含背景/决策/结论/注意点）。严禁编造输入中不存在的事实。
 5. source_refs 必须至少包含 1 个来自输入 items 的 ref 编号（如 ["M1","E2","T3"]），只引用真正支撑该提案的编号。
 6. evidence_quotes 给出 1–3 条来自对应 source_refs 的逐字连续原文，不能引用旧记忆。
-7. 只输出合法 JSON，格式严格为：
+7. 如有 mask，本批只代表用户和这一位对话者的交流。exchange 标识一问一答，previous_reply_ref 指用户发言之前最近的助手回复。结合前文判断附和、反驳、假设及条件。助手的建议不能当成用户的观点，用户针对一句话的回应不能扩展成普遍偏好。保留必要语境，缺少上下文、指代不明时跳过。每条提案必须引用用户发言 T*，evidence_quotes 只能摘录这些用户原话。
+8. 只输出合法 JSON，格式严格为：
 {"models":[{"topic_slug":"...","title":"...","points":["...","..."],"source_refs":["M1","T2"],"evidence_quotes":["..."]}]}`
 
 func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) ([]resolvedModelDraft, int, error) {
@@ -471,7 +531,7 @@ func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) (
 		seenKinds[key] = len(topics)
 		topics = append(topics, truncateRunes(item.Text, 30))
 	}
-	req := memory.BackgroundRequest{ExcludeIDs: excludeIDs, Tenant: l.tenant, Scope: input.Scope, Model: l.model, Query: strings.Join(topics, " ")}
+	req := memory.BackgroundRequest{ShellOnly: input.Mask != "", ExcludeIDs: excludeIDs, Tenant: l.tenant, Scope: input.Scope, Model: l.model, Query: strings.Join(topics, " ")}
 	raw, err := memory.CompleteWithMemory(ctx, l.background, req, synthesisSystemPrompt, string(payloadBytes), func(system, user string) (string, error) {
 		return l.doChat(ctx, synthesisHTTPClient, system, user, 2000, true)
 	})
@@ -535,6 +595,10 @@ func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) (
 				sessions = append(sessions, item.SessionID)
 			}
 			turns = append(turns, item.TurnIDs...)
+			if prev, ok := input.byRef[item.PreviousRef]; ok {
+				sessions = append(sessions, prev.SessionID)
+				turns = append(turns, prev.TurnIDs...)
+			}
 			switch item.Kind {
 			case "episode":
 				episodes = append(episodes, item.ID)
@@ -550,23 +614,37 @@ func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) (
 		}
 
 		slug := normalizeTopicSlug(d.TopicSlug, title)
+		if input.stream != "" {
+			// Reuse a legacy page only after the brief passed the same-stream check.
+			idx := slices.IndexFunc(input.Existing, func(m existingModelBrief) bool { return m.TopicSlug == slug && m.originalSlug != "" })
+			if idx >= 0 {
+				slug = input.Existing[idx].originalSlug
+			} else {
+				slug = topicPrefix(input.stream) + slug
+			}
+		}
 		if seenSlugs[slug] {
 			dropped++
 			continue
 		}
-		seenSlugs[slug] = true
+		var contexts []quoteContext
 
 		quotes := make([]quoteRef, 0, len(d.EvidenceQuotes))
 		for _, q := range d.EvidenceQuotes {
 			clean := truncateRunes(sanitizeDreamText(q), 300)
-			if clean != "" {
-				for ref := range seenRef {
-					if strings.Contains(input.byRef[ref].Text, clean) {
-						quotes = append(quotes, quoteRef{Text: clean})
-						break
-					}
-				}
+			if clean == "" {
+				continue
 			}
+			item, ok := input.quotedItem(clean, seenRef)
+			if !ok {
+				continue
+			}
+			ref := quoteRef{Text: clean}
+			if item.Kind == "turn" {
+				ref.TurnID = item.ID
+			}
+			quotes = append(quotes, ref)
+			contexts = append(contexts, quoteContext{Text: clean, Role: item.Role, Mask: input.Mask, Previous: truncateRunes(input.byRef[item.PreviousRef].Text, 240)})
 			if len(quotes) >= 5 {
 				break
 			}
@@ -576,6 +654,7 @@ func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) (
 			dropped++
 			continue
 		}
+		seenSlugs[slug] = true
 		sessions, turns = normalizeLineage(sessions, turns)
 		episodes = compactUUIDs(episodes)
 		events = compactUUIDs(events)
@@ -589,6 +668,8 @@ func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) (
 
 		out = append(out, resolvedModelDraft{
 			Scope:         input.Scope,
+			Contexts:      contexts,
+			stream:        input.stream,
 			Slug:          slug,
 			Title:         title,
 			Markdown:      md.String(),
@@ -663,7 +744,7 @@ func stageSynthesizedModels(ctx context.Context, tx pgx.Tx, d stageData, pre pre
 					Turns:       draft.Turns,
 					Episodes:    draft.Episodes,
 					Events:      draft.Events,
-					Quotes:      draft.Quotes,
+					Quotes:      draft.Quotes, QuoteContexts: draft.Contexts,
 				},
 			}
 
@@ -676,7 +757,7 @@ func stageSynthesizedModels(ctx context.Context, tx pgx.Tx, d stageData, pre pre
 				})
 				continue
 			}
-			if prior.WatermarkTs.Time.After(d.watermark) {
+			if !sameStream(prior.EvidenceSessionIds, draft.stream) || prior.WatermarkTs.Time.After(d.watermark) {
 				dropped++
 				continue
 			}

@@ -41,7 +41,7 @@ func (e *runtimeExtractor) background(compiler *persona.Compiler, mem *memory.Se
 			return bg, denied
 		}
 		bg.Shell = p.CompactModelText
-		if r.Query == "" {
+		if r.ShellOnly || r.Query == "" {
 			return bg, nil
 		}
 		packet, err := mem.RecallBackground(ctx, core.RecallRequest{

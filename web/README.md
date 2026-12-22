@@ -2,18 +2,19 @@
 
 本目录为 VitaCore 的个人记忆、人格与共享知识档案库界面（Vite + React + TypeScript），通过 Go 后端挂载的 `/healthz`、`/mcp`（及 `/mcp/legacy`）与人类管理员专属的 `/admin/api/*` 接入。打开后输入运行期 `PAVO_ADMIN_API_KEY` 或 `PAVO_MEMORY_API_KEY`（或经 Cloudflare Access 自动登录）连接本机 `pavo` 实时数据。
 
-## 七个房间、独立密匣与诊断抽屉
+## 八个房间、独立密匣与诊断抽屉
 
 | 路径 | 房间 | 对应能力与 MCP 接口 |
 | --- | --- | --- |
 | `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与 MemDrift 屏蔽、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-mode` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
 | `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
 | `#/time` | **02 时间** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
-| `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 会按域读取当天全部干净输入归纳心智模型提案 |
+| `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与需管理员二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 按域归纳心智模型，QQ 假面对话按来源分别整理 |
 | `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
 | `#/canon` | **05 宪法** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为全部 37 个工具与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
 | `#/archive` | **06 档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
-| `/vault/` | **07 密匣** | [浏览器加密、独立解锁、备份、受控使用](../docs/VAULT.md) |
+| `#/models` | **07 心智模型** | 搜索、查看对话来源与历史版本、修正内容、置顶或取消置顶。按 `#/models?run=<dream_run_id>` 查看本轮写入结果。 |
+| `/vault/` | **08 密匣** | [浏览器加密、独立解锁、备份、受控使用](../docs/VAULT.md) |
 | 顶栏右侧 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手与 32/37 工具权限态检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
 
 ## 回忆与复盘
@@ -23,6 +24,10 @@
 - **回忆 → 待审队列**：选择「复盘并尝试暂存提案」并确认后，符合条件的结果才会进入队列。采纳时重新核对证据，若已变更，请驳回过时草稿并重新复盘。采纳后可在提案卡查看独立模型的资源 URI，不会覆盖同名模型或自动置顶。
 
 ## 梦境审阅
+
+采纳心智模型后，点「查看写入结果」查看本轮写入的页面。页面按当前状态展示，点击「查看来源梦境」核对原提案。驳回项不会写入，已回滚的版本也不会留在列表。没有结果时请确认是否处于工作或无痕情境。
+
+「心智模型」列出可见范围内的所有页面，支持按标题、正文和假面名搜索。「时间 → 简报置顶」只显示进入简报的页面。修正或置顶会增加版本号并保留旧内容，再次整轮回滚原梦境时会触发后续修改保护。遇到版本冲突，请复制要保留的修改，取消编辑并刷新后再核对。
 
 打开「梦」先读提案卡片。心智模型会将标题与正文保存为后续回答可参考的主题页。核对是否误解原意或遗漏适用条件，更新已有页面时展开「原版本」对照。「查看依据」列出相关引文与跨会话观察，来源轮次编号不同于召回事件编号。日记仅供人阅读。其他提案会说明要验证的事实、适用的规则、要降低优先级或归档的记忆、共同出现次数的变化。
 

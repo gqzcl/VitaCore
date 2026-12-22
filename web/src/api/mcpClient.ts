@@ -1,5 +1,7 @@
 import {
   type AdminMemoriesSnapshot,
+  type ManagedModel,
+  type ModelEdit,
   type AdminTimelinePage,
   type ExtractionConfig,
   type ExtractionEdit,
@@ -440,6 +442,21 @@ export class VitaCoreMcpClient {
       { method: 'PUT', body: JSON.stringify(payload) },
       options
     );
+  }
+
+  getModels(mode: string, tenant?: string, run?: string) {
+    const query = new URLSearchParams({ mode });
+    if (tenant) query.set('tenant_id', tenant);
+    if (run) query.set('dream_run_id', run);
+    return this.adminJson<{ items: ManagedModel[] }>(`/admin/api/mental-models?${query}`, { method: 'GET' });
+  }
+
+  editModel(edit: ModelEdit, mode: string, tenant?: string) {
+    const query = new URLSearchParams({ mode });
+    if (tenant) query.set('tenant_id', tenant);
+    return this.adminJson<{ ok: boolean }>(`/admin/api/mental-models?${query}`, {
+      method: 'PUT', body: JSON.stringify(edit),
+    });
   }
 
   async getAdminMemories(

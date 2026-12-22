@@ -74,7 +74,7 @@ func stageSummaries(ctx context.Context, tx pgx.Tx, run sqlcgen.DreamRun) ([]pro
 	var result []proposal
 	for len(entries) > 0 {
 		n := 1
-		for n < len(entries) && n < 8 && entries[n].Scope == entries[0].Scope && entries[n].At.In(time.Local).Format(time.DateOnly) == entries[0].At.In(time.Local).Format(time.DateOnly) {
+		for n < len(entries) && n < 8 && entries[n].Scope == entries[0].Scope && streamOf(entries[n].Session) == streamOf(entries[0].Session) && entries[n].At.In(time.Local).Format(time.DateOnly) == entries[0].At.In(time.Local).Format(time.DateOnly) {
 			n++
 		}
 		change := summaryDraft(entries[:n])

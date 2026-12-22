@@ -186,6 +186,25 @@ export interface MentalModelPage {
   updated_at: string;
 }
 
+export interface ModelRevision extends Pick<MentalModelPage,
+  'title' | 'markdown_content' | 'version_no' | 'is_pinned_briefing' | 'updated_at'> {
+  origin: 'dream' | 'admin' | 'prior';
+  dream_run_id?: string | null;
+}
+
+export interface ManagedModel extends MentalModelPage, ModelRevision {
+  masks: string[];
+  history: ModelRevision[];
+}
+
+export interface ModelEdit {
+  model_page_id: string;
+  expected_version: number;
+  title?: string;
+  markdown_content?: string;
+  is_pinned_briefing?: boolean;
+}
+
 export interface MemoryBriefing {
   tenant_id: string;
   active_scopes: string[] | null;
@@ -238,6 +257,7 @@ export interface GraphQueryResult {
 }
 
 export interface DreamProposalView {
+  source_masks?: string[];
   proposal_id: string;
   phase: string;
   action_type: string;

@@ -268,7 +268,15 @@ func (e *Engine) applyProposal(ctx context.Context, tx pgx.Tx, q *sqlcgen.Querie
 	case &rule:
 		key.ID, err = e.applyRule(ctx, tx, q, tenant, key.ID, rule, embeddingModel, vector)
 	case &model:
+		if key.ID != uuid.Nil {
+			if err := store.SaveModelVersion(ctx, tx, tenant, key.ID, "prior", nil); err != nil {
+				return nil, err
+			}
+		}
 		key.ID, err = applyModel(ctx, tx, q, tenant, key.ID, watermark, change.Before, model)
+		if err == nil {
+			err = store.SaveModelVersion(ctx, tx, tenant, key.ID, "dream", &p.DreamRunID)
+		}
 	case &pair:
 		err = applyPair(ctx, tx, tenant, change.Before != nil, pair)
 	}
@@ -719,6 +727,9 @@ func restoreRow(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant strin
 			tenant, key.ID, prior.Sessions, prior.Turns, prior.Recurrence)
 		return err
 	case modelsTable:
+		if _, err := tx.Exec(ctx, `DELETE FROM mental_model_versions WHERE model_page_id=$1 AND version_no>($2::jsonb->>'version_no')::int`, key.ID, snap.Before); err != nil {
+			return err
+		}
 		// UpsertMentalModel increments version_no and sets updated_at. Exact
 		// rollback restores both values as well as the page content.
 		_, err := tx.Exec(ctx, `UPDATE mental_models t SET title = prior.title, markdown_content = prior.markdown_content,

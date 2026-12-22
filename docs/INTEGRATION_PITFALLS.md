@@ -64,7 +64,7 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 
 ## 独立管理域名与 Cloudflare Access
 
-管理台使用专用域名和独立反代端口。MCP 和密匣原有域名继续拒绝管理路径。部署参考 [管理台反代示例](../deploy/admin-relay.nginx.example)。
+管理台使用专用域名和独立反代端口。MCP 和密匣原有域名继续拒绝管理路径。部署参考 [管理台反代示例](../deploy/admin-relay.nginx.example)。升级现有管理域名时，记得同步白名单中的 `/admin/api/mental-models`，以便网页和手机端读取与修改心智模型。只在管理域名放行，保留原有 Access 校验。
 
 1. 先在 Cloudflare Access 新建 Self-hosted 应用，覆盖整个管理域名，不填路径。只选 GitHub 登录。Allow 策略同时要求 GitHub 登录方式和所有者邮箱，按策略 ID 核实，避免同名策略混用。不要添加仅邮箱或 Everyone 的放行规则。
 2. 保持 pavo 监听回环，配置不同的强随机管理员密钥和记忆密钥。向原有 `PAVO_ALLOWED_ORIGINS` 追加精确 HTTPS 管理来源。配置 `PAVO_ACCESS_TEAM`（团队短名）、`PAVO_ACCESS_AUDIENCE`（该管理应用的 64 位 AUD）、`PAVO_ACCESS_ORIGIN`（例如 `https://vitacore.example.org`，无尾斜杠）并重启网关。该应用放行的每个用户都会获得管理员权限，不得与访客或普通 MCP 客户端共享策略。

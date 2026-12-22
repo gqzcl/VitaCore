@@ -20,12 +20,13 @@ import { isDreamHour } from './lib/voice';
 import { ArchiveRoom } from './rooms/ArchiveRoom';
 import { CanonRoom } from './rooms/CanonRoom';
 import { CoreRoom } from './rooms/CoreRoom';
+import { ModelsRoom } from './rooms/ModelsRoom';
 import { DreamRoom } from './rooms/DreamRoom';
 import { GraveyardRoom } from './rooms/GraveyardRoom';
 import { RecallRoom } from './rooms/RecallRoom';
 import { TimeRoom } from './rooms/TimeRoom';
 
-export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive';
+export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive' | 'models';
 export type CanonTab = 'masks' | 'overview' | 'persona' | 'tools' | 'oauth';
 export type RecallTab = 'recall' | 'reflect' | 'stream' | 'pending';
 
@@ -43,6 +44,7 @@ const ROOMS: { id: RoomId; n: string; zh: string; en: string }[] = [
   { id: 'graveyard', n: '04', zh: '墓园', en: 'Dead ends' },
   { id: 'canon', n: '05', zh: '假面', en: 'Masks' },
   { id: 'archive', n: '06', zh: '档案', en: 'Archive' },
+  { id: 'models', n: '07', zh: '心智模型', en: 'Models' },
 ];
 
 export interface ArchiveIntent {
@@ -90,7 +92,7 @@ const EMPTY_CAPS: McpCapabilities = {
 };
 
 function roomFromHash(): RoomId {
-  const h = window.location.hash.replace(/^#\/?/, '') as RoomId;
+  const h = window.location.hash.replace(/^#\/?/, '').split('?')[0] as RoomId;
   return ROOMS.some((r) => r.id === h) ? h : 'core';
 }
 
@@ -113,6 +115,7 @@ export default function App() {
     [client, tenantOverride]
   );
 
+  const [hash, setHash] = useState(window.location.hash);
   const [room, setRoom] = useState<RoomId>(roomFromHash);
   const [mode, setMode] = useState<PersonaMode>('casual_chat');
   const [persona, setPersona] = useState<PersonaContext | null>(null);
@@ -140,7 +143,7 @@ export default function App() {
   const [coreTick, setCoreTick] = useState(0);
 
   useEffect(() => {
-    const onHash = () => setRoom(roomFromHash());
+    const onHash = () => { setHash(window.location.hash); setRoom(roomFromHash()); };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -156,6 +159,11 @@ export default function App() {
       clearInterval(timer);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+    document.querySelector('.rooms a.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [hash]);
 
   const updateThemePref = useCallback((next: ThemePref) => {
     setThemePref(next);
@@ -393,7 +401,7 @@ export default function App() {
                 <span className="rz">{r.zh}</span>
               </a>
             ))}
-            <a href="/vault/"><span className="rn">07</span><span className="rz">密匣</span></a>
+            <a href="/vault/"><span className="rn">08</span><span className="rz">密匣</span></a>
           </nav>
           <div className="top-right">
             <button
@@ -473,7 +481,8 @@ export default function App() {
             {room === 'core' && <CoreRoom ctx={ctx} />}
             {room === 'recall' && <RecallRoom key={tenantOverride} ctx={ctx} />}
             {room === 'time' && <TimeRoom ctx={ctx} />}
-            {room === 'dream' && <DreamRoom ctx={ctx} />}
+            {room === 'dream' && <DreamRoom key={hash} ctx={ctx} />}
+            {room === 'models' && <ModelsRoom key={hash + ctx.mode} ctx={ctx} />}
             {room === 'graveyard' && <GraveyardRoom ctx={ctx} />}
             {room === 'canon' && <CanonRoom ctx={ctx} />}
             {room === 'archive' && <ArchiveRoom ctx={ctx} />}

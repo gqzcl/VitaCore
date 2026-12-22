@@ -50,3 +50,15 @@ test('one action matches the selected pending proposals only', () => {
   assert.match(partial.summary, /驳回未勾选的 1 条/);
   assert.equal(planDecision(pending, new Set(['one', 'two'])).action, 'reject');
 });
+
+test('show masked dialogue context separately from the literal user quotation', () => {
+  const item = previewProposal({ ...proposal, source_masks: ['hakimi'],
+    after_state: { ...proposal.after_state, evidence: { quote_contexts: [
+      { mask: 'hakimi', previous_reply: '是否打开？', role: 'user', text: '引文' },
+    ] } },
+  });
+  assert.deepEqual(item.sources, ['哈基米']);
+  assert.deepEqual(item.quotes, ['引文']);
+  assert.deepEqual(item.quoteDetails, ['哈基米 上一条回复\n是否打开？\n\n你　引文']);
+  assert.deepEqual(previewProposal({ ...proposal, source_masks: ['hakimi', 'dafeiyu'] }).sources, ['哈基米', '大肥鱼']);
+});

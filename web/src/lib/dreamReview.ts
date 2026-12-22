@@ -13,6 +13,19 @@ function text(value: unknown) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+export function maskLabel(id: string) {
+  switch (id) {
+    case 'hakimi': return '哈基米';
+    case 'dafeiyu': return '大肥鱼';
+    case 'vita': return '薇塔';
+    default: return id;
+  }
+}
+
+export function modelScope(scope: string) {
+  return Object.hasOwn(domains, scope) ? domains[scope] : scope;
+}
+
 export function previewProposal(p: DreamProposalView) {
   const before = record(p.before_state);
   const after = record(p.after_state);
@@ -23,6 +36,15 @@ export function previewProposal(p: DreamProposalView) {
     ...(Array.isArray(p.evidence_quotes) ? p.evidence_quotes.map(text) : []),
     ...refs.map(ref => text(record(ref).text)),
   ].filter(Boolean))];
+  const contexts = Array.isArray(evidence.quote_contexts) ? evidence.quote_contexts.map(record) : [];
+  const sources = (p.source_masks ?? []).map(maskLabel);
+  const quoteDetails = quotes.map(quote => {
+    const context = contexts.find(c => c.text === quote);
+    if (!context) return quote;
+    const speaker = context.role === 'user' ? '你' : context.role === 'assistant' ? maskLabel(text(context.mask)) || '助手' : '记录摘录';
+    const previous = text(context.previous_reply);
+    return (previous ? `${maskLabel(text(context.mask)) || '助手'} 上一条回复\n${previous}\n\n` : '') + speaker + '　' + quote;
+  });
   const existing = Boolean(p.target_id || Object.keys(before).length);
   let action = '其他变更';
   let title = '';
@@ -78,9 +100,9 @@ export function previewProposal(p: DreamProposalView) {
   }
 
   return {
-    action, title, body, previous, effect, quotes,
+    action, title, body, previous, effect, quotes, quoteDetails, sources,
     previousTitle: text(before.title),
-    scope: Object.hasOwn(domains, scope) ? domains[scope] : scope,
+    scope: modelScope(scope),
     isModel: p.action_type === 'upsert_mental_model',
   };
 }

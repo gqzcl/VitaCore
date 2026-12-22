@@ -718,6 +718,18 @@ type MentalModel struct {
 	EvidenceTurnIds    []uuid.UUID        `json:"evidence_turn_ids"`
 }
 
+type MentalModelVersion struct {
+	RevisionID       uuid.UUID          `json:"revision_id"`
+	ModelPageID      uuid.UUID          `json:"model_page_id"`
+	VersionNo        int32              `json:"version_no"`
+	Title            string             `json:"title"`
+	MarkdownContent  string             `json:"markdown_content"`
+	IsPinnedBriefing bool               `json:"is_pinned_briefing"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	Origin           string             `json:"origin"`
+	DreamRunID       pgtype.UUID        `json:"dream_run_id"`
+}
+
 type ModelCalibrationPatch struct {
 	PatchID           uuid.UUID          `json:"patch_id"`
 	ModelFamily       string             `json:"model_family"`

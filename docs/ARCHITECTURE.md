@@ -94,9 +94,11 @@
    - 检索工作和项目经历时，中文问句中的多词英文名称也可完整匹配原文，避免长摘要稀释整句相似度。仍按原问句检查是否提及该经历，并沿用域与时间过滤。
 2. **夜间三阶段“做梦”（Light → REM → Deep）**：
    - **Light**：扫描交互会话（排除 `cron`/`heartbeat`/`subagent`），近邻去重与更新共现矩阵；
-   - **REM**：动态复用管理页「记忆抽取」配置的 LLM（`runtime_settings` `extraction.v1`，不再读 `PAVO_DREAM_*` 环境变量）：事务外按域读取当天全部干净输入（对话轮次、情景记忆、经历、事实边与已有模型索引）并脱敏后归纳生成精炼心智模型提案（支持审核时校验引用与遗忘级联擦除），同时保留 L3 规则/死胡同与 L1 候选边原文引证核验（未配置 LLM 时回退本地模板）；
+   - **REM**：动态复用管理页「记忆抽取」配置的 LLM（`runtime_settings` `extraction.v1`，不再读 `PAVO_DREAM_*` 环境变量）：事务外按域分批读取当天的干净输入（对话轮次、情景记忆、经历、事实边与已有模型索引）并脱敏后归纳生成精炼心智模型提案（支持审核时校验引用与遗忘级联擦除），同时保留 L3 规则/死胡同与 L1 候选边原文引证核验（未配置 LLM 时回退本地模板）；
    - **Deep**：结构性污点门控硬剔除 `external_untrusted`/`system_runtime`；OpenClaw 六维加权门控（默认 `minScore >= 0.78, minRecall >= 3, minUniqueQueries >= 2`）；心智模型守卫（`maxPriorEntryLossFraction <= 0.25`，失败最多重写 3 次）；执行加权艾宾浩斯遗忘；输出 `DREAMS.md` 人类日记（严禁注入 LLM）与 Unified Diff 停驻 `dream_proposals` 等待人类 `accept / partial_accept / reject / rollback`。
    - **管理员预览**由 `web/src/lib/dreamReview.ts` 根据 `dream_inspect` 的结构化结果生成。心智模型展示 `after_state.title` 和 `markdown_content`，引文与旧版分列。已有经验规则验证时保留原文，事实和情景的正文取自 `before_state`。审阅只针对本轮 `pending` 项，`partial_accept` 将排除项标为 `rejected`。服务端仍在事务内重新校验证据与快照，界面预览不写入记忆。
+   - **QQ 对话分组**按受信会话格式提取假面、插件与空间，去掉单次事件摘要。每组单独调用 REM，排除其他组和混合来源的已有页面。使用同组唯一的用户原话作为引文，保存对应轮次与上文血缘。新主题以来源摘要区分，同域各组轮流取提案，合计最多 3 条。无 LLM 时的观察、规则分组和独立摘要也区分来源。详见 [假面](MASKS.md)。
+   - **心智模型管理**仅通过管理员通道 `/admin/api/mental-models` 访问。GET 支持 `tenant_id`、`mode`、`dream_run_id`，返回 `items`，含当前页面、`masks`、来源梦境和降序 `history`。PUT 接收 `model_page_id`、`expected_version` 以及要修改的 `title`、`markdown_content` 或 `is_pinned_briefing`。读写取当前与请求情境可见域的交集。版本过期或墓碑阻止写入时返回 409。迁移 0020 按仍存在的页面 ID 与实际采纳快照回填来源。审批、手动修改和回滚与版本表在同一事务内完成。来源遗忘删除页面时级联删除历史。
 3. **四大工程坑闭环**：
    - 防投毒（Memory Defense + 不可变 Provenance + 污点硬隔离）
    - 防跟踪狂与 MemDrift（`<explicit_facts>` / `<subconscious_context>` 双通道 + `work_*` 域硬剥离 `personal_life`）
@@ -110,7 +112,7 @@
 抽取、成果复核、Dream REM 在调用已启用的模型前，通过进程内的 `BackgroundReader` 读取 VitaCore。网关和 Worker 可独立重启。每次读取都重新解析租户当前激活的 L0 版本、默认情境与隔离策略。未同步人格时沿用启动时的仓库快照。后台没有修改 L0、切换情境或裁决提案的工具。模型只收到业务文本，无法指定租户、域、工具名或凭据。
 
 - Worker 根据来源限定单域。无痕、域不允许或工作隔离下的私人材料不能通过此入口发给模型。先校验范围再排序，沿用 MCP 的混合召回、显式披露、失效和纠正过滤。后台读取不会增加用户召回计数或改变遗忘权重。
-- 静态前缀使用模型对应的精简人格与任务说明。用户消息尾部的 `<vitacore_ephemeral>` 最多约 1,500 token，包含脱敏后的显式记忆、经历、规则、失败经验及心智模型。静默线索、密匣、待审内容、梦境日记不作为背景。REM 排除当日输入中已选中的同 ID 记忆。
+- 静态前缀使用模型对应的精简人格与任务说明。用户消息尾部的 `<vitacore_ephemeral>` 最多约 1,500 token，包含脱敏后的显式记忆、经历、规则、失败经验及心智模型。静默线索、密匣、待审内容、梦境日记不作为背景。REM 排除当日输入中已选中的同 ID 记忆。QQ 假面批次只读取精简人格，不注入全域动态背景或允许二次检索。
 - 首轮自动按主题检索。需要消歧时，模型可单独返回 `{"recall_query":"主题短语"}`。服务端仅使用查询文本，最多 160 字，重新校验权限，替换旧背景后再请求一次最终 JSON。补查允许取一份匹配同域和当前版本的档案摘要。每次读取限时 200 ms，召回失败可只带人格。权限无法确认时不发送该域的请求。测试抽取仍使用虚构数据，日记润色只发送分类计数。
 - 旧背景只供理解和查重。事实仍须匹配本轮用户原文，复核须选本轮答复中的候选行。REM 的每个提案至少要有一条能在所引当日材料中逐字找到的引文。旧背景没有可引用的编号。自然语言归纳仍需人审。
 - REM 在暂存和审批时都核验事实边。主动写入且没有来源轮次的边，须在提案已列明的同租户、同域、同会话中找到内容与信任来源一致、仍生效且可主动提及的独立情景记忆。带轮次的边仍逐一核验原始轮次。此路径仅适用于 LLM 归纳的心智模型，不能用来晋升图谱或规则。
@@ -160,7 +162,7 @@
 
 1. **L0 人格投影与补丁（只读副本）**：`persona_revisions`、`style_anchors`、`model_calibration_patches`（`0001`）。
 2. **对话与情景状态**：`conversation_turns`、`memory_episodes`（`0001`, `0002`, `0004`）；迁移 `0008` 保留历史表 `proxy_bypass_fingerprints`（应用层已停止读写，仅保持迁移连续性）。
-3. **L1 双时态图谱与心智模型**：`kg_predicate_registry`、`kg_entities`、`kg_entity_aliases`、`kg_entity_cooccurrences`、`kg_edges`、`mental_models`（`0001–0004`, `0008` 补充 `evidence_session_ids` / `evidence_turn_ids`）。
+3. **L1 双时态图谱与心智模型**：`kg_predicate_registry`、`kg_entities`、`kg_entity_aliases`、`kg_entity_cooccurrences`、`kg_edges`、`mental_model_versions`（`0020`）、`mental_models`（`0001–0004`, `0008` 补充 `evidence_session_ids` / `evidence_turn_ids`）。
 4. **L3 规则、墓地、墓碑与遗忘**：`experience_rules`、`memory_tombstones`、`forgotten_sessions`、`memory_edit_proposals`（`0001`, `0003`）。
 5. **异步队列、离线做梦与审计**：`memory_jobs`、`dream_runs`、`dream_proposals`（`0008` 补充直接血缘列）、`retrieval_audit_logs`（`0001`, `0003`, `0004`）。
 6. **分类知识档案库 (`kb`)**：`kb_categories`、`kb_records`、`kb_record_versions`、`kb_record_entries`、`kb_write_proposals`、`kb_code_aliases`、`kb_record_links`（`0005–0007`）。

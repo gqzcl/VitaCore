@@ -54,13 +54,14 @@ type pairChange struct {
 }
 
 type evidence struct {
-	SummaryDigest string      `json:"summary_digest,omitempty"`
-	Synthesized   bool        `json:"synthesized,omitempty"`
-	Scope         string      `json:"scope_domain"`
-	Turns         []uuid.UUID `json:"turn_ids"`
-	Quotes        []quoteRef  `json:"quote_refs"`
-	Episodes      []uuid.UUID `json:"episode_ids,omitempty"`
-	Events        []uuid.UUID `json:"event_ids,omitempty"`
+	QuoteContexts []quoteContext `json:"quote_contexts,omitempty"`
+	SummaryDigest string         `json:"summary_digest,omitempty"`
+	Synthesized   bool           `json:"synthesized,omitempty"`
+	Scope         string         `json:"scope_domain"`
+	Turns         []uuid.UUID    `json:"turn_ids"`
+	Quotes        []quoteRef     `json:"quote_refs"`
+	Episodes      []uuid.UUID    `json:"episode_ids,omitempty"`
+	Events        []uuid.UUID    `json:"event_ids,omitempty"`
 }
 
 type stageData struct {

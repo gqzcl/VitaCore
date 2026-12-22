@@ -15,7 +15,7 @@ import (
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
-type topicKey struct{ scope, theme string }
+type topicKey struct{ scope, theme, stream string }
 
 type observation struct {
 	quoteRef
@@ -118,7 +118,7 @@ func (d stageData) observations() (map[topicKey][]observation, int) {
 			if theme == "" {
 				continue
 			}
-			key := topicKey{ep.ScopeDomain, theme}
+			key := topicKey{ep.ScopeDomain, theme, streamOf(d.byTurn[ref.TurnID].SessionID)}
 			groups[key] = append(groups[key], observation{ref, ep})
 			added++
 		}
@@ -149,7 +149,7 @@ func (d stageData) observations() (map[topicKey][]observation, int) {
 				continue
 			}
 			if theme := keyword(sentence); theme != "" {
-				key := topicKey{turn.ScopeDomain, theme}
+				key := topicKey{turn.ScopeDomain, theme, streamOf(turn.SessionID)}
 				groups[key] = append(groups[key], observation{quoteRef{turn.TurnID, sentence}, nil})
 			}
 		}
@@ -225,6 +225,9 @@ func (e *Engine) rem(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, d stage
 	keys := slices.SortedFunc(maps.Keys(groups), func(a, b topicKey) int {
 		if order := strings.Compare(a.scope, b.scope); order != 0 {
 			return order
+		}
+		if a.stream != b.stream {
+			return strings.Compare(a.stream, b.stream)
 		}
 		return strings.Compare(a.theme, b.theme)
 	})
@@ -364,7 +367,7 @@ func tombstonedTexts(ctx context.Context, tx pgx.Tx, tenant, scope string, texts
 }
 
 func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev evidence, models map[topicKey]sqlcgen.MentalModel) (proposal, bool, error) {
-	slug := strings.ReplaceAll(key.theme, " ", "-")
+	slug := topicPrefix(key.stream) + strings.ReplaceAll(key.theme, " ", "-")
 	change := modelChange{TopicSlug: slug, Title: key.theme, EdgeIDs: []uuid.UUID{}, Evidence: ev}
 	var draft strings.Builder
 	change.Patterns = observeModelPatterns(key.scope, ev.Quotes, d.byTurn)
@@ -390,6 +393,9 @@ func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev ev
 	change.Markdown = draft.String()
 	change.EvidenceCount = int32(len(ev.Quotes))
 	prior, exists := models[topicKey{scope: key.scope, theme: slug}]
+	if exists && !sameStream(prior.EvidenceSessionIds, key.stream) {
+		return proposal{}, false, nil
+	}
 	sessions, turns := quoteLineage(ev.Quotes, d.byTurn)
 	change.EvidenceSessionIDs, change.EvidenceTurnIDs = normalizeLineage(
 		append(sessions, prior.EvidenceSessionIds...), append(turns, prior.EvidenceTurnIds...),

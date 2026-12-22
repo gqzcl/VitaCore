@@ -15,6 +15,7 @@ import (
 type BackgroundRequest struct {
 	Tenant, Scope, Model, Query string
 	FollowUp                    bool
+	ShellOnly                   bool
 	ExcludeIDs                  map[string]bool
 }
 
@@ -99,7 +100,7 @@ func CompleteWithMemory(ctx context.Context, read BackgroundReader, req Backgrou
 			return "", err
 		}
 		prefix := cleanBackground(bg.Shell) + "\n" + backgroundInstructions + system
-		if !req.FollowUp {
+		if !req.FollowUp && !req.ShellOnly {
 			prefix += "\n仅当背景不足以辨认主题或判断重复时，可先仅返回 {\"recall_query\":\"项目名或关键短语\"} 补查一次。其余情况直接输出结果。"
 		}
 		raw, err := send(prefix, input+bg.tail(req))
@@ -117,7 +118,7 @@ func CompleteWithMemory(ctx context.Context, read BackgroundReader, req Backgrou
 		if json.Unmarshal([]byte(reply), &ask) != nil || strings.TrimSpace(ask.Query) == "" {
 			return raw, nil
 		}
-		if req.FollowUp {
+		if req.FollowUp || req.ShellOnly {
 			return "", errors.New("background lookup already used")
 		}
 		req.Query, req.FollowUp = ask.Query, true

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -215,7 +216,8 @@ func (e *Engine) inspect(ctx context.Context, tenant, id string, latestDiary, in
 	}
 	for _, p := range proposals {
 		view := core.DreamProposalView{
-			ProposalID: p.ProposalID.String(), Phase: p.Phase, ActionType: p.ActionType, RiskLevel: p.RiskLevel,
+			SourceMasks: memory.SourceMasks(p.EvidenceSessionIds),
+			ProposalID:  p.ProposalID.String(), Phase: p.Phase, ActionType: p.ActionType, RiskLevel: p.RiskLevel,
 			TargetTable: p.TargetTable, BeforeState: p.BeforeState, AfterState: p.AfterState, Decision: p.Decision,
 		}
 		if p.TargetID.Valid {

@@ -262,7 +262,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
               证据抽屉
             </button>
             <button type="button" role="tab" aria-selected={sideTab === 'models'} className={sideTab === 'models' ? 'on' : ''} onClick={() => setSideTab('models')}>
-              心智模型 ({models.length})
+              简报置顶 ({models.length})
             </button>
             <button type="button" role="tab" aria-selected={sideTab === 'gov'} className={sideTab === 'gov' ? 'on' : ''} onClick={() => setSideTab('gov')}>
               治理动作
@@ -329,8 +329,9 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
             )
           ) : (
             <div className="models-list">
+              <a className="link" href="#/models">查看全部心智模型 →</a>
               {models.length === 0 ? (
-                <p className="small">当前模态下无可见心智模型页。</p>
+                <p className="small">当前简报没有置顶的心智模型。</p>
               ) : (
                 models.map((mm) => (
                   <article key={mm.model_page_id} className="mm-card">

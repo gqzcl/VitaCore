@@ -340,6 +340,7 @@ type PersonaCompilerEx interface {
 
 // DreamProposalView exposes a staged dream proposal with human-readable diff context and quotes.
 type DreamProposalView struct {
+	SourceMasks    []string        `json:"source_masks,omitempty"`
 	ProposalID     string          `json:"proposal_id"`
 	Phase          string          `json:"phase"`
 	ActionType     string          `json:"action_type"`

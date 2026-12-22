@@ -112,6 +112,8 @@ func (a *App) adminAPIHandler() http.Handler {
 			a.handleExtraction(w, r)
 		case "/admin/api/mcp-tools":
 			a.handleAdminMCPTools(w, r)
+		case "/admin/api/mental-models":
+			a.handleAdminModels(w, r)
 		case "/admin/api/memories":
 			a.handleAdminMemories(w, r)
 		case "/admin/api/timeline":

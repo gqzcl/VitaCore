@@ -70,7 +70,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
   const [loading, setLoading] = useState(true);
   const [stage, setStage] = useState<Stage>('all');
   const [view, setView] = useState<'proposals' | 'diff'>('proposals');
-  const [runIdQuery, setRunIdQuery] = useState('');
+  const [runIdQuery, setRunIdQuery] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]).get('run') ?? '');
   const [winFrom, setWinFrom] = useState('');
   const [winTo, setWinTo] = useState('');
   const [rawDiary, setRawDiary] = useState<string | null>(null);
@@ -332,6 +332,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
             ? `本轮已采纳 ${plan.count} 条，驳回 ${plan.ids.length} 条。`
             : `已采纳本轮全部 ${reviewable.length} 条提案。`
       );
+      ctx.reloadCore();
       await load(targetRunId, {
         preserveNotice: true,
         updateLatest: !runIdQuery.trim(),
@@ -373,6 +374,9 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           )}
         </div>
         <div className="dream-actions">
+          {dream && overview?.hasAppliedChanges && proposals.some(p => p.action_type === 'upsert_mental_model' && ['accepted', 'auto_applied'].includes(p.decision))
+            ? <a className="btn-ghost" href={`#/models?run=${encodeURIComponent(dream.run.dream_run_id)}`}>查看写入结果</a>
+            : <a className="btn-ghost" href="#/models">心智模型</a>}
           <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading || busy}>
             刷新
           </button>
@@ -727,6 +731,9 @@ function ProposalCard(props: {
         )}
       </header>
 
+      {item.sources.length > 0 && <p className={item.sources.length > 1 ? 'model-warning' : 'small'}>
+        对话来源 · {item.sources.join('、')}{item.sources.length > 1 && '　涉及不同对话，请分开判断各自的语境。'}
+      </p>}
       <div className="pc-preview">
         <p className="pc-effect">
           {pending ? (item.isModel ? '采纳后写入' : '采纳后') : applied ? '已采纳内容' : '提案内容'}
@@ -747,7 +754,7 @@ function ProposalCard(props: {
         {(item.quotes.length > 0 || showPatterns) && (
           <details>
             <summary>查看依据{item.quotes.length > 0 && `（${item.quotes.length} 条引文）`}</summary>
-            {item.quotes.map((q, i) => <blockquote key={i}>{q}</blockquote>)}
+            {item.quoteDetails.map((q, i) => <blockquote key={i}>{q}</blockquote>)}
             {showPatterns && <Observations items={patterns} />}
           </details>
         )}
