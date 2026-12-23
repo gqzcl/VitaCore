@@ -45,6 +45,7 @@ var agentActions = map[string]actionSpec{
 
 	"memory_briefing":    {readTool, `{"topic":"部署"}`},
 	"check_dead_ends":    {readTool, `{"query":"迁移"}`},
+	"code_graph":         {readTool, `{"project":"VitaCore","op":"callers","symbol":"packRecall"}`},
 	"query_graph":        {readTool, `{"query_text":"VitaCore","max_depth":1}`},
 	"dream_inspect":      {readTool, `{}`},
 	"kb_list_categories": {readTool, `{}`},
@@ -147,7 +148,7 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "After recall, trace memory_timeline by anchor_id or query_graph by entity. Read memory_briefing for habit revisions. For KB versions use kb_record_history. See vitacore_guide(action).",
+		readTool:   "After recall, trace memory_timeline by anchor_id or query_graph by entity. Use code_graph for indexed callers and impact. Read memory_briefing for habit revisions. For KB versions use kb_record_history. See vitacore_guide(action).",
 		writeTool:  "Use vitacore_guide(action) before a grouped write. After kb_get_record, update with expected_version or append a dated entry. Also handles links between memories, habits, reflect_synthesis (read_only=true for analysis) and vault_request (no credentials).",
 		manageTool: "On request, change KB links, trash or restore a dossier, or roll back after kb_record_history. Check the receipt for pending review.",
 	} {

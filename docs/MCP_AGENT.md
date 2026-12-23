@@ -4,13 +4,15 @@
 
 凭据录入使用 [密匣](VAULT.md) 的 `vitacore_write({"action":"vault_request","params":{"operation":"add"}})`。将返回链接原样交给本人，不要代开、观察或填写。
 
+工作服务可选 [代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。
+
 ## 首次连接
 
 需要分析模型的工具选择时，可在服务端开启[独立 MCP 审计日志](MCP_AUDIT.md)。仓库默认关闭。HTTP 请求可用 `X-Pavo-No-Audit: true` 跳过本次记录，stdio 进程可显式设置空环境变量 `PAVO_MCP_AUDIT_PATH=`。隐身调用和密匣请求不记录。
 
 - 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 13 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。有代码或运维工具时用 `bootstrap_session({"has_work_tools":true})`，并在支持该字段的调用中持续传入。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表（末尾也会列出 Agent 可读的 MCP Resources：`kb://categories`、`kb://records/{code}`、`memory://graveyard/active`、`memory://mental-models/{slug}`、`vitacore://fs/{+path}`；需传 `has_work_tools` 或 `scopes` 筛选时仍优先调用对应工具，管理员专属的 `memory://dreams/latest-diary` 标为 `Audience: user`，不会向普通 Agent 推荐）。返回的 `content` 可直接阅读，`structuredContent.workflows` 按任务列出技能与操作，`routes` 把操作映射到实际工具名。
-- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 33 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 38 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
+- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 34 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 39 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
 ### 网页和移动端没有采集器时

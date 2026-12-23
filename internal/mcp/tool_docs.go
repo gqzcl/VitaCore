@@ -55,6 +55,12 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		WhenToUseZH:       "接续主题时读概况，具体细节用 recall_memory。调整习惯或试用前不带日期读取当前版本。",
 		ParamsSummaryZH:   "topic（主题关键词）、scopes（可选作用域）、mode（可选）",
 	},
+	"code_graph": {
+		TitleZH: "代码图谱查询", Group: "memory_read", AccessMode: "read",
+		FunctionSummaryZH: "只读查询授权项目 Git 版本中的代码符号、直接调用及两层依赖。",
+		WhenToUseZH:       "工作服务已发布索引时先核对提交，再查调用或影响范围。同名符号用 file 和限定名区分。",
+		ParamsSummaryZH:   "project、ref、commit、op（status/search/callers/callees/impact）、symbol、file、limit",
+	},
 	"query_graph": {
 		TitleZH:           "双时态知识图谱查询",
 		Group:             "memory_read",

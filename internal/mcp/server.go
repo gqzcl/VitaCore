@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vitacore/vitacore/internal/codegraph"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/mcpaudit"
@@ -22,6 +23,7 @@ type mcpTool = mcp.Tool
 // Dependencies supplies the services and server-owned trust tier for this transport.
 type Dependencies struct {
 	Config           config.Config
+	Graph            codegraph.Reader
 	Pool             *pgxpool.Pool
 	Memory           core.MemoryService
 	Persona          core.PersonaInspector
@@ -233,6 +235,10 @@ func NewServer(deps Dependencies) *Server {
 	s.registerTimeline()
 	s.registerKBTools()
 	s.registerVFS()
+	if s.deps.Graph == nil && deps.Config.CodeGraphDir != "" {
+		s.deps.Graph = codegraph.SQLite{Dir: deps.Config.CodeGraphDir, Tenant: s.tenantID()}
+	}
+	s.registerCodeGraph()
 	s.registerVault()
 	s.registerAgentCatalog()
 	s.registerResources()

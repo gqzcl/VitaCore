@@ -64,6 +64,7 @@ func main() {
 		newForgetCmd(loadCfg),
 		newKBCmd(loadCfg),
 		newFSCmd(loadCfg),
+		newCodeGraphCmd(loadCfg),
 	)
 
 	if err := rootCmd.Execute(); err != nil {

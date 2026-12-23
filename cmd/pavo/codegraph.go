@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/vitacore/vitacore/internal/codegraph"
+	"github.com/vitacore/vitacore/internal/config"
+)
+
+func newCodeGraphCmd(load func() config.Config) *cobra.Command {
+	var dir, repo, bin string
+	var rebuild bool
+	var q codegraph.Query
+	root := &cobra.Command{Use: "codegraph", Short: "构建或按版本查询本地 SQLite 代码图谱"}
+	f := root.PersistentFlags()
+	f.StringVar(&dir, "dir", "", "索引目录（默认 PAVO_CODEGRAPH_DIR 或用户缓存目录）")
+	f.StringVar(&q.Project, "project", "", "项目 ID")
+	f.StringVar(&q.Ref, "ref", codegraph.DefaultRef, "完整分支引用")
+	store := func() (codegraph.SQLite, error) {
+		cfg := load()
+		if dir == "" {
+			dir = cfg.CodeGraphDir
+		}
+		if dir == "" {
+			base, err := os.UserCacheDir()
+			if err != nil {
+				return codegraph.SQLite{}, err
+			}
+			dir = filepath.Join(base, "vitacore", "graphs")
+		}
+		abs, err := filepath.Abs(dir)
+		return codegraph.SQLite{Dir: abs, Tenant: cfg.TenantID}, err
+	}
+	index := &cobra.Command{Use: "index", Short: "从已提交的 Git 版本构建或更新索引", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		db, err := store()
+		if err != nil {
+			return err
+		}
+		ctx, stop := signalContext()
+		defer stop()
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		result, err := db.Index(ctx, repo, q.Project, q.Ref, bin, rebuild)
+		if err != nil {
+			return err
+		}
+		return printJSON(result)
+	}}
+	index.Flags().StringVar(&repo, "repo", ".", "Git 仓库目录")
+	index.Flags().StringVar(&bin, "spannercg", "spannercg", "SpannerCG "+codegraph.Version+" 可执行文件")
+	index.Flags().BoolVar(&rebuild, "rebuild", false, "跳过缓存并完整重建")
+	query := &cobra.Command{Use: "query status|search|callers|callees|impact [symbol]", Short: "按符号查询已发布索引", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
+		db, err := store()
+		if err != nil {
+			return err
+		}
+		q.Op = args[0]
+		if len(args) > 1 {
+			q.Symbol = args[1]
+		}
+		result, err := db.Query(cmd.Context(), q)
+		if err != nil {
+			return err
+		}
+		return printJSON(result)
+	}}
+	query.Flags().StringVar(&q.File, "file", "", "限定符号定义所在的仓库相对路径")
+	query.Flags().StringVar(&q.Commit, "commit", "", "预期的完整 Git SHA")
+	query.Flags().IntVar(&q.Limit, "limit", 12, "最多返回 1–50 项")
+	root.AddCommand(index, query)
+	return root
+}

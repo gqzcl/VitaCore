@@ -31,6 +31,7 @@ type Config struct {
 	ForceWorkMode            bool
 	PersonaRepoDir           string
 	SkillsDir                string
+	CodeGraphDir             string
 	MCPAuditPath             string
 	MCPAuditMaxSizeMB        int
 	MCPAuditMaxBackups       int
@@ -179,6 +180,7 @@ func Load() Config {
 		ForceWorkMode:            forceWorkMode,
 		PersonaRepoDir:           personaDir,
 		SkillsDir:                skillsDir,
+		CodeGraphDir:             getOptional("PAVO_CODEGRAPH_DIR", ""),
 		MCPAuditPath:             mcpAuditPath,
 		MCPAuditMaxSizeMB:        mcpAuditMaxSizeMB,
 		MCPAuditMaxBackups:       mcpAuditMaxBackups,

@@ -448,7 +448,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"update_memory":  {false, false},
 		"memory_forget":  {false, true},
 		"practice_trial": {false, false}, "set_practice": {false, false}, "memory_timeline": {true, false}, "link_memory": {false, false},
-		"memory_briefing": {true, false}, "query_graph": {true, false},
+		"memory_briefing": {true, false}, "query_graph": {true, false}, "code_graph": {true, false},
 		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
@@ -503,6 +503,8 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	want := map[string][]string{}
 	modeFields := map[string]bool{}
 	switch tool.Name {
+	case "code_graph":
+		want["op"] = []string{"status", "search", "callers", "callees", "impact"}
 	case "memory_fs":
 		modeFields["mode"] = true
 		want["op"] = []string{"ls", "read", "grep"}
@@ -845,8 +847,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 42 {
-		t.Fatalf("catalog.Tools = %d, want 42", len(catalog.Tools))
+	if len(catalog.Tools) != 43 {
+		t.Fatalf("catalog.Tools = %d, want 43", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

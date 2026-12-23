@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vitacore/vitacore/internal/codegraph"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/vault"
 )
@@ -70,6 +71,12 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 				return errors.New("anchor_id must be a node UUID from memory_timeline")
 			}
 		}
+	case "code_graph":
+		var q codegraph.Query
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return err
+		}
+		return q.Validate()
 	case "memory_fs":
 		var in memoryFSInput
 		if err := json.Unmarshal(raw, &in); err != nil {
