@@ -48,14 +48,10 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref, binary string, re
 	if err != nil {
 		return Result{}, err
 	}
-	existing := false
 	if !rebuild {
-		if old, err := s.Query(ctx, q); err == nil {
-			if old.Snapshot.Commit == sha {
-				old.State = "unchanged"
-				return old, nil
-			}
-			existing = true
+		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha {
+			old.State = "unchanged"
+			return old, nil
 		}
 	}
 	stage, err := os.MkdirTemp(s.Dir, ".build-")
@@ -72,38 +68,18 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref, binary string, re
 		return Result{}, err
 	}
 	tmpDB := filepath.Join(root, ".spannercg", "spannercg.db")
-	build := func(incremental bool) (Result, error) {
-		args := []string{"index", "--no-store-source", "--quiet"}
-		if incremental {
-			if err := os.Mkdir(filepath.Dir(tmpDB), 0700); err != nil {
-				return Result{}, err
-			}
-			if err := copyDatabase(dst, tmpDB); err != nil {
-				return Result{}, err
-			}
-			args = []string{"sync", "--no-store-source"}
-		}
-		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Dir = root
-		// Do not inherit Google credentials, Spanner bindings, Pavo keys,
-		// user configuration or NODE_OPTIONS from the operator.
-		cmd.Env = []string{"HOME=" + stage, "XDG_CONFIG_HOME=" + stage, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + stage, "CI=true"}
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return Result{}, fmt.Errorf("SpannerCG %s: %w", args[0], err)
-		}
-		meta := Snapshot{Project: project, Ref: ref, Commit: sha, Engine: Version, BuiltAt: time.Now().UTC().Format(time.RFC3339Nano)}
-		return runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "hashes": hashes})
+	// In 0.1.19 sync can resolve the same symbol differently depending on
+	// the previous graph. Build from scratch so results depend only on this tree.
+	cmd := exec.CommandContext(ctx, binary, "index", "--no-store-source", "--quiet")
+	cmd.Dir = root
+	// Keep credentials, machine Spanner bindings and NODE_OPTIONS out.
+	cmd.Env = []string{"HOME=" + stage, "XDG_CONFIG_HOME=" + stage, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + stage, "CI=true"}
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return Result{}, fmt.Errorf("SpannerCG index: %w", err)
 	}
-	result, err := build(existing)
-	if existing && err != nil && ctx.Err() == nil {
-		fmt.Fprintf(os.Stderr, "incremental graph rejected (%v), retrying full build\n", err)
-		if err = os.RemoveAll(filepath.Dir(tmpDB)); err != nil {
-			return Result{}, err
-		}
-		result, err = build(false)
-	}
+	meta := Snapshot{Project: project, Ref: ref, Commit: sha, Engine: Version, BuiltAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "hashes": hashes})
 	if err != nil {
 		return Result{}, err
 	}
@@ -117,20 +93,6 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref, binary string, re
 		return Result{}, err
 	}
 	return result, nil
-}
-
-func copyDatabase(src, dst string) error {
-	r, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	w, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(w, r)
-	return errors.Join(err, w.Close())
 }
 
 func source(path string) bool {
