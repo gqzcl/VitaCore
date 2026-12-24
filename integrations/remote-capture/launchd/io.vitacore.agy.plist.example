@@ -8,9 +8,11 @@
 	<string>Background</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/opt/homebrew/bin/python3</string>
-		<string>-I</string>
-		<string>/Users/alex/.local/lib/pavo/agy.py</string>
+		<string>/Users/alex/.local/bin/pavo</string>
+		<string>hook</string>
+		<string>antigravity</string>
+		<string>--remote-config</string>
+		<string>/Users/alex/.config/pavo/capture.json</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

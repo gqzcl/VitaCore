@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,8 +22,14 @@ import (
 
 func newCodexCaptureCmd() *cobra.Command {
 	var retry, check bool
-	var remotePath string
+	var remotePath, remoteDir string
 	cmd := &cobra.Command{Use: "codex", Short: "Capture opted-in Codex chat and project events", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if remoteDir != "" {
+			if !retry {
+				return errors.New("--remote-config-dir requires --retry")
+			}
+			return retryRemoteConfigDir(cmd.Context(), remoteDir)
+		}
 		var cfg config.Config
 		var remote *codexcapture.Remote
 		var chatRoot, projectRoot string
@@ -144,10 +152,100 @@ func newCodexCaptureCmd() *cobra.Command {
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(codexcapture.Output{})
 	}}
 	cmd.Flags().StringVar(&remotePath, "remote-config", "", "Private JSON file for HTTPS MCP capture instead of a local database")
+	cmd.Flags().StringVar(&remoteDir, "remote-config-dir", "", "Directory of remote JSON configs to retry with --retry")
 	cmd.Flags().BoolVar(&check, "check", false, "Check remote access and policy without sending a conversation")
 	cmd.Flags().BoolVar(&retry, "retry", false, "Retry local pending deliveries and expire old spool files")
 	cmd.MarkFlagsMutuallyExclusive("check", "retry")
+	cmd.MarkFlagsMutuallyExclusive("remote-config", "remote-config-dir")
+	cmd.MarkFlagsMutuallyExclusive("check", "remote-config-dir")
 	return cmd
+}
+
+func discoverRemoteConfigs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if names[i] == "capture.json" {
+			return true
+		}
+		if names[j] == "capture.json" {
+			return false
+		}
+		return names[i] < names[j]
+	})
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = filepath.Join(dir, name)
+	}
+	return paths, nil
+}
+
+func retryRemoteConfigDir(parent context.Context, dir string) error {
+	configs, err := discoverRemoteConfigs(dir)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	state := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(state) {
+		state = filepath.Join(home, ".local", "state")
+	}
+	var remaining int
+	var firstErr error
+	for _, path := range configs {
+		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+		remote, err := codexcapture.LoadRemote(path)
+		if err != nil {
+			cancel()
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		for index, base := range []string{remote.ChatRoot, remote.ProjectRoot} {
+			if !filepath.IsAbs(base) {
+				continue
+			}
+			store := codexcapture.Store{
+				Root:       base,
+				Project:    index == 1,
+				CaptureAll: remote.CaptureAll && index == 1,
+				Dir:        filepath.Join(state, "pavo", "codex", remote.QueueName(base)),
+			}
+			if store.Project {
+				store.Dir += "-work"
+			}
+			remote.Bind(ctx, &store)
+			left, err := store.Retry(ctx)
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			remaining += left
+		}
+		remote.Close()
+		cancel()
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	if remaining > 0 {
+		return fmt.Errorf("%d turns still pending", remaining)
+	}
+	return nil
 }
 
 func captureTarget(cfg config.Config, root string) [32]byte {

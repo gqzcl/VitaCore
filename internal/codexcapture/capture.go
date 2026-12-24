@@ -150,7 +150,7 @@ func isUnder(path, base string) bool {
 	return path == base || strings.HasPrefix(path, base+"/")
 }
 
-func isDeniedPath(resolved string) bool {
+func isDeniedPathWithHome(resolved, homeDir string) bool {
 	p := filepath.Clean(resolved)
 	if p == "/" || p == "." {
 		return true
@@ -164,17 +164,18 @@ func isDeniedPath(resolved string) bool {
 			return true
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		if rh, err := filepath.EvalSymlinks(home); err == nil {
-			home = rh
+	if homeDir != "" && filepath.IsAbs(homeDir) {
+		hRaw := filepath.Clean(homeDir)
+		hRes := hRaw
+		if rh, err := filepath.EvalSymlinks(hRaw); err == nil {
+			hRes = filepath.Clean(rh)
 		}
-		home = filepath.Clean(home)
 		for _, rel := range []string{
 			".ssh", ".gnupg", ".aws", ".kube", ".docker",
 			".password-store", ".config/pavo", ".config/vitacore-mobile",
 			"Library", ".Trash",
 		} {
-			if isUnder(p, filepath.Join(home, rel)) {
+			if isUnder(p, filepath.Join(hRaw, rel)) || isUnder(p, filepath.Join(hRes, rel)) {
 				return true
 			}
 		}
@@ -185,6 +186,14 @@ func isDeniedPath(resolved string) bool {
 		}
 	}
 	return false
+}
+
+func isDeniedPath(resolved string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	return isDeniedPathWithHome(resolved, home)
 }
 
 func isNoise(text string) bool {

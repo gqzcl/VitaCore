@@ -8,9 +8,12 @@
 	<string>Background</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/opt/homebrew/bin/python3</string>
-		<string>-I</string>
-		<string>/Users/alex/.local/lib/pavo/retry.py</string>
+		<string>/Users/alex/.local/bin/pavo</string>
+		<string>hook</string>
+		<string>codex</string>
+		<string>--remote-config-dir</string>
+		<string>/Users/alex/.config/pavo</string>
+		<string>--retry</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

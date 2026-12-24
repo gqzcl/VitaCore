@@ -35,14 +35,14 @@ chmod 600 "$HOME/.config/pavo/capture.json"
 - 可选 `"capture_all": true`：改为智能排除列表模式（默认采集所有非排除真实目录，跳过系统/临时目录、敏感目录以及 `.git`/`qq-cat-sandbox`），并静默过滤 Codex 内部自动建议噪声（`# Overview` / `Generate 0 to 3 hyperpersonalized suggestions...`）。使用该模式时建议配合 `integrations/remote-capture/`。
 - 启用前核对实际聊天工作目录。客户端其他 MCP 连接的模式和权限不会自动转交给钩子。不需要个人采集时，省略 `chat_root`。
 
-## macOS 远程自动采集模块（Codex + Antigravity）
+## macOS 远程自动采集模块（纯 Go · 零外部依赖）
 
-仓库内的 [`integrations/remote-capture/`](../integrations/remote-capture/README.md) 维护了完整的远程采集脚本、LaunchAgent 模板与测试：
+macOS 远程采集已完全收进 `pavo` 单二进制（`CGO_ENABLED=0`，使用纯 Go `modernc.org/sqlite` 读取 Antigravity 本地库，无需 Python）：
 
-- `route.py`：Codex Hooks 排除列表路由入口。
-- `agy.py`：Antigravity 游标式扫描器（支持无工作区会话与短轮次，自动跳过临时/敏感目录与子代理）。
-- `retry.py`：自动补投 `~/.config/pavo/*.json` 中的待投队列。
-- `install-macos.sh`：构建 macOS `pavo` 并通过软链接接入 `~/.local/lib/pavo/`，保持 Codex Hook 审批哈希不变。
+- Codex Hooks：`pavo hook codex --remote-config ~/.config/pavo/capture.json`
+- Antigravity 扫描：`pavo hook antigravity --remote-config ~/.config/pavo/capture.json`（支持无工作区会话与短轮次，自动跳过临时/敏感目录与子代理，状态 `~/.local/state/pavo/agy.json` `version: 2`）
+- 批量补投：`pavo hook codex --remote-config-dir ~/.config/pavo --retry`
+- 模板与安装脚本见 [`integrations/remote-capture/`](../integrations/remote-capture/README.md)。
 
 检查目录和服务端策略，不发送对话，不补投。
 

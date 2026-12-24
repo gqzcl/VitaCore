@@ -11,22 +11,20 @@ case "$ARCH" in
 esac
 
 BIN_DIR="$HOME/.local/bin"
-LIB_DIR="$HOME/.local/lib/pavo"
-mkdir -p "$BIN_DIR" "$LIB_DIR"
-chmod 700 "$LIB_DIR"
+mkdir -p "$BIN_DIR"
 
-echo "Building pavo for darwin/$GOARCH..."
+echo "Building pavo for darwin/$GOARCH (CGO_ENABLED=0)..."
 (
   cd "$REPO_ROOT"
   CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags="-s -w" -o "$BIN_DIR/pavo.tmp" ./cmd/pavo
 )
 chmod 700 "$BIN_DIR/pavo.tmp"
 mv "$BIN_DIR/pavo.tmp" "$BIN_DIR/pavo"
-ln -sfn "$BIN_DIR/pavo" "$BIN_DIR/pavo-mac"
 
-for name in route.py agy.py retry.py; do
-  ln -sfn "$SCRIPT_DIR/$name" "$LIB_DIR/$name"
-done
+# Clean up legacy pavo-mac symlink if present.
+if [[ -L "$BIN_DIR/pavo-mac" ]]; then
+  rm -f "$BIN_DIR/pavo-mac"
+fi
 
 UID_NUM="$(id -u)"
 for label in io.vitacore.agy io.vitacore.codex-retry; do
@@ -40,4 +38,4 @@ for label in io.vitacore.agy io.vitacore.codex-retry; do
   fi
 done
 
-echo "Installed pavo and linked remote-capture scripts from $SCRIPT_DIR"
+echo "Installed pure-Go pavo to $BIN_DIR/pavo"
