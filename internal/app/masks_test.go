@@ -45,10 +45,17 @@ func TestMaskDelivery(t *testing.T) {
 	if err = app.Persona.SetActiveDefaultMode("casual_chat"); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	dir = filepath.Join(dir, "vitacore-masks")
-	if err = os.Mkdir(dir, 0700); err != nil {
+	// UserConfigDir uses HOME on macOS and XDG_CONFIG_HOME on Linux.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("AppData", home)
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(configDir, "vitacore-masks")
+	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	input := maskInput{Account: "123456", Peer: "654321", Query: "月光样本校验"}
