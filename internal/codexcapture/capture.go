@@ -63,9 +63,10 @@ type Pair struct {
 }
 
 type Store struct {
-	Project   bool
-	Recall    func(context.Context, string, bool) (string, []string)
-	Root, Dir string
+	Project    bool
+	CaptureAll bool
+	Recall     func(context.Context, string, bool) (string, []string)
+	Root, Dir  string
 	// Allow rechecks the server's current privacy policy before staging or delivering.
 	Allow func() (bool, error)
 	Send  func(context.Context, Pair) (int, error)
@@ -145,9 +146,69 @@ func validID(id string) bool {
 	return true
 }
 
+func isUnder(path, base string) bool {
+	return path == base || strings.HasPrefix(path, base+"/")
+}
+
+func isDeniedPath(resolved string) bool {
+	p := filepath.Clean(resolved)
+	if p == "/" || p == "." {
+		return true
+	}
+	for _, root := range []string{
+		"/tmp", "/private/tmp", "/var", "/private/var",
+		"/etc", "/private/etc", "/System", "/Library",
+		"/Applications", "/usr", "/bin", "/sbin", "/dev", "/cores", "/opt",
+	} {
+		if isUnder(p, root) {
+			return true
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		if rh, err := filepath.EvalSymlinks(home); err == nil {
+			home = rh
+		}
+		home = filepath.Clean(home)
+		for _, rel := range []string{
+			".ssh", ".gnupg", ".aws", ".kube", ".docker",
+			".password-store", ".config/pavo", ".config/vitacore-mobile",
+			"Library", ".Trash",
+		} {
+			if isUnder(p, filepath.Join(home, rel)) {
+				return true
+			}
+		}
+	}
+	for _, part := range strings.Split(p, string(filepath.Separator)) {
+		if part == ".git" || part == "qq-cat-sandbox" {
+			return true
+		}
+	}
+	return false
+}
+
+func isNoise(text string) bool {
+	return strings.HasPrefix(text, "# Overview") &&
+		strings.Contains(text, "Generate 0 to 3 hyperpersonalized suggestions for what this user can do with Codex")
+}
+
 func (s Store) Accepts(cwd string) bool {
 	if !s.Project {
 		return Matches(s.Root, cwd)
+	}
+	if s.CaptureAll {
+		if !filepath.IsAbs(cwd) {
+			return false
+		}
+		dir, err := filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return false
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		return !isDeniedPath(dir)
 	}
 	if !filepath.IsAbs(s.Root) || !filepath.IsAbs(cwd) {
 		return false
@@ -178,11 +239,18 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 	case "UserPromptSubmit":
 		os.Remove(pending)
 		text := clean(e.Prompt)
+		if isNoise(text) {
+			return Output{}
+		}
 		if text == "" || strings.HasPrefix(text, "#不记录") || strings.HasPrefix(text, "#private") || isPrivate(text) {
 			return signal("本轮不记录。禁止提交这轮对话或提炼记忆。")
 		}
-		if ok, err := s.Allow(); err != nil || !ok {
-			return signal("本轮采集不可用或已隔离，请勿自动写入。")
+		ok, err := s.Allow()
+		if err != nil {
+			return signal("本轮采集暂不可用，稍后重试。")
+		}
+		if !ok {
+			return signal("本轮采集已隔离，不记录。")
 		}
 		p := Pair{Session: id, CWD: e.CWD, Prompt: text}
 		var extra string

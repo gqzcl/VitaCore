@@ -54,4 +54,18 @@ func TestRemoteConfigBoundaries(t *testing.T) {
 	if _, err := LoadRemote(path); err == nil {
 		t.Fatal("readable credentials accepted")
 	}
+	raw, _ := json.Marshal(map[string]any{
+		"endpoint": "https://example.org/mcp", "device_key": "example-device-key",
+		"project_root": "/projects", "capture_all": true,
+	})
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	all, err := LoadRemote(path)
+	if err != nil || !all.CaptureAll {
+		t.Fatalf("expected capture_all=true, got err=%v all=%+v", err, all)
+	}
 }

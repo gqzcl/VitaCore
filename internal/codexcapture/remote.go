@@ -29,6 +29,7 @@ var errCancelled = errors.New("capture cancelled by server policy")
 type Remote struct {
 	ChatRoot    string
 	ProjectRoot string
+	CaptureAll  bool
 	endpoint    string
 	key         string
 	session     *mcp.ClientSession
@@ -52,6 +53,7 @@ func LoadRemote(path string) (*Remote, error) {
 		DeviceKey   string `json:"device_key"`
 		ChatRoot    string `json:"chat_root"`
 		ProjectRoot string `json:"project_root"`
+		CaptureAll  bool   `json:"capture_all,omitempty"`
 	}
 	dec := json.NewDecoder(io.LimitReader(f, 16385))
 	dec.DisallowUnknownFields()
@@ -72,7 +74,7 @@ func LoadRemote(path string) (*Remote, error) {
 			return nil, errors.New("expected an absolute capture root below /")
 		}
 	}
-	return &Remote{ChatRoot: cfg.ChatRoot, ProjectRoot: cfg.ProjectRoot, endpoint: cfg.Endpoint, key: cfg.DeviceKey}, nil
+	return &Remote{ChatRoot: cfg.ChatRoot, ProjectRoot: cfg.ProjectRoot, CaptureAll: cfg.CaptureAll, endpoint: cfg.Endpoint, key: cfg.DeviceKey}, nil
 }
 
 func (r *Remote) QueueName(root string) string {
@@ -100,7 +102,7 @@ func (r *Remote) call(ctx context.Context, scope, name string, args any) (*mcp.C
 		session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint: r.endpoint, DisableStandaloneSSE: true, MaxRetries: -1,
 			HTTPClient: &http.Client{
-				Timeout: 3 * time.Second, Transport: deviceTransport{r.key},
+				Timeout: 5 * time.Second, Transport: deviceTransport{r.key},
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			},
 		}, nil)

@@ -138,3 +138,88 @@ func TestCancelOnModeChange(t *testing.T) {
 		t.Fatal("retained private turn")
 	}
 }
+
+func TestCaptureAllAndDenylist(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rh, err := filepath.EvalSymlinks(home); err == nil {
+		home = rh
+	}
+	fakeRoot, err := os.MkdirTemp(home, ".vitacore-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(fakeRoot)
+	nested := filepath.Join(fakeRoot, "a", "b", "c")
+	gitDir := filepath.Join(fakeRoot, ".git", "hooks")
+	sandboxDir := filepath.Join(fakeRoot, "qq-cat-sandbox")
+	symToTmp := filepath.Join(fakeRoot, "link-tmp")
+	for _, d := range []string{nested, gitDir, sandboxDir} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/tmp", symToTmp); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{Root: home, Project: true, CaptureAll: true}
+	if !store.Accepts(home) || !store.Accepts(nested) {
+		t.Fatal("expected home and nested user dir to be accepted")
+	}
+	for _, denied := range []string{
+		"/", "/tmp", "/private/tmp", "/var", "/private/var",
+		"/etc", "/System", "/Library", "/Applications",
+		filepath.Join(home, ".ssh"), filepath.Join(home, "Library"),
+		gitDir, sandboxDir, symToTmp,
+	} {
+		if _, err := os.Stat(denied); err == nil && store.Accepts(denied) {
+			t.Fatalf("expected denied path to be rejected: %s", denied)
+		}
+	}
+	for _, raw := range []string{
+		"/", "/private/var/folders/3w/abc/T/tmp.123/src",
+		filepath.Join(home, ".ssh"), filepath.Join(home, ".config/pavo"),
+		filepath.Join(home, ".config/vitacore-mobile"), filepath.Join(home, ".Trash"),
+		filepath.Join(home, "repo/.git"), filepath.Join(home, "qq-cat-sandbox/sub"),
+	} {
+		if !isDeniedPath(raw) {
+			t.Fatalf("expected isDeniedPath(%s)=true", raw)
+		}
+	}
+	if isDeniedPath(filepath.Join(home, "Desktop/demo")) {
+		t.Fatal("expected Desktop/demo to be allowed")
+	}
+	spool := t.TempDir()
+	s := Store{
+		Root: home, Project: true, CaptureAll: true, Dir: spool,
+		Allow: func() (bool, error) { return true, nil },
+		Send:  func(context.Context, Pair) (int, error) { return 2, nil },
+	}
+	noiseOut := s.Handle(context.Background(), Event{
+		Name: "UserPromptSubmit", CWD: nested, Session: "s1", Turn: "t1",
+		Prompt: "# Overview\nGenerate 0 to 3 hyperpersonalized suggestions for what this user can do with Codex in this local project",
+	})
+	if noiseOut.Details != nil || noiseOut.Message != "" {
+		t.Fatalf("expected noise prompt to be silently skipped, got %+v", noiseOut)
+	}
+	entries, err := os.ReadDir(spool)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("noise prompt should not create pending file")
+	}
+	s.Allow = func() (bool, error) { return false, nil }
+	isoOut := s.Handle(context.Background(), Event{
+		Name: "UserPromptSubmit", CWD: nested, Session: "s2", Turn: "t2", Prompt: "normal chat",
+	})
+	if isoOut.Details == nil || !strings.Contains(isoOut.Details.Context, "本轮采集已隔离，不记录。") {
+		t.Fatalf("unexpected isolated output: %+v", isoOut)
+	}
+	s.Allow = func() (bool, error) { return false, errors.New("offline") }
+	offOut := s.Handle(context.Background(), Event{
+		Name: "UserPromptSubmit", CWD: nested, Session: "s3", Turn: "t3", Prompt: "normal chat",
+	})
+	if offOut.Details == nil || !strings.Contains(offOut.Details.Context, "本轮采集暂不可用，稍后重试。") {
+		t.Fatalf("unexpected offline output: %+v", offOut)
+	}
+}

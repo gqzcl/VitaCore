@@ -49,7 +49,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚
 - `internal/dream/`：Light → REM → Deep 三阶段离线做梦引擎、门控、Diff/日记与单事务回滚
 - `internal/e2e/`：端到端与仓库卫生集成验收测试
-- `integrations/`：外部 Agent Hooks 脚本/配置示例（`hooks/`）与 ChatGPT/Claude 历史归档冷同步工具（`cold-sync/`）
+- `integrations/`：外部 Agent Hooks 脚本/配置示例（`hooks/`）、远程 macOS Codex/Antigravity 自动采集模块（`remote-capture/`）、Linux Antigravity 本地采集（`antigravity/`）与 ChatGPT/Claude 历史归档冷同步工具（`cold-sync/`）
 - `web/`：本机个人管理员前端控制台（直连 `/healthz`、`/mcp` 与 `/admin/api/*`，遵循 L0 Agent 只读与本机回环可选凭据边界）
 
 ## 标准验证命令

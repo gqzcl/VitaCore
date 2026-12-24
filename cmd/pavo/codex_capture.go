@@ -61,8 +61,11 @@ func newCodexCaptureCmd() *cobra.Command {
 			state = filepath.Join(home, ".local", "state")
 		}
 		timeout := 1800 * time.Millisecond
-		if remote != nil && event.Name == "Stop" {
-			timeout = 3200 * time.Millisecond
+		if remote != nil {
+			timeout = 6500 * time.Millisecond
+			if event.Name == "Stop" {
+				timeout = 9000 * time.Millisecond
+			}
 		}
 		if retry {
 			timeout = 20 * time.Second
@@ -86,7 +89,12 @@ func newCodexCaptureCmd() *cobra.Command {
 			} else {
 				target = fmt.Sprintf("%x", captureTarget(cfg, base))
 			}
-			store := codexcapture.Store{Root: base, Project: index == 1, Dir: filepath.Join(state, "pavo", "codex", target)}
+			store := codexcapture.Store{
+				Root:       base,
+				Project:    index == 1,
+				CaptureAll: remote != nil && remote.CaptureAll && index == 1,
+				Dir:        filepath.Join(state, "pavo", "codex", target),
+			}
 			if store.Project {
 				store.Dir += "-work"
 			}

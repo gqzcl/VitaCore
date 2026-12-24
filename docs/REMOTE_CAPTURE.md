@@ -31,8 +31,18 @@ chmod 600 "$HOME/.config/pavo/capture.json"
 ```
 
 - `chat_root` 仅匹配其下的 `YYYY-MM-DD/聊天目录`，要求允许个人记忆的日常情境，写入 `personal_life`。
-- `project_root` 覆盖其下所有直属项目目录，写入 `work`。不包含更深子目录。目录校验按真实路径执行。根目录不要重叠。
+- `project_root` 默认覆盖其下所有直属项目目录，写入 `work`。不包含更深子目录。目录校验按真实路径执行。根目录不要重叠。
+- 可选 `"capture_all": true`：改为智能排除列表模式（默认采集所有非排除真实目录，跳过系统/临时目录、敏感目录以及 `.git`/`qq-cat-sandbox`），并静默过滤 Codex 内部自动建议噪声（`# Overview` / `Generate 0 to 3 hyperpersonalized suggestions...`）。使用该模式时建议配合 `integrations/remote-capture/`。
 - 启用前核对实际聊天工作目录。客户端其他 MCP 连接的模式和权限不会自动转交给钩子。不需要个人采集时，省略 `chat_root`。
+
+## macOS 远程自动采集模块（Codex + Antigravity）
+
+仓库内的 [`integrations/remote-capture/`](../integrations/remote-capture/README.md) 维护了完整的远程采集脚本、LaunchAgent 模板与测试：
+
+- `route.py`：Codex Hooks 排除列表路由入口。
+- `agy.py`：Antigravity 游标式扫描器（支持无工作区会话与短轮次，自动跳过临时/敏感目录与子代理）。
+- `retry.py`：自动补投 `~/.config/pavo/*.json` 中的待投队列。
+- `install-macos.sh`：构建 macOS `pavo` 并通过软链接接入 `~/.local/lib/pavo/`，保持 Codex Hook 审批哈希不变。
 
 检查目录和服务端策略，不发送对话，不补投。
 
