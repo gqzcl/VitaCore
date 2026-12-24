@@ -155,6 +155,22 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 		Duration:      duration,
 	}
 
+	sensitive := action
+	if entryTool == guideTool {
+		var g guideInput
+		_ = json.Unmarshal(auditArgs, &g)
+		sensitive = strings.TrimSpace(g.Action)
+	}
+	if sensitive == "code_search" || sensitive == "code_read" || sensitive == "project_context" {
+		ev.RawArguments = json.RawMessage(`{}`)
+		ev.RedactOutput = true
+		ev.IsError = callErr != nil
+		if tr, ok := res.(*mcp.CallToolResult); ok && tr != nil {
+			ev.IsError = ev.IsError || tr.IsError
+		}
+		s.audit.Record(ev)
+		return
+	}
 	if callErr != nil {
 		ev.IsError = true
 		ev.Error = callErr.Error()

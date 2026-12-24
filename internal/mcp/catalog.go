@@ -45,6 +45,9 @@ var agentActions = map[string]actionSpec{
 
 	"memory_briefing":    {readTool, `{"topic":"部署"}`},
 	"check_dead_ends":    {readTool, `{"query":"迁移"}`},
+	"code_search":        {readTool, `{"project":"VitaCore","pattern":"dream","output":"files"}`},
+	"code_read":          {readTool, `{"project":"VitaCore","ranges":[{"path":"internal/dream/engine.go","start":87,"end":110}]}`},
+	"project_context":    {readTool, `{"project":"VitaCore","query":"梦境 审批","symbol":"dream review"}`},
 	"code_graph":         {readTool, `{"project":"VitaCore","op":"callers","symbol":"packRecall"}`},
 	"query_graph":        {readTool, `{"query_text":"VitaCore","max_depth":1}`},
 	"dream_inspect":      {readTool, `{}`},
@@ -148,7 +151,7 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "After recall use memory_timeline by anchor_id or query_graph by entity. Search locally for simple lookups. For cross-file or remote code use code_graph with text_only, explore by keyword or callers/callees depth 1-3. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
+		readTool:   "After recall use memory_timeline by anchor_id or query_graph by entity. For projects use project_context for history, code_search for rg, code_read for lines, code_graph for calls. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
 		writeTool:  "Use vitacore_guide(action) before a grouped write. After kb_get_record, update with expected_version or append a dated entry. Also handles links between memories, habits, reflect_synthesis (read_only=true for analysis) and vault_request (no credentials).",
 		manageTool: "On request, change KB links, trash or restore a dossier, or roll back after kb_record_history. Check the receipt for pending review.",
 	} {
@@ -211,6 +214,7 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 		fmt.Fprintf(&b, "\n\n调用 %s · 示例中的编号、版本和内容请换成实际值", tool)
 		writeCodeBlock(&b, "json", example)
 	}
+	b.WriteString(sourceHelp[in.Action])
 	fmt.Fprintf(&b, "\n\n完整流程 vitacore_guide({\"skill\":%q})", skill)
 	if len(related) > 0 {
 		b.WriteString("\n\n相关操作（按需选择）\n")
@@ -228,5 +232,5 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 	}
 	b.WriteString("\n\n参数结构")
 	writeCodeBlock(&b, "json", string(data))
-	return textResult(b.String()), map[string]any{"action": in.Action, "tool": tool, "example": json.RawMessage(example), "input_schema": schema, "checked": len(in.Params) > 0, "skill": skill, "related_actions": related}, nil
+	return textResult(b.String()), map[string]any{"action": in.Action, "tool": tool, "example": json.RawMessage(example), "input_schema": schema, "checked": len(in.Params) > 0, "skill": skill, "related_actions": related, "usage": strings.TrimSpace(sourceHelp[in.Action])}, nil
 }

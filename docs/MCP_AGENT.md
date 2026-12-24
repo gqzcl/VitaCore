@@ -12,7 +12,7 @@
 
 - 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 13 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。有代码或运维工具时用 `bootstrap_session({"has_work_tools":true})`，并在支持该字段的调用中持续传入。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表（末尾也会列出 Agent 可读的 MCP Resources：`kb://categories`、`kb://records/{code}`、`memory://graveyard/active`、`memory://mental-models/{slug}`、`vitacore://fs/{+path}`；需传 `has_work_tools` 或 `scopes` 筛选时仍优先调用对应工具，管理员专属的 `memory://dreams/latest-diary` 标为 `Audience: user`，不会向普通 Agent 推荐）。返回的 `content` 可直接阅读，`structuredContent.workflows` 按任务列出技能与操作，`routes` 把操作映射到实际工具名。
-- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 34 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 39 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
+- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 37 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 42 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
 ### 网页和移动端没有采集器时
@@ -203,3 +203,7 @@
   - `ls` 与 `grep` 用 `offset` 翻页。每个会话最多命中 3 条。若 `truncated` 为真，缩小范围或直接读文件，翻页不能越过扫描上限。
   - `read` 的 `has_more` 为真时，在同一连接保留原路径、模式、域、工作隔离标志和页长，只把 `start_line` 改成 `end_line + 1`。资源首屏最多 400 行。长文件在正文后提示续读，程序可查看 `_meta["vitacore/vfs"].next_start_line`。
 - **隔离边界**：所有操作严格只读，遵循 `MemDrift` 与模态隔离（`incognito` 全空，`work_*` / `has_work_tools: true` 硬屏蔽 `personal_life`），绝不暴露 `subconscious`、`implicit_only`、`candidate`、`quarantined`、`forgotten`、密匣、`DREAMS.md` 或 L0 人格文件。
+
+## 项目源码与历史依据
+
+想了解当前实现时，用 code_search 找入口、code_read 对照实现与测试。已知文件和行号可用 code_graph 的 resolve 找所属符号。想知道当时为何这样决定时，用 project_context 查历史并复核锚点。可直接按问题选择入口，调用示例见[源码与项目核验](CODEGRAPH.md#模型如何选择操作)。

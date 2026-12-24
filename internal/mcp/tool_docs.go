@@ -55,11 +55,14 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		WhenToUseZH:       "接续主题时读概况，具体细节用 recall_memory。调整习惯或试用前不带日期读取当前版本。",
 		ParamsSummaryZH:   "topic（主题关键词）、scopes（可选作用域）、mode（可选）",
 	},
+	"code_search":     {TitleZH: "源码搜索", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "在项目主干只读快照执行受限 rg。", WhenToUseZH: "未知入口先查文件，再读关键行。", ParamsSummaryZH: "project、commit、argv 或 pattern、paths、glob、output、context、limit、cursor"},
+	"code_read":       {TitleZH: "分段读取源码", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "批量返回带行号的源码和可复核的锚点。", WhenToUseZH: "核对实现，保存决策时可把 anchor 放进项目记忆。", ParamsSummaryZH: "project、commit、ranges（path、start、end）"},
+	"project_context": {TitleZH: "项目记忆与源码核验", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "关联项目历史、失败经验、图谱和当前源码，复核已有代码锚点。", WhenToUseZH: "接续开发或检查历史依据是否变化。", ParamsSummaryZH: "project、commit、query、symbol、anchors"},
 	"code_graph": {
 		TitleZH: "代码图谱查询", Group: "memory_read", AccessMode: "read",
 		FunctionSummaryZH: "按代码关键词寻找入口，查询指定提交的调用链与影响范围。",
 		WhenToUseZH:       "简单定位用本地搜索。网页端没有源码或要查跨文件影响时用工作服务图谱。未知入口用 explore 加标识符关键词，调用链用 callers/callees 加 depth。续页传原 commit 和 next_offset 对应的 offset。",
-		ParamsSummaryZH:   "project、ref、commit、op（status/search/explore/callers/callees/impact）、symbol、file、dirs、depth、go_direct、exclude_tests、limit、offset、budget_bytes、no_context、text_only",
+		ParamsSummaryZH:   "project、ref、commit、line、op（status/resolve/search/explore/callers/callees/impact）、symbol、file、dirs、depth、go_direct、exclude_tests、limit、offset、budget_bytes、no_context、text_only",
 	},
 	"query_graph": {
 		TitleZH:           "双时态知识图谱查询",

@@ -16,10 +16,11 @@ import (
 )
 
 type BuildOptions struct {
-	WithContext bool
-	SpannerCG   string
-	SCIPGo      string
-	Rebuild     bool
+	PublishSource bool
+	WithContext   bool
+	SpannerCG     string
+	SCIPGo        string
+	Rebuild       bool
 }
 
 // Index is a local operator action. No repository, ref resolution or executable
@@ -58,6 +59,11 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 	}
 	if !opts.Rebuild {
 		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha && old.Snapshot.WithContext == opts.WithContext && (opts.SCIPGo == "" || old.Snapshot.GoDirect) {
+			if opts.PublishSource {
+				if err = s.publish(ctx, repo, dst, sha); err != nil {
+					return Result{}, err
+				}
+			}
 			old.State = "unchanged"
 			return old, nil
 		}
@@ -113,6 +119,11 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 	if err != nil {
 		return Result{}, err
 	}
+	if opts.PublishSource {
+		if err = s.publish(ctx, repo, dst, sha); err != nil {
+			return Result{}, err
+		}
+	}
 	if now, err := head(); err != nil || now != sha {
 		return Result{}, errors.New("ref changed during build, retry index")
 	}
@@ -148,6 +159,25 @@ func source(path string) bool {
 // Work from a clean, immutable export. Never follow symlinks or copy repository
 // config into the indexer. Require a matching file digest for every input.
 func export(ctx context.Context, repo, sha, root string, withGoModule bool, collect func(string, []byte)) (map[string]string, error) {
+	return exportFiltered(ctx, repo, sha, root, withGoModule, collect, source)
+}
+func (s SQLite) publish(ctx context.Context, repo, db, sha string) error {
+	dst := sourceDir(db, sha)
+	if info, err := os.Lstat(dst); err == nil && info.IsDir() {
+		return nil
+	}
+	root, err := os.MkdirTemp(s.Dir, ".export-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	hashes, err := exportFiltered(ctx, repo, sha, root, false, nil, publishable)
+	if err != nil {
+		return err
+	}
+	return publishSource(root, dst, hashes)
+}
+func exportFiltered(ctx context.Context, repo, sha, root string, withGoModule bool, collect func(string, []byte), include func(string) bool) (map[string]string, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=tar", sha)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -173,7 +203,7 @@ func export(ctx context.Context, repo, sha, root string, withGoModule bool, coll
 			return nil, err
 		}
 		moduleFile := withGoModule && (h.Name == "go.mod" || h.Name == "go.sum")
-		if h.Typeflag != tar.TypeReg || (!moduleFile && !source(h.Name)) {
+		if h.Typeflag != tar.TypeReg || (!moduleFile && !include(h.Name)) {
 			continue
 		}
 		if h.Size > 8<<20 {

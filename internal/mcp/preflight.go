@@ -71,6 +71,24 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 				return errors.New("anchor_id must be a node UUID from memory_timeline")
 			}
 		}
+	case "code_search":
+		var in codegraph.SearchRequest
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.Validate()
+	case "code_read":
+		var in codegraph.ReadRequest
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.Validate()
+	case "project_context":
+		var in projectInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.validate()
 	case "code_graph":
 		var q codegraph.Query
 		if err := json.Unmarshal(raw, &q); err != nil {

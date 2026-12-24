@@ -13,6 +13,8 @@ fi
 git -C snapshot -c protocol.allow=never -c protocol.file.allow=always \
     fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules \
     "$VITACORE_REPO" "+$sha:refs/heads/main"
+set --
+if [ "${PAVO_PUBLISH_SOURCE:-0}" = 1 ]; then set -- --publish-source; fi
 exec ./pavo codegraph index --project VitaCore --repo "$PWD/snapshot" \
     --ref refs/heads/main --spannercg "$PWD/tools/node_modules/.bin/spannercg" \
-    --scip-go "$PWD/tools/scip-go"
+    --scip-go "$PWD/tools/scip-go" "$@"

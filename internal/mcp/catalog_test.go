@@ -210,7 +210,7 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		}
 		want := 13
 		if q == "?profile=full" {
-			want = 34
+			want = 37
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))
@@ -274,4 +274,21 @@ func TestBootstrapDegradedChannels(t *testing.T) {
 	if strings.Contains(text, "暂无已确认") || strings.Contains(text, "database down") {
 		t.Fatal(text)
 	}
+}
+
+func TestSourceGuidanceAndPublication(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.SourceProject = "Demo, VitaCore"
+	s := NewServer(deps)
+	ctx, session := connectStatelessMCP(t, deps)
+	if !s.published(ctx, "VitaCore") || s.published(ctx, "Other") || s.published(context.WithValue(ctx, anonymousHTTP{}, true), "Demo") {
+		t.Fatal("project publication boundary")
+	}
+	for action, term := range map[string]string{"code_search": "next_cursor", "code_read": "next_start", "project_context": "possible_move", "code_graph": "resolve"} {
+		g := callTool[struct{ Usage string }](t, ctx, session, guideTool, map[string]any{"action": action})
+		if !strings.Contains(g.Usage, term) {
+			t.Errorf("%s lacks %s", action, term)
+		}
+	}
+	expectToolError(t, ctx, session, readTool, map[string]any{"action": "code_read", "params": map[string]any{"project": "Other", "ranges": []map[string]any{{"path": "a.go"}}}}, "source project unavailable")
 }

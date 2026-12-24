@@ -59,7 +59,7 @@ bin/pavo codegraph query --project VitaCore --ref "$ref" --no-context callers re
 
 **专用工作服务**开启 `PAVO_FORCE_WORK_MODE=true`。stdio 可在设置目录后运行 `bin/pavo mcp-stdio --force-work-mode`。默认服务不开放索引数据。不要为共用聊天服务全局切换工作模式。使用当前租户和目录的工作客户端都能读该范围内已发布的图谱，项目名不提供独立鉴权。不要把授权范围不同的代码放在一起。
 
-**共用网关**保留 `PAVO_FORCE_WORK_MODE=false`。如需给已连接的网页应用只读权限，配置 `PAVO_CODEGRAPH_OAUTH_CLIENT_ID` 为经核实的已注册客户端 ID，`PAVO_CODEGRAPH_OAUTH_PROJECT` 为唯一项目名。两者缺一不可。仅允许此客户端通过已验证的 OAuth 授权访问此项目的 `refs/heads/main`。同一客户端的有效授权共享该许可，重注册后需核对新 ID。客户端名称、工具参数、请求头和普通 API Key 均不能授予此权限。不会切换其他工具的工作模式。撤销图谱授权时清除上述两项配置并重启网关。工具列表有缓存的客户端需要同步工具定义。
+**仅给一个 OAuth 客户端开放图谱时**保留 `PAVO_FORCE_WORK_MODE=false`。如需给已连接的网页应用只读权限，配置 `PAVO_CODEGRAPH_OAUTH_CLIENT_ID` 为经核实的已注册客户端 ID，`PAVO_CODEGRAPH_OAUTH_PROJECT` 为唯一项目名。两者缺一不可。仅允许此客户端通过已验证的 OAuth 授权访问此项目的 `refs/heads/main`。同一客户端的有效授权共享该许可，重注册后需核对新 ID。客户端名称、工具参数、请求头和普通 API Key 均不能授予此权限。不会切换其他工具的工作模式。撤销图谱授权时清除上述两项配置并重启网关。工具列表有缓存的客户端需要同步工具定义。
 
 本地简单定位优先使用 rg。网页端无源码或需要跨文件追踪时查询图谱。已知提交号时可直接在第一次请求带上，无须先发 status。
 
@@ -133,3 +133,32 @@ PAVO_CODEGRAPH_DIR=/path/to/private/graphs
 只对受信任的仓库和本地磁盘使用。构建器用 `git archive` 导出选定提交，遵循归档属性，跳过符号链接、隐藏路径、`persona-repo`、`secrets`、`credentials`、常见依赖及输出目录。首版选取 Go、TS/TSX、JS/JSX/CJS/MJS、Python、Rust 和 Java 文件，单文件上限 8 MiB。检查每份入选文件的内容哈希、解析错误、引擎版本及 SQLite 完整性。忽略规则或不支持的文件导致覆盖不全时拒绝发布。索引可能包含注释、签名和路径，应按源码权限保护。构建使用临时 HOME 和独立环境，不传入云端凭据。
 
 同一引用的构建采用目录锁。完成后关闭 WAL，原子替换同目录下的数据库。异常断电后，确认该目录没有构建进程再清理残留的 `*.db.lock` 和 `.build-*`。无须迁移缓存或将其提交到 Git。迁移时保留项目 ID、仓库、引用、引擎版本及访问配置，重新运行 `index`。若需恢复历史版本，请保留对应 Git 对象。
+
+## 向已连接的客户端开放项目源码
+
+需要在网关的 PATH 中安装 ripgrep（rg）与 Node.js。索引任务和网关使用同一租户及同一 PAVO_CODEGRAPH_DIR。构建示例：
+
+```sh
+bin/pavo codegraph index --project VitaCore --ref refs/heads/main --publish-source
+export PAVO_SOURCE_PROJECT=VitaCore
+```
+
+把第二行的环境变量设置在实际启动 MCP 的服务上并重启，多个项目用逗号分隔。自动刷新脚本在 index.env 中使用 PAVO_PUBLISH_SOURCE=1。此模式允许本地 stdio 和已认证客户端读取所列项目的主干图谱及源码，不再受单客户端图谱配置限制。仅在所有已连接客户端均可信时启用。撤销源码访问时清空 PAVO_SOURCE_PROJECT 并重启。单客户端图谱授权独立生效。
+
+发布目录按提交分开，图谱切换前完成导出。仅服务当前图谱提交。保留前述代码类型、README.md、docs 下的 Markdown 与 internal/store/queries 下的 SQL。跳过含已识别密钥、不可见控制内容、非 UTF-8 或不支持路径的文件。筛选无法保证识别所有敏感信息，请只发布允许共享的仓库。旧的 .db.src1-<SHA> 目录可在没有读取任务时清理，无需备份。每台开发机只需引用同一个服务和 SHA。远端推送后仍需在构建机更新 origin/main 才会触发刷新，未提交改动不参与。
+
+### 模型如何选择操作
+
+以下参数传给 vitacore_read。完整目录可用 action 对应的工具名直接传 params。用 vitacore_guide 查询任一操作的参数和示例。可以直接从已知位置开始。
+
+```json
+{"action":"code_search","params":{"project":"VitaCore","argv":["-ni","-g*.go","梦境|dream","internal"]}}
+{"action":"code_read","params":{"project":"VitaCore","ranges":[{"path":"internal/dream/review.go","start":169,"end":203}]}}
+{"action":"code_graph","params":{"project":"VitaCore","op":"resolve","file":"internal/dream/review.go","line":175,"text_only":true}}
+{"action":"project_context","params":{"project":"VitaCore","query":"梦境 审批","symbol":"dream review"}}
+```
+
+- 第一次取回完整 SHA 后，后续 params 加 commit。过期时重新定位，避免拼接两个版本的证据。搜索可按原条件带 cursor 续页，过宽时用 paths 或 glob 缩小。参数按数组传递，不执行 shell。阅读遇到 truncated 时从提示的 range 和 next_start 接续。
+- 静态图用于找符号、调用和潜在影响。事件、HTTP 路由、工具名等动态关联可用同一字符串搜索两端，再读实现与测试核实。
+- project_context 根据工作与项目召回结果中的项目名筛选历史和失败经验。可附上英文 symbol 和中文 query。历史候选可能不完整，隐私模式跳过历史。仅在确需记录决定时，将项目名、理由和 code_read 返回的 vc1 锚点放进项目记忆。以后可只传 project 和 anchors 数组核验，保留旧记录。
+- unchanged 仅代表片段内容一致。possible_move 给出同文件疑似新位置。needs_review 也可能是超出查找预算，unavailable 表示当前文件不可读。跨文件移动、语义等价与上下文变化都需要重新核对。此操作不改写记忆。

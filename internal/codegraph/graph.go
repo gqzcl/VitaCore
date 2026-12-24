@@ -29,6 +29,7 @@ var (
 )
 
 type Query struct {
+	Line         int      `json:"line,omitempty" jsonschema:"With op=resolve and file, locate containing symbols at a 1-based source line."`
 	Dirs         []string `json:"dirs,omitempty" jsonschema:"Restrict search and every hop to up to 8 relative directories."`
 	NoContext    bool     `json:"no_context,omitempty" jsonschema:"Omit optional definition snippets."`
 	Project      string   `json:"project" jsonschema:"Registered project ID."`
@@ -78,7 +79,14 @@ func (q Query) Validate() error {
 	if q.BudgetBytes != 0 && (q.BudgetBytes < 512 || q.BudgetBytes > 65536) {
 		return errors.New("budget_bytes must be 512-65536")
 	}
+	if q.Op != "resolve" && q.Line != 0 {
+		return errors.New("line needs op=resolve")
+	}
 	switch q.Op {
+	case "resolve":
+		if q.File == "" || q.Line < 1 || q.Line > 8<<20 || q.Symbol != "" {
+			return errors.New("resolve requires file and positive line without symbol")
+		}
 	case "status":
 		if q.Symbol != "" || q.File != "" {
 			return errors.New("status takes no symbol or file")

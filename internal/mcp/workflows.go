@@ -18,7 +18,7 @@ type workflow struct {
 }
 
 var workflowsByTask = []workflow{
-	{"vitacore-memory", "简单定位先搜本地。无源码或跨文件追踪时按项目和提交查工作服务图谱。", []string{"code_graph"}},
+	{"vitacore-memory", "项目历史与源码锚点核验用 project_context，代码搜索用 code_search，按行读 code_read，调用图用 code_graph。沿用同一 commit。", []string{"project_context", "code_search", "code_read", "code_graph"}},
 	{"vitacore-memory", "新会话只启动一次。项目和功能名查记忆，查先后用时间线，核对原话才搜 /sessions 并读命中行，关系查图谱。证据足够即可停止。", []string{"bootstrap_session", "recall_memory", "memory_timeline", "memory_fs", "query_graph"}},
 	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，用时间线中的同域 ID 关联证据。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
 	{"vitacore-memory", "未采集时在答复前主动记。单条结论或经历先查重，值得接续的讨论按角色提交一次。已托管不重交，无痕或拒绝记录时跳过。", []string{"record_insight", "commit_memory"}},
@@ -115,6 +115,9 @@ var relatedByAction = map[string][]string{
 	"recall_memory":       {"memory_timeline", "query_graph", "memory_fs", "kb_search"},
 	"memory_fs":           {"recall_memory", "memory_timeline", "kb_search", "kb_get_record"},
 	"memory_timeline":     {"recall_memory", "link_memory", "reflect_synthesis"},
+	"code_search":         {"code_read", "code_graph"},
+	"code_read":           {"project_context", "code_search"},
+	"project_context":     {"code_search", "code_read", "code_graph"},
 	"code_graph":          {"recall_memory", "kb_search"},
 	"query_graph":         {"recall_memory", "update_memory", "kb_link_graph"},
 	"check_dead_ends":     {"recall_memory", "kb_search"},

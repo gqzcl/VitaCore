@@ -31,6 +31,7 @@ type Config struct {
 	ForceWorkMode            bool
 	PersonaRepoDir           string
 	SkillsDir                string
+	SourceProject            string
 	CodeGraphDir             string
 	GraphOAuthClientID       string
 	GraphOAuthProject        string
@@ -182,6 +183,7 @@ func Load() Config {
 		ForceWorkMode:            forceWorkMode,
 		PersonaRepoDir:           personaDir,
 		SkillsDir:                skillsDir,
+		SourceProject:            getOptional("PAVO_SOURCE_PROJECT", ""),
 		CodeGraphDir:             getOptional("PAVO_CODEGRAPH_DIR", ""),
 		GraphOAuthClientID:       getOptional("PAVO_CODEGRAPH_OAUTH_CLIENT_ID", ""),
 		GraphOAuthProject:        getOptional("PAVO_CODEGRAPH_OAUTH_PROJECT", ""),

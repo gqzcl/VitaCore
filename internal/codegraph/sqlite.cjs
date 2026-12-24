@@ -67,6 +67,10 @@ function candidates() {
   const filter = req.file ? ' AND n.file_path=?' : ''
   const args = req.file ? [req.file] : []
   const base = ' FROM nodes n WHERE 1' + visible + filter
+  if (req.op === 'resolve') {
+    return {sql:`SELECT ${fields}, n.end_line-n.start_line AS span${base} AND n.kind!='file' AND n.start_line<=? AND n.end_line>=?`,
+      args:[...args,req.line,req.line],sort:'span ASC, '+order}
+  }
   if (req.op === 'explore') {
     // Rank code keywords locally, without embedding source or running an LLM.
     const stop = new Set(['the','for','does','how','what','where','which','from','and','are','with'])
