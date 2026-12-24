@@ -14,9 +14,15 @@ import (
 	"time"
 )
 
+type BuildOptions struct {
+	SpannerCG string
+	SCIPGo    string
+	Rebuild   bool
+}
+
 // Index is a local operator action. No repository, ref resolution or executable
 // path is accepted by the server-side read API.
-func (s SQLite) Index(ctx context.Context, repo, project, ref, binary string, rebuild bool) (Result, error) {
+func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts BuildOptions) (Result, error) {
 	if ref == "" {
 		ref = DefaultRef
 	}
@@ -48,8 +54,8 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref, binary string, re
 	if err != nil {
 		return Result{}, err
 	}
-	if !rebuild {
-		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha {
+	if !opts.Rebuild {
+		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha && (opts.SCIPGo == "" || old.Snapshot.SCIPFiles > 0) {
 			old.State = "unchanged"
 			return old, nil
 		}
@@ -63,23 +69,32 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref, binary string, re
 	if err = os.Mkdir(root, 0700); err != nil {
 		return Result{}, err
 	}
-	hashes, err := export(ctx, repo, sha, root)
+	hashes, err := export(ctx, repo, sha, root, opts.SCIPGo != "")
 	if err != nil {
 		return Result{}, err
 	}
 	tmpDB := filepath.Join(root, ".spannercg", "spannercg.db")
 	// In 0.1.19 sync can resolve the same symbol differently depending on
 	// the previous graph. Build from scratch so results depend only on this tree.
-	cmd := exec.CommandContext(ctx, binary, "index", "--no-store-source", "--quiet")
+	args := []string{"index", "--no-store-source", "--quiet"}
+	env := []string{"HOME=" + stage, "XDG_CONFIG_HOME=" + stage, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + stage, "CI=true"}
+	if opts.SCIPGo != "" {
+		overlay := filepath.Join(stage, "index.scip")
+		if err := indexGo(ctx, root, sha, opts.SCIPGo, overlay, env); err != nil {
+			return Result{}, err
+		}
+		args = append(args, "--scip", overlay)
+	}
+	cmd := exec.CommandContext(ctx, opts.SpannerCG, args...)
 	cmd.Dir = root
 	// Keep credentials, machine Spanner bindings and NODE_OPTIONS out.
-	cmd.Env = []string{"HOME=" + stage, "XDG_CONFIG_HOME=" + stage, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + stage, "CI=true"}
+	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return Result{}, fmt.Errorf("SpannerCG index: %w", err)
 	}
 	meta := Snapshot{Project: project, Ref: ref, Commit: sha, Engine: Version, BuiltAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "hashes": hashes})
+	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "hashes": hashes, "requireSCIP": opts.SCIPGo != ""})
 	if err != nil {
 		return Result{}, err
 	}
@@ -117,7 +132,7 @@ func source(path string) bool {
 
 // Work from a clean, immutable export. Never follow symlinks or copy repository
 // config into the indexer. Require a matching file digest for every input.
-func export(ctx context.Context, repo, sha, root string) (map[string]string, error) {
+func export(ctx context.Context, repo, sha, root string, withGoModule bool) (map[string]string, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=tar", sha)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -142,7 +157,8 @@ func export(ctx context.Context, repo, sha, root string) (map[string]string, err
 		if err != nil {
 			return nil, err
 		}
-		if h.Typeflag != tar.TypeReg || !source(h.Name) {
+		moduleFile := withGoModule && (h.Name == "go.mod" || h.Name == "go.sum")
+		if h.Typeflag != tar.TypeReg || (!moduleFile && !source(h.Name)) {
 			continue
 		}
 		if h.Size > 8<<20 {
@@ -161,7 +177,9 @@ func export(ctx context.Context, repo, sha, root string) (map[string]string, err
 		if err = errors.Join(err, f.Close()); err != nil {
 			return nil, err
 		}
-		hashes[h.Name] = fmt.Sprintf("%x", hash.Sum(nil))
+		if !moduleFile {
+			hashes[h.Name] = fmt.Sprintf("%x", hash.Sum(nil))
+		}
 	}
 	if _, err = io.Copy(io.Discard, pipe); err != nil {
 		return nil, err
@@ -173,4 +191,36 @@ func export(ctx context.Context, repo, sha, root string) (map[string]string, err
 		return nil, errors.New("no supported source files")
 	}
 	return hashes, nil
+}
+
+// indexGo runs only on an operator-selected, trusted Go module. Resolve the
+// machine's existing caches before switching to the empty build HOME.
+func indexGo(ctx context.Context, root, sha, bin, output string, env []string) error {
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		return errors.New("--scip-go needs a root go.mod")
+	}
+	settings := exec.CommandContext(ctx, "go", "env", "GOMODCACHE", "GOCACHE")
+	settings.Dir = root
+	settings.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOFLAGS=")
+	raw, err := settings.Output()
+	if err != nil {
+		return fmt.Errorf("read Go cache locations: %w", err)
+	}
+	paths := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(paths) != 2 || !filepath.IsAbs(paths[0]) || !filepath.IsAbs(paths[1]) {
+		return errors.New("invalid Go cache locations")
+	}
+	cmd := exec.CommandContext(ctx, bin, "index", "--module-version", sha, "--repository-remote", "local.invalid/snapshot", "--output", output)
+	cmd.Dir = root
+	cmd.Env = append(env, "GOMODCACHE="+paths[0], "GOCACHE="+paths[1], "GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off", "GOFLAGS=-mod=readonly", "GOMAXPROCS=3", "CGO_ENABLED=0")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("scip-go index (check Go version and offline dependencies): %w", err)
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		if err := os.Remove(filepath.Join(root, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }

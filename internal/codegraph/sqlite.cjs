@@ -19,6 +19,10 @@ function seal() {
       throw Error('unverified file: ' + f.path)
   }
   const snapshot = { ...req.seal, files: files.length, nodes: one('SELECT count(*) FROM nodes'), edges: one('SELECT count(*) FROM edges') }
+  if (req.requireSCIP) {
+    snapshot.scip_files = one("SELECT count(*) FROM files WHERE language='go' AND scip_doc_hash IS NOT NULL")
+    if (!snapshot.scip_files) throw Error('no Go documents covered by SCIP')
+  }
   if (!snapshot.nodes) throw Error('empty graph')
   // Drain WAL before moving only the main database file.
   if (one('PRAGMA journal_mode=DELETE') !== 'delete') throw Error('cannot seal WAL')
@@ -40,7 +44,16 @@ function query() {
     ? 'instr(lower(n.qualified_name),lower(?)) > 0 OR instr(lower(n.name),lower(?)) > 0'
     : 'n.qualified_name=? OR n.name=?'
   const args = [req.symbol,req.symbol]
-  let sql = select + '(' + where + ')'
+  // Keep exact non-Go candidates so a collision still reports ambiguity.
+  const method = /^(?:\(\*?([^().:*]+)\)|([^().:*]+))\.([^().:*]+)$/.exec(req.symbol)
+  let sql = select + '(' + where
+  if (method) {
+    const alias = (method[1] || method[2]) + '::' + method[3]
+    sql += " OR (n.language='go' AND " + (req.op === 'search'
+      ? 'instr(lower(n.qualified_name),lower(?))>0' : 'n.qualified_name=?') + ')'
+    args.push(alias)
+  }
+  sql += ')'
   if (req.file) { sql += ' AND n.file_path=?'; args.push(req.file) }
   sql += ' ORDER BY (n.qualified_name=? OR n.name=?) DESC,n.file_path,n.start_line,n.id LIMIT ?'
   let rows = db.prepare(sql).all(...args,req.symbol,req.symbol,limit+1)

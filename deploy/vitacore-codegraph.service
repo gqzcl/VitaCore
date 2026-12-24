@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh the VitaCore main code graph from the local origin tracking ref
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+TimeoutStartSec=17min
+WorkingDirectory=%h/.local/share/vitacore/codegraph
+Environment=PAVO_CONFIG=/dev/null
+Environment=GIT_TERMINAL_PROMPT=0
+EnvironmentFile=%h/.local/share/vitacore/codegraph/index.env
+ExecStart=%h/.local/share/vitacore/codegraph/refresh.sh
+
+[Install]
+WantedBy=default.target

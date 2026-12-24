@@ -18,7 +18,7 @@ type workflow struct {
 }
 
 var workflowsByTask = []workflow{
-	{"vitacore-memory", "工作服务按项目和提交查代码符号、调用和影响范围，改动前核对工作区。", []string{"code_graph"}},
+	{"vitacore-memory", "简单定位先搜本地。无源码或跨文件追踪时按项目和提交查工作服务图谱。", []string{"code_graph"}},
 	{"vitacore-memory", "新会话只启动一次。项目和功能名查记忆，查先后用时间线，核对原话才搜 /sessions 并读命中行，关系查图谱。证据足够即可停止。", []string{"bootstrap_session", "recall_memory", "memory_timeline", "memory_fs", "query_graph"}},
 	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，用时间线中的同域 ID 关联证据。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
 	{"vitacore-memory", "未采集时在答复前主动记。单条结论或经历先查重，值得接续的讨论按角色提交一次。已托管不重交，无痕或拒绝记录时跳过。", []string{"record_insight", "commit_memory"}},

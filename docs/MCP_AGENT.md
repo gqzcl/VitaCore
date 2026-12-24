@@ -4,7 +4,7 @@
 
 凭据录入使用 [密匣](VAULT.md) 的 `vitacore_write({"action":"vault_request","params":{"operation":"add"}})`。将返回链接原样交给本人，不要代开、观察或填写。
 
-工作服务可选 [代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。
+简单定位优先本地搜索。无源码或跨文件追踪时，专用工作服务或经单独授权的 OAuth 客户端可查[代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。
 
 ## 首次连接
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vitacore/vitacore/internal/config"
+	"github.com/vitacore/vitacore/internal/httpauth"
 )
 
 const issuer = "https://vita.example"
@@ -27,6 +28,7 @@ func testMux(c config.Config, db *pgxpool.Pool) *http.ServeMux {
 			w.WriteHeader(401)
 			return
 		}
+		w.Header().Set("X-Test-Client", httpauth.OAuthClientID(r.Context()))
 		w.WriteHeader(204)
 	})))
 	return mux
@@ -119,7 +121,9 @@ func TestPGFlow(t *testing.T) {
 		return send(r, status)
 	}
 	mcp("", 401)
-	mcp("agent", 204)
+	if mcp("agent", 204).Header().Get("X-Test-Client") != "" {
+		t.Fatal("API key acquired OAuth identity")
+	}
 	post := func(path string, v url.Values) *http.Request {
 		r := httptest.NewRequest("POST", path, strings.NewReader(v.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -231,7 +235,9 @@ func TestPGFlow(t *testing.T) {
 					t.Fatal("password approval")
 				}
 				creds := read(client("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")}, "redirect_uri": {callback}, "code_verifier": {verifier}}, 200))
-				mcp(creds["access_token"].(string), 204)
+				if mcp(creds["access_token"].(string), 204).Header().Get("X-Test-Client") != id {
+					t.Fatal("wrong OAuth client identity")
+				}
 				client("/oauth/revoke", url.Values{"token": {creds["refresh_token"].(string)}}, 200)
 				if e := DisableLogin(ctx, db, c); e != nil {
 					t.Fatal(e)

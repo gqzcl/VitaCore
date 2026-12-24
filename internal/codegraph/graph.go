@@ -31,7 +31,7 @@ type Query struct {
 	Project string `json:"project" jsonschema:"Registered project ID."`
 	Ref     string `json:"ref,omitempty" jsonschema:"Full Git ref. Default refs/heads/main."`
 	Op      string `json:"op" jsonschema:"status, search, callers, callees or impact."`
-	Symbol  string `json:"symbol,omitempty" jsonschema:"Substring for search, exact name or qualified name for edges."`
+	Symbol  string `json:"symbol,omitempty" jsonschema:"Substring for search, exact name or qualified name (Go Type.Method or Type::Method) for edges."`
 	File    string `json:"file,omitempty" jsonschema:"Exact repo-relative file for disambiguation."`
 	Commit  string `json:"commit,omitempty" jsonschema:"Expected full Git SHA. Mismatches suppress graph results."`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum matches, 1-50 (default 12)."`
@@ -66,14 +66,15 @@ func (q Query) Validate() error {
 }
 
 type Snapshot struct {
-	Project string `json:"project"`
-	Ref     string `json:"ref"`
-	Commit  string `json:"commit"`
-	Engine  string `json:"engine"`
-	BuiltAt string `json:"built_at"`
-	Files   int    `json:"files"`
-	Nodes   int    `json:"nodes"`
-	Edges   int    `json:"edges"`
+	SCIPFiles int    `json:"scip_files,omitempty"`
+	Project   string `json:"project"`
+	Ref       string `json:"ref"`
+	Commit    string `json:"commit"`
+	Engine    string `json:"engine"`
+	BuiltAt   string `json:"built_at"`
+	Files     int    `json:"files"`
+	Nodes     int    `json:"nodes"`
+	Edges     int    `json:"edges"`
 }
 
 type Match struct {

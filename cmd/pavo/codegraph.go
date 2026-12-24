@@ -12,7 +12,7 @@ import (
 )
 
 func newCodeGraphCmd(load func() config.Config) *cobra.Command {
-	var dir, repo, bin string
+	var dir, repo, bin, scip string
 	var rebuild bool
 	var q codegraph.Query
 	root := &cobra.Command{Use: "codegraph", Short: "构建或按版本查询本地 SQLite 代码图谱"}
@@ -44,7 +44,7 @@ func newCodeGraphCmd(load func() config.Config) *cobra.Command {
 		defer stop()
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 		defer cancel()
-		result, err := db.Index(ctx, repo, q.Project, q.Ref, bin, rebuild)
+		result, err := db.Index(ctx, repo, q.Project, q.Ref, codegraph.BuildOptions{SpannerCG: bin, SCIPGo: scip, Rebuild: rebuild})
 		if err != nil {
 			return err
 		}
@@ -52,6 +52,7 @@ func newCodeGraphCmd(load func() config.Config) *cobra.Command {
 	}}
 	index.Flags().StringVar(&repo, "repo", ".", "Git 仓库目录")
 	index.Flags().StringVar(&bin, "spannercg", "spannercg", "SpannerCG "+codegraph.Version+" 可执行文件")
+	index.Flags().StringVar(&scip, "scip-go", "", "可选 scip-go 可执行文件，离线解析 Go 跨包调用")
 	index.Flags().BoolVar(&rebuild, "rebuild", false, "跳过缓存并完整重建")
 	query := &cobra.Command{Use: "query status|search|callers|callees|impact [symbol]", Short: "按符号查询已发布索引", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
 		db, err := store()

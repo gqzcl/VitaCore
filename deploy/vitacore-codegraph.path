@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the VitaCore checkout for main branch updates
+
+[Path]
+PathChanged=%h/workspace/code/VitaCore/.git/refs/remotes/origin/main
+PathChanged=%h/workspace/code/VitaCore/.git/packed-refs
+
+[Install]
+WantedBy=default.target

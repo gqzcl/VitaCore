@@ -149,7 +149,7 @@
 | `internal/persona/` | Git IR 同步（`os.OpenRoot`）、数据驱动自定义章节与 1..N 情境、人类编辑器写入+本地 Commit+热同步、`PersonaOverview` 动态摘要与 6 桶编译器 |
 | `internal/httpauth/` | HTTP `Origin` 白名单校验与 API Key 常量时间比对公共辅助（`mcp` 与 `internalapi` 复用） |
 | `internal/vault/` | [密匣](VAULT.md) 独立网页与同源 API，PG18 vaults、vault_requests、vault_events 与记忆、档案、做梦和向量索引隔离 |
-| `internal/codegraph/` | [可选代码图谱](CODEGRAPH.md)。CLI 按提交离线发布，专用工作服务按需只读，SQLite 为可重建缓存，查询独立于记忆召回。 |
+| `internal/codegraph/` | [可选代码图谱](CODEGRAPH.md)。CLI 按提交离线发布，可选 Go SCIP。专用工作服务或限单个项目主分支的指定 OAuth 客户端按需只读，SQLite 为可重建缓存，查询独立于记忆召回。 |
 | `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、13 个默认入口、39 个完整工具（含 5 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/vfs/` | 只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories`（`daily` / `lessons` / `impressions` / `facts` / `graveyard`）与脱敏交互 `/sessions`；单只读 `REPEATABLE READ` 事务 2s 超时，严守 `MemDrift` 与披露策略 |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |

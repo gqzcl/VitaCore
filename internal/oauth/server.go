@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vitacore/vitacore/internal/config"
+	"github.com/vitacore/vitacore/internal/httpauth"
 	"golang.org/x/time/rate"
 )
 
@@ -171,20 +172,20 @@ func (s *server) protect(next http.Handler) http.Handler {
 				unavailable(w)
 				return
 			}
-			var ok bool
-			err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM oauth_grants g JOIN oauth_clients c USING(client_id)
+			var clientID string
+			err := s.db.QueryRow(r.Context(), `SELECT COALESCE((SELECT c.client_id FROM oauth_grants g JOIN oauth_clients c USING(client_id)
  WHERE c.realm=$1 AND g.expires_at>now() AND ((g.access_hash=$2 AND g.access_until>now())
- OR EXISTS(SELECT FROM oauth_overlap_access a WHERE a.grant_id=g.id AND a.access_hash=$2 AND a.access_until>now())))`, s.realm, digest(token)).Scan(&ok)
+ OR EXISTS(SELECT FROM oauth_overlap_access a WHERE a.grant_id=g.id AND a.access_hash=$2 AND a.access_until>now()))), '')`, s.realm, digest(token)).Scan(&clientID)
 			if err != nil {
 				unavailable(w)
 				return
 			}
-			if !ok || len(h.Values("Authorization")) != 1 || h.Get("X-Admin-Api-Key") != "" || h.Get("X-Memory-Api-Key") != "" {
+			if clientID == "" || len(h.Values("Authorization")) != 1 || h.Get("X-Admin-Api-Key") != "" || h.Get("X-Memory-Api-Key") != "" {
 				w.Header().Set("WWW-Authenticate", challenge+`, error="invalid_token"`)
 				reply(w, 401, object{"error": "invalid_token"})
 				return
 			}
-			r = r.Clone(r.Context())
+			r = r.Clone(httpauth.WithOAuthClientID(r.Context(), clientID))
 			r.Header.Del("X-Admin-Api-Key")
 			r.Header.Del("X-Memory-Api-Key")
 			r.Header.Set("Authorization", "Bearer "+s.agentKey)

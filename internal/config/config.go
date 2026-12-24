@@ -32,6 +32,8 @@ type Config struct {
 	PersonaRepoDir           string
 	SkillsDir                string
 	CodeGraphDir             string
+	GraphOAuthClientID       string
+	GraphOAuthProject        string
 	MCPAuditPath             string
 	MCPAuditMaxSizeMB        int
 	MCPAuditMaxBackups       int
@@ -181,6 +183,8 @@ func Load() Config {
 		PersonaRepoDir:           personaDir,
 		SkillsDir:                skillsDir,
 		CodeGraphDir:             getOptional("PAVO_CODEGRAPH_DIR", ""),
+		GraphOAuthClientID:       getOptional("PAVO_CODEGRAPH_OAUTH_CLIENT_ID", ""),
+		GraphOAuthProject:        getOptional("PAVO_CODEGRAPH_OAUTH_PROJECT", ""),
 		MCPAuditPath:             mcpAuditPath,
 		MCPAuditMaxSizeMB:        mcpAuditMaxSizeMB,
 		MCPAuditMaxBackups:       mcpAuditMaxBackups,

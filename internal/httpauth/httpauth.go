@@ -1,6 +1,7 @@
 package httpauth
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
 	"net/netip"
@@ -84,4 +85,17 @@ func CredentialsMatch(credentials []string, key string) bool {
 		}
 	}
 	return false
+}
+
+type oauthClientKey struct{}
+
+// WithOAuthClientID records the registered client of a validated access
+// token for this request only. Never populate it from client headers.
+func WithOAuthClientID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, oauthClientKey{}, id)
+}
+
+func OAuthClientID(ctx context.Context) string {
+	id, _ := ctx.Value(oauthClientKey{}).(string)
+	return id
 }
