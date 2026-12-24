@@ -504,7 +504,7 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	modeFields := map[string]bool{}
 	switch tool.Name {
 	case "code_graph":
-		want["op"] = []string{"status", "search", "callers", "callees", "impact"}
+		want["op"] = []string{"status", "search", "explore", "callers", "callees", "impact"}
 	case "memory_fs":
 		modeFields["mode"] = true
 		want["op"] = []string{"ls", "read", "grep"}

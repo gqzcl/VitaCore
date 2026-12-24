@@ -148,7 +148,7 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "After recall, trace memory_timeline by anchor_id or query_graph by entity. Use local search for simple lookups. Use code_graph for cross-file impact or without source. Read memory_briefing for habit revisions. For KB versions use kb_record_history. See vitacore_guide(action).",
+		readTool:   "After recall use memory_timeline by anchor_id or query_graph by entity. Search locally for simple lookups. For cross-file or remote code use code_graph with text_only, explore by keyword or callers/callees depth 1-3. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
 		writeTool:  "Use vitacore_guide(action) before a grouped write. After kb_get_record, update with expected_version or append a dated entry. Also handles links between memories, habits, reflect_synthesis (read_only=true for analysis) and vault_request (no credentials).",
 		manageTool: "On request, change KB links, trash or restore a dossier, or roll back after kb_record_history. Check the receipt for pending review.",
 	} {

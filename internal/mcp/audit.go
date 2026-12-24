@@ -81,6 +81,7 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 	}
 
 	var hints struct {
+		TextOnly bool `json:"text_only"`
 		scopedInput
 		ActiveMode core.PersonaMode `json:"active_mode"`
 		Op         string           `json:"op"`
@@ -170,7 +171,7 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 			}
 			// Only retain ordinary graph results when the SDK response is recognizable.
 			raw, ok := toolRes.StructuredContent.(json.RawMessage)
-			if !ok || json.Unmarshal(raw, &graph) != nil || graph.Definitions != nil {
+			if hints.TextOnly || !ok || json.Unmarshal(raw, &graph) != nil || graph.Definitions != nil {
 				ev.Content = []mcpaudit.ContentSnapshot{{Type: "text", Text: "[REDACTED_CODE_GRAPH]"}}
 				s.audit.Record(ev)
 				return

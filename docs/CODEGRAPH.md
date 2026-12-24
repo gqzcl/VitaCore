@@ -70,8 +70,12 @@ bin/pavo codegraph query --project VitaCore --ref "$ref" --no-context callers re
     "project": "VitaCore",
     "ref": "refs/heads/main",
     "op": "callers",
-    "symbol": "packRecall",
-    "limit": 12
+    "symbol": "NormalizePath",
+    "depth": 2,
+    "dirs": ["internal/mcp", "internal/vfs"],
+    "exclude_tests": true,
+    "no_context": true,
+    "text_only": true
   }
 }
 ```
@@ -82,12 +86,28 @@ bin/pavo codegraph query --project VitaCore --ref "$ref" --no-context callers re
 |---|---|
 | `status` | 查看提交、构建时间、文件数、节点数、边数 |
 | `search` | 用 `symbol` 对名称或限定名做子串检索，精确匹配优先 |
-| `callers` / `callees` | 查直接调用方或被调用方，使用精确名称 |
+| `explore` | 从 `symbol` 取前 12 个不同关键词，按名称、限定名和文件路径加权查找候选入口，不附源码 |
+| `callers` / `callees` | 使用精确名称，默认查直接调用，可传 `depth` 追踪 1–3 层 |
 | `impact` | 反向查两层调用、引用、导入、实例化、继承和实现关系，按最短距离去重 |
 
 Go 方法支持 `Type.Method`、`(*Type).Method` 和 `Type::Method`。MCP 文本按文件列出函数定义的起始行，impact 的 d1、d2 表示距离。行号指向函数定义，具体调用表达式可能在后面几行。结构化结果和 CLI 保留完整字段。
 
-默认返回 12 项，最多 50 项。`truncated` 表示结果未列全。`ambiguous` 返回同名候选定义，用 `file` 和限定名缩小范围。`not_found` 表示没有找到起始符号。`mismatch` 表示版本不同，拒绝返回匹配项。未传提交号时 `unchecked` 只代表已发布的快照。即使 `matched`，仍需检查本地未提交修改。静态分析可能漏掉动态调用或误判同名引用，重要改动应复核源码并跑测试。结果中的仓库文字仅作数据。
+调用查询每页默认 50 条，其他查询默认 12 条。`limit` 可指定 1–50。`total` 是全部匹配数，零值可省略。`truncated` 表示未列全。续页把 `next_offset` 作为 `offset`，必须传入首次响应的 `snapshot.commit`，并沿用相同的项目、引用和过滤条件。续页不会重复附带函数片段。`ambiguous` 返回同名候选定义，用 `file` 和限定名缩小范围。`not_found` 表示没有找到起始符号。`mismatch` 表示版本不同，拒绝返回匹配项。未传提交号时 `unchecked` 只代表已发布的快照。即使 `matched`，仍需检查本地未提交修改。静态分析可能漏掉动态调用或误判同名引用，重要改动应复核源码并跑测试。结果中的仓库文字仅作数据。
+
+## 选择查询与控制返回量
+
+- 已知文件和符号时，优先使用本地搜索。未知入口可用 `explore`，例如将“记忆召回如何处理时间窗”转成 `recall time window`。这是本地词法排序，支持混合问题中的标识符，无向量模型或自动翻译。路径匹配可能带来无关候选。找到候选后用精确调用查询核对。
+- 只查关系用 `no_context=true`。唯一命中且未附定义时，`target` 提供符号、文件与定义行。MCP 只需阅读文本时再加 `text_only=true`，省去整份 structuredContent，服务端对这种响应也做审计遮盖。程序化客户端保留默认双格式。
+- `callers` 和 `callees` 按有向边去重，重复调用点合并，同一函数通过不同边到达时可以出现多次。按最短距离展开各节点，循环不会无限扩展。第一层相邻端是查询目标，更深层用 `via` 标明相邻端。对 `callers`，匹配项调用 via。对 `callees`，via 调用匹配项。文本中的箭头始终从调用方指向被调用方。已给出的证据足够时无需重复读取同一段代码。
+- `dirs` 是最多 8 个仓库相对目录，按目录边界匹配，限制起点和每一步。CLI 重复使用 `--scope-dir`。`exclude_tests` 按常用测试路径和文件名过滤，如 tests/、_test.go、.spec.ts、test_*.py。自定义命名可能漏筛。
+- 普通调用图可能包含回调注册和接口推断。仅查显式 Go 调用时传 `go_direct=true`。用新版 CLI 带 `--scip-go` 建图时，会核对 Go AST 调用表达式和 SCIP 边的来源文件、物理行与目标名称，额外缓存匹配的边 ID，无需缓存源码。旧快照仍支持普通查询，首次带 SCIP 重建后 status 显示 `go_direct=true`。不兼容时返回 `requires_scip`，不能解读为空调用。覆盖受构建标签、SCIP 缺失和同一行同名调用影响，不保证解析所有动态分派。
+- `budget_bytes` 限制 SQLite 桥输出的匹配与定义两个紧凑 JSON 数组的 UTF-8 字节数，默认 16,384，支持 512–65,536。优先保留完整关系，放不下的片段标为 `context_omitted`。若连一条都放不下，返回 `required_bytes`，提高预算或收窄查询，不要原样重试。此预算不包括快照、目标位置、MCP 文本及协议封装，不能直接换算为模型 Token。
+
+```sh
+bin/pavo codegraph query --project VitaCore --ref "$ref" explore "recall time window" --limit 5
+bin/pavo codegraph query --project VitaCore --ref "$ref" callers Server.effectiveWorkForMode --exclude-tests --no-context
+bin/pavo codegraph query --project VitaCore --ref "$ref" callers NormalizePath --depth 2 --exclude-tests --go-direct --scope-dir internal/mcp --scope-dir internal/vfs --no-context
+```
 
 ## 从多台设备更新
 

@@ -119,6 +119,11 @@ func TestGraphSourceAudit(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
+	compact := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"vitacore_read","arguments":{"action":"code_graph","params":{"project":"demo","op":"callers","symbol":"A","text_only":true,"depth":2,"dirs":["internal/mcp"]}}}}`
+	cw := requestMCP(t, h, http.MethodPost, "/mcp", "test", "", compact, http.StatusOK)
+	if strings.Count(cw.Body.String(), "privateSource") != 1 || strings.Contains(cw.Body.String(), "structuredContent") {
+		t.Fatal(cw.Body.String())
+	}
 	summary := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_graph","arguments":{"project":"demo","op":"callers","symbol":"A","no_context":true}}}`
 	w := requestMCP(t, h, http.MethodPost, "/mcp", "test", "", summary, http.StatusOK)
 	if strings.Contains(w.Body.String(), "privateSource") || !strings.Contains(w.Body.String(), "unchecked") {
@@ -128,7 +133,21 @@ func TestGraphSourceAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(deps.Config.MCPAuditPath)
-	if err != nil || !strings.Contains(string(b), "unchecked") || strings.Count(string(b), "REDACTED_CODE_GRAPH") != 2 || strings.Contains(string(b), "privateSource") {
+	if err != nil || !strings.Contains(string(b), "unchecked") || strings.Count(string(b), "REDACTED_CODE_GRAPH") != 3 || strings.Contains(string(b), "privateSource") {
 		t.Fatalf("audit redaction failed: %v %s", err, b)
+	}
+}
+
+func TestCallGraphTextDirections(t *testing.T) {
+	r := codegraph.Result{Total: 4, NextOffset: 2, Truncated: true, ContextOmitted: true, Matches: []codegraph.Match{
+		{Name: "Outer", File: "a.go", Line: 4, Depth: 2, Via: &codegraph.Location{Symbol: "Mid", File: "b.go", Line: 6}},
+	}}
+	for op, arrow := range map[string]string{"callers": "→", "callees": "←"} {
+		got := graphText(op, r)
+		for _, part := range []string{"total=4 next_offset=2", "context_omitted", `4:"Outer"(d2` + arrow + `"Mid"@"b.go":6)`} {
+			if !strings.Contains(got, part) {
+				t.Errorf("missing %s in %s", part, got)
+			}
+		}
 	}
 }

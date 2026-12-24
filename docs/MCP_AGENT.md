@@ -4,7 +4,7 @@
 
 凭据录入使用 [密匣](VAULT.md) 的 `vitacore_write({"action":"vault_request","params":{"operation":"add"}})`。将返回链接原样交给本人，不要代开、观察或填写。
 
-简单定位优先本地搜索。无源码或跨文件追踪时，专用工作服务或经单独授权的 OAuth 客户端可查[代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。专用工作服务可附带已发布的 Go 定义，按需检查 definitions 中的截断标记。只查关系可在 params 中设置 `no_context=true`。
+简单定位优先本地搜索。无源码或跨文件追踪时，专用工作服务或经单独授权的 OAuth 客户端可查[代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。专用工作服务可附带已发布的 Go 定义，按需检查 definitions 中的截断标记。未知入口用 `explore` 加代码关键词，调用链用 `callers` 或 `callees` 加 `depth`（1–3）。阅读时可传 `text_only=true` 省去结构化副本，只查关系再加 `no_context=true`。按需设置 `dirs`、`exclude_tests` 和 `go_direct`。若结果截断，在原提交上按 `next_offset` 续查。
 
 ## 首次连接
 

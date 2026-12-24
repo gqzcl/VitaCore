@@ -55,7 +55,7 @@ func newCodeGraphCmd(load func() config.Config) *cobra.Command {
 	index.Flags().StringVar(&scip, "scip-go", "", "可选 scip-go 可执行文件，离线解析 Go 跨包调用")
 	index.Flags().BoolVar(&withContext, "with-context", false, "缓存受限的 Go 定义与源码片段（仅限有源码访问权的工作环境）")
 	index.Flags().BoolVar(&rebuild, "rebuild", false, "跳过缓存并完整重建")
-	query := &cobra.Command{Use: "query status|search|callers|callees|impact [symbol]", Short: "按符号查询已发布索引", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
+	query := &cobra.Command{Use: "query status|search|explore|callers|callees|impact [symbol]", Short: "按符号查询已发布索引", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
 		db, err := store()
 		if err != nil {
 			return err
@@ -73,7 +73,13 @@ func newCodeGraphCmd(load func() config.Config) *cobra.Command {
 	query.Flags().StringVar(&q.File, "file", "", "限定符号定义所在的仓库相对路径")
 	query.Flags().StringVar(&q.Commit, "commit", "", "预期的完整 Git SHA")
 	query.Flags().BoolVar(&q.NoContext, "no-context", false, "只返回图谱，不附加源码")
-	query.Flags().IntVar(&q.Limit, "limit", 12, "最多返回 1–50 项")
+	query.Flags().IntVar(&q.Limit, "limit", 0, "最多返回 1–50 项，调用查询默认 50，其他默认 12")
+	query.Flags().IntVar(&q.Depth, "depth", 0, "callers/callees 调用层数 1–3，默认 1")
+	query.Flags().IntVar(&q.Offset, "offset", 0, "从 next_offset 继续，须指定同一 --commit")
+	query.Flags().StringArrayVar(&q.Dirs, "scope-dir", nil, "只查指定仓库相对目录，可重复，最多 8 个")
+	query.Flags().BoolVar(&q.GoDirect, "go-direct", false, "只查与 Go 调用表达式对应的 SCIP 调用边")
+	query.Flags().BoolVar(&q.ExcludeTests, "exclude-tests", false, "按路径跳过测试文件和经过测试文件的调用")
+	query.Flags().IntVar(&q.BudgetBytes, "budget-bytes", 0, "匹配与定义的紧凑 JSON 字节预算 512–65536，默认 16384")
 	root.AddCommand(index, query)
 	return root
 }

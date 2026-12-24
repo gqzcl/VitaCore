@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,14 +29,20 @@ var (
 )
 
 type Query struct {
-	NoContext bool   `json:"no_context,omitempty" jsonschema:"Omit optional definition snippets."`
-	Project   string `json:"project" jsonschema:"Registered project ID."`
-	Ref       string `json:"ref,omitempty" jsonschema:"Full Git ref. Default refs/heads/main."`
-	Op        string `json:"op" jsonschema:"status, search, callers, callees or impact."`
-	Symbol    string `json:"symbol,omitempty" jsonschema:"Substring for search, exact name or qualified name (Go Type.Method or Type::Method) for edges."`
-	File      string `json:"file,omitempty" jsonschema:"Exact repo-relative file for disambiguation."`
-	Commit    string `json:"commit,omitempty" jsonschema:"Expected full Git SHA. Mismatches suppress graph results."`
-	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum matches, 1-50 (default 12)."`
+	Dirs         []string `json:"dirs,omitempty" jsonschema:"Restrict search and every hop to up to 8 relative directories."`
+	NoContext    bool     `json:"no_context,omitempty" jsonschema:"Omit optional definition snippets."`
+	Project      string   `json:"project" jsonschema:"Registered project ID."`
+	Ref          string   `json:"ref,omitempty" jsonschema:"Full Git ref. Default refs/heads/main."`
+	Op           string   `json:"op" jsonschema:"status, search, explore, callers, callees or impact."`
+	Symbol       string   `json:"symbol,omitempty" jsonschema:"Keywords for explore, substring for search, exact name or qualified name (Go Type.Method or Type::Method) for edges."`
+	File         string   `json:"file,omitempty" jsonschema:"Exact repo-relative file for disambiguation."`
+	Commit       string   `json:"commit,omitempty" jsonschema:"Expected full Git SHA. Mismatches suppress graph results."`
+	Depth        int      `json:"depth,omitempty" jsonschema:"Callers/callees only, 1-3 hops (default 1)."`
+	Offset       int      `json:"offset,omitempty" jsonschema:"Resume at next_offset using the same commit and filters."`
+	GoDirect     bool     `json:"go_direct,omitempty" jsonschema:"Only Go SCIP calls backed by an explicit call expression. Requires a compatible SCIP snapshot."`
+	ExcludeTests bool     `json:"exclude_tests,omitempty" jsonschema:"Skip test files by naming convention, including intermediate hops."`
+	BudgetBytes  int      `json:"budget_bytes,omitempty" jsonschema:"Compact evidence JSON byte budget, 512-65536 (default 16384)."`
+	Limit        int      `json:"limit,omitempty" jsonschema:"1-50. Defaults to 50 for calls, 12 otherwise."`
 }
 
 func (q Query) Validate() error {
@@ -51,12 +58,32 @@ func (q Query) Validate() error {
 	if q.Limit < 0 || q.Limit > 50 || len(q.File) > 512 || len(q.Symbol) > 256 {
 		return errors.New("limit, file or symbol out of bounds")
 	}
+	if len(q.Dirs) > 8 {
+		return errors.New("too many directories")
+	}
+	for _, dir := range q.Dirs {
+		if len(dir) > 256 || dir == "." || dir == ".." || strings.HasPrefix(dir, "../") || path.IsAbs(dir) || path.Clean(dir) != dir || strings.ContainsAny(dir, "\\\x00\r\n") {
+			return errors.New("use clean repository-relative directories")
+		}
+	}
+	if q.GoDirect && q.Op != "callers" && q.Op != "callees" {
+		return errors.New("go_direct requires callers or callees")
+	}
+	if q.Depth < 0 || q.Depth > 3 || (q.Depth != 0 && q.Op != "callers" && q.Op != "callees") {
+		return errors.New("depth must be 1-3 for callers or callees only")
+	}
+	if q.Offset < 0 || q.Offset > 2147483647 || (q.Offset > 0 && (q.Commit == "" || q.Op == "status")) {
+		return errors.New("pagination requires a valid offset and snapshot commit")
+	}
+	if q.BudgetBytes != 0 && (q.BudgetBytes < 512 || q.BudgetBytes > 65536) {
+		return errors.New("budget_bytes must be 512-65536")
+	}
 	switch q.Op {
 	case "status":
 		if q.Symbol != "" || q.File != "" {
 			return errors.New("status takes no symbol or file")
 		}
-	case "search", "callers", "callees", "impact":
+	case "search", "explore", "callers", "callees", "impact":
 		if strings.TrimSpace(q.Symbol) == "" {
 			return errors.New("symbol is required")
 		}
@@ -67,6 +94,7 @@ func (q Query) Validate() error {
 }
 
 type Snapshot struct {
+	GoDirect    bool   `json:"go_direct,omitempty"`
 	WithContext bool   `json:"with_context,omitempty"`
 	SCIPFiles   int    `json:"scip_files,omitempty"`
 	Project     string `json:"project"`
@@ -79,21 +107,34 @@ type Snapshot struct {
 	Edges       int    `json:"edges"`
 }
 
+// Location identifies a symbol even when another hop was on an earlier page.
+type Location struct {
+	Symbol string `json:"symbol"`
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+}
+
 type Match struct {
-	Name      string `json:"name"`
-	Qualified string `json:"qualified"`
-	Kind      string `json:"kind"`
-	File      string `json:"file"`
-	Line      int    `json:"line"`
-	Depth     int    `json:"depth,omitempty"`
+	Via       *Location `json:"via,omitempty"`
+	Name      string    `json:"name"`
+	Qualified string    `json:"qualified"`
+	Kind      string    `json:"kind"`
+	File      string    `json:"file"`
+	Line      int       `json:"line"`
+	Depth     int       `json:"depth,omitempty"`
 }
 
 type Result struct {
-	Definitions []Definition `json:"definitions,omitempty"`
-	Snapshot    Snapshot     `json:"snapshot"`
-	State       string       `json:"state"`
-	Matches     []Match      `json:"matches,omitempty"`
-	Truncated   bool         `json:"truncated,omitempty"`
+	Target         *Location    `json:"target,omitempty"`
+	Total          int          `json:"total,omitempty"`
+	NextOffset     int          `json:"next_offset,omitempty"`
+	RequiredBytes  int          `json:"required_bytes,omitempty"`
+	ContextOmitted bool         `json:"context_omitted,omitempty"`
+	Definitions    []Definition `json:"definitions,omitempty"`
+	Snapshot       Snapshot     `json:"snapshot"`
+	State          string       `json:"state"`
+	Matches        []Match      `json:"matches,omitempty"`
+	Truncated      bool         `json:"truncated,omitempty"`
 }
 
 type Reader interface {

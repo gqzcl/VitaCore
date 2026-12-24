@@ -57,7 +57,7 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 		return Result{}, err
 	}
 	if !opts.Rebuild {
-		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha && old.Snapshot.WithContext == opts.WithContext && (opts.SCIPGo == "" || old.Snapshot.SCIPFiles > 0) {
+		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha && old.Snapshot.WithContext == opts.WithContext && (opts.SCIPGo == "" || old.Snapshot.GoDirect) {
 			old.State = "unchanged"
 			return old, nil
 		}
@@ -72,9 +72,17 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 		return Result{}, err
 	}
 	var defs []indexedDefinition
+	var sites []callSite
 	var collect func(string, []byte)
-	if opts.WithContext {
-		collect = func(path string, data []byte) { defs = append(defs, goDefinitions(path, data)...) }
+	if opts.WithContext || opts.SCIPGo != "" {
+		collect = func(path string, data []byte) {
+			if opts.WithContext {
+				defs = append(defs, goDefinitions(path, data)...)
+			}
+			if opts.SCIPGo != "" {
+				sites = append(sites, goCallSites(path, data)...)
+			}
+		}
 	}
 	hashes, err := export(ctx, repo, sha, root, opts.SCIPGo != "", collect)
 	if err != nil {
@@ -101,7 +109,7 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 		return Result{}, fmt.Errorf("SpannerCG index: %w", err)
 	}
 	meta := Snapshot{WithContext: opts.WithContext, Project: project, Ref: ref, Commit: sha, Engine: Version, BuiltAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "definitions": defs, "hashes": hashes, "requireSCIP": opts.SCIPGo != ""})
+	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "definitions": defs, "sites": sites, "hashes": hashes, "requireSCIP": opts.SCIPGo != ""})
 	if err != nil {
 		return Result{}, err
 	}
