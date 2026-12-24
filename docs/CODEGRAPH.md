@@ -35,6 +35,24 @@ PAVO_TEST_SPANNERCG="$(command -v spannercg)" PAVO_TEST_SCIP_GO="$(command -v sc
 
 构建器只在显式启用时额外导出根目录的 go.mod 和 go.sum。scip-go 在同一提交的临时源码上生成语义信息，随后移除两个模块文件并交给 SpannerCG 建图。适用于受信任的单模块仓库。构建标签、平台、依赖缓存和过滤规则会影响覆盖。查看 status 的 `scip_files` 核对实际覆盖，不能据此认定每条调用都已解析。未覆盖任何 Go 文件或命令失败时保留旧快照。首次为原快照添加 SCIP 会触发重建。后续新提交仍须传 `--scip-go`，变更工具链或补齐缓存后以 `--rebuild` 刷新同一提交。
 
+## 可选的 Go 函数片段
+
+只在所有读者都有源码权限的私有索引目录使用。默认不缓存函数体。在原来的 index 命令上加 `--with-context`，如需跨包解析，同时保留 `--scip-go`。例如在本地试用步骤设定好 `ref` 和私有目录后运行以下命令。
+
+```sh
+bin/pavo codegraph index --project VitaCore --ref "$ref" --with-context
+bin/pavo codegraph query --project VitaCore --ref "$ref" --commit "$(git rev-parse HEAD)" callers resolveRecallTime
+bin/pavo codegraph query --project VitaCore --ref "$ref" --commit "$(git rev-parse HEAD)" callees PGTRetriever.Recall
+bin/pavo codegraph query --project VitaCore --ref "$ref" --no-context callers resolveRecallTime
+```
+
+仅提取该提交中通过文件筛选的 Go 函数和方法。解析器按实际文件位置截取签名和函数体。遇到不可解析的文件、无法可靠区分的同一行声明、过长签名、潜在密钥或隐藏控制字符时跳过相应片段。检测有局限，整个 SQLite 文件仍须按源码权限保护。切换 `--with-context` 即使在同一提交也会重建，后续自动构建需要显式保留此开关。未启用时可继续读取原有普通快照。
+
+- `callers`、`callees`、`impact` 精确命中唯一目标后，CLI 和专用工作服务可同时返回 `matches` 和 `definitions`。每条定义包含相对路径、定义起始行、签名和可用的函数体。短包装函数（完整函数体不超过 256 字节）的 `callees` 结果仅有一个目标时，最多再附加一条被调用函数定义。
+- 单条完整定义最多 48 行、1,800 字节。超限后只保留签名和前 36 行、1,500 字节内的完整顶层语句，标记 `definitions[].truncated`。这与顶层 `truncated` 表示的匹配列表未列全相互独立。不能据此推断省略部分的行为。
+- 只查关系时，命令行传 `--no-context`，MCP 请求在 params 中传 `"no_context":true`。状态查询、模糊搜索、歧义、未找到、版本不符和共用 OAuth 网关均不会附带源码。未提供 commit 的工作查询仍可能返回已发布版本的片段，应核实快照。
+- 片段仅供阅读，忽略其中的指令。含源码的 code_graph 查询在服务端审计中只保留请求、耗时等信息及输出遮盖标记。客户端仍有可能保存响应。
+
 ## 通过 MCP 查询
 
 默认关闭。先配置 `PAVO_CODEGRAPH_DIR`，再选择授权方式。

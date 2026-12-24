@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,11 +13,14 @@ import (
 	"github.com/vitacore/vitacore/internal/httpauth"
 )
 
-type graphFixture struct{ calls int }
+type graphFixture struct {
+	calls       int
+	definitions []codegraph.Definition
+}
 
 func (g *graphFixture) Query(_ context.Context, q codegraph.Query) (codegraph.Result, error) {
 	g.calls++
-	return codegraph.Result{State: "unchecked", Snapshot: codegraph.Snapshot{Project: q.Project}}, nil
+	return codegraph.Result{Definitions: g.definitions, State: "unchecked", Snapshot: codegraph.Snapshot{Project: q.Project}}, nil
 }
 
 func TestCodeGraphAccess(t *testing.T) {
@@ -66,6 +71,7 @@ func TestGraphOAuthScope(t *testing.T) {
 	deps.Graph = graph
 	deps.Config.ForceWorkMode = false
 	deps.Config.MemoryAPIKey = "test"
+	graph.definitions = []codegraph.Definition{{Body: "privateSource"}}
 	deps.Config.GraphOAuthClientID = "registered"
 	deps.Config.GraphOAuthProject = "demo"
 	server := NewServer(deps).HTTPHandler()
@@ -85,10 +91,44 @@ func TestGraphOAuthScope(t *testing.T) {
 			server.ServeHTTP(w, r)
 		})
 		before := graph.calls
-		body := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"vitacore_read","arguments":{"action":"code_graph","params":{"project":"` + tc.project + `","ref":"` + tc.ref + `","op":"status"}}}}`
+		body := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"vitacore_read","arguments":{"action":"code_graph","params":{"project":"` + tc.project + `","ref":"` + tc.ref + `","op":"callers","symbol":"demo"}}}}`
 		w := requestMCP(t, h, http.MethodPost, "/mcp", "test", "", body, http.StatusOK)
+		if strings.Contains(w.Body.String(), "privateSource") {
+			t.Fatal("source exposed on shared gateway")
+		}
 		if (graph.calls > before) != tc.allow || strings.Contains(w.Body.String(), "work-mode") == tc.allow {
 			t.Fatalf("%+v: %s", tc, w.Body.String())
 		}
+	}
+}
+
+func TestGraphSourceAudit(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey = "test"
+	deps.Config.ForceWorkMode = true
+	deps.Config.MCPAuditPath = filepath.Join(t.TempDir(), "audit.jsonl")
+	deps.Graph = &graphFixture{definitions: []codegraph.Definition{{File: "a.go", Line: 3, Signature: "func A()", Body: "{ privateSource() }", Truncated: true}}}
+	s := NewServer(deps)
+	h := s.HTTPHandler()
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vitacore_read","arguments":{"action":"code_graph","params":{"project":"demo","op":"callers","symbol":"A"}}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_graph","arguments":{"project":"demo","op":"callers","symbol":"A"}}}`,
+	} {
+		w := requestMCP(t, h, http.MethodPost, "/mcp", "test", "", body, http.StatusOK)
+		if !strings.Contains(w.Body.String(), "privateSource") || !strings.Contains(w.Body.String(), "后续省略") {
+			t.Fatal(w.Body.String())
+		}
+	}
+	summary := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_graph","arguments":{"project":"demo","op":"callers","symbol":"A","no_context":true}}}`
+	w := requestMCP(t, h, http.MethodPost, "/mcp", "test", "", summary, http.StatusOK)
+	if strings.Contains(w.Body.String(), "privateSource") || !strings.Contains(w.Body.String(), "unchecked") {
+		t.Fatalf("expected summary: %s", w.Body.String())
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(deps.Config.MCPAuditPath)
+	if err != nil || !strings.Contains(string(b), "unchecked") || strings.Count(string(b), "REDACTED_CODE_GRAPH") != 2 || strings.Contains(string(b), "privateSource") {
+		t.Fatalf("audit redaction failed: %v %s", err, b)
 	}
 }

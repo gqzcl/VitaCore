@@ -148,7 +148,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 ### 方式一：通过 MCP 接入各类 Agent 与桌面客户端
 
-[可选代码图谱](docs/CODEGRAPH.md)支持按 Git 提交查符号、调用和影响范围。用 `pavo codegraph index` 生成可重建的 SQLite 缓存，可选 `--scip-go` 补充 Go 跨包调用。工作服务或单独授权的 OAuth 客户端通过 `vitacore_read` 的 `code_graph` 操作按需查询。
+[可选代码图谱](docs/CODEGRAPH.md)支持按 Git 提交查符号、调用和影响范围。用 `pavo codegraph index` 生成可重建的 SQLite 缓存，可选 `--scip-go` 补充 Go 跨包调用。私有工作索引还可用 `--with-context` 附带受限的 Go 签名和函数片段。工作服务或单独授权的 OAuth 客户端通过 `vitacore_read` 的 `code_graph` 操作按需查询。
 
 需要 OAuth 的远程客户端请参阅 [MCP OAuth 2.1 授权、接入和撤销](docs/OAUTH.md)。
 

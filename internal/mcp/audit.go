@@ -163,6 +163,19 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 		if toolRes.IsError {
 			ev.IsError = true
 		}
+		// Source excerpts can be present in both representations of a graph result.
+		if action == "code_graph" && !ev.IsError {
+			var graph struct {
+				Definitions json.RawMessage `json:"definitions"`
+			}
+			// Only retain ordinary graph results when the SDK response is recognizable.
+			raw, ok := toolRes.StructuredContent.(json.RawMessage)
+			if !ok || json.Unmarshal(raw, &graph) != nil || graph.Definitions != nil {
+				ev.Content = []mcpaudit.ContentSnapshot{{Type: "text", Text: "[REDACTED_CODE_GRAPH]"}}
+				s.audit.Record(ev)
+				return
+			}
+		}
 		// Index, daily and mixed-session pages can include personal lines
 		// without a per-line scope. Do not enqueue either copy of the body.
 		if action == "memory_fs" && strings.EqualFold(strings.TrimSpace(hints.Op), "read") && !ev.IsError {

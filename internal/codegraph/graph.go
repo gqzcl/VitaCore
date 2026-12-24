@@ -28,13 +28,14 @@ var (
 )
 
 type Query struct {
-	Project string `json:"project" jsonschema:"Registered project ID."`
-	Ref     string `json:"ref,omitempty" jsonschema:"Full Git ref. Default refs/heads/main."`
-	Op      string `json:"op" jsonschema:"status, search, callers, callees or impact."`
-	Symbol  string `json:"symbol,omitempty" jsonschema:"Substring for search, exact name or qualified name (Go Type.Method or Type::Method) for edges."`
-	File    string `json:"file,omitempty" jsonschema:"Exact repo-relative file for disambiguation."`
-	Commit  string `json:"commit,omitempty" jsonschema:"Expected full Git SHA. Mismatches suppress graph results."`
-	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum matches, 1-50 (default 12)."`
+	NoContext bool   `json:"no_context,omitempty" jsonschema:"Omit optional definition snippets."`
+	Project   string `json:"project" jsonschema:"Registered project ID."`
+	Ref       string `json:"ref,omitempty" jsonschema:"Full Git ref. Default refs/heads/main."`
+	Op        string `json:"op" jsonschema:"status, search, callers, callees or impact."`
+	Symbol    string `json:"symbol,omitempty" jsonschema:"Substring for search, exact name or qualified name (Go Type.Method or Type::Method) for edges."`
+	File      string `json:"file,omitempty" jsonschema:"Exact repo-relative file for disambiguation."`
+	Commit    string `json:"commit,omitempty" jsonschema:"Expected full Git SHA. Mismatches suppress graph results."`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum matches, 1-50 (default 12)."`
 }
 
 func (q Query) Validate() error {
@@ -66,15 +67,16 @@ func (q Query) Validate() error {
 }
 
 type Snapshot struct {
-	SCIPFiles int    `json:"scip_files,omitempty"`
-	Project   string `json:"project"`
-	Ref       string `json:"ref"`
-	Commit    string `json:"commit"`
-	Engine    string `json:"engine"`
-	BuiltAt   string `json:"built_at"`
-	Files     int    `json:"files"`
-	Nodes     int    `json:"nodes"`
-	Edges     int    `json:"edges"`
+	WithContext bool   `json:"with_context,omitempty"`
+	SCIPFiles   int    `json:"scip_files,omitempty"`
+	Project     string `json:"project"`
+	Ref         string `json:"ref"`
+	Commit      string `json:"commit"`
+	Engine      string `json:"engine"`
+	BuiltAt     string `json:"built_at"`
+	Files       int    `json:"files"`
+	Nodes       int    `json:"nodes"`
+	Edges       int    `json:"edges"`
 }
 
 type Match struct {
@@ -87,10 +89,11 @@ type Match struct {
 }
 
 type Result struct {
-	Snapshot  Snapshot `json:"snapshot"`
-	State     string   `json:"state"`
-	Matches   []Match  `json:"matches,omitempty"`
-	Truncated bool     `json:"truncated,omitempty"`
+	Definitions []Definition `json:"definitions,omitempty"`
+	Snapshot    Snapshot     `json:"snapshot"`
+	State       string       `json:"state"`
+	Matches     []Match      `json:"matches,omitempty"`
+	Truncated   bool         `json:"truncated,omitempty"`
 }
 
 type Reader interface {

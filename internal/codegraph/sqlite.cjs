@@ -23,6 +23,15 @@ function seal() {
     snapshot.scip_files = one("SELECT count(*) FROM files WHERE language='go' AND scip_doc_hash IS NOT NULL")
     if (!snapshot.scip_files) throw Error('no Go documents covered by SCIP')
   }
+  if (snapshot.with_context) {
+    db.exec('CREATE TABLE pavo_definitions (file TEXT, line INTEGER, name TEXT, data TEXT NOT NULL, PRIMARY KEY(file,line,name)) WITHOUT ROWID')
+    const put = db.prepare('INSERT INTO pavo_definitions VALUES (?,?,?,?)')
+    db.exec('BEGIN')
+    for (const {name,...def} of req.definitions || []) {
+      put.run(def.file,def.line,name,JSON.stringify(def))
+    }
+    db.exec('COMMIT')
+  }
   if (!snapshot.nodes) throw Error('empty graph')
   // Drain WAL before moving only the main database file.
   if (one('PRAGMA journal_mode=DELETE') !== 'delete') throw Error('cannot seal WAL')
@@ -57,6 +66,9 @@ function query() {
   if (req.file) { sql += ' AND n.file_path=?'; args.push(req.file) }
   sql += ' ORDER BY (n.qualified_name=? OR n.name=?) DESC,n.file_path,n.start_line,n.id LIMIT ?'
   let rows = db.prepare(sql).all(...args,req.symbol,req.symbol,limit+1)
+  // A single, exact target only. Never attach bodies for fuzzy hits or
+  // ambiguous candidates, even when a small limit hides other matches.
+  const target = rows.length === 1 ? rows[0] : null
   if (req.op !== 'search') {
     if (rows.length !== 1) {
       // Never combine multiple methods that happen to have the same name.
@@ -74,6 +86,24 @@ function query() {
       ) SELECT ${fields},min(w.depth) AS depth FROM walk w JOIN nodes n ON n.id=w.id
         WHERE n.id<>? GROUP BY n.id ORDER BY depth,n.file_path,n.start_line,n.id LIMIT ?`)
         .all(rows[0].id,depth,rows[0].id,limit+1)
+    }
+  }
+  if (snapshot.with_context && !req.no_context && target && req.op !== 'search') {
+    const lookup = db.prepare('SELECT data FROM pavo_definitions WHERE file=? AND line=? AND name=?')
+    const definition = node => {
+      const hit = lookup.get(node.file,node.line,node.name)
+      return hit && JSON.parse(hit.data)
+    }
+    const primary = definition(target)
+    if (primary) {
+      result.definitions = [primary]
+      // A thin wrapper often delegates the entire implementation. Do not
+      // fan out over caller lists or recursively pull in more definitions.
+      if (req.op === 'callees' && rows.length === 1 && !primary.truncated &&
+          Buffer.byteLength(primary.body || '') <= 256) {
+        const next = definition(rows[0])
+        if (next) result.definitions.push(next)
+      }
     }
   }
   result.truncated = rows.length > limit

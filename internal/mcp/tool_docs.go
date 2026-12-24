@@ -59,7 +59,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		TitleZH: "代码图谱查询", Group: "memory_read", AccessMode: "read",
 		FunctionSummaryZH: "只读查询授权项目 Git 版本中的代码符号、直接调用及两层依赖。",
 		WhenToUseZH:       "简单定位用本地搜索。网页端没有源码或要查跨文件影响时用工作服务图谱。已知提交时直接传 commit，同名用 file 或 Type.Method 区分。",
-		ParamsSummaryZH:   "project、ref、commit、op（status/search/callers/callees/impact）、symbol、file、limit",
+		ParamsSummaryZH:   "project、ref、commit、op（status/search/callers/callees/impact）、symbol、file、limit、no_context（省略可选源码）",
 	},
 	"query_graph": {
 		TitleZH:           "双时态知识图谱查询",

@@ -2,6 +2,7 @@ package codegraph
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -15,9 +16,10 @@ import (
 )
 
 type BuildOptions struct {
-	SpannerCG string
-	SCIPGo    string
-	Rebuild   bool
+	WithContext bool
+	SpannerCG   string
+	SCIPGo      string
+	Rebuild     bool
 }
 
 // Index is a local operator action. No repository, ref resolution or executable
@@ -55,7 +57,7 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 		return Result{}, err
 	}
 	if !opts.Rebuild {
-		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha && (opts.SCIPGo == "" || old.Snapshot.SCIPFiles > 0) {
+		if old, err := s.Query(ctx, q); err == nil && old.Snapshot.Commit == sha && old.Snapshot.WithContext == opts.WithContext && (opts.SCIPGo == "" || old.Snapshot.SCIPFiles > 0) {
 			old.State = "unchanged"
 			return old, nil
 		}
@@ -69,7 +71,12 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 	if err = os.Mkdir(root, 0700); err != nil {
 		return Result{}, err
 	}
-	hashes, err := export(ctx, repo, sha, root, opts.SCIPGo != "")
+	var defs []indexedDefinition
+	var collect func(string, []byte)
+	if opts.WithContext {
+		collect = func(path string, data []byte) { defs = append(defs, goDefinitions(path, data)...) }
+	}
+	hashes, err := export(ctx, repo, sha, root, opts.SCIPGo != "", collect)
 	if err != nil {
 		return Result{}, err
 	}
@@ -93,8 +100,8 @@ func (s SQLite) Index(ctx context.Context, repo, project, ref string, opts Build
 	if err := cmd.Run(); err != nil {
 		return Result{}, fmt.Errorf("SpannerCG index: %w", err)
 	}
-	meta := Snapshot{Project: project, Ref: ref, Commit: sha, Engine: Version, BuiltAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "hashes": hashes, "requireSCIP": opts.SCIPGo != ""})
+	meta := Snapshot{WithContext: opts.WithContext, Project: project, Ref: ref, Commit: sha, Engine: Version, BuiltAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	result, err := runSQLite(ctx, tmpDB, map[string]any{"seal": meta, "definitions": defs, "hashes": hashes, "requireSCIP": opts.SCIPGo != ""})
 	if err != nil {
 		return Result{}, err
 	}
@@ -132,7 +139,7 @@ func source(path string) bool {
 
 // Work from a clean, immutable export. Never follow symlinks or copy repository
 // config into the indexer. Require a matching file digest for every input.
-func export(ctx context.Context, repo, sha, root string, withGoModule bool) (map[string]string, error) {
+func export(ctx context.Context, repo, sha, root string, withGoModule bool, collect func(string, []byte)) (map[string]string, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=tar", sha)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -173,9 +180,18 @@ func export(ctx context.Context, repo, sha, root string, withGoModule bool) (map
 			return nil, err
 		}
 		hash := sha256.New()
-		_, err = io.Copy(io.MultiWriter(f, hash), tr)
+		var buf bytes.Buffer
+		dst := io.MultiWriter(f, hash)
+		capture := collect != nil && filepath.Ext(h.Name) == ".go"
+		if capture {
+			dst = io.MultiWriter(dst, &buf)
+		}
+		_, err = io.Copy(dst, tr)
 		if err = errors.Join(err, f.Close()); err != nil {
 			return nil, err
+		}
+		if capture {
+			collect(h.Name, buf.Bytes())
 		}
 		if !moduleFile {
 			hashes[h.Name] = fmt.Sprintf("%x", hash.Sum(nil))

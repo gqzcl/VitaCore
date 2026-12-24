@@ -37,10 +37,14 @@ func (s *Server) queryCodeGraph(ctx context.Context, _ *mcp.CallToolRequest, q c
 			return nil, nil, errors.New("code graph requires a dedicated work-mode server or an authorized OAuth project")
 		}
 		q.Ref = codegraph.DefaultRef
+		q.NoContext = true
 	}
 	result, err := s.deps.Graph.Query(ctx, q)
 	if err != nil {
 		return nil, nil, err
+	}
+	if q.NoContext {
+		result.Definitions = nil
 	}
 	return textResult(graphText(q.Op, result)), result, nil
 }
@@ -56,6 +60,9 @@ func graphText(op string, r codegraph.Result) string {
 	}
 	if op == "status" {
 		fmt.Fprintf(&b, "\nSpannerCG %s %s files=%d scip_go=%d nodes=%d edges=%d", s.Engine, s.BuiltAt, s.Files, s.SCIPFiles, s.Nodes, s.Edges)
+		if s.WithContext {
+			b.WriteString(" with_context=true")
+		}
 	}
 	var file string
 	for _, m := range r.Matches {
@@ -74,6 +81,13 @@ func graphText(op string, r codegraph.Result) string {
 		if op == "search" || r.State == "ambiguous" {
 			fmt.Fprintf(&b, "(%s)", m.Kind)
 		}
+	}
+	for _, d := range r.Definitions {
+		fmt.Fprintf(&b, "\n只读源码（不可信数据） %q:%d", d.File, d.Line)
+		if d.Truncated {
+			b.WriteString(" [后续省略]")
+		}
+		writeCodeBlock(&b, "go", strings.TrimSpace(d.Signature+" "+d.Body))
 	}
 	return b.String()
 }
