@@ -66,7 +66,7 @@ type personaModePolicy interface {
 const unauthorizedMessage = "unauthorized: supply a valid X-Memory-Api-Key or Authorization Bearer token matching PAVO_MEMORY_API_KEY / PAVO_ADMIN_API_KEY"
 
 var adminOnlyTools = map[string]bool{
-	"dream_decide": true, "kb_upsert_category": true, "kb_review_proposal": true,
+	"kb_upsert_category": true, "kb_review_proposal": true,
 	"kb_delete_category": true, "kb_import_bundle": true,
 }
 

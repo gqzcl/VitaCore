@@ -560,6 +560,33 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 		t.Fatalf("ReadResource(latest-diary) failed: err=%v res=%+v", err, diaryRes)
 	}
 
+	// Review through the compact catalog using only the ordinary memory key.
+	var empty string
+	if err := application.Pool.QueryRow(ctx, `INSERT INTO dream_runs(tenant_id,watermark_from,watermark_to,status) VALUES($1,now()-interval '1 hour',now(),'staged') RETURNING dream_run_id::text`, tenantID).Scan(&empty); err != nil {
+		t.Fatal(err)
+	}
+	list := func(after string) core.PendingDreams {
+		return callKBTool[core.PendingDreams](t, ctx, agent, "vitacore_read", map[string]any{"action": "dream_list_pending", "params": map[string]any{"limit": 1, "after_run_id": after}})
+	}
+	first := list("")
+	if len(first.Runs) != 1 || first.Next != inspected.Run.DreamRunID || first.Runs[0].PendingCount < 1 {
+		t.Fatalf("unexpected queue %+v", first)
+	}
+	details := callKBTool[core.DreamInspectResult](t, ctx, agent, "vitacore_read", map[string]any{"action": "dream_inspect", "params": map[string]any{"dream_run_id": first.Next}})
+	if details.NarrativeDiary != "" || len(details.Proposals) != len(inspected.Proposals) {
+		t.Fatal("invalid agent preview")
+	}
+	second := list(first.Next)
+	if len(second.Runs) != 1 || second.Runs[0].DreamRunID != empty || second.Next != "" {
+		t.Fatalf("unexpected second page %+v", second)
+	}
+	reject := map[string]any{"action": "dream_decide", "params": map[string]any{"dream_run_id": empty, "action": "reject"}}
+	callKBTool[map[string]any](t, ctx, agent, "vitacore_manage", reject)
+	callKBToolError(t, ctx, agent, "vitacore_manage", reject)
+	if len(list(first.Next).Runs) != 0 {
+		t.Fatal("discarded run still pending")
+	}
+
 	// 2. Partial-accept (exclude one proposal if >= 2 proposals, else accept all) via real CLI.
 	var excludeArgs []string
 	if len(inspected.Proposals) >= 2 {
@@ -592,6 +619,39 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 		`SELECT status FROM dream_runs WHERE tenant_id = $1 AND dream_run_id = $2`,
 		tenantID, inspected.Run.DreamRunID).Scan(&runStatus); err != nil || runStatus != "rolled_back" {
 		t.Fatalf("expected dream_run status rolled_back, got %q (err=%v)", runStatus, err)
+	}
+
+	// Re-stage the fixture and verify ordinary MCP writes, then restore each snapshot.
+	for _, action := range []string{"accept", "partial_accept"} {
+		id, err := application.Dream.RunDry(ctx, tenantID, now.Add(-6*time.Hour), now.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := application.Dream.InspectWithOptions(ctx, tenantID, id, false)
+		if err != nil || len(before.Proposals) < 2 {
+			t.Fatalf("expected multiple proposals, got %d: %v", len(before.Proposals), err)
+		}
+		params := map[string]any{"dream_run_id": id, "action": action}
+		if action == "partial_accept" {
+			params["exclude_proposal_ids"] = []string{before.Proposals[0].ProposalID}
+		}
+		callKBTool[map[string]any](t, ctx, agent, "vitacore_manage", map[string]any{"action": "dream_decide", "params": params})
+		after, err := application.Dream.InspectWithOptions(ctx, tenantID, id, false)
+		if err != nil || len(after.Proposals) != len(before.Proposals) {
+			t.Fatalf("missing decisions: %v", err)
+		}
+		for _, p := range after.Proposals {
+			want := "accepted"
+			if action == "partial_accept" && p.ProposalID == before.Proposals[0].ProposalID {
+				want = "rejected"
+			}
+			if p.Decision != want {
+				t.Fatalf("%s got %s, want %s", action, p.Decision, want)
+			}
+		}
+		if err := application.Dream.RollbackForTenant(ctx, tenantID, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Also verify `pavo serve` starts cleanly and serves `/healthz` + `/mcp` + `/mcp/legacy`.

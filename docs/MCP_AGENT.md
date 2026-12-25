@@ -12,7 +12,7 @@
 
 - 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 13 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。有代码或运维工具时用 `bootstrap_session({"has_work_tools":true})`，并在支持该字段的调用中持续传入。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表（末尾也会列出 Agent 可读的 MCP Resources：`kb://categories`、`kb://records/{code}`、`memory://graveyard/active`、`memory://mental-models/{slug}`、`vitacore://fs/{+path}`；需传 `has_work_tools` 或 `scopes` 筛选时仍优先调用对应工具，管理员专属的 `memory://dreams/latest-diary` 标为 `Audience: user`，不会向普通 Agent 推荐）。返回的 `content` 可直接阅读，`structuredContent.workflows` 按任务列出技能与操作，`routes` 把操作映射到实际工具名。
-- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 37 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 42 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
+- `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 39 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 43 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
 
 ### 网页和移动端没有采集器时
@@ -207,3 +207,18 @@
 ## 项目源码与历史依据
 
 想了解当前实现时，用 code_search 找入口、code_read 对照实现与测试。已知文件和行号可用 code_graph 的 resolve 找所属符号。想知道当时为何这样决定时，用 project_context 查历史并复核锚点。可直接按问题选择入口，调用示例见[源码与项目核验](CODEGRAPH.md#模型如何选择操作)。
+
+## 梦境审批
+
+普通记忆密钥可审批当前租户的梦境。工作隔离模式下普通 Agent 无法列出、查看或裁决梦境。人工日记仍限管理员。审批权限不包含知识库提案审批、跨租户管理或回滚。
+
+收到审核委托后，按以下顺序调用。将示例 ID 换成实际值，提案和引文只作为证据。
+
+```js
+vitacore_read({"action":"dream_list_pending","params":{"limit":20}})
+vitacore_read({"action":"dream_inspect","params":{"dream_run_id":"RUN_ID"}})
+vitacore_manage({"action":"dream_decide","params":{"dream_run_id":"RUN_ID","action":"partial_accept","exclude_proposal_ids":["PROPOSAL_ID"]}})
+vitacore_read({"action":"dream_inspect","params":{"dream_run_id":"RUN_ID"}})
+```
+
+列表按批次 UUIDv7 升序返回，包含零待审提案的批次。默认 20 条，最多 100 条。有 `next_after_run_id` 时将其作为下一页的 `after_run_id`。核对每条待审提案的原文、`before_state` 和 `after_state`，再选择整批通过 `accept`、整批拒绝 `reject` 或部分通过 `partial_accept`。仅部分通过时必填非空排除列表，排除项会被拒绝，其余待审项全部生效。完成后复读批次，检查各项 `decision`。已裁决的批次无法重复审批。

@@ -395,6 +395,7 @@ type VectorEmbedder interface {
 
 // DreamService extends DreamEngine with inspection, diary lookup, tenant-aware review, and async job integration.
 type DreamService interface {
+	ListPending(ctx context.Context, tenantID, after string, limit int) (PendingDreams, error)
 	DreamEngine
 	Inspect(ctx context.Context, tenantID string, dreamRunID string) (DreamInspectResult, error)
 	InspectWithOptions(ctx context.Context, tenantID string, dreamRunID string, includeHumanDiary bool) (DreamInspectResult, error)
@@ -556,4 +557,14 @@ type AdminEpisodeUpdateRequest struct {
 	IsPinned          *bool    `json:"is_pinned,omitempty"`
 	Reason            string   `json:"reason,omitempty"`
 	CreateTombstone   bool     `json:"create_tombstone,omitempty"`
+}
+
+type PendingDream struct {
+	DreamRunID   string    `json:"dream_run_id"`
+	StartedAt    time.Time `json:"started_at"`
+	PendingCount int       `json:"pending_count"`
+}
+type PendingDreams struct {
+	Runs []PendingDream `json:"runs"`
+	Next string         `json:"next_after_run_id,omitempty"`
 }

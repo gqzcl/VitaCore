@@ -126,12 +126,14 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{guideTool, "memory_timeline", `{"anchor_id":"not-an-id"}`, "anchor_id"},
 		{guideTool, "memory_timeline", `{"time_window":{"start":"2026-01-02T00:00:00Z","end":"2026-01-01T00:00:00Z"}}`, "time_window"},
 		{guideTool, "propose_memory_edit", `{"target_table":"memory_episodes","proposed_change":"text","reason":"review"}`, "proposed_change"},
-		{writeTool, "dream_decide", `{}`, "unavailable"},
+		{writeTool, "dream_decide", `{}`, "vitacore_manage"},
 		{manageTool, "kb_delete_category", `{}`, "unavailable"},
 		{manageTool, "kb_delete_record", `{"record_code":"TECH-0001","hard_delete":true}`, "hard_delete"},
 		{writeTool, "kb_create_record", `{"category_slug":"tech","title":"a","body_markdown":"b","source_trust_tier":"user_explicit"}`, "source_trust_tier"},
 		{readTool, "dream_inspect", `{"include_human_diary":true}`, "include_human_diary"},
 		{readTool, "dream_inspect", `{}`, "work mode"},
+		{readTool, "dream_list_pending", `{}`, "work mode"},
+		{manageTool, "dream_decide", `{"dream_run_id":"run-2","action":"reject"}`, "work mode"},
 		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","summary":"new"}`, "expected_version"},
 		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","expected_version":1}`, "no changes"},
 		{writeTool, "kb_append_entry", `{"entry_text":"x","entry_kind":"bad"}`, "entry_kind"},
@@ -210,7 +212,7 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		}
 		want := 13
 		if q == "?profile=full" {
-			want = 37
+			want = 39
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))
@@ -291,4 +293,23 @@ func TestSourceGuidanceAndPublication(t *testing.T) {
 		}
 	}
 	expectToolError(t, ctx, session, readTool, map[string]any{"action": "code_read", "params": map[string]any{"project": "Other", "ranges": []map[string]any{{"path": "a.go"}}}}, "source project unavailable")
+}
+
+func TestAgentDreamReview(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	_, dream := addPhase23Services(&deps)
+	ctx, session := connectStatelessMCP(t, deps)
+	for _, action := range []string{"accept", "partial_accept", "reject"} {
+		args := map[string]any{"dream_run_id": "run-2", "action": action}
+		if action == "partial_accept" {
+			args["exclude_proposal_ids"] = []string{"p1"}
+		}
+		callTool[dreamDecisionResult](t, ctx, session, manageTool, map[string]any{"action": "dream_decide", "params": args})
+		got := received(t, dream.decisions)
+		if got.TenantID != deps.Config.TenantID || got.Action != action || (action == "partial_accept" && (len(got.ExcludeProposalIDs) != 1 || got.ExcludeProposalIDs[0] != "p1")) {
+			t.Fatalf("decision %+v", got)
+		}
+	}
+	expectToolError(t, ctx, session, manageTool, map[string]any{"action": "dream_decide", "params": map[string]any{"dream_run_id": "run-2", "action": "partial_accept"}}, "exclude_proposal_ids")
+	expectToolError(t, ctx, session, manageTool, map[string]any{"action": "dream_decide", "params": map[string]any{"dream_run_id": "run-2", "action": "accept", "tenant_id": "other"}}, "tenant_id")
 }

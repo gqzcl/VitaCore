@@ -449,7 +449,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"memory_forget":  {false, true},
 		"practice_trial": {false, false}, "set_practice": {false, false}, "memory_timeline": {true, false}, "link_memory": {false, false},
 		"memory_briefing": {true, false}, "query_graph": {true, false}, "code_graph": {true, false}, "code_search": {true, false}, "code_read": {true, false}, "project_context": {true, false},
-		"check_dead_ends": {true, false}, "dream_inspect": {true, false},
+		"check_dead_ends": {true, false}, "dream_list_pending": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
 		"bootstrap_session": {true, false}, "commit_memory": {false, false},
@@ -466,7 +466,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"vault_request":    {false, false},
 	}
 	if !admin {
-		for _, name := range []string{"dream_decide", "kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
+		for _, name := range []string{"kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
 			delete(want, name)
 		}
 	}
@@ -847,8 +847,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 46 {
-		t.Fatalf("catalog.Tools = %d, want 46", len(catalog.Tools))
+	if len(catalog.Tools) != 47 {
+		t.Fatalf("catalog.Tools = %d, want 47", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

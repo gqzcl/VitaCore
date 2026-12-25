@@ -654,3 +654,7 @@ func addPhase23Services(deps *Dependencies) (*testGovernance, *testDream) {
 	deps.Governance, deps.Dream = governance, dream
 	return governance, dream
 }
+
+func (d *testDream) ListPending(_ context.Context, tenant, after string, limit int) (core.PendingDreams, error) {
+	return core.PendingDreams{Runs: []core.PendingDream{{DreamRunID: "run-2", PendingCount: 2}}}, nil
+}

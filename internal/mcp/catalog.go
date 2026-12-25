@@ -50,6 +50,8 @@ var agentActions = map[string]actionSpec{
 	"project_context":    {readTool, `{"project":"VitaCore","query":"梦境 审批","symbol":"dream review"}`},
 	"code_graph":         {readTool, `{"project":"VitaCore","op":"callers","symbol":"packRecall"}`},
 	"query_graph":        {readTool, `{"query_text":"VitaCore","max_depth":1}`},
+	"dream_list_pending": {readTool, `{}`},
+	"dream_decide":       {manageTool, `{"dream_run_id":"00000000-0000-0000-0000-000000000001","action":"reject"}`},
 	"dream_inspect":      {readTool, `{}`},
 	"kb_list_categories": {readTool, `{}`},
 	"kb_record_history":  {readTool, `{"record_code":"TECH-0001"}`},
@@ -151,9 +153,9 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "After recall use memory_timeline by anchor_id or query_graph by entity. For projects use project_context for history, code_search for rg, code_read for lines, code_graph for calls. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
+		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. Dreams: dream_list_pending then dream_inspect. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
 		writeTool:  "Use vitacore_guide(action) before a grouped write. After kb_get_record, update with expected_version or append a dated entry. Also handles links between memories, habits, reflect_synthesis (read_only=true for analysis) and vault_request (no credentials).",
-		manageTool: "On request, change KB links, trash or restore a dossier, or roll back after kb_record_history. Check the receipt for pending review.",
+		manageTool: "On request: dream_decide after dream_inspect, KB links, trash, restore or rollback after kb_record_history. Check receipts.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})
 		for _, key := range slices.Sorted(maps.Keys(agentActions)) {

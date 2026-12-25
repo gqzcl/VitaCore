@@ -76,7 +76,7 @@ func TestLegacySessionLifecycle(t *testing.T) {
 			Tools []struct{ Name string }
 		}
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 37 {
+	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed.Result.Tools) != 39 {
 		t.Fatalf("legacy tools/list response = %s (%v)", response.Body.String(), err)
 	}
 	response = requestMCP(t, handler, http.MethodPost, endpoint, key, sessionID, recallBody, http.StatusOK)
@@ -149,8 +149,8 @@ func TestLegacySessionPrincipalAndRequestWorkMode(t *testing.T) {
 		}
 	}
 	agent := requestMCP(t, handler, http.MethodPost, endpoint, "agent-key", agentID, decision, http.StatusOK)
-	if !strings.Contains(agent.Body.String(), "administrator authorization required") || len(dream.decisions) != 0 {
-		t.Fatalf("agent decision reached Dream or returned an unexpected response: %s", agent.Body.String())
+	if strings.Contains(agent.Body.String(), "administrator authorization required") || received(t, dream.decisions).Action != "reject" {
+		t.Fatalf("agent decision failed: %s", agent.Body.String())
 	}
 	requestMCP(t, handler, http.MethodPost, endpoint, "admin-key", adminID, decision, http.StatusOK)
 	if got := received(t, dream.decisions); got.Action != "reject" {
@@ -298,7 +298,7 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 		}
 		wantCount := 13
 		if key == "admin-key" {
-			wantCount = 42
+			wantCount = 43
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil ||
 			len(listed.Result.Tools) != wantCount || listed.Result.CacheScope != "private" {
@@ -308,7 +308,7 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 		for _, tool := range listed.Result.Tools {
 			visible[tool.Name] = true
 		}
-		for _, name := range []string{"dream_decide", "kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
+		for _, name := range []string{"kb_upsert_category", "kb_review_proposal", "kb_delete_category", "kb_import_bundle"} {
 			if visible[name] != (key == "admin-key") {
 				t.Errorf("%s visibility with %s = %t", name, key, visible[name])
 			}
@@ -355,7 +355,7 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 			if resp.Code != http.StatusOK {
 				t.Fatalf("%s with %s returned HTTP %d: %s", call.name, key, resp.Code, resp.Body.String())
 			}
-			if key == "agent-key" {
+			if key == "agent-key" && call.name != "dream_decide" {
 				if !strings.Contains(resp.Body.String(), "administrator authorization required") {
 					t.Errorf("agent %s response = %s", call.name, resp.Body.String())
 				}
@@ -379,6 +379,9 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 	}
 	if got := received(t, kb.imports).TrustTier; got != core.TrustUserExplicit {
 		t.Errorf("admin import trust tier = %q", got)
+	}
+	if got := received(t, dream.decisions); got.Action != "reject" || got.TenantID != deps.Config.TenantID {
+		t.Errorf("agent dream decision = %+v", got)
 	}
 	if got := received(t, dream.decisions); got.Action != "reject" {
 		t.Errorf("admin dream decision = %+v", got)

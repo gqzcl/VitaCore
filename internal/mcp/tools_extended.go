@@ -52,6 +52,11 @@ func (s *Server) registerExtendedTools() {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.checkDeadEnds)
 	registerTool(s, &mcp.Tool{
+		Name:        "dream_list_pending",
+		Description: "List staged dream runs including empty runs. Inspect each dream_run_id before deciding.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
+	}, s.dreamListPending)
+	registerTool(s, &mcp.Tool{
 		Name:         "dream_inspect",
 		Description:  "Inspect the latest consolidation or pass a dream_run_id. A queued job_id identifies different work. Review proposals without applying them. Human diaries require administrator access.",
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
@@ -65,12 +70,12 @@ func (s *Server) registerExtendedTools() {
 	}, s.proposeMemoryEdit)
 	registerTool(s, &mcp.Tool{
 		Name:        "dream_trigger",
-		Description: "Queue offline consolidation only when requested. The receipt is a job_id. Inspect the run later with dream_inspect. Proposals still require human review.",
+		Description: "Queue offline consolidation only when requested. The receipt is a job_id. Inspect the run later with dream_inspect. Review staged proposals with dream_inspect.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.dreamTrigger)
 	registerTool(s, &mcp.Tool{
 		Name:        "dream_decide",
-		Description: "Apply an administrator review decision to a consolidation run after inspecting its proposals. Use dream_inspect for read-only review.",
+		Description: "On request decide a staged run after dream_inspect. partial_accept rejects the excluded IDs and applies all others.",
 		InputSchema: enumSchema[dreamDecisionInput](map[string]enumProperty{
 			"action": {description: "Accept all proposals, partially accept by excluding proposal IDs, or reject the run.", values: []any{"accept", "partial_accept", "reject"}},
 		}),
@@ -505,11 +510,11 @@ type dreamDecisionResult struct {
 }
 
 func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dreamDecisionInput) (*mcp.CallToolResult, dreamDecisionResult, error) {
+	if !s.isAdmin(ctx) && s.effectiveHasWorkTools(ctx, false) {
+		return nil, dreamDecisionResult{}, errors.New("dream decision is restricted in work mode")
+	}
 	if s.deps.Dream == nil {
 		return nil, dreamDecisionResult{}, errDreamUnavailable
-	}
-	if err := s.requireAdmin(ctx); err != nil {
-		return nil, dreamDecisionResult{}, err
 	}
 	if strings.TrimSpace(in.DreamRunID) == "" {
 		return nil, dreamDecisionResult{}, errors.New("dream_run_id must not be blank")
@@ -518,6 +523,9 @@ func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dre
 	case "accept", "partial_accept", "reject":
 	default:
 		return nil, dreamDecisionResult{}, errors.New("action must be accept, partial_accept, or reject")
+	}
+	if err := in.validateExclusions(); err != nil {
+		return nil, dreamDecisionResult{}, err
 	}
 	if err := s.deps.Dream.ApplyDecisionForTenant(ctx, s.tenant(ctx, in.TenantID), in.DreamRunID, in.Action, in.ExcludeProposalIDs); err != nil {
 		return nil, dreamDecisionResult{}, err
@@ -564,4 +572,35 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 	writeNamedValues(&b, "综合结论", result.Synthesized, "证据 ID", strings.Join(refs, "、"),
 		"待审提案", result.StagedProposal)
 	return textResult(b.String()), result, nil
+}
+
+type dreamListInput struct {
+	After    string `json:"after_run_id,omitempty" jsonschema:"Copy next_after_run_id from the preceding page."`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Default 20, maximum 100."`
+	TenantID string `json:"tenant_id,omitempty"`
+}
+
+func (s *Server) dreamListPending(ctx context.Context, _ *mcp.CallToolRequest, in dreamListInput) (*mcp.CallToolResult, core.PendingDreams, error) {
+	if s.effectiveHasWorkTools(ctx, false) {
+		return nil, core.PendingDreams{}, errors.New("dream inspection is restricted in work mode")
+	}
+	if s.deps.Dream == nil {
+		return nil, core.PendingDreams{}, errDreamUnavailable
+	}
+	out, err := s.deps.Dream.ListPending(ctx, s.tenant(ctx, in.TenantID), in.After, in.Limit)
+	if err != nil {
+		return nil, core.PendingDreams{}, err
+	}
+	data, err := json.Marshal(out)
+	return textResult(string(data)), out, err
+}
+
+func (in dreamDecisionInput) validateExclusions() error {
+	if in.Action == "partial_accept" && len(in.ExcludeProposalIDs) == 0 {
+		return errors.New("partial_accept requires exclude_proposal_ids")
+	}
+	if in.Action != "partial_accept" && len(in.ExcludeProposalIDs) > 0 {
+		return errors.New("exclude_proposal_ids is only valid for partial_accept")
+	}
+	return nil
 }

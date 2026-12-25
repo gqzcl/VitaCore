@@ -318,3 +318,45 @@ func (e *Engine) RunDreamJob(ctx context.Context, tenantID string, payload json.
 	_, err := e.runDry(ctx, tenantOrDefault(tenantID, e.tenantID), w, true)
 	return err
 }
+
+// ListPending uses the UUIDv7 run key so deciding earlier pages cannot shift the next page.
+func (e *Engine) ListPending(ctx context.Context, tenantID, after string, limit int) (core.PendingDreams, error) {
+	if e == nil || e.pool == nil {
+		return core.PendingDreams{}, errDreamDBUnavailable
+	}
+	if limit == 0 {
+		limit = 20
+	}
+	if limit < 1 || limit > 100 {
+		return core.PendingDreams{}, errors.New("limit must be 1..100")
+	}
+	var cursor uuid.UUID
+	if after != "" {
+		var err error
+		cursor, err = uuid.Parse(after)
+		if err != nil {
+			return core.PendingDreams{}, errors.New("invalid after_run_id")
+		}
+	}
+	rows, err := e.pool.Query(ctx, `SELECT r.dream_run_id::text, r.started_at,
+ (SELECT count(*) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND p.decision='pending')
+ FROM dream_runs r WHERE r.tenant_id=$1 AND r.status='staged' AND r.dream_run_id>$2
+ ORDER BY r.dream_run_id LIMIT $3`, tenantOrDefault(tenantID, e.tenantID), cursor, limit+1)
+	if err != nil {
+		return core.PendingDreams{}, err
+	}
+	defer rows.Close()
+	out := core.PendingDreams{Runs: []core.PendingDream{}}
+	for rows.Next() {
+		if len(out.Runs) == limit {
+			out.Next = out.Runs[limit-1].DreamRunID
+			break
+		}
+		var run core.PendingDream
+		if err := rows.Scan(&run.DreamRunID, &run.StartedAt, &run.PendingCount); err != nil {
+			return core.PendingDreams{}, err
+		}
+		out.Runs = append(out.Runs, run)
+	}
+	return out, rows.Err()
+}

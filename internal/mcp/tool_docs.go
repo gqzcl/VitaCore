@@ -128,6 +128,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		WhenToUseZH:       "只做复盘时显式传 read_only=true。省略可能生成提案。用 memory_timeline 核对证据，不能仅凭先后推断因果。",
 		ParamsSummaryZH:   "topic（主题短语）、scopes、mode、time_window（可选）、read_only（为 true 时只分析，不暂存）",
 	},
+	"dream_list_pending": {TitleZH: "列出待审梦境", Group: "dream", AccessMode: "read", FunctionSummaryZH: "分页列出待审批次、开始时间与待审条数，包含空批次。", WhenToUseZH: "审核前列出批次，再用 dream_inspect 核对详情。", ParamsSummaryZH: "after_run_id、limit（默认 20，最多 100）"},
 	"dream_inspect": {
 		TitleZH:           "查看离线做梦巩固报告",
 		Group:             "dream",
@@ -149,7 +150,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "dream",
 		AccessMode:        "destructive",
 		FunctionSummaryZH: "对一次已完成的做梦任务执行全部采纳（accept）、部分采纳（partial_accept）或拒绝（reject），应用通过审阅的 L1/L2/L3 提案。",
-		WhenToUseZH:       "仅限人类管理员（PAVO_ADMIN_API_KEY）在查看 dream_inspect 详情后下达最终决策时使用。",
+		WhenToUseZH:       "受托审核时，普通 Agent 可在非工作隔离模式核对 dream_inspect 详情后审批本租户梦境。",
 		ParamsSummaryZH:   "dream_run_id（必填）、action（accept / partial_accept / reject）、exclude_proposal_ids",
 	},
 	"kb_list_categories": {

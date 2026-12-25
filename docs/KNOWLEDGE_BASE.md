@@ -93,7 +93,7 @@
 
 1. **人类管理员 vs Agent 凭据边界（`PAVO_ADMIN_API_KEY` / `PAVO_MEMORY_API_KEY`）**：
    - 本机 CLI（`pavo kb`）拥有 `user_explicit` 人类管理员信任等级；`pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行（仅显式传 `--trust admin` 时授管理员权限）；HTTP MCP（`/mcp`、`/mcp/legacy`）与 `/internal/*` 默认仅授予 `assistant_derived` Agent 等级（即使开发期未配 Key 也绝不隐式升权），**只有匹配 `PAVO_ADMIN_API_KEY` 时才提升为 `user_explicit`**。
-   - **禁止 Agent 调用的高危/管理动作**：`kb_review_proposal`、`kb_upsert_category`、`kb_delete_category`、`kb_delete_record(hard_delete: true)`、`kb_import_bundle`、`dream_decide` 均强制校验 `user_explicit`，Agent 无法自批自己的提案或将 `pending_review` 分类降级为 `direct`。
+   - **禁止 Agent 调用的高危/管理动作**：`kb_review_proposal`、`kb_upsert_category`、`kb_delete_category`、`kb_delete_record(hard_delete: true)`、`kb_import_bundle` 均强制校验 `user_explicit`，Agent 无法自批知识库提案或将 `pending_review` 分类降级为 `direct`。
    - **非管理员租户锁定**：HTTP MCP / `/internal/recall` 仅允许人类管理员显式覆写 `tenant_id`，Agent 请求一律锁定服务端 `PAVO_TENANT_ID`。
 2. **Memory Defense 写前清洗**：通过 `memory.Defense.CleanText` 对标题、摘要、正文、标签、变更备注、追加日志文本及 `metadata` JSON 内部字符串递归执行隐形字符剥离、高置信度密钥正则脱敏（`[REDACTED_SECRET]`，不做通用高熵或宽泛键值匹配）与 NFC 规范化。
 3. **锁外计算向量（Lock Hygiene）**：创建、更新、回滚、提案批准及导入均在 PostgreSQL 事务外计算 `halfvec`（2s 超时；失败不影响落盘，可由 `pavo reembed --tables kb_records --apply` 补算）。

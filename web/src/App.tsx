@@ -280,7 +280,7 @@ export default function App() {
       client.listResourceTemplates(),
     ]);
     const tools = toolsRes.status === 'fulfilled' ? toolsRes.value : [];
-    const isAdmin = tools.some((t) => t.name === 'dream_decide' || t.name === 'kb_review_proposal');
+    const isAdmin = tools.some((t) => t.name === 'kb_review_proposal');
     setCapabilities({
       init: initRes.status === 'fulfilled' ? initRes.value : null,
       tools,
