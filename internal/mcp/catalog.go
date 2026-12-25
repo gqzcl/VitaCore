@@ -66,6 +66,8 @@ var agentActions = map[string]actionSpec{
 	"kb_append_entry":     {writeTool, `{"record_code":"TECH-0001","entry_kind":"milestone","entry_text":"测试环境首次通过健康检查，生产环境待验证。"}`},
 	"propose_memory_edit": {writeTool, `{"target_table":"memory_episodes","target_id":"00000000-0000-4000-8000-000000000001","proposed_change":{"summary_text":"<correction>"},"reason":"需要人工复核"}`},
 	"reflect_synthesis":   {writeTool, `{"topic":"部署","read_only":true}`},
+	"dream_task_claim":    {writeTool, `{"task_id":"00000000-0000-4000-8000-000000000001"}`},
+	"dream_task_submit":   {writeTool, `{"task_id":"00000000-0000-4000-8000-000000000001","lease_id":"00000000-0000-4000-8000-000000000002","title":"发布核验","points":["发布前核对目录"],"quotes":["发布前核对目录"]}`},
 	"dream_trigger":       {writeTool, `{}`},
 
 	"kb_manage_links":    {manageTool, `{"action":"add","src_code":"TECH-0001","dst_code":"TECH-0002"}`},
@@ -156,7 +158,7 @@ func (s *Server) registerAgentCatalog() {
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
 		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. dream_list_pending, dream_inspect, mask_list_lessons. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
-		writeTool:  "Use vitacore_guide(action) before a grouped write. After kb_get_record, update with expected_version or append a dated entry. Also handles links between memories, habits, reflect_synthesis (read_only=true for analysis) and vault_request (no credentials).",
+		writeTool:  "Use vitacore_guide(action) first. KB edits require expected_version or append. Memory links, habits, reflect_synthesis (read_only for analysis), dream tasks, vault_request (no secrets).",
 		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})

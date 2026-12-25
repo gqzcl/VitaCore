@@ -110,12 +110,19 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 		return demoted[p.target.ID] || demoted[*p.after.(episodeChange).KeepID]
 	})
 
+	*summary = summarizeDiary(light, rem, deep, dropped)
+	if err := stageMaskLessons(ctx, tx, run); err != nil {
+		return fmt.Errorf("stage mask lessons: %w", err)
+	}
+	return persistProposals(ctx, q, run, data, slices.Concat(light, rem, deep), *summary)
+}
+func persistProposals(ctx context.Context, q *sqlcgen.Queries, run sqlcgen.DreamRun, data stageData, proposals []proposal, summary diarySummary) error {
 	episodes := make(map[uuid.UUID]sqlcgen.MemoryEpisode, len(data.episodes))
 	for _, ep := range data.episodes {
 		episodes[ep.EpisodeID] = ep
 	}
 	var diff strings.Builder
-	for _, p := range slices.Concat(light, rem, deep) {
+	for _, p := range proposals {
 		after, err := json.MarshalIndent(p.after, "", "  ")
 		if err != nil {
 			return err
@@ -151,10 +158,6 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 			return err
 		}
 		writeDiff(&diff, row.ProposalID, p, after)
-	}
-	*summary = summarizeDiary(light, rem, deep, dropped)
-	if err := stageMaskLessons(ctx, tx, run); err != nil {
-		return fmt.Errorf("stage mask lessons: %w", err)
 	}
 	return q.UpdateDreamRunStaged(ctx, sqlcgen.UpdateDreamRunStagedParams{
 		TenantID: run.TenantID, DreamRunID: run.DreamRunID,

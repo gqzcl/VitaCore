@@ -538,6 +538,10 @@ func (l dreamLLM) synthesizeModels(ctx context.Context, input dailyScopeInput) (
 	if err != nil {
 		return nil, 0, err
 	}
+	return resolveModels(input, raw)
+}
+
+func resolveModels(input dailyScopeInput, raw string) ([]resolvedModelDraft, int, error) {
 	var parsed struct {
 		Models []synthesizedModelDraft `json:"models"`
 	}

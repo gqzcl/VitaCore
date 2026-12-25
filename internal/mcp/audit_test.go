@@ -432,3 +432,24 @@ func TestMCPAuditFailureDoesNotBreakMCPAndMultiTransportCoexists(t *testing.T) {
 		t.Fatalf("expected both http_stateless and stdio records across rotated logs: http=%t stdio=%t", hasHTTP, hasStdio)
 	}
 }
+
+func TestDreamTaskAuditMetadataOnly(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.MemoryAPIKey = "synthetic-agent-key"
+	deps.Config.MCPAuditPath = filepath.Join(t.TempDir(), "audit.jsonl")
+	srv := NewServer(deps)
+	for _, action := range []string{"dream_task_claim", "dream_task_submit"} {
+		body := `{"jsonrpc":"2.0","id":"claim","method":"tools/call","params":{"name":"vitacore_write","arguments":{"action":"` + action + `","params":{"task_id":"private-test-id"}}}}`
+		requestMCP(t, srv.HTTPHandler(), http.MethodPost, "/mcp", "synthetic-agent-key", "", body, http.StatusOK)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(deps.Config.MCPAuditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "private-test-id") || !strings.Contains(string(raw), "dream_task_claim") || !strings.Contains(string(raw), "dream_task_submit") {
+		t.Fatal("expected metadata only")
+	}
+}

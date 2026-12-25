@@ -731,3 +731,94 @@ func TestSynthesizedStandaloneEdgeRequiresLivePairedEpisode(t *testing.T) {
 	db.exec(t, "UPDATE kg_edges SET source_turn_ids=ARRAY[uuidv7()] WHERE tenant_id=$1")
 	check(0, "release")
 }
+
+func TestTaskPG18(t *testing.T) {
+	db := openDreamDB(t)
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	const quote = "纸船项目发布前必须核对目录"
+	turn := db.turn(t, "sample", "interactive", "assistant_derived", quote)
+	ctx, tenant := db.ctx, db.tenant
+	id, err := e.Delegate(ctx, tenant, []uuid.UUID{turn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.ClaimTask(ctx, "other", id); err == nil {
+		t.Fatal("cross tenant")
+	}
+	c, err := e.ClaimTask(ctx, tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.ClaimTask(ctx, tenant, id); err == nil {
+		t.Fatal("double lease")
+	}
+	db.exec(t, "UPDATE dream_tasks SET lease_until=now()-interval '1 minute' WHERE tenant_id=$1")
+	in := TaskResult{id, c.LeaseID, "发布检查", []string{"发布前逐章核对"}, []string{quote}}
+	c, err = e.ClaimTask(ctx, tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.SubmitTask(ctx, tenant, in); err == nil {
+		t.Fatal("stale lease")
+	}
+	in.LeaseID = c.LeaseID
+	in.Quotes[0] = "不存在的错误原文"
+	if _, err = e.SubmitTask(ctx, tenant, in); err == nil {
+		t.Fatal("bad quote")
+	}
+	in.Quotes[0] = quote
+	before := db.liveRows(t)
+	r, err := e.SubmitTask(ctx, tenant, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := e.SubmitTask(ctx, tenant, in); err != nil || replay != r {
+		t.Fatal(replay, err)
+	}
+	in.Title = "换标题"
+	if _, err = e.SubmitTask(ctx, tenant, in); err == nil {
+		t.Fatal("changed retry")
+	}
+	result, err := e.Inspect(ctx, tenant, r.RunID)
+	if err != nil || result.Run.Status != "staged" || len(result.Proposals) != 1 || !reflect.DeepEqual(before, db.liveRows(t)) {
+		t.Fatal(err, result.Run)
+	}
+	if err = e.ApplyDecisionForTenant(ctx, tenant, r.RunID, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	id, err = e.Delegate(ctx, tenant, []uuid.UUID{turn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.exec(t, "UPDATE conversation_turns SET erased_at=now() WHERE tenant_id=$1")
+	if _, err = e.ClaimTask(ctx, tenant, id); err == nil {
+		t.Fatal("erased source")
+	}
+}
+
+func TestTaskPG18SourceGuards(t *testing.T) {
+	db := openDreamDB(t)
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	const text = "发布前逐章核对目录"
+	id := db.turn(t, "task-guard", "interactive", "user_explicit", text)
+	ctx, tenant := db.ctx, db.tenant
+	if _, err := e.Delegate(ctx, tenant, []uuid.UUID{id, id}); err == nil {
+		t.Fatal("duplicate sources")
+	}
+	task, err := e.Delegate(ctx, tenant, []uuid.UUID{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.ClaimTask(ctx, tenant, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.exec(t, "UPDATE conversation_turns SET clean_content=clean_content||'，仅此一次' WHERE tenant_id=$1")
+	if _, err = e.SubmitTask(ctx, tenant, TaskResult{task, c.LeaseID, "发布检查", []string{text}, []string{text}}); !errors.Is(err, errSource) {
+		t.Fatalf("changed source: %v", err)
+	}
+	db.exec(t, "UPDATE conversation_turns SET scope_domain='personal_life' WHERE tenant_id=$1")
+	if _, err = e.Delegate(ctx, tenant, []uuid.UUID{id}); !errors.Is(err, errSource) {
+		t.Fatalf("private source: %v", err)
+	}
+}

@@ -161,7 +161,7 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 		_ = json.Unmarshal(auditArgs, &g)
 		sensitive = strings.TrimSpace(g.Action)
 	}
-	if sensitive == "code_search" || sensitive == "code_read" || sensitive == "project_context" {
+	if sensitive == "dream_task_claim" || sensitive == "dream_task_submit" || sensitive == "code_search" || sensitive == "code_read" || sensitive == "project_context" {
 		ev.RawArguments = json.RawMessage(`{}`)
 		ev.RedactOutput = true
 		ev.IsError = callErr != nil

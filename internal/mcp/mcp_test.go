@@ -452,6 +452,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"mask_list_lessons": {true, false}, "mask_review_lesson": {false, true},
 		"check_dead_ends": {true, false}, "dream_list_pending": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
+		"dream_task_claim": {false, false}, "dream_task_submit": {false, false},
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
 		"bootstrap_session": {true, false}, "commit_memory": {false, false},
 		"kb_list_categories": {true, false}, "kb_upsert_category": {false, false},
@@ -850,8 +851,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 49 {
-		t.Fatalf("catalog.Tools = %d, want 49", len(catalog.Tools))
+	if len(catalog.Tools) != 51 {
+		t.Fatalf("catalog.Tools = %d, want 51", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

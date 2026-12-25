@@ -331,6 +331,20 @@ type DreamRun struct {
 	DecidedAt        pgtype.Timestamptz `json:"decided_at"`
 }
 
+type DreamTask struct {
+	TaskID       uuid.UUID          `json:"task_id"`
+	TenantID     string             `json:"tenant_id"`
+	TurnIds      []uuid.UUID        `json:"turn_ids"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
+	LeaseID      pgtype.UUID        `json:"lease_id"`
+	LeaseUntil   pgtype.Timestamptz `json:"lease_until"`
+	SourceDigest []byte             `json:"source_digest"`
+	ResultDigest []byte             `json:"result_digest"`
+	DreamRunID   pgtype.UUID        `json:"dream_run_id"`
+	SubmittedAt  pgtype.Timestamptz `json:"submitted_at"`
+}
+
 type ExperienceEvent struct {
 	EventID         uuid.UUID          `json:"event_id"`
 	TenantID        string             `json:"tenant_id"`

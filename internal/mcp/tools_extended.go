@@ -24,6 +24,7 @@ var (
 
 func (s *Server) registerExtendedTools() {
 	s.registerMaskLessons()
+	s.registerDreamTasks()
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
 		Description: "Call once before the first reply. Use {} for defaults. Apply persona, check scopes and follow the writeback guidance each turn.",

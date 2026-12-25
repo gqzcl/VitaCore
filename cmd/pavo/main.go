@@ -998,6 +998,29 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 		},
 	}
 
+	dreamCmd.AddCommand(&cobra.Command{Use: "delegate TURN_ID [TURN_ID...]", Short: "委托一次工作域 REM 整理，返回可交给 MCP 的任务编号", Args: cobra.RangeArgs(1, 5), RunE: func(cmd *cobra.Command, args []string) error {
+		cfg := loadCfg()
+		ids := make([]uuid.UUID, len(args))
+		for i, arg := range args {
+			id, err := uuid.Parse(arg)
+			if err != nil {
+				return err
+			}
+			ids[i] = id
+		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
+		defer cancel()
+		a, err := app.New(ctx, cfg, app.Options{})
+		if err != nil {
+			return err
+		}
+		defer a.Close()
+		id, err := a.Dream.Delegate(ctx, cfg.TenantID, ids)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]string{"task_id": id})
+	}})
 	dreamCmd.AddCommand(inspectCmd, diaryCmd, acceptCmd, partialAcceptCmd, rejectCmd, rollbackCmd)
 	return dreamCmd
 }
