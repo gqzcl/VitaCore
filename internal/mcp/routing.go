@@ -108,7 +108,9 @@ func (s *Server) dispatch(ctx context.Context, req *mcp.CallToolRequest, next mc
 	if !ok || adminOnlyTools[in.Action] {
 		return toolFailure(fmt.Errorf("action unavailable through %s. Call vitacore_guide({}) to choose the correct tool", req.Params.Name)), nil
 	}
-	if spec.route != req.Params.Name {
+	// Keep old clients working while they refresh the grouped write schema.
+	legacyDream := req.Params.Name == writeTool && (in.Action == "dream_task_claim" || in.Action == "dream_task_submit")
+	if spec.route != req.Params.Name && !legacyDream {
 		if spec.route == "" {
 			return toolFailure(fmt.Errorf("action unavailable through %s. Call %s directly with the inner params", req.Params.Name, in.Action)), nil
 		}

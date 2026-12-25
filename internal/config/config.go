@@ -49,6 +49,7 @@ type Config struct {
 	ExtractionModel          string
 	ExtractionAPIKey         string
 	DreamCron       string
+	DailyDreamTasks bool
 	RecallTimeoutMS int
 	MinOutputTokens          int
 	AllowedOrigins           []string
@@ -201,6 +202,7 @@ func Load() Config {
 		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-flash"),
 		ExtractionAPIKey:         getOptional("PAVO_EXTRACTION_API_KEY", ""),
 		DreamCron:       get("PAVO_DREAM_CRON", "0 3 * * *"),
+		DailyDreamTasks: strings.EqualFold(get("PAVO_DAILY_DREAM_TASKS", "false"), "true"),
 		RecallTimeoutMS: recallMS,
 		MinOutputTokens:          minOutTokens,
 		AllowedOrigins:           origins,

@@ -56,13 +56,13 @@
 - [MCP 审计日志](MCP_AUDIT.md)在鉴权后的 `tools/call` 中间件捕获请求、分组路由、耗时及实际结果。HTTP 与 stdio 共用 `internal/mcpaudit` 异步写入器，独立私有 JSONL 按大小轮转，默认关闭。日志没有记忆召回入口。
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` 且支持 `--mode`/`--force-work-mode` 由服务端锁定工作隔离）。
 - **Agent 易用性、模式绑定与安全**：
-  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 45 个原工具及 4 个精简入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
+  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 47 个原工具及 4 个精简入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
   - **服务端主导默认情境 + 客户端绑定**：工具 Schema 中 `mode`/`active_mode` 为可选自由字段（不锁死 4 值枚举），模型默认无需传参；未传 `mode` 时服务端按「`X-Pavo-Mode` 请求头 / `/mcp?mode=<id>` 参数 → `runtime_settings` 持久化服务端默认情境（`PUT /admin/api/runtime-mode`） → CLI `--mode` → `modes.yaml` `default_mode`」解析，同时若情境为 `work_isolated` 则强制触发 `HasWorkTools` 防 MemDrift 隔离。
   - `bootstrap_session` 是会话初始化工具，默认返回当前情境的人格正文与作用域内的记忆简报，传入可选 `model_id` 时按家族校准。原始编译壳可通过 `persona://l0/{mode}` 查看。简报和档案索引在 200 ms 共享预算内独立标记降级。
-  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 9 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 13 个入口；完整目录 41 项，管理员 45 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
+  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 11 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 15 个入口；完整目录 43 项，管理员 47 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
   - [Codex 远程采集](REMOTE_CAPTURE.md) 与普通模型写入共用 HTTPS `/mcp`。客户端在 `tools/call` 的 `params._meta` 设置 `io.vitacore/codex-capture`（值为 `work` 或 `personal_life`），先用 `bootstrap_session` 做无正文策略探测，同名结果元数据须为 true。投递前再次探测，`commit_memory` 处理时再校验 Agent 身份、情境、域与角色配对。此标记只收紧限制，不能授予权限。无额外路由或数据库变更。
-- **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 45 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
+- **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 47 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
   - 无采集器时由客户端模型在答复前主动选择写入。默认指令与启动正文都提供[写入规则](MCP_AGENT.md#网页和移动端没有采集器时)。启动返回随机 `fallback_session_id`，只作缺少宿主会话编号时的归组建议，不建服务端会话、不写记忆、不改静态人格。工作隔离按每次请求生效。
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`memory_fs`、`query_graph`、`check_dead_ends`、`dream_list_pending`、`dream_inspect`（强工作模式下屏蔽）
   - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（普通 Agent 在非工作隔离模式可审批本租户梦境，使用原事务与回滚快照）、`reflect_synthesis`（显式低配额慢反思）
@@ -150,7 +150,7 @@
 | `internal/httpauth/` | HTTP `Origin` 白名单校验与 API Key 常量时间比对公共辅助（`mcp` 与 `internalapi` 复用） |
 | `internal/vault/` | [密匣](VAULT.md) 独立网页与同源 API，PG18 vaults、vault_requests、vault_events 与记忆、档案、做梦和向量索引隔离 |
 | `internal/codegraph/` | [可选代码图谱](CODEGRAPH.md)。CLI 按提交离线发布，可选 Go SCIP 与 AST 调用点核对。SQLite 按预算输出分页调用边，MCP 可仅返回文本。专用工作服务或限单个项目主分支的指定 OAuth 客户端按需只读，SQLite 为可重建缓存，查询独立于记忆召回。 |
-| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、13 个默认入口、45 个完整工具（含 4 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
+| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口、47 个完整工具（含 4 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/vfs/` | 只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories`（`daily` / `lessons` / `impressions` / `facts` / `graveyard`）与脱敏交互 `/sessions`；单只读 `REPEATABLE READ` 事务 2s 超时，严守 `MemDrift` 与披露策略 |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
 | `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、混合 RRF 召回与时间回溯、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |
@@ -221,3 +221,5 @@ MCP 主动主题查询在时间解析和域过滤后，使用同一租户、有�
 ### 外部 REM 委托
 
 [操作与接口](DREAM_TASKS.md)使用独立的 dream_tasks 表，不与 worker 的 memory_jobs 抢占。创建时记录来源编号与清洗材料摘要，领取时通过条件 UPDATE 排他授予租约。提交事务锁定任务并重新检查来源，经 resolveModels、stageSynthesizedModels 和 persistProposals 生成一条 pending 提案，同时保存结果摘要与批次关联。事务失败不消费租约。推理期间不持有数据库事务。原生三阶段和外部 REM 共享提案持久化、来源血缘和审核逻辑。
+
+启用每日领取后，服务端用租户级事务锁与 (tenant_id, daily_date) 唯一索引串行化选材和领取。仅外部日程触发 daily，原有 worker 定时作业保持独立。

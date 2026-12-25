@@ -18,6 +18,7 @@ import (
 )
 
 type TaskClaim struct {
+	Status  string     `json:"status"`
 	TaskID  string     `json:"task_id"`
 	LeaseID string     `json:"lease_id"`
 	Until   time.Time  `json:"lease_until"`
@@ -105,6 +106,22 @@ func (e *Engine) Delegate(ctx context.Context, tenant string, ids []uuid.UUID) (
 func (e *Engine) ClaimTask(ctx context.Context, tenant, id string) (TaskClaim, error) {
 	var out TaskClaim
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
+		if id == "daily" {
+			if !e.dailyTasks {
+				return errors.New("daily REM disabled")
+			}
+			var err error
+			id, err = dailyTask(ctx, tx, tenant)
+			if err != nil {
+				return err
+			}
+			if id == "" {
+				out.Status = "idle"
+				out.Items = []TaskItem{}
+				return nil
+			}
+		}
+		out.Status = "claimed"
 		var ids []uuid.UUID
 		var hash []byte
 		err := tx.QueryRow(ctx, `UPDATE dream_tasks SET lease_id=gen_random_uuid(),lease_until=least(expires_at,now()+interval '15 minutes')

@@ -296,7 +296,7 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 		var listed struct {
 			Result mcp.ListToolsResult
 		}
-		wantCount := 13
+		wantCount := 15
 		if key == "admin-key" {
 			wantCount = 47
 		}

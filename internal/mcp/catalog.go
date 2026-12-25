@@ -66,8 +66,8 @@ var agentActions = map[string]actionSpec{
 	"kb_append_entry":     {writeTool, `{"record_code":"TECH-0001","entry_kind":"milestone","entry_text":"测试环境首次通过健康检查，生产环境待验证。"}`},
 	"propose_memory_edit": {writeTool, `{"target_table":"memory_episodes","target_id":"00000000-0000-4000-8000-000000000001","proposed_change":{"summary_text":"<correction>"},"reason":"需要人工复核"}`},
 	"reflect_synthesis":   {writeTool, `{"topic":"部署","read_only":true}`},
-	"dream_task_claim":    {writeTool, `{"task_id":"00000000-0000-4000-8000-000000000001"}`},
-	"dream_task_submit":   {writeTool, `{"task_id":"00000000-0000-4000-8000-000000000001","lease_id":"00000000-0000-4000-8000-000000000002","title":"发布核验","points":["发布前核对目录"],"quotes":["发布前核对目录"]}`},
+	"dream_task_claim":    {"", `{"task_id":"00000000-0000-4000-8000-000000000001"}`},
+	"dream_task_submit":   {"", `{"task_id":"00000000-0000-4000-8000-000000000001","lease_id":"00000000-0000-4000-8000-000000000002","title":"发布核验","points":["发布前核对目录"],"quotes":["发布前核对目录"]}`},
 	"dream_trigger":       {writeTool, `{}`},
 
 	"kb_manage_links":    {manageTool, `{"action":"add","src_code":"TECH-0001","dst_code":"TECH-0002"}`},
@@ -128,7 +128,21 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 
 	if action.route == "" {
 		compact := *t
-		compact.InputSchema = &schema
+		schemaCopy := schema
+		schemaCopy.Properties = maps.Clone(schema.Properties)
+		// Bootstrap documents shared domains once. Keep resolved validators immutable.
+		if t.Name != "bootstrap_session" {
+			for name, desc := range map[string]string{
+				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.", "mode": "Omit by default.", "has_work_tools": "True for code/ops.",
+			} {
+				if prop := schema.Properties[name]; prop != nil {
+					brief := *prop
+					brief.Description = desc
+					schemaCopy.Properties[name] = &brief
+				}
+			}
+		}
+		compact.InputSchema = &schemaCopy
 		compact.OutputSchema = nil
 		s.agent.tools = append(s.agent.tools, &compact)
 	}
@@ -136,7 +150,7 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 
 type actionInput struct {
 	Action string          `json:"action"`
-	Params json.RawMessage `json:"params" jsonschema:"Inner arguments only. See vitacore_guide(action)."`
+	Params json.RawMessage `json:"params" jsonschema:"Inner arguments only."`
 }
 
 type guideInput struct {

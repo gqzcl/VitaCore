@@ -343,6 +343,7 @@ type DreamTask struct {
 	ResultDigest []byte             `json:"result_digest"`
 	DreamRunID   pgtype.UUID        `json:"dream_run_id"`
 	SubmittedAt  pgtype.Timestamptz `json:"submitted_at"`
+	DailyDate    pgtype.Date        `json:"daily_date"`
 }
 
 type ExperienceEvent struct {

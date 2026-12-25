@@ -212,7 +212,7 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
-		want := 13
+		want := 15
 		if q == "?profile=full" {
 			want = 43
 		}

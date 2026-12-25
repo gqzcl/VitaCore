@@ -822,3 +822,57 @@ func TestTaskPG18SourceGuards(t *testing.T) {
 		t.Fatalf("private source: %v", err)
 	}
 }
+
+func TestDailyTaskPG18(t *testing.T) {
+	db := openDreamDB(t)
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	claim := func() (TaskClaim, error) { return e.ClaimTask(db.ctx, db.tenant, "daily") }
+	if _, err := claim(); err == nil {
+		t.Fatal("daily mode should default off")
+	}
+	e.dailyTasks = true
+	if out, err := claim(); err != nil || out.Status != "idle" {
+		t.Fatal(out, err)
+	}
+	const quote = "纸船项目每次发布前都要核验目录和正文是否一致。"
+	db.turn(t, "daily", "interactive", "user_explicit", quote)
+	private := db.turn(t, "private", "interactive", "user_explicit", "这句话必须始终保留在私人会话中不能用于工作任务。")
+	db.exec(t, "UPDATE conversation_turns SET scope_domain='personal_life' WHERE tenant_id=$1 AND turn_id=$2", private)
+	type result struct {
+		c   TaskClaim
+		err error
+	}
+	ch := make(chan result, 2)
+	for range 2 {
+		go func() { c, err := claim(); ch <- result{c, err} }()
+	}
+	var task TaskClaim
+	for range 2 {
+		r := <-ch
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if r.c.Status == "idle" {
+			continue
+		}
+		if task.TaskID != "" || len(r.c.Items) != 1 || r.c.Items[0].Text != quote {
+			t.Fatal("bad claim", r.c)
+		}
+		task = r.c
+	}
+	if task.TaskID == "" {
+		t.Fatal("no bundle")
+	}
+	db.exec(t, "UPDATE dream_tasks SET lease_until=now()-interval '1 minute' WHERE tenant_id=$1")
+	next, err := claim()
+	if err != nil || next.TaskID != task.TaskID || next.LeaseID == task.LeaseID {
+		t.Fatal(next, err)
+	}
+	if _, err = e.SubmitTask(db.ctx, db.tenant, TaskResult{next.TaskID, next.LeaseID, "发布核验", []string{quote}, []string{quote}}); err != nil {
+		t.Fatal(err)
+	}
+	db.turn(t, "later", "interactive", "user_explicit", "另一份新的发布计划只允许明天整理到待审。")
+	if c, err := claim(); err != nil || c.Status != "idle" {
+		t.Fatal(c, err)
+	}
+}

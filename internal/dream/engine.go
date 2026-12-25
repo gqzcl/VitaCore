@@ -24,6 +24,7 @@ import (
 var errDreamDBUnavailable = errors.New("dream database is unavailable")
 
 type Engine struct {
+	dailyTasks     bool
 	pool           *pgxpool.Pool
 	tenantID       string
 	now            func() time.Time
@@ -42,6 +43,7 @@ var (
 
 func NewEngine(pool *pgxpool.Pool, cfg config.Config) *Engine {
 	engine := &Engine{pool: pool, now: time.Now, gate: promotionGate{0.78, 3, 3, 2}}
+	engine.dailyTasks = cfg.DailyDreamTasks
 	engine.tenantID = tenantOrDefault(cfg.TenantID, core.DefaultTenantID)
 	engine.embeddingModel = cfg.EmbeddingModel
 	if engine.embeddingModel == "" {

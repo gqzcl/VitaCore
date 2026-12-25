@@ -475,6 +475,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	if compact {
 		want = map[string]struct{ readOnly, destructive bool }{
 			"bootstrap_session": {true, false}, "recall_memory": {true, false}, "memory_fs": {true, false}, "record_insight": {false, false}, "commit_memory": {false, false}, "update_memory": {false, false}, "memory_forget": {false, true},
+			"dream_task_claim": {false, false}, "dream_task_submit": {false, false},
 			"kb_search": {true, false}, "kb_get_record": {true, false}, "vitacore_guide": {true, false}, "vitacore_read": {true, false}, "vitacore_write": {false, false}, "vitacore_manage": {false, true},
 		}
 	}
