@@ -998,7 +998,7 @@ func newDreamCmd(loadCfg func() config.Config) *cobra.Command {
 		},
 	}
 
-	dreamCmd.AddCommand(&cobra.Command{Use: "delegate TURN_ID [TURN_ID...]", Short: "委托一次工作域 REM 整理，返回可交给 MCP 的任务编号", Args: cobra.RangeArgs(1, 5), RunE: func(cmd *cobra.Command, args []string) error {
+	dreamCmd.AddCommand(&cobra.Command{Use: "delegate TURN_ID [TURN_ID...]", Short: "委托一次 REM 整理，返回可交给 MCP 的任务编号", Args: cobra.RangeArgs(1, 5), RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := loadCfg()
 		ids := make([]uuid.UUID, len(args))
 		for i, arg := range args {

@@ -150,7 +150,7 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 
 type actionInput struct {
 	Action string          `json:"action"`
-	Params json.RawMessage `json:"params" jsonschema:"Inner arguments only."`
+	Params json.RawMessage `json:"params"`
 }
 
 type guideInput struct {
@@ -162,7 +162,7 @@ type guideInput struct {
 
 func (s *Server) registerAgentCatalog() {
 	guide := s.tool(&mcp.Tool{Name: guideTool,
-		Description: "Use {} for the task map. Pass skill for a workflow, or action for its tool, schema and example. Add params to check a draft without executing.",
+		Description: "Use {} for tasks, skill for workflow, action for schema. Add params for dry validation.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		InputSchema: applyEnumProps(rawJSONSchema[guideInput](&jsonschema.Schema{Type: "object"}), map[string]enumProperty{
 			"skill": {values: []any{"vitacore-memory", "vitacore-kb", "vitacore-practices"}},
@@ -172,7 +172,7 @@ func (s *Server) registerAgentCatalog() {
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
 		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. dream_list_pending, dream_inspect, mask_list_lessons. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
-		writeTool:  "Use vitacore_guide(action) first. KB edits require expected_version or append. Memory links, habits, reflect_synthesis (read_only for analysis), dream tasks, vault_request (no secrets).",
+		writeTool:  "Use vitacore_guide(action) first. KB edits require expected_version or append. Memory links, habits, reflect_synthesis (read_only for analysis), vault_request (no secrets).",
 		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})

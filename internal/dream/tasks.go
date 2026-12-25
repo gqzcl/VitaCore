@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -44,9 +45,9 @@ type TaskReceipt struct {
 var errTask = errors.New("dream task unavailable, expired or already leased")
 var errSource = errors.New("dream task sources changed or excluded")
 
-// Only an operator can select evidence. Recheck on every transition to respect erasure.
-func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID) (dailyScopeInput, []TaskItem, []byte, error) {
-	sc := dailyScopeInput{Scope: "work", byRef: map[string]dailyInputItem{}}
+// Recheck visibility on delegation, claim and submission. Never let a caller label a private source as work.
+func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID, personal bool) (dailyScopeInput, []TaskItem, []byte, error) {
+	sc := dailyScopeInput{byRef: map[string]dailyInputItem{}}
 	var items []TaskItem
 	if len(ids) < 1 || len(ids) > 5 {
 		return sc, nil, nil, errSource
@@ -54,15 +55,34 @@ func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID)
 	seen := map[uuid.UUID]bool{}
 	for i, id := range ids {
 		var x dailyInputItem
-		err := tx.QueryRow(ctx, `SELECT session_id,clean_content,created_at FROM conversation_turns t
- WHERE tenant_id=$1 AND turn_id=$2 AND erased_at IS NULL AND scope_domain='work'
+		var scope, channel string
+		err := tx.QueryRow(ctx, `SELECT session_id,clean_content,created_at,scope_domain,channel FROM conversation_turns t
+ WHERE tenant_id=$1 AND turn_id=$2 AND erased_at IS NULL AND (scope_domain='work' OR ($3 AND scope_domain='personal_life'))
  AND role='user' AND session_kind='interactive' AND source_trust_tier IN ('user_explicit','user_implicit','assistant_derived')
  AND NOT EXISTS(SELECT FROM forgotten_sessions f WHERE f.tenant_id=$1 AND f.session_id=t.session_id)
  AND NOT EXISTS(SELECT FROM conversation_turns n WHERE n.tenant_id=$1 AND n.session_id=t.session_id AND n.session_kind<>'interactive')
- FOR SHARE OF t`, tenant, id).Scan(&x.SessionID, &x.Text, &x.at)
-		if err != nil || seen[id] || streamOf(x.SessionID) != "" {
+ FOR SHARE OF t`, tenant, id, personal).Scan(&x.SessionID, &x.Text, &x.at, &scope, &channel)
+		stream, mask := memory.QQStream(x.SessionID)
+		if err != nil || seen[id] || (i > 0 && (scope != sc.Scope || stream != sc.stream)) {
 			return sc, nil, nil, errSource
 		}
+		if strings.HasPrefix(x.SessionID, "qq:") || strings.HasPrefix(channel, "qq_") {
+			if stream == "" || scope != "personal_life" || channel != "qq_"+strings.Split(x.SessionID, ":")[2] {
+				return sc, nil, nil, errSource
+			}
+			var enabled bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mask_spaces s
+ JOIN runtime_settings cfg ON cfg.tenant_id=s.tenant_id AND cfg.setting_key='masks.v1'
+ WHERE s.tenant_id=$1 AND s.mask_id=$2 AND s.space=$3
+ AND (cfg.setting_value::jsonb->'masks') @> jsonb_build_array(jsonb_build_object('id',s.mask_id,'enabled',true,'dream',true)))`, tenant, mask, strings.SplitN(stream, ":", 4)[3]).Scan(&enabled)
+			if err != nil {
+				return sc, nil, nil, err
+			}
+			if !enabled {
+				return sc, nil, nil, errSource
+			}
+		}
+		sc.Scope, sc.stream, sc.Mask = scope, stream, mask
 		seen[id] = true
 		x.Text = sanitizeDreamText(x.Text)
 		if len(x.Text) == 0 || utf8.RuneCountInString(x.Text) > maxTurnRunes {
@@ -81,6 +101,10 @@ func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID)
 		sc.byRef[x.Ref] = x
 		items = append(items, TaskItem{x.Ref, x.Text, x.OccurredAt})
 	}
+	// Keep digests of existing work leases compatible.
+	if sc.Scope == "personal_life" {
+		return sc, items, digest([]any{sc.Scope, sc.stream, ids, items}), nil
+	}
 	return sc, items, digest([]any{ids, items}), nil
 }
 
@@ -94,7 +118,7 @@ func (e *Engine) Delegate(ctx context.Context, tenant string, ids []uuid.UUID) (
 	tenant = tenantOrDefault(tenant, e.tenantID)
 	var id string
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
-		_, _, hash, err := taskSources(ctx, tx, tenant, ids)
+		_, _, hash, err := taskSources(ctx, tx, tenant, ids, e.personalTasks)
 		if err != nil {
 			return err
 		}
@@ -104,6 +128,10 @@ func (e *Engine) Delegate(ctx context.Context, tenant string, ids []uuid.UUID) (
 }
 
 func (e *Engine) ClaimTask(ctx context.Context, tenant, id string) (TaskClaim, error) {
+	return e.ClaimTaskForMode(ctx, tenant, id, false)
+}
+func (e *Engine) ClaimTaskForMode(ctx context.Context, tenant, id string, workOnly bool) (TaskClaim, error) {
+	personal := e.personalTasks && !workOnly
 	var out TaskClaim
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
 		if id == "daily" {
@@ -111,7 +139,7 @@ func (e *Engine) ClaimTask(ctx context.Context, tenant, id string) (TaskClaim, e
 				return errors.New("daily REM disabled")
 			}
 			var err error
-			id, err = dailyTask(ctx, tx, tenant)
+			id, err = dailyTask(ctx, tx, tenant, personal)
 			if err != nil {
 				return err
 			}
@@ -130,7 +158,7 @@ func (e *Engine) ClaimTask(ctx context.Context, tenant, id string) (TaskClaim, e
 		if err != nil {
 			return errTask
 		}
-		_, items, h, err := taskSources(ctx, tx, tenant, ids)
+		_, items, h, err := taskSources(ctx, tx, tenant, ids, personal)
 		if err != nil || !bytes.Equal(hash, h) {
 			return errSource
 		}
@@ -176,6 +204,10 @@ func taskDraft(sc dailyScopeInput, in TaskResult) (resolvedModelDraft, error) {
 }
 
 func (e *Engine) SubmitTask(ctx context.Context, tenant string, in TaskResult) (TaskReceipt, error) {
+	return e.SubmitTaskForMode(ctx, tenant, in, false)
+}
+func (e *Engine) SubmitTaskForMode(ctx context.Context, tenant string, in TaskResult, workOnly bool) (TaskReceipt, error) {
+	personal := e.personalTasks && !workOnly
 	var out TaskReceipt
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		var ids []uuid.UUID
@@ -196,7 +228,7 @@ func (e *Engine) SubmitTask(ctx context.Context, tenant string, in TaskResult) (
 		if !active {
 			return errTask
 		}
-		sc, _, h, err := taskSources(ctx, tx, tenant, ids)
+		sc, _, h, err := taskSources(ctx, tx, tenant, ids, personal)
 		if err != nil || !bytes.Equal(hash, h) {
 			return errSource
 		}

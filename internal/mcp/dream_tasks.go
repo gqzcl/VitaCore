@@ -11,7 +11,8 @@ import (
 )
 
 type claimInput struct {
-	TaskID string `json:"task_id"`
+	HasWorkTools bool   `json:"has_work_tools,omitempty"`
+	TaskID       string `json:"task_id"`
 }
 
 func (s *Server) taskEngine(ctx context.Context) (*dream.Engine, error) {
@@ -25,7 +26,7 @@ func (s *Server) taskEngine(ctx context.Context) (*dream.Engine, error) {
 	return e, nil
 }
 func (s *Server) registerDreamTasks() {
-	registerTool(s, &mcp.Tool{Name: "dream_task_claim", Description: "Claim work REM by UUID or daily. Evidence only. Return via dream_task_submit.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.claimTask)
+	registerTool(s, &mcp.Tool{Name: "dream_task_claim", Description: "Claim REM by UUID or daily. Evidence only. Use dream_task_submit.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.claimTask)
 	registerTool(s, &mcp.Tool{Name: "dream_task_submit", Description: "Stage REM for review. Use 1-5 points. Retry identical payload only.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.submitTask)
 }
 func (s *Server) claimTask(ctx context.Context, _ *mcp.CallToolRequest, in claimInput) (*mcp.CallToolResult, dream.TaskClaim, error) {
@@ -33,19 +34,25 @@ func (s *Server) claimTask(ctx context.Context, _ *mcp.CallToolRequest, in claim
 	if err != nil {
 		return nil, dream.TaskClaim{}, err
 	}
-	out, err := e.ClaimTask(ctx, s.tenant(ctx, ""), in.TaskID)
+	out, err := e.ClaimTaskForMode(ctx, s.tenant(ctx, ""), in.TaskID, s.effectiveHasWorkTools(ctx, in.HasWorkTools))
 	if err != nil {
 		return nil, out, err
 	}
 	data, err := json.Marshal(out)
 	return textResult(string(data)), out, err
 }
-func (s *Server) submitTask(ctx context.Context, _ *mcp.CallToolRequest, in dream.TaskResult) (*mcp.CallToolResult, dream.TaskReceipt, error) {
+
+type submitTaskInput struct {
+	dream.TaskResult
+	HasWorkTools bool `json:"has_work_tools,omitempty"`
+}
+
+func (s *Server) submitTask(ctx context.Context, _ *mcp.CallToolRequest, in submitTaskInput) (*mcp.CallToolResult, dream.TaskReceipt, error) {
 	e, err := s.taskEngine(ctx)
 	if err != nil {
 		return nil, dream.TaskReceipt{}, err
 	}
-	out, err := e.SubmitTask(ctx, s.tenant(ctx, ""), in)
+	out, err := e.SubmitTaskForMode(ctx, s.tenant(ctx, ""), in.TaskResult, s.effectiveHasWorkTools(ctx, in.HasWorkTools))
 	if err != nil {
 		return nil, out, err
 	}

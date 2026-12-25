@@ -223,3 +223,5 @@ MCP 主动主题查询在时间解析和域过滤后，使用同一租户、有�
 [操作与接口](DREAM_TASKS.md)使用独立的 dream_tasks 表，不与 worker 的 memory_jobs 抢占。创建时记录来源编号与清洗材料摘要，领取时通过条件 UPDATE 排他授予租约。提交事务锁定任务并重新检查来源，经 resolveModels、stageSynthesizedModels 和 persistProposals 生成一条 pending 提案，同时保存结果摘要与批次关联。事务失败不消费租约。推理期间不持有数据库事务。原生三阶段和外部 REM 共享提案持久化、来源血缘和审核逻辑。
 
 启用每日领取后，服务端用租户级事务锁与 (tenant_id, daily_date) 唯一索引串行化选材和领取。仅外部日程触发 daily，原有 worker 定时作业保持独立。
+
+外部 REM 的个人材料由 PAVO_PERSONAL_DREAM_TASKS 显式开启。选材按时间统一排序，授权与来源校验在领取及回交两端执行。服务端从原始发言推导提案范围和 QQ 假面上下文，禁止客户端指定归属。生活材料摘要包含范围与假面来源，既有工作租约摘要保持兼容。

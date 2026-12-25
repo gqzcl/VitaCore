@@ -876,3 +876,72 @@ func TestDailyTaskPG18(t *testing.T) {
 		t.Fatal(c, err)
 	}
 }
+
+func TestPersonalTaskPG18(t *testing.T) {
+	db := openDreamDB(t)
+	tenant, ctx := db.tenant, db.ctx
+	e := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true, PersonalDreamTasks: true})
+	const quote = "周末有空时我喜欢去公园散步，看看新开的花。"
+	turn := db.turn(t, "personal", "interactive", "user_explicit", quote)
+	db.exec(t, "UPDATE conversation_turns SET scope_domain='personal_life' WHERE tenant_id=$1")
+	if c, err := e.ClaimTaskForMode(ctx, tenant, "daily", true); err != nil || c.Status != "idle" {
+		t.Fatal(c.Status, err)
+	}
+	work := db.turn(t, "office", "interactive", "user_explicit", "测试工作材料")
+	if _, err := e.Delegate(ctx, tenant, []uuid.UUID{turn, work}); !errors.Is(err, errSource) {
+		t.Fatal("scope confusion", err)
+	}
+	c, err := e.ClaimTask(ctx, tenant, "daily")
+	if err != nil || len(c.Items) != 1 || c.Items[0].Text != quote {
+		t.Fatal(c, err)
+	}
+	in := TaskResult{c.TaskID, c.LeaseID, "周末散步", []string{"有空时喜欢去公园散步。"}, []string{quote}}
+	if _, err = e.SubmitTaskForMode(ctx, tenant, in, true); !errors.Is(err, errSource) {
+		t.Fatal(err)
+	}
+	r, err := e.SubmitTask(ctx, tenant, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.ApplyDecisionForTenant(ctx, tenant, r.RunID, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	var scope string
+	if err = db.pool.QueryRow(ctx, "SELECT scope_domain FROM mental_models WHERE tenant_id=$1", tenant).Scan(&scope); err != nil || scope != "personal_life" {
+		t.Fatal(scope, err)
+	}
+}
+
+func TestMaskTaskPG18(t *testing.T) {
+	db := openDreamDB(t)
+	tenant, ctx := db.tenant, db.ctx
+	e := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true, PersonalDreamTasks: true})
+	const quote = "今晚散步时碰到一只橘猫，在树下晒太阳。"
+	space := "mask:" + strings.Repeat("a", 64)
+	turn := db.turn(t, "qq:orange:aurabot:"+space+":"+strings.Repeat("b", 64), "interactive", "assistant_derived", quote)
+	db.exec(t, "UPDATE conversation_turns SET scope_domain='personal_life',channel='qq_aurabot' WHERE tenant_id=$1")
+	if _, err := e.Delegate(ctx, tenant, []uuid.UUID{turn}); !errors.Is(err, errSource) {
+		t.Fatal(err)
+	}
+	db.exec(t, "INSERT INTO mask_spaces(tenant_id,mask_id,owner_hash,space) VALUES($1,'orange','owner',$2)", space)
+	db.exec(t, `INSERT INTO runtime_settings(tenant_id,setting_key,setting_value) VALUES($1,'masks.v1','{"masks":[{"id":"orange","enabled":true,"dream":true}]}')`)
+	defer db.exec(t, "DELETE FROM mask_spaces WHERE tenant_id=$1")
+	defer db.exec(t, "DELETE FROM runtime_settings WHERE tenant_id=$1")
+	c, err := e.ClaimTask(ctx, tenant, "daily")
+	if err != nil || len(c.Items) != 1 {
+		t.Fatal(c, err)
+	}
+	in := TaskResult{c.TaskID, c.LeaseID, "橘猫", []string{"散步时看到橘猫。"}, []string{quote}}
+	db.exec(t, `UPDATE runtime_settings SET setting_value='{"masks":[]}' WHERE tenant_id=$1`)
+	if _, err = e.SubmitTask(ctx, tenant, in); !errors.Is(err, errSource) {
+		t.Fatal("revoked mask", err)
+	}
+	db.exec(t, `UPDATE runtime_settings SET setting_value='{"masks":[{"id":"orange","enabled":true,"dream":true}]}' WHERE tenant_id=$1`)
+	r, err := e.SubmitTask(ctx, tenant, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.ApplyDecisionForTenant(ctx, tenant, r.RunID, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+}
