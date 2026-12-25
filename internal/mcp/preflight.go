@@ -36,6 +36,12 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 	}
 	str := func(k string) string { v, _ := p[k].(string); return strings.TrimSpace(v) }
 	switch action {
+	case "mask_review_lesson":
+		var in lessonReview
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.candidate().ValidateReview()
 	case "dream_decide":
 		var in dreamDecisionInput
 		if err := json.Unmarshal(raw, &in); err != nil {

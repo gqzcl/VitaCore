@@ -64,7 +64,7 @@ make build-with-web
 ./bin/pavo serve
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「未连接 pavo」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 43 个工具、知识库提案审批、分类管理、硬删除与正式批量导入）或 `PAVO_MEMORY_API_KEY`。
+访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「未连接 pavo」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 45 个工具、知识库提案审批、分类管理、硬删除与正式批量导入）或 `PAVO_MEMORY_API_KEY`。
 
 ## 验证前端
 

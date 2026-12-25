@@ -73,6 +73,8 @@ func TestMaskDelivery(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.RemoteAddr = "127.0.0.1:12345"
 		req.Header.Set("Authorization", "Bearer "+key)
 		res := httptest.NewRecorder()
@@ -177,7 +179,32 @@ func TestMaskDelivery(t *testing.T) {
 	candidate.Lesson = candidate.Summary
 	do("PUT", lessons, "admin", candidate, 409, nil)
 	candidate.Lesson = "交付前以稳定编号去重，避免重复执行。"
-	do("PUT", lessons, "admin", candidate, 200, nil)
+	call := func(name, action string, params any, wantError bool) string {
+		t.Helper()
+		var response struct {
+			Result struct {
+				IsError bool `json:"isError"`
+			} `json:"result"`
+			Error any `json:"error"`
+		}
+		body := do("POST", "/mcp", "agent", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": map[string]any{"action": action, "params": params}}}, 200, &response)
+		if response.Error != nil || response.Result.IsError != wantError {
+			t.Fatalf("unexpected response %s", body)
+		}
+		return body
+	}
+	pending := func() string { return call("vitacore_read", "mask_list_lessons", map[string]any{}, false) }
+	if !strings.Contains(pending(), candidate.ID) {
+		t.Fatal("missing agent candidate")
+	}
+	review := map[string]any{"id": candidate.ID, "status": "approved", "lesson": candidate.Summary}
+	call("vitacore_manage", "mask_review_lesson", review, true)
+	review["lesson"] = candidate.Lesson
+	call("vitacore_manage", "mask_review_lesson", review, false)
+	if strings.Contains(pending(), candidate.ID) {
+		t.Fatal("reviewed item still pending")
+	}
+	call("vitacore_manage", "mask_review_lesson", map[string]any{"id": candidate.ID, "status": "rejected"}, true)
 	got := do("POST", contextURL, cat, input, 200, nil)
 	if !strings.Contains(got, candidate.Lesson) || !strings.Contains(got, "月光样本") {
 		t.Fatal("missing shared event or reviewed lesson", got)

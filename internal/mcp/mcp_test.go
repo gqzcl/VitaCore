@@ -449,6 +449,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"memory_forget":  {false, true},
 		"practice_trial": {false, false}, "set_practice": {false, false}, "memory_timeline": {true, false}, "link_memory": {false, false},
 		"memory_briefing": {true, false}, "query_graph": {true, false}, "code_graph": {true, false}, "code_search": {true, false}, "code_read": {true, false}, "project_context": {true, false},
+		"mask_list_lessons": {true, false}, "mask_review_lesson": {false, true},
 		"check_dead_ends": {true, false}, "dream_list_pending": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
@@ -538,6 +539,8 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		want["status"] = []string{"draft", "active", "archived", "deprecated"}
 	case "kb_review_proposal":
 		want["action"] = []string{"approve", "reject"}
+	case "mask_review_lesson":
+		want["status"] = []string{"approved", "rejected"}
 	case "dream_decide":
 		want["action"] = []string{"accept", "partial_accept", "reject"}
 	}
@@ -847,8 +850,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 47 {
-		t.Fatalf("catalog.Tools = %d, want 47", len(catalog.Tools))
+	if len(catalog.Tools) != 49 {
+		t.Fatalf("catalog.Tools = %d, want 49", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

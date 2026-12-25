@@ -128,6 +128,8 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		WhenToUseZH:       "只做复盘时显式传 read_only=true。省略可能生成提案。用 memory_timeline 核对证据，不能仅凭先后推断因果。",
 		ParamsSummaryZH:   "topic（主题短语）、scopes、mode、time_window（可选）、read_only（为 true 时只分析，不暂存）",
 	},
+	"mask_list_lessons":  {TitleZH: "列出假面待审课业", Group: "dream", AccessMode: "read", FunctionSummaryZH: "列出本租户已应用梦境关联的待审假面课业。", WhenToUseZH: "审核假面课业前读取摘要，处理后重新列出。", ParamsSummaryZH: "无参数，每次最多 100 条"},
+	"mask_review_lesson": {TitleZH: "审核假面课业", Group: "dream", AccessMode: "destructive", FunctionSummaryZH: "将待审素材提炼为可供主人私聊召回的通用经验，或驳回。", WhenToUseZH: "受托后核对候选，去除私密细节，避免照抄原文。", ParamsSummaryZH: "id、status（approved 或 rejected），采纳时填写 lesson（10–500 字）"},
 	"dream_list_pending": {TitleZH: "列出待审梦境", Group: "dream", AccessMode: "read", FunctionSummaryZH: "分页列出待审批次、开始时间与待审条数，包含空批次。", WhenToUseZH: "审核前列出批次，再用 dream_inspect 核对详情。", ParamsSummaryZH: "after_run_id、limit（默认 20，最多 100）"},
 	"dream_inspect": {
 		TitleZH:           "查看离线做梦巩固报告",

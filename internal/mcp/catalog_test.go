@@ -133,6 +133,8 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{readTool, "dream_inspect", `{"include_human_diary":true}`, "include_human_diary"},
 		{readTool, "dream_inspect", `{}`, "work mode"},
 		{readTool, "dream_list_pending", `{}`, "work mode"},
+		{readTool, "mask_list_lessons", `{}`, "work mode"},
+		{manageTool, "mask_review_lesson", `{"id":"00000000-0000-0000-0000-000000000001","status":"rejected"}`, "work mode"},
 		{manageTool, "dream_decide", `{"dream_run_id":"run-2","action":"reject"}`, "work mode"},
 		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","summary":"new"}`, "expected_version"},
 		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","expected_version":1}`, "no changes"},
@@ -212,7 +214,7 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		}
 		want := 13
 		if q == "?profile=full" {
-			want = 39
+			want = 41
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))
