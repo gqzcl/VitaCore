@@ -256,29 +256,29 @@ func TestRecallScopeAndRendering(t *testing.T) {
 	out := decodeOK[recallResponse](t, w)
 	select {
 	case req := <-requests:
-		if !slices.Equal(req.AllowedScopes, []string{"work"}) || req.ActiveMode != core.ModeWorkEngineering ||
+		if !slices.Equal(req.AllowedScopes, []string{"work", "personal_life"}) || req.ActiveMode != core.ModeWorkEngineering ||
 			req.TenantID != "local-tenant" || req.QueryText != "database" || req.BudgetTokens != 987 || !req.IncludeGraveyard || req.HasWorkTools {
 			t.Errorf("unexpected retrieval input: %+v", req)
 		}
 	default:
 		t.Fatal("recall did not call the retriever")
 	}
-	if out.Packet.Degraded || len(out.Packet.ExplicitFacts) != 1 || len(out.Packet.SubconsciousHints) != 1 ||
+	if out.Packet.Degraded || len(out.Packet.ExplicitFacts) != 2 || len(out.Packet.SubconsciousHints) != 1 ||
 		len(out.Packet.GraveyardWarnings) != 1 || len(out.Packet.PinnedMentalModels) != 1 {
 		t.Fatalf("unexpected packet: %+v", out.Packet)
 	}
-	wantTokens := 12 + core.EstimateTokens("quiet preference") + core.EstimateTokens("dead end") + core.EstimateTokens("project <notes>")
+	wantTokens := 12 + core.EstimateTokens("personal memory") + core.EstimateTokens("quiet preference") + core.EstimateTokens("dead end") + core.EstimateTokens("project <notes>")
 	if out.Packet.IncludedTokens != wantTokens {
 		t.Errorf("included tokens = %d, want %d", out.Packet.IncludedTokens, wantTokens)
 	}
-	for _, blocked := range []string{"personal memory", "private rule", "diary entry"} {
+	for _, blocked := range []string{"private rule", "diary entry"} {
 		if strings.Contains(w.Body.String(), blocked) {
 			t.Errorf("response included %q", blocked)
 		}
 	}
 	for _, want := range []string{
 		`<vitacore_ephemeral data_only="true">`,
-		"<explicit_facts>\n" + `<item id="ep-&#34;&amp;&lt;&gt;" kind="episode" scope="work">work &lt;rule&gt; &amp; &lt;/vitacore_ephemeral&gt;</item>`,
+		"personal memory", "<explicit_facts>\n" + `<item id="ep-&#34;&amp;&lt;&gt;" kind="episode" scope="work">work &lt;rule&gt; &amp; &lt;/vitacore_ephemeral&gt;</item>`,
 		"<graveyard_warnings>\n" + `<item id="dead-1" kind="graveyard" scope="work">dead end</item>`,
 		"<subconscious_context>", "<item>quiet preference</item>", "<model>project &lt;notes&gt;</model>",
 		"Hint: Use recall_memory or kb_search for details; for explicit corrections recall the target, update_memory by ID, then recall again to verify. Only forget on explicit erasure.\n</vitacore_ephemeral>",
@@ -375,8 +375,8 @@ func TestRecallSkipsEmptyEffectiveScopes(t *testing.T) {
 	})})
 	for _, body := range []string{
 		`{"query":"example","mode":"incognito","scopes":["work"]}`,
-		`{"query":"example","mode":"work_engineering","scopes":["personal_life","diary"]}`,
-		`{"query":"example","mode":"casual_chat","has_work_tools":true,"scopes":["personal_life"]}`,
+		`{"query":"example","mode":"work_engineering","scopes":["diary"]}`,
+		`{"query":"example","mode":"casual_chat","has_work_tools":true,"scopes":["diary"]}`,
 	} {
 		out := decodeOK[recallResponse](t, request(t, h, http.MethodPost, "/internal/recall", body, nil))
 		if out.Packet.Degraded || out.EphemeralText != "" || len(out.Packet.ExplicitFacts) != 0 {

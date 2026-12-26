@@ -24,6 +24,7 @@ var (
 
 func (s *Server) registerExtendedTools() {
 	s.registerMaskLessons()
+	registerTool(s, &mcp.Tool{Name: "maintenance_status", Description: "Count pending dream runs, mask lessons, memory and archive reviews. Follow next_reads to inspect evidence. Recheck after changes.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}}, s.maintenance)
 	s.registerDreamTasks()
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
@@ -150,9 +151,9 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 }
 
 type scopedInput struct {
-	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Domains: general, work, project, knowledge, personal_life."`
+	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Optional tags: general, work, project, knowledge, personal_life."`
 	Mode         core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"True with code/ops tools to hide personal_life."`
+	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 	TenantID     string           `json:"tenant_id,omitempty"`
 }
 
@@ -256,7 +257,7 @@ type commitTurnInput struct {
 type commitMemoryInput struct {
 	SessionID    string            `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id. Reuse on retry."`
 	HasWorkTools bool              `json:"has_work_tools,omitempty"`
-	ScopeDomain  string            `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
+	ScopeDomain  string            `json:"scope_domain,omitempty" jsonschema:"Tag: general (default), work, project, knowledge, personal_life."`
 	Summary      string            `json:"summary,omitempty" jsonschema:"User material only if turns are empty."`
 	Turns        []commitTurnInput `json:"turns,omitempty"`
 	Channel      string            `json:"channel,omitempty"`
@@ -426,8 +427,8 @@ type dreamInspectInput struct {
 }
 
 func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dreamInspectInput) (*mcp.CallToolResult, core.DreamInspectResult, error) {
-	if s.effectiveHasWorkTools(ctx, false) {
-		return nil, core.DreamInspectResult{}, errors.New("dream inspection is restricted in work mode")
+	if s.incognito(ctx) {
+		return nil, core.DreamInspectResult{}, errors.New("dream inspection is disabled in incognito")
 	}
 	if s.deps.Dream == nil {
 		return nil, core.DreamInspectResult{}, errDreamUnavailable
@@ -487,6 +488,9 @@ type dreamTriggerInput struct {
 }
 
 func (s *Server) dreamTrigger(ctx context.Context, _ *mcp.CallToolRequest, in dreamTriggerInput) (*mcp.CallToolResult, core.DreamTriggerResult, error) {
+	if s.incognito(ctx) {
+		return nil, core.DreamTriggerResult{}, errors.New("dream trigger disabled in incognito")
+	}
 	if s.deps.Dream == nil {
 		return nil, core.DreamTriggerResult{}, errDreamUnavailable
 	}
@@ -512,8 +516,8 @@ type dreamDecisionResult struct {
 }
 
 func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dreamDecisionInput) (*mcp.CallToolResult, dreamDecisionResult, error) {
-	if !s.isAdmin(ctx) && s.effectiveHasWorkTools(ctx, false) {
-		return nil, dreamDecisionResult{}, errors.New("dream decision is restricted in work mode")
+	if s.incognito(ctx) {
+		return nil, dreamDecisionResult{}, errors.New("dream decision is disabled in incognito")
 	}
 	if s.deps.Dream == nil {
 		return nil, dreamDecisionResult{}, errDreamUnavailable
@@ -583,8 +587,8 @@ type dreamListInput struct {
 }
 
 func (s *Server) dreamListPending(ctx context.Context, _ *mcp.CallToolRequest, in dreamListInput) (*mcp.CallToolResult, core.PendingDreams, error) {
-	if s.effectiveHasWorkTools(ctx, false) {
-		return nil, core.PendingDreams{}, errors.New("dream inspection is restricted in work mode")
+	if s.incognito(ctx) {
+		return nil, core.PendingDreams{}, errors.New("dream inspection is disabled in incognito")
 	}
 	if s.deps.Dream == nil {
 		return nil, core.PendingDreams{}, errDreamUnavailable

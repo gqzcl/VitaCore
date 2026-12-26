@@ -35,7 +35,7 @@ var (
 	errDBUnavailable    = errors.New("knowledge base database is unavailable")
 	ErrAdminRequired    = errors.New("human admin privileges (TrustUserExplicit) are required for this operation")
 	ErrIncognitoBlocked = errors.New("knowledge archive access is blocked in incognito mode")
-	ErrScopeRestricted  = errors.New("knowledge archive record is restricted in the current work mode")
+	ErrScopeRestricted  = errors.New("knowledge archive record uses a reserved scope")
 	slugPattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	prefixPattern       = regexp.MustCompile(`^[A-Z0-9]{2,8}$`)
 	codePattern         = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{1,31}$`)
@@ -125,7 +125,7 @@ func (s *Service) ensureDefaultCategories(ctx context.Context, tx pgx.Tx, tenant
 	return nil
 }
 
-func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit int, workIsolated bool) (core.KBTaxonomyResult, error) {
+func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit int, _ bool) (core.KBTaxonomyResult, error) {
 	if s.pool == nil {
 		return core.KBTaxonomyResult{}, errDBUnavailable
 	}
@@ -142,7 +142,7 @@ func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit in
 			return err
 		}
 		var err error
-		excluded := excludedKBScopes("", workIsolated)
+		excluded := excludedKBScopes()
 		result.Categories, err = listCoreCategories(ctx, q, tenant, excluded)
 		if err != nil {
 			return err
@@ -395,7 +395,7 @@ func (s *Service) createRecord(ctx context.Context, in core.KBCreateRecordInput,
 }
 
 func (s *Service) createRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, in core.KBCreateRecordInput, embedding writeEmbedding, deferLinks bool) (core.KBRecordWriteResult, error) {
-	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, in.ScopeDomain); err != nil {
+	if err := scopeAccessError(in.ScopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	if err := s.ensureDefaultCategories(ctx, tx, in.TenantID); err != nil {
@@ -423,7 +423,7 @@ func (s *Service) createRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 			if seenPeers[peer.RecordID] {
 				continue
 			}
-			if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, peer.ScopeDomain); err != nil {
+			if err := scopeAccessError(peer.ScopeDomain); err != nil {
 				return core.KBRecordWriteResult{}, err
 			}
 			seenPeers[peer.RecordID] = true
@@ -543,7 +543,7 @@ func (s *Service) updateRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
-	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, cur.ScopeDomain); err != nil {
+	if err := scopeAccessError(cur.ScopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	if err := ensureActive(cur.DeletedAt); err != nil {
@@ -556,7 +556,7 @@ func (s *Service) updateRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Quer
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
-	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, merged.scopeDomain); err != nil {
+	if err := scopeAccessError(merged.scopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	policy, err := categoryWritePolicy(ctx, tx, in.TenantID, merged.category, false)
@@ -737,13 +737,13 @@ func (s *Service) GetRecord(ctx context.Context, req core.KBGetRecordRequest) (c
 		return core.KBRecordDetail{}, errors.New("record_id or record_code is required")
 	}
 	var detail core.KBRecordDetail
-	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	excludeScopes := excludedKBScopes()
 	err := s.withReadSnapshot(ctx, func(_ pgx.Tx, q *sqlcgen.Queries) error {
 		row, err := lookupRecord(ctx, q, tenant, ref)
 		if err != nil {
 			return err
 		}
-		if err := scopeAccessError(req.ActiveMode, req.HasWorkTools, row.ScopeDomain); err != nil {
+		if err := scopeAccessError(row.ScopeDomain); err != nil {
 			return err
 		}
 		detail, err = getRecordDetail(ctx, q, tenant, ref, req.IncludeLinks, req.IncludeVersions, excludeScopes)
@@ -848,7 +848,7 @@ func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryReq
 		if err != nil {
 			return err
 		}
-		if err := scopeAccessError(req.ActiveMode, req.HasWorkTools, rec.ScopeDomain); err != nil {
+		if err := scopeAccessError(rec.ScopeDomain); err != nil {
 			return err
 		}
 		if err := ensureActive(rec.DeletedAt); err != nil {
@@ -863,7 +863,7 @@ func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryReq
 		return core.KBRecordHistoryResult{}, err
 	}
 
-	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	excludeScopes := excludedKBScopes()
 	versions := make([]core.KBRecordVersion, 0, len(verRows))
 	byNo := make(map[int32]core.KBRecordVersion, len(verRows))
 	for _, v := range verRows {
@@ -958,7 +958,7 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
-	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, cur.ScopeDomain); err != nil {
+	if err := scopeAccessError(cur.ScopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	if err := ensureActive(cur.DeletedAt); err != nil {
@@ -971,7 +971,7 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
-	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, target.ScopeDomain); err != nil {
+	if err := scopeAccessError(target.ScopeDomain); err != nil {
 		return core.KBRecordWriteResult{}, err
 	}
 	category := target.CategorySlug
@@ -1062,14 +1062,14 @@ func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBL
 		if err != nil {
 			return fmt.Errorf("source record %q: %w", srcRef, err)
 		}
-		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, src.ScopeDomain); err != nil {
+		if err := scopeAccessError(src.ScopeDomain); err != nil {
 			return err
 		}
 		dst, err := lockLinkRecord(ctx, tx, q, tenant, dstRef)
 		if err != nil {
 			return fmt.Errorf("target record %q: %w", dstRef, err)
 		}
-		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, dst.ScopeDomain); err != nil {
+		if err := scopeAccessError(dst.ScopeDomain); err != nil {
 			return err
 		}
 		if src.RecordID == dst.RecordID {

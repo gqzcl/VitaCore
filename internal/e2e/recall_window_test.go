@@ -30,7 +30,7 @@ func TestRecallWindowMCP(t *testing.T) {
 	}
 	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "recall_memory", Arguments: map[string]any{
 		"query": "昨天 部署", "query_timestamp": "2024-03-03T00:10:00+08:00", "trace": true,
-		"scopes": []string{"work", "personal_life"},
+		"scopes": []string{"work"},
 	}})
 	if err != nil || result.IsError || len(result.Content) != 1 {
 		t.Fatalf("recall: %+v %v", result, err)

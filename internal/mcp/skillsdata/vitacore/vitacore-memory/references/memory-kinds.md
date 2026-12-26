@@ -27,7 +27,7 @@ For an owner fact use `subject_entity: "User"` and a registered predicate such a
 
 ## Link related evidence
 
-Call `vitacore_write` with action `link_memory` and params `from`, `to`, `relation`. Copy two distinct active IDs in the same scope.
+Call `vitacore_write` with action `link_memory` and params `from`, `to`, `relation`. Copy two distinct active IDs. Evidence can link different context tags.
 
 - `derived_from` goes from conclusion to source. Use `related` for association.
 - `continues` goes from later event to earlier event in a confirmed thread.

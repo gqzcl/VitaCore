@@ -136,3 +136,35 @@ func TestMemoryDBAdminTimelinePaginationAndOrder(t *testing.T) {
 		t.Fatalf("anchor asc = %+v err=%v", anchorAsc, err)
 	}
 }
+
+func TestCrossTagTimeline(t *testing.T) {
+	_, svc, _ := integrationMemory(t)
+	ctx := t.Context()
+	add := func(tag string) string {
+		return requireInsight(t, svc, core.InsightInput{SessionID: tag, ScopeDomain: tag, Summary: "跨标签验证 " + tag, TrustTier: core.TrustUserExplicit, MentionPolicy: "proactive_ok"}).EpisodeID
+	}
+	a, b := add("work"), add("personal_life")
+	link := Link{From: a, To: b, Relation: "related"}
+	for _, one := range []string{"work", "personal_life"} {
+		if err := svc.LinkMemory(ctx, []string{one}, link); err == nil {
+			t.Fatal("link ignored explicit filter", one)
+		}
+	}
+	all := core.ResolveEffectiveScopes(nil, core.ModeWorkEngineering, true)
+	if err := svc.LinkMemory(ctx, all, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tags []string
+		want int
+	}{{all, 2}, {[]string{"work"}, 1}} {
+		got, err := svc.Timeline(ctx, tc.tags, "", a, 10, false, nil)
+		if err != nil || len(got.Nodes) != tc.want || len(got.Links) != tc.want-1 {
+			t.Fatal(got, err)
+		}
+		page, err := svc.ReadAdminTimeline(ctx, AdminTimelineFilter{Scopes: tc.tags})
+		if err != nil || len(page.Nodes) != tc.want || len(page.Links) != tc.want-1 {
+			t.Fatal(page, err)
+		}
+	}
+}

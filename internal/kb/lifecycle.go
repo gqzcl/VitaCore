@@ -37,7 +37,7 @@ func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput)
 		if err != nil {
 			return err
 		}
-		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, row.ScopeDomain); err != nil {
+		if err := scopeAccessError(row.ScopeDomain); err != nil {
 			return err
 		}
 		result = core.KBDeleteRecordResult{
@@ -96,7 +96,7 @@ func (s *Service) RestoreRecord(ctx context.Context, in core.KBRestoreRecordInpu
 		if err != nil {
 			return err
 		}
-		if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, row.ScopeDomain); err != nil {
+		if err := scopeAccessError(row.ScopeDomain); err != nil {
 			return err
 		}
 		policy, err := categoryWritePolicy(ctx, tx, tenant, row.CategorySlug, false)

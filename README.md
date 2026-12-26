@@ -46,7 +46,7 @@
 
 - **纵深安全与隐私防护闭环**
   - **双级鉴权与会话绑定**：`PAVO_ADMIN_API_KEY`（人类管理员）与 `PAVO_MEMORY_API_KEY`（Agent）严格分权；非回环地址缺少密钥 `fail-closed` 拒绝启动；`/mcp/legacy` 强制主体绑定与逐包重新鉴权。
-  - **MemDrift 强工作模式隔离**：`work_*` 模态、携带代码/运维工具、`PAVO_FORCE_WORK_MODE=true` 或请求头 `X-Pavo-Force-Work-Mode: true` 硬性屏蔽 `personal_life` 域（覆盖记忆召回、MCP 资源、Dream、KB 读写回执及历史版本快照）。
+  - **统一记忆**。工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。旧的 `work_isolated` 和工作工具标志只提示协作场景。无痕、提及策略、受众权限和人工日记仍单独校验。
   - **证据来源与血缘级联遗忘**：无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
 - **内嵌个人管理台 Web UI (`/admin/`)**
@@ -153,7 +153,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 需要 OAuth 的远程客户端请参阅 [MCP OAuth 2.1 授权、接入和撤销](docs/OAUTH.md)。
 
 普通 Agent 默认看到 **15 个入口**，覆盖 43 项操作。先用 `bootstrap_session({})` 启动，再用 `vitacore_guide({})` 选操作。完整参数、预检与兼容接入示例见 [Agent 接入与写入指南](docs/MCP_AGENT.md)。
-收到用户委托后，普通 Agent 可在非工作隔离模式通过 `dream_list_pending`、`dream_inspect` 和 `dream_decide` 审核本租户梦境，另可用 `mask_list_lessons` 和 `mask_review_lesson` 审核假面课业，无需管理员密钥。详见[梦境审批](docs/MCP_AGENT.md#梦境审批)。
+收到用户委托后，普通 Agent 可通过 `dream_list_pending`、`dream_inspect` 和 `dream_decide` 审核本租户梦境，另可用 `mask_list_lessons` 和 `mask_review_lesson` 审核假面课业，无需管理员密钥。详见[梦境审批](docs/MCP_AGENT.md#梦境审批)。
 
 - **服务端默认情境与客户端绑定（模型免猜 `mode`）**：`mode` / `active_mode` 参数对模型均为可选项。未传时，服务端自动按「客户端连接绑定（`X-Pavo-Mode` 请求头、`/mcp?mode=<id>` 查询参数或 `pavo mcp-stdio --mode`） → 管理员持久化服务端默认情境（`PUT /admin/api/runtime-mode` / Web `#/canon`） → `modes.yaml` `default_mode`」顺序解析，并在 `work_isolated` 或工作工具下强制隔离私域数据。
 - **在线微调 MCP 文案**：人类管理员可在 Web `#/canon` →「MCP 工具描述」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
@@ -216,7 +216,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 1. **双密钥分权**：务必分别配置高权限的 `PAVO_ADMIN_API_KEY`（仅本人持于 CLI / Web 管理台，用于审批知识库提案、硬删除、分类变更与跨租户操作）与常规 Agent 用的 `PAVO_MEMORY_API_KEY`。
 2. **公网/局域网监听保护**：监听非回环地址（如 `0.0.0.0:8080`）时，网关要求必须配置 `PAVO_MEMORY_API_KEY`，未配置会在启动时直接失败退出。
-3. **工作专用节点隔离**：在公司或纯编码环境下建议设置 `PAVO_FORCE_WORK_MODE=true`，使服务在代码层强制屏蔽所有 `personal_life` 私域记忆与档案内容。
+3. **接入信任范围**。授权 MCP 客户端可检索当前租户的工作和生活记忆，包括原先设置 `PAVO_FORCE_WORK_MODE=true` 的客户端。仅向可信客户端授予记忆密钥或 OAuth 访问权。需要独立数据边界时应使用独立租户和独立凭据。
 4. **L0 只读挂载**：容器或生产部署时请将 `persona-repo/` 以 `:ro` 只读方式挂载给 `pavo serve` 与 `pavo worker`。
 
 ---

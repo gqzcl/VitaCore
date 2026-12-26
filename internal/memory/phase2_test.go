@@ -436,7 +436,7 @@ func TestPhase2DBBriefingAndStagedReflection(t *testing.T) {
 	visible := requireInsight(t, svc, core.InsightInput{ScopeDomain: "work", Summary: "Cedar uses Postgres.",
 		SubjectEntity: "Cedar", Predicate: "uses_tech", ObjectValue: "Postgres", TrustTier: core.TrustUserExplicit})
 	requireInsight(t, svc, core.InsightInput{ScopeDomain: "personal_life", Summary: "Cedar is also in a private note."})
-	request := core.ReflectSynthesisRequest{Topic: "Cedar", AllowedScopes: []string{"work", "personal_life"}, HasWorkTools: true}
+	request := core.ReflectSynthesisRequest{Topic: "Cedar", AllowedScopes: []string{"work"}, HasWorkTools: true}
 	reflection, err := svc.ReflectSynthesis(ctx, request)
 	if err != nil || reflection.StagedProposal == "" || !slices.Contains(reflection.EvidenceIDs, visible.EdgeID) ||
 		!slices.Contains(reflection.EvidenceIDs, visible.EpisodeID) || strings.Contains(reflection.Synthesized, "private note") {
@@ -473,7 +473,7 @@ func TestPhase2DBBriefingAndStagedReflection(t *testing.T) {
 		t.Fatalf("proposal trust = %q, %v", tier, err)
 	}
 	brief, err := svc.Briefing(ctx, core.MemoryBriefingRequest{HasWorkTools: true})
-	if err != nil || slices.Contains(brief.ActiveScopes, "personal_life") || !slices.ContainsFunc(brief.KeyFacts, func(item core.MemoryItem) bool {
+	if err != nil || !slices.Contains(brief.ActiveScopes, "personal_life") || !slices.ContainsFunc(brief.KeyFacts, func(item core.MemoryItem) bool {
 		return item.ID == visible.EdgeID
 	}) {
 		t.Fatalf("briefing = %+v, %v", brief, err)

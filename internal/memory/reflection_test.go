@@ -21,7 +21,7 @@ func TestReflectionExpansionAndScope(t *testing.T) {
 	add("d", "连接失败导致隐私内容", "proactive_ok", "personal_life")
 	add("b", "任务积压导致隐式内容", "implicit_only", "work")
 	add("a", "连接失败导致被动内容", "explicit_ask_only", "work")
-	req := core.ReflectSynthesisRequest{Topic: "配置错误", AllowedScopes: []string{"work", "personal_life"}, ReadOnly: true, HasWorkTools: true}
+	req := core.ReflectSynthesisRequest{Topic: "配置错误", AllowedScopes: []string{"work"}, ReadOnly: true, HasWorkTools: true}
 	got, err := service.ReflectSynthesis(ctx, req)
 	if err != nil || len(got.Rounds) != 3 || got.Rounds[2].Added != 1 || len(got.EvidenceIDs) != 4 || got.StagedProposal != "" {
 		t.Fatalf("reflection %+v %v", got, err)

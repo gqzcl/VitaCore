@@ -26,10 +26,10 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 4. **热路径零阻塞与 200ms 熔断**：
    - 写路径仅在单事务内原子写入 `conversation_turns` + `memory_jobs`，严禁在 HTTP 主链路同步调用抽取 LLM。
    - 记忆召回路径强制 200ms 硬超时熔断：数据库或 Embedding 抖动时优雅降级透传静态 L0 壳，绝不阻断对话。
-5. **Split-Prefix KV Cache 与 MemDrift 隔离**：
+5. **Split-Prefix KV Cache 与 记忆标签**：
    - 静态前缀（Tools → 编译 L0 壳 → 静态基底锚点）锁死在缓存断点前，严禁混入动态时间戳或召回记忆。
    - 瞬态记忆与动态 Few-shot 统一附着在最新 user 消息尾部，下轮入库与历史归一化时必须剥离（防回环再摄入与缓存击穿）。
-   - `work_*` / `isolation_policy: work_isolated` 模态、携带代码/运维工具或开启 `PAVO_FORCE_WORK_MODE=true` / `X-Pavo-Force-Work-Mode: true` 时，代码层硬性屏蔽 `personal_life` 域记忆与档案（防 MemDrift，调用方不可降级）。
+   - 工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。旧的 `work_isolated` 和工作工具标志只提示协作场景。无痕、提及策略、受众权限和人工日记仍单独校验。
    - HTTP MCP 与 `/internal/*` 按 `PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权，非回环监听无 `PAVO_MEMORY_API_KEY` 拒绝启动。
 6. **数据访问层规范**：任何表结构变更必须新增 Goose SQL 迁移并运行 `sqlc generate`，禁止手改 `internal/store/sqlcgen/`。
 

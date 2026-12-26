@@ -1057,7 +1057,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                         </select>
                       </label>
                       <span className="muted" style={{ fontSize: 12 }}>
-                        支持自由定义 1..N 个情境；工作隔离策略会在代码层屏蔽 personal_life / diary。
+                        支持自由定义 1..N 个情境；工作与日常共享记忆标签，旧工作策略自动兼容。
                       </span>
                     </div>
 
@@ -1100,7 +1100,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                               />
                             </label>
                             <label className="rule-field">
-                              <span>隔离策略 (isolation_policy)</span>
+                              <span>情境策略 (isolation_policy)</span>
                               <select
                                 value={m.isolation_policy}
                                 onChange={(e) => {
@@ -1108,13 +1108,12 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                                   const next = [...parsedModes.modes];
                                   let nextBlocked = m.blocked_domains;
                                   let nextAllowed = m.allowed_domains;
-                                  if (nextIso === 'work_isolated' && nextBlocked.length === 0) {
-                                    nextBlocked = ['personal_life', 'diary'];
-                                  } else if (nextIso === 'incognito') {
+                                  if (nextIso === 'incognito') {
                                     nextBlocked = ['*'];
                                     nextAllowed = [];
-                                  } else if (nextIso === 'full' && nextBlocked.includes('*')) {
+                                  } else if (nextBlocked.includes('*')) {
                                     nextBlocked = [];
+                                    nextAllowed = ['general', 'personal_life', 'knowledge', 'work', 'project'];
                                   }
                                   next[idx] = {
                                     ...m,
@@ -1126,7 +1125,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                                 }}
                               >
                                 <option value="full">全量记忆 (full)</option>
-                                <option value="work_isolated">工作隔离 (work_isolated)</option>
+                                <option value="work_isolated">工作协作 (work_isolated)</option>
                                 <option value="incognito">无痕隐私 (incognito)</option>
                               </select>
                             </label>
@@ -1189,7 +1188,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                                   next[idx] = { ...m, blocked_domains: splitDomains(e.target.value) };
                                   updateModesForm({ ...parsedModes, modes: next });
                                 }}
-                                placeholder="personal_life, diary 或 *"
+                                placeholder="diary 或 *"
                               />
                             </label>
                           </div>

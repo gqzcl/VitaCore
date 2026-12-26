@@ -877,14 +877,35 @@ func TestDailyTaskPG18(t *testing.T) {
 	}
 }
 
+func TestDailyTaskContextTagsPG18(t *testing.T) {
+	for _, tag := range []string{"general", "knowledge", "project"} {
+		t.Run(tag, func(t *testing.T) {
+			db := openDreamDB(t)
+			e := NewEngine(db.pool, config.Config{TenantID: db.tenant, DailyDreamTasks: true})
+			const text = "会议结束后约定下次演示时补充完整的验收结果。"
+			db.turn(t, "shared", "interactive", "user_explicit", text)
+			db.exec(t, "UPDATE conversation_turns SET scope_domain=$2 WHERE tenant_id=$1", tag)
+			c, err := e.ClaimTask(db.ctx, db.tenant, "daily")
+			if err != nil || c.ScopeDomain != tag || len(c.Items) != 1 || c.Items[0].Text != text {
+				t.Fatal(c, err)
+			}
+			r, err := e.SubmitTask(db.ctx, db.tenant, TaskResult{c.TaskID, c.LeaseID, "下次演示", []string{"约定补充验收结果。"}, []string{text}})
+			if err != nil || r.Status != "staged" {
+				t.Fatal(r, err)
+			}
+		})
+	}
+}
+
 func TestPersonalTaskPG18(t *testing.T) {
 	db := openDreamDB(t)
 	tenant, ctx := db.tenant, db.ctx
-	e := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true, PersonalDreamTasks: true})
+	e := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true, PersonalDreamTasks: true, ForceWorkMode: true})
+	disabled := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true})
 	const quote = "周末有空时我喜欢去公园散步，看看新开的花。"
 	turn := db.turn(t, "personal", "interactive", "user_explicit", quote)
 	db.exec(t, "UPDATE conversation_turns SET scope_domain='personal_life' WHERE tenant_id=$1")
-	if c, err := e.ClaimTaskForMode(ctx, tenant, "daily", true); err != nil || c.Status != "idle" {
+	if c, err := disabled.ClaimTask(ctx, tenant, "daily"); err != nil || c.Status != "idle" {
 		t.Fatal(c.Status, err)
 	}
 	work := db.turn(t, "office", "interactive", "user_explicit", "测试工作材料")
@@ -892,11 +913,11 @@ func TestPersonalTaskPG18(t *testing.T) {
 		t.Fatal("scope confusion", err)
 	}
 	c, err := e.ClaimTask(ctx, tenant, "daily")
-	if err != nil || len(c.Items) != 1 || c.Items[0].Text != quote {
+	if err != nil || c.ScopeDomain != "personal_life" || len(c.Items) != 1 || c.Items[0].Text != quote {
 		t.Fatal(c, err)
 	}
 	in := TaskResult{c.TaskID, c.LeaseID, "周末散步", []string{"有空时喜欢去公园散步。"}, []string{quote}}
-	if _, err = e.SubmitTaskForMode(ctx, tenant, in, true); !errors.Is(err, errSource) {
+	if _, err = disabled.SubmitTask(ctx, tenant, in); !errors.Is(err, errSource) {
 		t.Fatal(err)
 	}
 	r, err := e.SubmitTask(ctx, tenant, in)

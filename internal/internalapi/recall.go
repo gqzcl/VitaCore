@@ -49,8 +49,7 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 	}
 	mode := core.PersonaMode(strings.ToLower(strings.TrimSpace(string(in.Mode))))
 	hasWorkTools := in.HasWorkTools || forceWorkModeFromCtx(r.Context()) || h.deps.Config.ForceWorkMode
-	workScope := hasWorkTools || strings.HasPrefix(string(mode), "work_")
-	scopes := core.ResolveEffectiveScopes(in.Scopes, mode, workScope)
+	scopes := core.ResolveEffectiveScopes(in.Scopes, mode, hasWorkTools)
 	tenant := strings.TrimSpace(in.TenantID)
 	if !isAdminFromCtx(r.Context()) || tenant == "" {
 		tenant = h.deps.Config.TenantID

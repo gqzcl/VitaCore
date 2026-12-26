@@ -104,7 +104,7 @@ Add this block to the workspace's `CLAUDE.md`. To replace it with the compiled p
 
 ```markdown
 <!-- VITACORE:BEGIN -->
-Use VitaCore for relevant project context (bound to work isolation via mcp-stdio flags).
+Use VitaCore for relevant project context. Work flags do not filter memory. Pass scopes to narrow a search.
 Omit `mode` in tool calls unless switching explicitly.
 <!-- VITACORE:END -->
 ```
@@ -140,7 +140,7 @@ Add this block to the workspace's `AGENTS.md`. To replace it with the compiled p
 
 ```markdown
 <!-- VITACORE:BEGIN -->
-Use VitaCore for relevant project context (bound to work isolation via mcp-stdio flags).
+Use VitaCore for relevant project context. Work flags do not filter memory. Pass scopes to narrow a search.
 Omit `mode` in tool calls unless switching explicitly.
 <!-- VITACORE:END -->
 ```

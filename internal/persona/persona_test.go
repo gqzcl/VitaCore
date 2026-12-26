@@ -164,7 +164,7 @@ func TestWorkScopeAndTailBudget(t *testing.T) {
 		{Content: "project-sentinel", ScopeDomain: "project"},
 	}}
 	got := compileForTest(t, c, "gpt-5", core.ModeWorkAnalysis, 12, false, p).EphemeralTailText
-	if strings.Contains(got, "private-sentinel") || !strings.Contains(got, "project-sentinel") ||
+	if !strings.Contains(got, "private-sentinel") || !strings.Contains(got, "project-sentinel") ||
 		!strings.Contains(got, `<a_anchor id="anchor-dyn-work-analysis"`) {
 		t.Fatalf("unexpected tail: %q", got)
 	}

@@ -64,7 +64,7 @@ func (s *Service) appendEntryTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queri
 	if err != nil {
 		return core.KBAppendEntryResult{}, err
 	}
-	if err := scopeAccessError(in.ActiveMode, in.HasWorkTools, cur.ScopeDomain); err != nil {
+	if err := scopeAccessError(cur.ScopeDomain); err != nil {
 		return core.KBAppendEntryResult{}, err
 	}
 	if err := ensureActive(cur.DeletedAt); err != nil {
@@ -191,7 +191,7 @@ func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsReq
 		limit = 50
 	}
 	result := core.KBListProposalsResult{TenantID: tenant}
-	excluded := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	excluded := excludedKBScopes()
 	err := s.withReadSnapshot(ctx, func(_ pgx.Tx, q *sqlcgen.Queries) error {
 		rows, err := q.ListKBWriteProposals(ctx, sqlcgen.ListKBWriteProposalsParams{
 			TenantID: tenant, Status: status, Limit: int32(min(limit, 100)),

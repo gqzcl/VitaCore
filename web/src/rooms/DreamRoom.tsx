@@ -93,7 +93,6 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
     [ctx.personaOverview, ctx.mode]
   );
   const isIncognito = activeModeFace?.isolation === 'incognito' || ctx.mode === 'incognito';
-  const isWorkRestricted = activeModeFace?.isolation === 'work_isolated' || ctx.mode.startsWith('work');
 
   const cancelPolling = useCallback(() => {
     if (pollAbortRef.current) {
@@ -262,14 +261,13 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       }
 
       if (outcome.status === 'timeout') {
-        const modeHint = isWorkRestricted ? '（当前处于工作模式，dream_inspect 可能受 MemDrift 限制）' : '';
         const errHint = outcome.lastError ? `；最近一次查询异常：${outcome.lastError}` : '';
         setNotice(
-          `做梦任务（job ${jobId}）已入队，但轮询 ${outcome.attempts} 次后暂未检测到新的梦境运行${modeHint}。可能 Worker 仍在处理、尚未启动，或该时间窗已存在既有记录；旧梦境未被当作本次结果，请稍后点击「刷新」确认${errHint}。`
+          `做梦任务（job ${jobId}）已入队，但轮询 ${outcome.attempts} 次后暂未检测到新的梦境运行。可能 Worker 仍在处理、尚未启动，或该时间窗已存在既有记录；旧梦境未被当作本次结果，请稍后点击「刷新」确认${errHint}。`
         );
       }
     },
-    [cancelPolling, ctx.source, isWorkRestricted]
+    [cancelPolling, ctx.source]
   );
 
   const execute = async (kind: ActionKind) => {
@@ -498,8 +496,8 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="dream-empty">
           <h3>此刻没有待审的梦</h3>
           <p>
-            {isWorkRestricted || isIncognito
-              ? '当前处于工作 / 无痕模式，dream_inspect 与个人日记被 MemDrift 边界自动屏蔽。'
+            {isIncognito
+              ? '无痕模式下不读取梦境与个人日记。'
               : '还没有生成做梦运行记录，或数据库尚处于初始状态（记忆库未发生做梦修改）。你可以点右上角「发起做梦」手动触发。'}
           </p>
         </div>

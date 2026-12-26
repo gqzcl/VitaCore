@@ -100,13 +100,13 @@ func (s *Service) ReadTimeline(ctx context.Context, scopes []string, query, anch
  OR (kind='event' AND ($7::timestamptz IS NOT NULL OR $4<>'')))
  AND ($7::timestamptz IS NULL OR (occurred_at >= $7 AND occurred_at<$8))
  ), seeds AS (
- SELECT id,scope_domain FROM visible WHERE CASE WHEN $4<>'' THEN id=nullif($4,'')::uuid
+ SELECT id FROM visible WHERE CASE WHEN $4<>'' THEN id=nullif($4,'')::uuid
  WHEN $3<>'' THEN (strpos(lower(summary),lower($3))>0 OR strpos(lower(summary),lower($9))>0) ELSE kind='event' END
  ORDER BY occurred_at DESC,id LIMIT $5
- ), walk(id,scope_domain,depth) AS (
- SELECT id,scope_domain,0 FROM seeds UNION
- SELECT v.id,v.scope_domain,w.depth+1 FROM walk w JOIN memory_links l ON l.tenant_id=$1 AND (l.from_id=w.id OR l.to_id=w.id)
- JOIN visible v ON v.id=CASE WHEN l.from_id=w.id THEN l.to_id ELSE l.from_id END AND v.scope_domain=w.scope_domain WHERE NOT $10 AND w.depth<2
+ ), walk(id,depth) AS (
+ SELECT id,0 FROM seeds UNION
+ SELECT v.id,w.depth+1 FROM walk w JOIN memory_links l ON l.tenant_id=$1 AND (l.from_id=w.id OR l.to_id=w.id)
+ JOIN visible v ON v.id=CASE WHEN l.from_id=w.id THEN l.to_id ELSE l.from_id END WHERE NOT $10 AND w.depth<2
  ), chosen AS (
  SELECT id,min(depth) depth FROM walk GROUP BY id
  ), result AS (
@@ -364,7 +364,6 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 			JOIN memory_chain_nodes nf ON nf.tenant_id = $1 AND nf.id = l.from_id AND nf.scope_domain = ANY($2::text[])
 			JOIN memory_chain_nodes nt ON nt.tenant_id = $1 AND nt.id = l.to_id AND nt.scope_domain = ANY($2::text[])
 			WHERE l.tenant_id = $1
-				AND nf.scope_domain = nt.scope_domain
 				AND (l.from_id = ANY($3::uuid[]) OR l.to_id = ANY($3::uuid[]))
 			ORDER BY l.created_at DESC, l.from_id, l.to_id, l.relation`,
 			tenant, filter.Scopes, ids,
@@ -411,15 +410,15 @@ func (s *Service) LinkMemory(ctx context.Context, scopes []string, link Link) er
 			return err
 		}
 		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memory_chain_nodes x JOIN memory_chain_nodes y USING(tenant_id,scope_domain)
- WHERE x.tenant_id=$1 AND x.id=$2 AND y.id=$3 AND x.scope_domain=ANY($4::text[])
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memory_chain_nodes x JOIN memory_chain_nodes y USING(tenant_id)
+ WHERE x.tenant_id=$1 AND x.id=$2 AND y.id=$3 AND x.scope_domain=ANY($4::text[]) AND y.scope_domain=ANY($4::text[])
  AND CASE WHEN $5='continues' THEN x.kind='event' AND y.kind='event' AND x.occurred_at>=y.occurred_at
  WHEN $5 IN ('supports','challenges') THEN x.kind='event' AND y.kind='lesson'
  ELSE true END)`, tenant, a, b, scopes, link.Relation).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {
-			return errors.New("both endpoints must be active in the same allowed scope with valid kinds and chronology")
+			return errors.New("both endpoints must be active in the selected tags with valid kinds and chronology")
 		}
 		if link.Relation == "continues" {
 			// Equal timestamps are common for coarse dates. Reject cycles even on ties.

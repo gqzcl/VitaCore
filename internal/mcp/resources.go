@@ -58,7 +58,7 @@ func (s *Server) registerResources() {
 	}, s.vfsResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name:        "Latest dream diary",
-		Description: "Latest offline dream narrative diary (administrator/human review only; restricted in work mode).",
+		Description: "Latest offline dream narrative diary (administrator/human review only; disabled in incognito).",
 		URI:         latestDiaryResourceURI,
 		MIMEType:    "text/markdown",
 		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},
@@ -144,8 +144,8 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 }
 
 func (s *Server) latestDiaryResource(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	if s.effectiveHasWorkTools(ctx, false) {
-		return nil, errors.New("dream diary is restricted in work mode")
+	if s.incognito(ctx) {
+		return nil, errors.New("dream diary is disabled in incognito")
 	}
 	if s.deps.Dream == nil {
 		return nil, errDreamUnavailable
@@ -182,6 +182,9 @@ func (s *Server) activeGraveyardResource(ctx context.Context, _ *mcp.ReadResourc
 func (s *Server) kbCategoriesResource(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 	if s.deps.KnowledgeBase == nil {
 		return nil, errKBUnavailable
+	}
+	if s.incognito(ctx) {
+		return nil, errors.New("archive categories disabled in incognito")
 	}
 	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, ""), 50, s.effectiveHasWorkTools(ctx, false))
 	if err != nil {

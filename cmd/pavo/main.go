@@ -236,7 +236,7 @@ func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", "agent", "MCP 工具目录（agent 精简、full 兼容完整目录）")
 	cmd.Flags().StringVar(&trust, "trust", "", "stdio 信任级别（agent|admin，默认读取 PAVO_STDIO_TRUST）")
 	cmd.Flags().StringVar(&mode, "mode", "", "默认人格模态（work_engineering|work_analysis|casual_chat|incognito，默认读取 PAVO_DEFAULT_MODE）")
-	cmd.Flags().BoolVar(&forceWorkMode, "force-work-mode", false, "强制工程域隔离（也可通过 PAVO_FORCE_WORK_MODE 启用）")
+	cmd.Flags().BoolVar(&forceWorkMode, "force-work-mode", false, "标记工程协作情境，共享记忆标签（也可通过 PAVO_FORCE_WORK_MODE 启用）")
 	return cmd
 }
 
@@ -358,8 +358,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 			}
 			effectiveMode := core.PersonaMode(strings.ToLower(strings.TrimSpace(modeStr)))
 			hasWorkTools := workTools || cfg.ForceWorkMode
-			workScope := hasWorkTools || strings.HasPrefix(string(effectiveMode), "work_")
-			effectiveScopes := core.ResolveEffectiveScopes(scopes, effectiveMode, workScope)
+			effectiveScopes := core.ResolveEffectiveScopes(scopes, effectiveMode, hasWorkTools)
 			if outFormat == "ephemeral" && (strings.TrimSpace(args[0]) == "" || len(effectiveScopes) == 0) {
 				return nil
 			}
@@ -465,7 +464,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&modeStr, "mode", string(core.ModeCasualChat), "人格模态（work_engineering|work_analysis|casual_chat|incognito）")
 	cmd.Flags().StringSliceVar(&scopes, "scope", nil, "允许检索的域白名单")
-	cmd.Flags().BoolVar(&workTools, "work-tools", false, "模拟携带工程/运维工具（强隔离 personal_life）")
+	cmd.Flags().BoolVar(&workTools, "work-tools", false, "标记携带工程或运维工具")
 	cmd.Flags().IntVar(&budget, "budget", 1500, "记忆打包 Token 预算上限")
 	cmd.Flags().BoolVar(&graveyard, "graveyard", false, "同时检索 L3 死胡同墓地")
 	cmd.Flags().StringVar(&fromStr, "from", "", "回溯起点（含，RFC3339，与 --to 配对）")

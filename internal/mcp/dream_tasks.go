@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/dream"
 )
 
@@ -16,7 +15,7 @@ type claimInput struct {
 }
 
 func (s *Server) taskEngine(ctx context.Context) (*dream.Engine, error) {
-	if s.effectivePolicyMode(s.resolveMode(ctx, "")) == core.ModeIncognito {
+	if s.incognito(ctx) {
 		return nil, errors.New("dream tasks disabled in incognito")
 	}
 	e, ok := s.deps.Dream.(*dream.Engine)
@@ -34,7 +33,7 @@ func (s *Server) claimTask(ctx context.Context, _ *mcp.CallToolRequest, in claim
 	if err != nil {
 		return nil, dream.TaskClaim{}, err
 	}
-	out, err := e.ClaimTaskForMode(ctx, s.tenant(ctx, ""), in.TaskID, s.effectiveHasWorkTools(ctx, in.HasWorkTools))
+	out, err := e.ClaimTask(ctx, s.tenant(ctx, ""), in.TaskID)
 	if err != nil {
 		return nil, out, err
 	}
@@ -52,7 +51,7 @@ func (s *Server) submitTask(ctx context.Context, _ *mcp.CallToolRequest, in subm
 	if err != nil {
 		return nil, dream.TaskReceipt{}, err
 	}
-	out, err := e.SubmitTaskForMode(ctx, s.tenant(ctx, ""), in.TaskResult, s.effectiveHasWorkTools(ctx, in.HasWorkTools))
+	out, err := e.SubmitTask(ctx, s.tenant(ctx, ""), in.TaskResult)
 	if err != nil {
 		return nil, out, err
 	}

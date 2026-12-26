@@ -633,7 +633,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
     <div className="archive-room">
       <header className="room-head">
         <div>
-          <div className="eyebrow">KB · 个人与 Agent 共享知识档案库 · MemDrift 域隔离</div>
+          <div className="eyebrow">KB · 个人与 Agent 共享知识档案库 · 跨标签检索</div>
           <h1>显式整理的知识，人与 Agent 同源维护</h1>
           <p className="lead">
             每篇档案自带发号器编号、动态属性模板、Markdown 双链、时间线追加日志与不可变版本 Diff；受保护分类自动触发写入安全阀，绝不绕过人类审批。

@@ -143,7 +143,7 @@ func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool,
 	}
 	writePractices(&b, result.Practices, false, result.PracticeDegraded)
 	if len(result.ActiveScopes) > 0 {
-		b.WriteString("\n\n当前记忆范围 · " + strings.Join(result.ActiveScopes, ", "))
+		b.WriteString("\n\n记忆标签（默认跨标签检索） · " + strings.Join(result.ActiveScopes, ", "))
 	}
 	// Keep the turn-level decision ahead of potentially long retrieved data.
 	if result.RecommendedNext != "" {
@@ -340,7 +340,7 @@ func formatBriefingText(brief core.MemoryBriefing) string {
 	b.WriteString("# 主题记忆简报")
 	writePractices(&b, brief.Practices, true, brief.PracticeDegraded)
 	if len(brief.ActiveScopes) > 0 {
-		fmt.Fprintf(&b, "\n\n生效域：%s", strings.Join(brief.ActiveScopes, ", "))
+		fmt.Fprintf(&b, "\n\n记忆标签：%s", strings.Join(brief.ActiveScopes, ", "))
 	}
 	if !writeBriefingSections(&b, brief.MentalModels, brief.KeyFacts, brief.DeadEnds) {
 		b.WriteString("\n\n本次简报没有置顶心智模型或重点事实。经历与经验请按主题或时间查询。")

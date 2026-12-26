@@ -65,7 +65,7 @@ func TestMemoryDBRecallWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := core.RecallRequest{QueryText: "昨天发生了什么？", QueryTimestamp: &end, HasWorkTools: true,
-		AllowedScopes: []string{"work", "personal_life"}, Trace: true}
+		AllowedScopes: []string{"work"}, Trace: true}
 	packet, err := service.Recall(ctx, req)
 	if err != nil || packet.Degraded || packet.TimeWindow == nil || !packet.TimeWindow.Start.Equal(start) ||
 		len(packet.ExplicitFacts) != 2 || packet.ExplicitFacts[0].ID != last || packet.ExplicitFacts[1].ID != first ||

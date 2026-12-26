@@ -574,22 +574,16 @@ func TestAdminTimelineAuthValidationAndIsolation(t *testing.T) {
 	if got := application.resolveAdminTimelineScopes(plainReq, "incognito"); len(got) != 0 {
 		t.Fatalf("incognito scopes = %v, want empty", got)
 	}
-	for _, s := range application.resolveAdminTimelineScopes(plainReq, "work_engineering") {
-		if s == "personal_life" || s == "diary" {
-			t.Fatalf("work_engineering leaked private scope: %q", s)
-		}
+	if got := application.resolveAdminTimelineScopes(plainReq, "work_engineering"); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
+		t.Fatalf("timeline tags %v", got)
 	}
 	forceReq := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
 	forceReq.Header.Set("X-Pavo-Force-Work-Mode", "true")
-	for _, s := range application.resolveAdminTimelineScopes(forceReq, "casual_chat") {
-		if s == "personal_life" || s == "diary" {
-			t.Fatalf("X-Pavo-Force-Work-Mode leaked private scope: %q", s)
-		}
+	if got := application.resolveAdminTimelineScopes(forceReq, "casual_chat"); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
+		t.Fatalf("timeline tags %v", got)
 	}
 	application.Cfg.ForceWorkMode = true
-	for _, s := range application.resolveAdminTimelineScopes(plainReq, "casual_chat") {
-		if s == "personal_life" || s == "diary" {
-			t.Fatalf("ForceWorkMode leaked private scope: %q", s)
-		}
+	if got := application.resolveAdminTimelineScopes(plainReq, "casual_chat"); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
+		t.Fatalf("timeline tags %v", got)
 	}
 }

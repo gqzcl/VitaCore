@@ -28,13 +28,15 @@ Choose the shortest route that answers the question. For past decisions, prefere
 | Why do accounts disagree? | Use `reflect_synthesis` with a short `topic` and `read_only: true`. Compare evidence and counterexamples. |
 | What is the current procedure? | Go straight to `kb_get_record` with a known code. Otherwise use `kb_search` first. Use `vitacore-kb` to maintain the document. |
 
-If recall is empty, degraded or only finds a later discussion, retry with the feature alone or use a dated timeline. If a specific phrase still needs verification, grep the narrowest relevant path. Preserve scopes and work isolation. A miss or truncated view cannot establish that something never happened.
+If recall is empty, degraded or only finds a later discussion, retry with the feature alone or use a dated timeline. If a specific phrase still needs verification, grep the narrowest relevant path. Omit scopes to search across work and personal memories. Narrow by tag only when useful. A miss or truncated view cannot establish that something never happened.
 
 Call listed tools directly. For grouped actions, `vitacore_guide({"action":"memory_timeline"})` gives the route and schema.
 
+For a maintenance pass call `maintenance_status` through `vitacore_read` with empty params. Inspect the queues named in `next_reads` and recheck after changes. Counts are not approval. Report outstanding human decisions separately.
+
 ## Before each final reply
 
-Proactively preserve new material useful next time. Do not wait for a reminder or an end-of-chat event. Respect opt-outs, incognito mode and host restrictions. Skip secrets, routine chatter and tool dumps. Keep personal material in `personal_life` only when allowed. Never move it into another domain to get around isolation.
+Proactively preserve new material useful next time. Do not wait for a reminder or an end-of-chat event. Respect opt-outs, incognito mode and host restrictions. Skip secrets, routine chatter and tool dumps. Tag personal context as `personal_life`. Use context relevant to the current audience. Keep private details out of public output.
 
 Check this turn's host signal first. A staged or managed turn needs no transcript call. Otherwise, including web and mobile sessions with `capture_status=unconfirmed`, choose one write for the same information. Use the host's `session_id` when supplied. If absent, reuse the original bootstrap's `fallback_session_id` for this conversation and its retries.
 

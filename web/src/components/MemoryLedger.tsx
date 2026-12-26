@@ -84,7 +84,7 @@ export function routingMethodLabel(method: string): string {
 }
 
 export interface RoutingPrivacyPolicy {
-  isolation: 'full' | 'work_isolated' | 'incognito';
+  isolation: 'full' | 'incognito';
   blockedDomains: Set<string>;
 }
 
@@ -108,17 +108,7 @@ export function resolveRoutingPrivacy(
   ) {
     return { isolation: 'incognito', blockedDomains };
   }
-  if (
-    face?.isolation === 'work_isolated' ||
-    lowerMode === 'work' ||
-    lowerMode.startsWith('work_') ||
-    blockedDomains.has('personal_life') ||
-    blockedDomains.has('diary')
-  ) {
-    blockedDomains.add('personal_life');
-    blockedDomains.add('diary');
-    return { isolation: 'work_isolated', blockedDomains };
-  }
+  blockedDomains.add('diary');
   return { isolation: 'full', blockedDomains };
 }
 
@@ -132,9 +122,6 @@ export function isPersonalRoutingScope(
   const s = (scopeDomain || '').trim().toLowerCase();
   if (s !== '' && privacy.blockedDomains.has(s)) {
     return true;
-  }
-  if (privacy.isolation === 'work_isolated') {
-    return s === '' || s === 'personal_life' || s === 'diary' || s.startsWith('personal');
   }
   return false;
 }
@@ -1040,7 +1027,6 @@ export function RoutingSection({
             自动分流{isIncognito ? '' : `（${visible.length} 条）`}
           </span>
           {isIncognito && <span className="badge">无痕已隐藏</span>}
-          {privacy.isolation === 'work_isolated' && <span className="badge">工作隔离</span>}
         </span>
         <span className="routing-summary-side">
           {!isIncognito && nonZeroKinds.length > 0 && (
@@ -1072,13 +1058,7 @@ export function RoutingSection({
           </p>
         ) : (
           <>
-            {privacy.isolation === 'work_isolated' ? (
-              <p className="routing-privacy-note">
-                {hiddenPersonalCount > 0
-                  ? `当前处于工作隔离模式，已隐藏 ${hiddenPersonalCount} 条生活或受限域分流记录，不显示个人信息。`
-                  : '当前处于工作隔离模式，生活域分流记录与个人信息不在此显示。'}
-              </p>
-            ) : hiddenPersonalCount > 0 ? (
+            {hiddenPersonalCount > 0 ? (
               <p className="routing-privacy-note">
                 当前情境已隐藏 {hiddenPersonalCount} 条受限域分流记录。
               </p>

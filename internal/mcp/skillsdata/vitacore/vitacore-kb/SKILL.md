@@ -15,7 +15,7 @@ Use `recall_memory` for past decisions and `kb_search` for the current procedure
 - With a code, call `kb_get_record({"record_code":"TECH-0001"})`. Otherwise use `kb_search` with a topic, then open relevant hits. Omit `query` to browse. An empty memory search says nothing about the archive.
 - For exact wording in tags, bodies or dated entries, grep `/kb` with `memory_fs` and read the returned path near `line_hint`. Skip grep when the path and section are known. Before editing, fetch the current version with `kb_get_record`.
 - Check the current body, status, scope and timeline. Use the returned canonical code after an alias redirect. For a lookup, answer with the applicable guidance, record code, version and any unresolved limits. Stop there.
-- Keep the selected mode. In a coding or operations session set `has_work_tools: true` on reads that accept it. Never broaden access to resolve a miss.
+- Keep the selected mode. In a coding or operations session set `has_work_tools: true` on reads that accept it. Omit scope_domain to search across context tags.
 
 ## Choose what to change
 

@@ -115,7 +115,7 @@ func TestMemoryDBNamedProjectBeforeEventLimit(t *testing.T) {
 		{"还记得 tool sync protocol 吗", nil, recent},
 		{"还记得我们给cloudatlas实现了tool sync protocol吗", window, recent},
 	} {
-		p, err := svc.Recall(t.Context(), core.RecallRequest{QueryText: tc.query, ActiveMode: core.ModeWorkEngineering, TimeWindow: tc.window, BudgetTokens: 160})
+		p, err := svc.Recall(t.Context(), core.RecallRequest{QueryText: tc.query, AllowedScopes: []string{"work", "project"}, ActiveMode: core.ModeWorkEngineering, TimeWindow: tc.window, BudgetTokens: 160})
 		if err != nil || len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != tc.want {
 			t.Errorf("query %q window %v: %v, expected %s, got %+v", tc.query, tc.window, err, tc.want, p.ExplicitFacts)
 		}

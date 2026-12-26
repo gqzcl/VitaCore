@@ -410,7 +410,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
   });
 
   it('prevents cross-scope fallback in work mode, incognito mode, empty scopes, and briefing failures', async () => {
-    // 1. Work mode: keeps work episodes, strictly drops personal_life/diary, no fallback when only personal_life exists
+    // 1. Respect the tags explicitly returned by the briefing
     const workMixed = createCoreMockFetch({
       briefing: {
         tenant_id: 'test',
@@ -467,9 +467,9 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     expect(workSnap.motes).toEqual([]);
     expect(JSON.stringify(workSnap.motes)).not.toContain('私域生活内容');
 
-    // Defense-in-depth: work mode strips personal_life/diary even if passed in active_scopes
-    expect(resolveCoreEpisodeScopes('work_engineering', ['personal_life', 'diary'])).toEqual([]);
-    expect(resolveCoreEpisodeScopes('work_analysis', ['work', 'personal_life', 'general'])).toEqual(['work', 'general']);
+    // Work clients retain personal memories. The diary stays human-only.
+    expect(resolveCoreEpisodeScopes('work_engineering', ['personal_life', 'diary'])).toEqual(['personal_life']);
+    expect(resolveCoreEpisodeScopes('work_analysis', ['work', 'personal_life', 'general'])).toEqual(['work', 'personal_life', 'general']);
 
     // 2. Incognito mode: never calls /admin/api/memories and returns no motes
     const incMock = createCoreMockFetch({
@@ -536,7 +536,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'casual_chat',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: false,
       memCounts: null,
     });
     expect(nonAdminNotice?.title).not.toBe('她还没有记忆。');
@@ -563,7 +562,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'casual_chat',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: false,
       memCounts: null,
     });
     expect(failAdminNotice?.tone).toBe('error');
@@ -649,7 +647,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'casual_chat',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: false,
       memCounts: null,
     });
     expect(errNotice?.tone).toBe('error');
@@ -663,7 +660,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'casual_chat',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: false,
       memCounts: makeCounts({ episodes_total: 4, edges_total: 2, pending_episodes: 1 }),
     });
     expect(stockNotice?.tone).toBe('muted');
@@ -678,7 +674,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'casual_chat',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: false,
       memCounts: makeCounts(),
     });
     expect(trueEmpty?.tone).toBe('empty');
@@ -691,7 +686,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'incognito',
       visibleCount: 0,
       isIncognito: true,
-      isWorkIsolated: false,
       memCounts: null,
     });
     expect(incNotice?.title).toBe('无痕隐私模式');
@@ -703,10 +697,9 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'work_engineering',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: true,
       memCounts: makeCounts({ episodes_total: 5 }),
     });
-    expect(workNotice?.title).toBe('当前工作范围暂无可展示记忆');
+    expect(workNotice?.title).toBe('当前视野暂无活跃记忆');
     expect(workNotice?.canOpenStream).toBe(true);
 
     // Stale mode transition -> returns null instead of flashing stale notice
@@ -716,7 +709,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       mode: 'work_engineering',
       visibleCount: 0,
       isIncognito: false,
-      isWorkIsolated: true,
       memCounts: null,
     });
     expect(staleNotice).toBeNull();

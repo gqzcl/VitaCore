@@ -250,6 +250,15 @@ func newSnapshot(docs personaDocuments, commitSHA string) (*snapshot, error) {
 			return nil, err
 		}
 		cfg.IsolationPolicy = policy
+		// Adapt legacy mode files in memory, without rewriting the human-owned source.
+		if policy == IsolationWorkIsolated && !slices.Contains(cfg.BlockedDomains, "*") {
+			cfg.BlockedDomains = slices.DeleteFunc(cfg.BlockedDomains, func(tag string) bool { return tag == "personal_life" })
+			for _, tag := range core.ResolveEffectiveScopes(nil, id, false) {
+				if !slices.Contains(cfg.AllowedDomains, tag) && !slices.Contains(cfg.BlockedDomains, tag) {
+					cfg.AllowedDomains = append(cfg.AllowedDomains, tag)
+				}
+			}
+		}
 		parsed.Modes.Items[id] = cfg
 	}
 

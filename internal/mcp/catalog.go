@@ -50,6 +50,7 @@ var agentActions = map[string]actionSpec{
 	"project_context":    {readTool, `{"project":"VitaCore","query":"梦境 审批","symbol":"dream review"}`},
 	"code_graph":         {readTool, `{"project":"VitaCore","op":"callers","symbol":"packRecall"}`},
 	"query_graph":        {readTool, `{"query_text":"VitaCore","max_depth":1}`},
+	"maintenance_status": {readTool, `{}`},
 	"mask_list_lessons":  {readTool, `{}`},
 	"mask_review_lesson": {manageTool, `{"id":"00000000-0000-0000-0000-000000000001","status":"rejected"}`},
 	"dream_list_pending": {readTool, `{}`},
@@ -171,7 +172,7 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. dream_list_pending, dream_inspect, mask_list_lessons. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
+		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. maintenance_status, dream_list_pending, dream_inspect, mask_list_lessons. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
 		writeTool:  "Use vitacore_guide(action) first. KB edits require expected_version or append. Memory links, habits, reflect_synthesis (read_only for analysis), vault_request (no secrets).",
 		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
 	} {

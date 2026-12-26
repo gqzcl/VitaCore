@@ -212,7 +212,7 @@ export function RecordEditorModal({
               </select>
             </label>
             <label>
-              <span>作用域 (MemDrift)</span>
+              <span>情境标签</span>
               <select value={scopeDomain} onChange={(e) => setScopeDomain(e.target.value)}>
                 {SCOPES.map((s) => (
                   <option key={s.id} value={s.id}>

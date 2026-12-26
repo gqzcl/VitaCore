@@ -287,7 +287,7 @@ func requireInsight(t *testing.T, svc *Service, in core.InsightInput) core.Insig
 	return got
 }
 
-func TestMemoryDBMemDriftAndTrust(t *testing.T) {
+func TestMemoryDBExplicitTagsAndTrust(t *testing.T) {
 	pool, svc, tenant := integrationMemory(t)
 	ctx := t.Context()
 	work := requireInsight(t, svc, core.InsightInput{ScopeDomain: "work", Summary: "发布计划：工作相关", TrustTier: core.TrustUserExplicit})
@@ -298,7 +298,7 @@ func TestMemoryDBMemDriftAndTrust(t *testing.T) {
 		state != "quarantined" || untrusted.TrustState != "quarantined" {
 		t.Fatalf("unexpected trust state %q, result %+v, error %v", state, untrusted, err)
 	}
-	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "发布计划", AllowedScopes: []string{"personal_life", "work"}, ActiveMode: core.ModeWorkEngineering})
+	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "发布计划", AllowedScopes: []string{"work"}, ActiveMode: core.ModeWorkEngineering})
 	if err != nil || packet.Degraded {
 		t.Fatalf("recall failed: %+v, %v", packet, err)
 	}

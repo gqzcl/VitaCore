@@ -29,7 +29,7 @@ Read `vitacore://fs/{+path}` directly when the client supports resources. A long
 
 ## Boundaries
 
-- Pass `"has_work_tools":true` on every call in coding or operations sessions to isolate `personal_life`.
+- Pass `"has_work_tools":true` on every call in coding or operations sessions as a context hint. Omit `scopes` for all ordinary tags.
 - `incognito` returns empty listings and search hits, and treats direct reads as not found.
 - Hidden records never appear: `subconscious`, `implicit_only`, `do_not_mention`, `never_cross_domain`, `candidate`, `quarantined`, `rejected`, `forgotten`, erased or forgotten sessions, untrusted `tool` turns, `cron`/`heartbeat`/`subagent` runs, Vault, `DREAMS.md` and L0 `persona-repo/`.
 - `memory_fs` never modifies data. Write or correct only through `record_insight`, `update_memory`, `memory_forget` or the `kb_*` tools.

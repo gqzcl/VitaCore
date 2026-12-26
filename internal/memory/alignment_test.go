@@ -96,7 +96,7 @@ func TestMemoryDBRulesModelsAndAudit(t *testing.T) {
 		($1,'work','brief','orchard pinned','pinned orchard notes',true)`, tenant); err != nil {
 		t.Fatal(err)
 	}
-	req := core.RecallRequest{QueryText: "orchard", AllowedScopes: []string{"work", "personal_life"}, HasWorkTools: true,
+	req := core.RecallRequest{QueryText: "orchard", AllowedScopes: []string{"work"}, HasWorkTools: true,
 		IncludeGraveyard: true, RequestID: uuid.NewString(), AccessTrack: "mcp", TargetModel: "gpt-test",
 		PersonaCommitSHA: "test-commit", PrefixCacheKey: "preliminary-prefix"}
 	packet, err := svc.Recall(ctx, req)

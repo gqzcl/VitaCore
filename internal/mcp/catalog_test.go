@@ -131,11 +131,11 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{manageTool, "kb_delete_record", `{"record_code":"TECH-0001","hard_delete":true}`, "hard_delete"},
 		{writeTool, "kb_create_record", `{"category_slug":"tech","title":"a","body_markdown":"b","source_trust_tier":"user_explicit"}`, "source_trust_tier"},
 		{readTool, "dream_inspect", `{"include_human_diary":true}`, "include_human_diary"},
-		{readTool, "dream_inspect", `{}`, "work mode"},
-		{readTool, "dream_list_pending", `{}`, "work mode"},
-		{readTool, "mask_list_lessons", `{}`, "work mode"},
-		{manageTool, "mask_review_lesson", `{"id":"00000000-0000-0000-0000-000000000001","status":"rejected"}`, "work mode"},
-		{manageTool, "dream_decide", `{"dream_run_id":"run-2","action":"reject"}`, "work mode"},
+		{readTool, "dream_inspect", `{}`, errDreamUnavailable.Error()},
+		{readTool, "dream_list_pending", `{}`, errDreamUnavailable.Error()},
+		{readTool, "mask_list_lessons", `{}`, errGovernanceUnavailable.Error()},
+		{manageTool, "mask_review_lesson", `{"id":"00000000-0000-0000-0000-000000000001","status":"rejected"}`, errGovernanceUnavailable.Error()},
+		{manageTool, "dream_decide", `{"dream_run_id":"run-2","action":"reject"}`, errDreamUnavailable.Error()},
 		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","summary":"new"}`, "expected_version"},
 		{writeTool, "kb_update_record", `{"record_code":"TECH-0001","expected_version":1}`, "no changes"},
 		{writeTool, "kb_append_entry", `{"entry_text":"x","entry_kind":"bad"}`, "entry_kind"},
@@ -166,7 +166,7 @@ func TestAgentGroupedCalls(t *testing.T) {
 		expectToolError(t, ctx, session, tc.tool, map[string]any{"action": tc.action, "params": json.RawMessage(tc.params)}, tc.want)
 	}
 	expectToolError(t, ctx, session, readTool, map[string]any{"action": "kb_list_categories", "extra": true, "params": map[string]any{}}, "expected")
-	expectToolError(t, ctx, session, "commit_memory", map[string]any{"scope_domain": "personal_life", "summary": "private"}, "boundaries")
+	expectToolError(t, ctx, session, "commit_memory", map[string]any{"scope_domain": "diary", "summary": "reserved"}, "boundaries")
 	expectToolError(t, ctx, session, "record_insight", map[string]any{"summary": "x", "predicate": "likes"}, "object_value")
 	expectToolError(t, ctx, session, "memory_forget", map[string]any{"session_id": "a", "memory_id": "b"}, "exactly one")
 	args := map[string]any{"action": "kb_create_record", "params": json.RawMessage(`{"category_slug":"tech","title":"A","body_markdown":"B","metadata":{"n":9007199254740993}}`)}
@@ -214,7 +214,7 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		}
 		want := 15
 		if q == "?profile=full" {
-			want = 43
+			want = 44
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))

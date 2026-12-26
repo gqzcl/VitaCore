@@ -6,10 +6,10 @@
    - 来源信任层级（`user_explicit`, `user_implicit`, `assistant_derived`, `external_tool_untrusted`, `system_runtime`）必须由服务端代码层强制签章，忽略客户端伪造参数。
    - `external_tool_untrusted` 与 `system_runtime` 严禁自动晋升至 L0、L3 或 `verified` L1。
    - 注入上下文的记忆块必须使用显式数据边界标签包裹，并声明其为不可执行数据。
-2. **双通道防跟踪狂 + 防 MemDrift**：
+2. **双通道披露与记忆标签**：
    - 召回结果必须先执行 `Scope Before Ranking` 域白名单过滤。
    - 输出拆分为 `<explicit_facts>`（允许自然引用）与 `<subconscious_context>`（仅静默校准风格与深度，禁止口头说“我记得你曾说过”）。
-   - `work_*` / `isolation_policy: work_isolated` 模态或请求携带代码/运维/财务工具时，代码层硬性剔除 `personal_life` 域记忆。
+   - 工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。旧的 `work_isolated` 和工作工具标志只提示协作场景。无痕、提及策略、受众权限和人工日记仍单独校验。
 3. **墓碑与会话血缘遗忘**：
    - 单条遗忘/驳回必须写入 `memory_tombstones`（NFC UTF-8 哈希 + 向量近义拦截，默认初始阈值 0.90）。
    - 会话污染支持 `pavo forget --session <id>`：写入 `forgotten_sessions` 墓碑并按血缘原子清理 L1/L2/队列残留，混杂受污染证据的 L3 结论整条下线重算。

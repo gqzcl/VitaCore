@@ -110,7 +110,7 @@ type RecallRequest struct {
 	QueryText        string
 	AllowedScopes    []string
 	ActiveMode       PersonaMode
-	HasWorkTools     bool // true 时代码层强制剥离 personal_life 域，防 MemDrift
+	HasWorkTools     bool // 客户端工作场景提示，不限制记忆标签
 	AsOfTime         *time.Time
 	TimeWindow       *RecallWindow
 	QueryTimestamp   *time.Time
@@ -198,7 +198,7 @@ type MemoryDefense interface {
 	StripEphemeralBlocks(text string) string
 }
 
-// Retriever 负责四路并行召回、MemDrift 域过滤、6 桶预算打包与 200ms 熔断。
+// Retriever 负责四路并行召回、显式标签过滤、6 桶预算打包与 200ms 熔断。
 type Retriever interface {
 	Recall(ctx context.Context, req RecallRequest) (RecallPacket, error)
 }

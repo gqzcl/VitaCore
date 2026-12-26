@@ -13,15 +13,16 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
-	"vault_request":   {TitleZH: "密匣安全请求", Group: "session", AccessMode: "write", FunctionSummaryZH: "仅返回安全入口、已共享别名或请求状态", WhenToUseZH: "只将链接私下交给本人操作。隐身模式停用，工作隔离仅可 add。pending 或 claimed 仍未完成。", ParamsSummaryZH: "operation、alias、ticket、has_work_tools"},
-	"practice_trial":  {TitleZH: "试用新习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "组合触发情境与方法，限期试用并复核实际效果", WhenToUseZH: "先读不带日期的 memory_briefing。observe 用本轮同域、已确认且可主动提及的 memory 或 lesson 的 episode_id。到期后用 memory_timeline 复核，有可见的正向结果才可 keep。", ParamsSummaryZH: "operation、scope_domain、expected_revision、trial_id、occasion、method、days、result、evidence_id"},
-	"set_practice":    {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对租户设置，首次设置用 0。版本冲突先重读。单域试用另选 practice_trial。", ParamsSummaryZH: "habit、intensity、expected_revision"},
-	"memory_timeline": {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "按主题或时间段查经过，用返回的节点 ID 作 anchor_id 追溯。events_only 只列经历，不展开关联。", ParamsSummaryZH: "query、anchor_id、time_window、events_only、limit"},
-	"link_memory":     {TitleZH: "关联记忆", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "关联同域的经历、记忆和经验", WhenToUseZH: "补充已有资料之间的关系，不凭先后推断因果", ParamsSummaryZH: "from、to、relation (derived_from、related、corrects、reported_cause、continues、supports、challenges)"},
-	guideTool:         {TitleZH: "操作指南与参数预检", Group: "session", AccessMode: "read", FunctionSummaryZH: "按操作返回真实输入结构、调用示例与写入规范，预检不执行操作。", WhenToUseZH: "首次使用某项操作或检查草稿时调用。", ParamsSummaryZH: "留空按任务找入口。skill 读内置技能，可加 file。action 查用法，可加 params 检查输入。"},
-	readTool:          {TitleZH: "扩展查询", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "查询图谱、避坑记录、档案分类、版本与提案。", WhenToUseZH: "常规召回与档案搜索不足时调用。", ParamsSummaryZH: "action 选择只读操作，params 为参数对象。"},
-	writeTool:         {TitleZH: "档案写入与记忆整理", Group: "kb_write", AccessMode: "write", FunctionSummaryZH: "创建或更新档案、追加时间线、提交记忆提案与整理任务。", WhenToUseZH: "先搜索和阅读相关档案，按主题整理后写入。", ParamsSummaryZH: "action 和 params。创建指定 category_slug，更新提供 expected_version。"},
-	manageTool:        {TitleZH: "档案关系与生命周期", Group: "kb_write", AccessMode: "destructive", FunctionSummaryZH: "维护链接、移入回收站、恢复或回滚档案。", WhenToUseZH: "明确需要管理档案时调用，回滚前先查历史版本。", ParamsSummaryZH: "action 和 params。仅支持软删除。"},
+	"maintenance_status": {TitleZH: "查看待审概况", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "一次查看当前租户的待审梦境批次、假面课业、记忆和档案数量", WhenToUseZH: "整理前按 next_reads 核对待审详情，处理后复查。档案提案和记忆候选仍需管理员确认。", ParamsSummaryZH: "无参数"},
+	"vault_request":      {TitleZH: "密匣安全请求", Group: "session", AccessMode: "write", FunctionSummaryZH: "仅返回安全入口、已共享别名或请求状态", WhenToUseZH: "只将链接私下交给本人操作。隐身模式停用，工作会话仅可 add。pending 或 claimed 仍未完成。", ParamsSummaryZH: "operation、alias、ticket、has_work_tools"},
+	"practice_trial":     {TitleZH: "试用新习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "组合触发情境与方法，限期试用并复核实际效果", WhenToUseZH: "先读不带日期的 memory_briefing。observe 用本轮同域、已确认且可主动提及的 memory 或 lesson 的 episode_id。到期后用 memory_timeline 复核，有可见的正向结果才可 keep。", ParamsSummaryZH: "operation、scope_domain、expected_revision、trial_id、occasion、method、days、result、evidence_id"},
+	"set_practice":       {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对租户设置，首次设置用 0。版本冲突先重读。单域试用另选 practice_trial。", ParamsSummaryZH: "habit、intensity、expected_revision"},
+	"memory_timeline":    {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "按主题或时间段查经过，用返回的节点 ID 作 anchor_id 追溯。events_only 只列经历，不展开关联。", ParamsSummaryZH: "query、anchor_id、time_window、events_only、limit"},
+	"link_memory":        {TitleZH: "关联记忆", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "跨标签关联经历、记忆和经验", WhenToUseZH: "补充已有资料之间的关系，不凭先后推断因果", ParamsSummaryZH: "from、to、relation (derived_from、related、corrects、reported_cause、continues、supports、challenges)"},
+	guideTool:            {TitleZH: "操作指南与参数预检", Group: "session", AccessMode: "read", FunctionSummaryZH: "按操作返回真实输入结构、调用示例与写入规范，预检不执行操作。", WhenToUseZH: "首次使用某项操作或检查草稿时调用。", ParamsSummaryZH: "留空按任务找入口。skill 读内置技能，可加 file。action 查用法，可加 params 检查输入。"},
+	readTool:             {TitleZH: "扩展查询", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "查询图谱、避坑记录、档案分类、版本与提案。", WhenToUseZH: "常规召回与档案搜索不足时调用。", ParamsSummaryZH: "action 选择只读操作，params 为参数对象。"},
+	writeTool:            {TitleZH: "档案写入与记忆整理", Group: "kb_write", AccessMode: "write", FunctionSummaryZH: "创建或更新档案、追加时间线、提交记忆提案与整理任务。", WhenToUseZH: "先搜索和阅读相关档案，按主题整理后写入。", ParamsSummaryZH: "action 和 params。创建指定 category_slug，更新提供 expected_version。"},
+	manageTool:           {TitleZH: "档案关系与生命周期", Group: "kb_write", AccessMode: "destructive", FunctionSummaryZH: "维护链接、移入回收站、恢复或回滚档案。", WhenToUseZH: "明确需要管理档案时调用，回滚前先查历史版本。", ParamsSummaryZH: "action 和 params。仅支持软删除。"},
 
 	"bootstrap_session": {
 		TitleZH:           "加载会话人格与记忆",
@@ -44,7 +45,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_read",
 		AccessMode:        "read",
 		FunctionSummaryZH: "在 PostgreSQL 18 之上的只读虚拟 Markdown 视图，提供 ls / read（按行切片）/ grep（字面或 RE2 正则）探索 /INDEX.md、/kb、/models、/memories 与脱敏交互 /sessions。",
-		WhenToUseZH:       "查原话 grep /sessions，查档案原文、标签和日志 grep /kb，按返回路径和 line_hint 读上下文。已知文件直接 read，漫游才看 /INDEX.md。保留原范围和工作隔离。详见 vitacore-memory 的 references/filesystem.md。",
+		WhenToUseZH:       "查原话 grep /sessions，查档案原文、标签和日志 grep /kb，按返回路径和 line_hint 读上下文。已知文件直接 read，漫游才看 /INDEX.md。省略 scopes 跨标签搜索。详见 vitacore-memory 的 references/filesystem.md。",
 		ParamsSummaryZH:   "op（ls / read / grep）、path（默认 /）、pattern（grep 必填）、regex、start_line、limit、offset、scopes、mode、has_work_tools",
 	},
 	"memory_briefing": {
@@ -136,7 +137,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "dream",
 		AccessMode:        "read",
 		FunctionSummaryZH: "读取指定或最近一次夜间做梦（Light→REM→Deep）巩固任务的统计、冲突检测与待审批变更提案。",
-		WhenToUseZH:       "仅在日常非工作隔离状态下检查做梦输出与待审提案时使用；include_human_diary 仅限人工管理端阅览。",
+		WhenToUseZH:       "检查做梦输出与待审提案时使用；include_human_diary 仅限人工管理端阅览。",
 		ParamsSummaryZH:   "dream_run_id（可选，默认最新）、include_human_diary（是否包含人类日记）",
 	},
 	"dream_task_claim":  {TitleZH: "领取梦境任务", Group: "dream", AccessMode: "write", FunctionSummaryZH: "领取指定材料或当日一组新材料，租期至多十五分钟。", WhenToUseZH: "受托后用任务编号或 daily 领取，idle 时停止。", ParamsSummaryZH: "task_id（UUID 或 daily）"},
@@ -154,7 +155,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "dream",
 		AccessMode:        "destructive",
 		FunctionSummaryZH: "对一次已完成的做梦任务执行全部采纳（accept）、部分采纳（partial_accept）或拒绝（reject），应用通过审阅的 L1/L2/L3 提案。",
-		WhenToUseZH:       "受托审核时，普通 Agent 可在非工作隔离模式核对 dream_inspect 详情后审批本租户梦境。",
+		WhenToUseZH:       "受托审核时，普通 Agent 可核对 dream_inspect 详情后审批本租户梦境。",
 		ParamsSummaryZH:   "dream_run_id（必填）、action（accept / partial_accept / reject）、exclude_proposal_ids",
 	},
 	"kb_list_categories": {
@@ -241,7 +242,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		TitleZH:           "浏览档案关联关系图谱",
 		Group:             "kb_read",
 		AccessMode:        "read",
-		FunctionSummaryZH: "围绕指定档案编号或在整个分类内展开关联节点与关系边（受当前情境域隔离规则约束）。",
+		FunctionSummaryZH: "围绕指定档案编号或在整个分类内展开关联节点与关系边。",
 		WhenToUseZH:       "从全局视角梳理文档间引用依赖网络时使用；查看单篇详情自带的直接链接只需 kb_get_record。",
 		ParamsSummaryZH:   "center_code（中心节点编号）、category_slug（可选分类筛选）、mode",
 	},

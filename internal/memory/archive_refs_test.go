@@ -44,7 +44,11 @@ func TestMemoryDBTopicRecall(t *testing.T) {
 	scopes := []string{"project", "personal_life"}
 	req := core.RecallRequest{QueryText: "蓝月", HasWorkTools: true, AllowedScopes: scopes, IncludeArchives: true, AccessTrack: "mcp"}
 	got, err := svc.Recall(ctx, req)
-	if err != nil || got.Degraded || len(got.Archives) != 1 || got.Archives[0].RecordCode != "NOTE-1" || got.IncludedTokens > 1500 {
+	codes := map[string]bool{}
+	for _, a := range got.Archives {
+		codes[a.RecordCode] = true
+	}
+	if err != nil || got.Degraded || len(got.Archives) != 2 || !codes["NOTE-1"] || !codes["NOTE-2"] || got.IncludedTokens > 1500 {
 		t.Fatal(got, err)
 	}
 	var lesson, event bool

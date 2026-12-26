@@ -409,24 +409,10 @@ func (a *App) resolveAdminTimelineScopes(r *http.Request, requestedMode string) 
 	if a.Persona != nil {
 		isolation = a.Persona.ModeIsolation(mode)
 	}
-	if isolation == "" {
-		switch {
-		case mode == core.ModeIncognito:
-			isolation = "incognito"
-		case string(mode) == "work" || strings.HasPrefix(string(mode), "work_"):
-			isolation = "work_isolated"
-		default:
-			isolation = "full"
-		}
-	}
-	forceHeader := strings.TrimSpace(r.Header.Get("X-Pavo-Force-Work-Mode"))
-	forceWork := a.Cfg.ForceWorkMode || strings.EqualFold(forceHeader, "true") || forceHeader == "1"
-	policyMode := mode
 	if isolation == "incognito" {
-		policyMode = core.ModeIncognito
+		mode = core.ModeIncognito
 	}
-	hasWork := forceWork || isolation == "work_isolated"
-	return core.ResolveEffectiveScopes(nil, policyMode, hasWork)
+	return core.ResolveEffectiveScopes(nil, mode, false)
 }
 
 func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {

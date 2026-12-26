@@ -194,8 +194,7 @@ func renderTail(anchors []styleAnchor, family string, config modeConfig, opts co
 			if slices.Contains(config.BlockedDomains, domain) || slices.Contains(config.BlockedDomains, "*") {
 				continue
 			}
-			if (config.IsolationPolicy == IsolationWorkIsolated || strings.HasPrefix(string(mode), "work_")) &&
-				(domain == "personal_life" || domain == "diary") {
+			if domain == "diary" {
 				continue
 			}
 			if strings.TrimSpace(item.Content) == "" {

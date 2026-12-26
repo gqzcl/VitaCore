@@ -40,7 +40,7 @@ func TestMemoryDBContinuity(t *testing.T) {
 	if len(b.KeyFacts) != 0 {
 		t.Fatal(b.KeyFacts)
 	}
-	if len(b.Recent) != 2 || b.Recent[0].Tier != "hot" || b.Recent[0].Summary != "最近的事" || b.Recent[1].Tier != "warm" || len(b.Impressions) != 1 || b.Impressions[0].ID != id {
+	if len(b.Recent) != 3 || b.Recent[0].Tier != "hot" || b.Recent[0].Summary != "最近的事" || b.Recent[1].Summary != "个人生活" || b.Recent[2].Tier != "warm" || len(b.Impressions) != 1 || b.Impressions[0].ID != id {
 		t.Fatal(b)
 	}
 	if old, err := s.Briefing(ctx, core.MemoryBriefingRequest{Topic: "昨天 蓝月"}); err != nil || len(old.Recent)+len(old.Impressions) > 0 {

@@ -141,7 +141,7 @@ func TestKBArchiveE2E(t *testing.T) {
 		t.Fatalf("unexpected createdPersonal: %+v", createdPersonal)
 	}
 
-	// 3. Multi-modal search: exact_code, lexical, semantic, hybrid, browse, tag filter, MemDrift isolation.
+	// 3. Multi-modal search: exact_code, lexical, semantic, hybrid, browse, tag filter, cross-tag visibility.
 	exactRes := callKBTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{
 		"query":       "tech-0001",
 		"search_mode": "exact_code",
@@ -167,15 +167,17 @@ func TestKBArchiveE2E(t *testing.T) {
 		t.Fatalf("semantic search failed: %+v", semRes)
 	}
 
-	memDriftRes := callKBTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{
+	shared := callKBTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{
 		"query":          "",
 		"has_work_tools": true,
 		"mode":           "work_engineering",
 	})
-	for _, hit := range memDriftRes.Items {
-		if hit.Record.ScopeDomain == "personal_life" {
-			t.Fatalf("MemDrift leak: personal_life returned when has_work_tools=true: %+v", hit)
-		}
+	foundLife := false
+	for _, hit := range shared.Items {
+		foundLife = foundLife || hit.Record.ScopeDomain == "personal_life"
+	}
+	if !foundLife {
+		t.Fatal("missing personal archive")
 	}
 
 	// 4. Bidirectional links & GetRecord
@@ -590,7 +592,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		"title":         "私人健康档案",
 		"tags":          []string{"private-only-test-tag"},
 		"summary":       "私人医疗与家庭隐私记录",
-		"body_markdown": "# 私人信息\n工作模式严禁可见。\n",
+		"body_markdown": "# 私人信息\n跨标签检索样例。\n",
 		"scope_domain":  "personal_life",
 		"related_codes": []string{peerWork.Record.RecordCode},
 	})
@@ -599,13 +601,15 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	foundTag := false
 	for _, tag := range workTax.TopTags {
-		if tag.Tag == "private-only-test-tag" {
-			t.Fatal("work taxonomy included private tag")
-		}
+		foundTag = foundTag || tag.Tag == "private-only-test-tag"
+	}
+	if !foundTag {
+		t.Fatal("personal tag missing")
 	}
 	for _, category := range workTax.Categories {
-		if category.Slug == "sec-direct" && category.RecordCount != 1 {
+		if category.Slug == "sec-direct" && category.RecordCount != 2 {
 			t.Fatalf("work category count = %d", category.RecordCount)
 		}
 	}
@@ -718,7 +722,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		t.Fatalf("agent tenant override was not locked: got %q want %q", crossCreate.Record.TenantID, tenantID)
 	}
 
-	// 5. Read-path MemDrift & Incognito isolation (and personal_life proposal filtering).
+	// 5. Read-path cross-tag reads and incognito isolation.
 	stagedLifeUpdate := callKBTool[core.KBRecordWriteResult](t, ctx, adminSession, "kb_update_record", map[string]any{
 		"record_code": lifeRec.Record.RecordCode, "summary": "更新私人摘要",
 	})
@@ -761,35 +765,42 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		"active_mode": "incognito",
 	})
 
-	callKBToolError(t, ctx, agentSession, "kb_get_record", map[string]any{
+	callKBTool[core.KBRecordDetail](t, ctx, agentSession, "kb_get_record", map[string]any{
 		"record_code": lifeRec.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
 	})
-	callKBToolError(t, ctx, agentSession, "kb_record_history", map[string]any{
+	callKBTool[core.KBRecordHistoryResult](t, ctx, agentSession, "kb_record_history", map[string]any{
 		"record_code": lifeRec.Record.RecordCode, "has_work_tools": true,
 	})
 	workDetail := callKBTool[core.KBRecordDetail](t, ctx, agentSession, "kb_get_record", map[string]any{
 		"record_code": peerWork.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
 	})
+	linked := false
 	for _, link := range workDetail.IncomingLinks {
-		if link.PeerRecordCode == lifeRec.Record.RecordCode {
-			t.Fatalf("work mode leaked personal_life incoming link: %+v", link)
-		}
+		linked = linked || link.PeerRecordCode == lifeRec.Record.RecordCode
+	}
+	if !linked {
+		t.Fatal("missing cross-tag link")
 	}
 	workExport := callKBTool[core.KBExportBundle](t, ctx, agentSession, "kb_export_bundle", map[string]any{
 		"active_mode": "work_engineering", "has_work_tools": true,
 	})
+	exported := false
 	for _, rec := range workExport.Records {
-		if rec.Record.ScopeDomain == "personal_life" {
-			t.Fatalf("work export leaked personal_life record: %+v", rec.Record.RecordCode)
-		}
+		exported = exported || rec.Record.RecordCode == lifeRec.Record.RecordCode
+	}
+	if !exported {
+		t.Fatal("missing personal record in export")
 	}
 	workProposals := callKBTool[core.KBListProposalsResult](t, ctx, agentSession, "kb_list_proposals", map[string]any{
 		"status": "pending", "active_mode": "work_engineering", "has_work_tools": true,
 	})
+	var life, link bool
 	for _, prop := range workProposals.Proposals {
-		if prop.TargetRecordCode == lifeRec.Record.RecordCode || prop.ProposalID == stagedCrossLink.StagedProposalID {
-			t.Fatalf("work proposals leaked personal_life or cross-link proposal: %+v", prop)
-		}
+		life = life || prop.ProposalID == stagedLifeProposal.StagedProposalID
+		link = link || prop.ProposalID == stagedCrossLink.StagedProposalID
+	}
+	if !life || !link {
+		t.Fatal("missing cross-tag proposals")
 	}
 	// Restore peerWork back to sec-direct before section 6 runs.
 	moveWorkDirect := "sec-direct"

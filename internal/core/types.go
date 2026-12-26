@@ -195,24 +195,16 @@ func DetectModelFamily(modelID string) string {
 	}
 }
 
-// ResolveEffectiveScopes enforces Scope Before Ranking and MemDrift hard domain isolation.
-func ResolveEffectiveScopes(requested []string, mode PersonaMode, hasWorkTools bool) []string {
+// ResolveEffectiveScopes selects context tags before ranking. The legacy work
+// hint is retained for callers but never narrows the owner's memory.
+func ResolveEffectiveScopes(requested []string, mode PersonaMode, _ bool) []string {
 	if mode == ModeIncognito {
 		return nil
 	}
 	base := requested
 	if len(base) == 0 {
-		switch mode {
-		case ModeWorkEngineering:
-			base = []string{"work", "project", "general"}
-		case ModeWorkAnalysis:
-			base = []string{"work", "project", "knowledge", "general"}
-		default:
-			base = []string{"general", "personal_life", "knowledge", "work", "project"}
-		}
+		base = []string{"general", "personal_life", "knowledge", "work", "project"}
 	}
-
-	blockPersonal := hasWorkTools || strings.HasPrefix(string(mode), "work_")
 	seen := make(map[string]struct{}, len(base))
 	out := make([]string, 0, len(base))
 	for _, raw := range base {
@@ -220,7 +212,7 @@ func ResolveEffectiveScopes(requested []string, mode PersonaMode, hasWorkTools b
 		if s == "" {
 			continue
 		}
-		if blockPersonal && (s == "personal_life" || s == "diary") {
+		if s == "diary" {
 			continue
 		}
 		if _, ok := seen[s]; ok {

@@ -8,12 +8,12 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 
 ## 1. 严禁 Agent 可调用的全局 `switch_persona_mode` MCP 工具
 
-- **问题风险**：如果允许模型通过 MCP 工具自主切换服务端全局状态，编码 Agent（工作隔离态）和日常闲聊客户端之间会相互覆盖，引发 **MemDrift 域串扰**；同时如果强迫模型自己每次靠猜来传 `mode`，同样容易出错。
+- **问题风险**：如果允许模型通过 MCP 工具自主切换服务端全局状态，编码 Agent和日常闲聊客户端之间会相互覆盖，改变其他会话的表达风格；同时如果强迫模型自己每次靠猜来传 `mode`，同样容易出错。
 - **工程铁律**：
   - **绝不向 Agent 暴露修改全局情境的工具**；全局默认情境仅限人类管理员在 Web `#/canon` 或受 `PAVO_ADMIN_API_KEY` 保护的 `PUT /admin/api/runtime-mode` 中切换（持久化于 `runtime_settings`）。
   - **连接级绑定 + 服务端兜底（模型免传 `mode`）**：
     1. 编码 Agent 推荐通过 `pavo mcp-stdio --mode work_engineering --force-work-mode` 启动，或通过 Streamable HTTP URL/请求头按连接锁定（`/mcp?mode=work_engineering` 或 `X-Pavo-Mode: work_engineering`）；
-    2. 模型调用 `recall_memory`、`bootstrap_session`、`kb_search` 等工具时默认无需传 `mode`，服务端按「显式入参 → 连接绑定 → 管理员默认情境 → `modes.yaml` `default_mode`」确定性解析，并在 `work_isolated` / 工作工具下硬性屏蔽私域。
+    2. 模型调用 `recall_memory`、`bootstrap_session`、`kb_search` 等工具时默认无需传 `mode`，服务端按「显式入参 → 连接绑定 → 管理员默认情境 → `modes.yaml` `default_mode`」确定性解析。工作情境共享全部普通记忆，显式传入 `scopes` 才缩小检索范围。
 
 ---
 

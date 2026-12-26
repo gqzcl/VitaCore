@@ -123,6 +123,10 @@ func (s *Server) effectivePolicyMode(mode core.PersonaMode) core.PersonaMode {
 	return mode
 }
 
+func (s *Server) incognito(ctx context.Context) bool {
+	return s.effectivePolicyMode(s.resolveMode(ctx, "")) == core.ModeIncognito
+}
+
 func (s *Server) resolveMode(ctx context.Context, requested core.PersonaMode) core.PersonaMode {
 	if trimmed := strings.TrimSpace(string(requested)); trimmed != "" {
 		return core.PersonaMode(trimmed)
@@ -254,9 +258,9 @@ type recallInput struct {
 	TimeWindow       *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Filter by occurrence/validity; overrides date inference."`
 	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates with tz offset."`
 	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain ranks of returned explicit items."`
-	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Domains: general, work, project, knowledge, personal_life."`
+	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Optional tags: general, work, project, knowledge, personal_life."`
 	Mode             string             `json:"mode,omitempty"`
-	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"True with code/ops tools to hide personal_life."`
+	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 	BudgetTokens     int                `json:"budget_tokens,omitempty" jsonschema:"Default 1500, maximum 1800."`
 	IncludeGraveyard bool               `json:"include_graveyard,omitempty" jsonschema:"Include failed approaches before retrying."`
 	TenantID         string             `json:"tenant_id,omitempty"`
@@ -301,7 +305,7 @@ type insightInput struct {
 	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method; impression for a tentative view of the owner. For documents use kb_search and KB tools."`
 	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
 	Summary           string     `json:"summary" jsonschema:"Self-contained account; use {{owner}}/{{agent}} for current pair. Include context, reason, outcome and caveats."`
-	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Domain: general (default), work, project, knowledge, personal_life."`
+	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Tag: general (default), work, project, knowledge, personal_life."`
 	ThematicScope     string     `json:"thematic_scope,omitempty" jsonschema:"Optional sub-topic (auto-set for memory, impression, event or lesson)."`
 	SessionID         string     `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
@@ -497,7 +501,7 @@ type forgetInput struct {
 	MemoryID    string `json:"memory_id,omitempty" jsonschema:"Target ID (exclusive with claim/session_id)."`
 	Claim       string `json:"claim,omitempty" jsonschema:"Claim text (exclusive with memory_id/session_id)."`
 	SessionID   string `json:"session_id,omitempty" jsonschema:"Session ID; cascades (exclusive with memory_id/claim)."`
-	ScopeDomain string `json:"scope_domain,omitempty" jsonschema:"Domain filter: general, work, project, knowledge, personal_life."`
+	ScopeDomain string `json:"scope_domain,omitempty" jsonschema:"Tag filter: general, work, project, knowledge, personal_life."`
 	Reason      string `json:"reason,omitempty"`
 }
 

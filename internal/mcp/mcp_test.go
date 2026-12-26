@@ -308,34 +308,34 @@ func TestForcedWorkModeResourcesAndTools(t *testing.T) {
 	deps.Config.ForceWorkMode = true
 	governance, dream := addPhase23Services(&deps)
 	ctx, session := connectStatelessMCP(t, deps)
-	scopes := []string{"general", "knowledge", "work", "project"}
+	scopes := []string{"general", "personal_life", "knowledge", "work", "project"}
 
 	readResource(t, ctx, session, mentalModelResourcePrefix+"project", "text/markdown")
 	checkForwarded(t, governance.models, mentalModelRequest{Tenant: deps.Config.TenantID, Scopes: scopes, Slug: "project"})
 	readResource(t, ctx, session, activeGraveyardResourceURI, "application/json")
 	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: scopes})
 	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: latestDiaryResourceURI}); err == nil ||
-		!strings.Contains(err.Error(), "dream diary is restricted in work mode") {
+		!strings.Contains(err.Error(), "administrator authorization required") {
 		t.Errorf("dream diary resource returned %v", err)
 	}
-	expectToolError(t, ctx, session, "dream_inspect", map[string]any{"include_human_diary": true}, "dream inspection is restricted in work mode")
+	expectToolError(t, ctx, session, "dream_inspect", map[string]any{"include_human_diary": true}, "administrator authorization required")
 	if len(dream.diaries) != 0 || len(dream.inspections) != 0 {
-		t.Fatal("request in work mode reached the Dream service")
+		t.Fatal("human diary request reached the Dream service")
 	}
 
 	const query = "database"
 	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", nil)
 	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: scopes})
 	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": query, "scopes": []string{"personal_life", "diary", "work"}})
-	checkForwarded(t, memory.graveyardSearches, graveyardRequest{Tenant: deps.Config.TenantID, Query: query, Scopes: []string{"work"}})
+	checkForwarded(t, memory.graveyardSearches, graveyardRequest{Tenant: deps.Config.TenantID, Query: query, Scopes: []string{"personal_life", "work"}})
 	for _, text := range []string{"", query} {
-		res := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": text, "scopes": []string{"personal_life", "diary"}})
+		res := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": text, "scopes": []string{"diary"}})
 		if res.Entries == nil || len(res.Entries) != 0 {
-			t.Errorf("private-only scopes returned %+v", res)
+			t.Errorf("diary-only scopes returned %+v", res)
 		}
 	}
 	if len(memory.graveyardSearches) != 0 || len(governance.graveyards) != 0 {
-		t.Fatal("private-only request reached a graveyard service")
+		t.Fatal("diary-only request reached a graveyard service")
 	}
 }
 
@@ -387,7 +387,7 @@ func TestDefaultWorkMode(t *testing.T) {
 			callTool[core.RecallPacket](t, ctx, session, "recall_memory", tc.args)
 			req := received(t, memory.recalls)
 			allowed := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
-			if req.ActiveMode != tc.mode || !req.HasWorkTools || !slices.Equal(allowed, []string{"work"}) {
+			if req.ActiveMode != tc.mode || !req.HasWorkTools || !slices.Equal(allowed, scopes) {
 				t.Fatalf("recall mode=%q, hasWorkTools=%t, effective scopes=%v", req.ActiveMode, req.HasWorkTools, allowed)
 			}
 		})
@@ -395,7 +395,7 @@ func TestDefaultWorkMode(t *testing.T) {
 
 	bootstrap := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"scopes": scopes})
 	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
-	if !slices.Equal(bootstrap.ActiveScopes, []string{"work"}) {
+	if !slices.Equal(bootstrap.ActiveScopes, scopes) {
 		t.Errorf("bootstrap active scopes = %v", bootstrap.ActiveScopes)
 	}
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
@@ -405,20 +405,18 @@ func TestDefaultWorkMode(t *testing.T) {
 		t.Errorf("persona active mode = %s", bootstrap.Persona.ActiveMode)
 	}
 
-	resourceScopes := []string{"work", "project", "general"}
+	resourceScopes := core.ResolveEffectiveScopes(nil, core.ModeWorkEngineering, true)
 	readResource(t, ctx, session, mentalModelResourcePrefix+"project", "text/markdown")
 	checkForwarded(t, governance.models, mentalModelRequest{Tenant: deps.Config.TenantID, Scopes: resourceScopes, Slug: "project"})
 	readResource(t, ctx, session, activeGraveyardResourceURI, "application/json")
 	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: resourceScopes})
 	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: latestDiaryResourceURI}); err == nil ||
-		!strings.Contains(err.Error(), "dream diary is restricted in work mode") {
+		!strings.Contains(err.Error(), "administrator authorization required") {
 		t.Errorf("dream diary resource returned %v", err)
 	}
-	expectToolError(t, ctx, session, "dream_inspect", nil, "dream inspection is restricted in work mode")
-	deadEnds := callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"scopes": []string{"personal_life"}})
-	if len(deadEnds.Entries) != 0 || len(governance.graveyards) != 0 {
-		t.Errorf("personal dead ends were requested or returned: %+v", deadEnds)
-	}
+	callTool[core.DreamInspectResult](t, ctx, session, "dream_inspect", nil)
+	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"scopes": []string{"personal_life"}})
+	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: []string{"personal_life"}})
 
 	callTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{"query": "dossier"})
 	if req := received(t, kb.searches); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
@@ -449,7 +447,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"memory_forget":  {false, true},
 		"practice_trial": {false, false}, "set_practice": {false, false}, "memory_timeline": {true, false}, "link_memory": {false, false},
 		"memory_briefing": {true, false}, "query_graph": {true, false}, "code_graph": {true, false}, "code_search": {true, false}, "code_read": {true, false}, "project_context": {true, false},
-		"mask_list_lessons": {true, false}, "mask_review_lesson": {false, true},
+		"maintenance_status": {true, false}, "mask_list_lessons": {true, false}, "mask_review_lesson": {false, true},
 		"check_dead_ends": {true, false}, "dream_list_pending": {true, false}, "dream_inspect": {true, false},
 		"propose_memory_edit": {false, false}, "dream_trigger": {false, false},
 		"dream_task_claim": {false, false}, "dream_task_submit": {false, false},
@@ -852,8 +850,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 51 {
-		t.Fatalf("catalog.Tools = %d, want 51", len(catalog.Tools))
+	if len(catalog.Tools) != 52 {
+		t.Fatalf("catalog.Tools = %d, want 52", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")

@@ -38,7 +38,7 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 		return core.KBExportBundle{}, err
 	}
 	category := strings.ToLower(strings.TrimSpace(req.CategorySlug))
-	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	excludeScopes := excludedKBScopes()
 	result := core.KBExportBundle{
 		SchemaVersion: "2", TenantID: tenant, Format: format, ExportedAt: time.Now().UTC(),
 	}

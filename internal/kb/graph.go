@@ -23,7 +23,7 @@ func (s *Service) GetLinkGraph(ctx context.Context, req core.KBGraphRequest) (co
 	}
 
 	category := strings.ToLower(strings.TrimSpace(req.CategorySlug))
-	excluded := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	excluded := excludedKBScopes()
 	maxNodes := req.MaxNodes
 	if maxNodes <= 0 {
 		maxNodes = 100

@@ -87,14 +87,24 @@ func TestWritebackWithoutHostID(t *testing.T) {
 	}
 }
 
-func TestWorkToolsRestrictProactiveWrites(t *testing.T) {
+func TestWorkToolsAllowProactiveWrites(t *testing.T) {
 	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
 	ctx, session := connectStatelessMCP(t, deps)
-	for _, tool := range []string{"record_insight", "commit_memory"} {
-		expectToolError(t, ctx, session, tool, map[string]any{"summary": "private", "scope_domain": "personal_life", "has_work_tools": true}, "boundaries")
+	args := map[string]any{"summary": "private", "scope_domain": "personal_life", "has_work_tools": true}
+	callTool[core.InsightResult](t, ctx, session, "record_insight", args)
+	if got := received(t, memory.insights); got.ScopeDomain != "personal_life" {
+		t.Fatal(got)
+	}
+	ingest := &testTurnIngestor{calls: make(chan turnIngestCall, 1), insertCounts: make(chan int, 1)}
+	ingest.insertCounts <- 1
+	deps.Memory = ingest
+	ctx2, s2 := connectStatelessMCP(t, deps)
+	callTool[core.CommitMemoryResult](t, ctx2, s2, "commit_memory", args)
+	if got := received(t, ingest.calls); len(got.records) != 1 || got.records[0].ScopeDomain != "personal_life" {
+		t.Fatal(got)
 	}
 	callTool[core.MemoryUpdateResult](t, ctx, session, "update_memory", map[string]any{"memory_id": "episode-1", "new_content": "updated", "has_work_tools": true})
-	if got := received(t, memory.updates); len(got.AllowedScopes) == 0 || slices.Contains(got.AllowedScopes, "personal_life") {
+	if got := received(t, memory.updates); len(got.AllowedScopes) == 0 || !slices.Contains(got.AllowedScopes, "personal_life") {
 		t.Fatalf("bad update scopes: %v", got.AllowedScopes)
 	}
 }

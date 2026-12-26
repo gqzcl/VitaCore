@@ -15,7 +15,7 @@ const OMIT_LABEL: Record<string, string> = {
   explicit: '明示预算不足',
   subconscious: '潜意识预算不足',
   embed_error: '向量服务异常',
-  scope_blocked: '域隔离',
+  scope_blocked: '标签筛选',
   archived: '已沉底',
   budget: '预算截断',
   tombstoned: '墓碑拦截',
@@ -236,7 +236,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
             tag="<subconscious_context>"
             note="仅作静默参考，最多 3 条。包含存为潜意识的记忆和本次未满足明示条件的线索。"
             items={packet.subconscious_hints}
-            empty={ctx.mode.startsWith('work') ? '工作态下生活线索已被硬性屏蔽。' : '没有浮上来的潜意识线索。'}
+            empty={'没有浮上来的潜意识线索。'}
             whisper
           />
           <Column

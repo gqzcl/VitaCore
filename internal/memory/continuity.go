@@ -25,7 +25,7 @@ func (s *Service) continuity(ctx context.Context, tenant string, scopes []string
  SELECT e.*,CASE WHEN kind='impression' THEN 'impression' WHEN occurred_at>=now()-interval '7 days' THEN 'hot' ELSE 'warm' END AS tier,
  row_number() OVER (PARTITION BY scope_domain,summary_text ORDER BY occurred_at DESC,episode_id) AS duplicate_no
  FROM eligible e WHERE ((kind='impression' AND occurred_at>=now()-interval '90 days') OR occurred_at>=now()-interval '30 days') AND NOT EXISTS (
- SELECT FROM memory_links l JOIN eligible n ON n.episode_id=l.from_id WHERE l.tenant_id=$1 AND l.to_id=e.episode_id AND l.relation='corrects' AND e.scope_domain=n.scope_domain AND e.kind=n.kind)
+ SELECT FROM memory_links l JOIN eligible n ON n.episode_id=l.from_id WHERE l.tenant_id=$1 AND l.to_id=e.episode_id AND l.relation='corrects' AND e.kind=n.kind)
  ), picks AS (
  SELECT *,row_number() OVER(PARTITION BY tier ORDER BY CASE WHEN tier='warm' THEN importance_score END DESC,occurred_at DESC,episode_id) AS pos FROM ranked WHERE duplicate_no=1)
  SELECT episode_id::text,scope_domain,kind,tier,summary_text,occurred_at FROM picks WHERE pos<=CASE tier WHEN 'hot' THEN 3 WHEN 'warm' THEN 1 ELSE 2 END ORDER BY tier,pos`, tenant, scopes)

@@ -319,17 +319,11 @@ func TestKBModeGuards(t *testing.T) {
 	if _, err := svc.RecordHistory(ctx, core.KBRecordHistoryRequest{RecordCode: "TECH-0001", ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
 		t.Errorf("RecordHistory incognito error = %v", err)
 	}
-	if got := excludedKBScopes(core.ModeWorkEngineering, false); !slices.Equal(got, []string{"personal_life"}) {
-		t.Errorf("work-mode excluded scopes = %v", got)
+	if !slices.Equal(excludedKBScopes(), []string{"diary"}) || !errors.Is(scopeAccessError("diary"), ErrScopeRestricted) {
+		t.Fatal("missing diary restriction")
 	}
-	if got := excludedKBScopes(core.ModeCasualChat, true); !slices.Equal(got, []string{"personal_life"}) {
-		t.Errorf("work-tools excluded scopes = %v", got)
-	}
-	if err := scopeAccessError(core.ModeWorkAnalysis, false, "personal_life"); !errors.Is(err, ErrScopeRestricted) {
-		t.Errorf("work-mode scope error = %v", err)
-	}
-	if err := scopeAccessError(core.ModeCasualChat, false, "personal_life"); err != nil {
-		t.Errorf("normal-mode scope error = %v", err)
+	if err := scopeAccessError("personal_life"); err != nil {
+		t.Fatal(err)
 	}
 }
 

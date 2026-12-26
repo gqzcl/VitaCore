@@ -30,7 +30,6 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
   const blocked = persona?.blocked_domains ?? face?.blocked ?? [];
   const allowed = persona?.allowed_domains ?? face?.allowed ?? [];
   const isIncognito = mode === 'incognito' || face?.isolation === 'incognito' || blocked.includes('*');
-  const isWorkIsolated = !isIncognito && (face?.isolation === 'work_isolated' || blocked.includes('personal_life'));
   const coreReady = Boolean(core && (!core.mode || core.mode === mode));
 
   useEffect(() => {
@@ -66,10 +65,9 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
     return rawMotes.filter((m) => {
       const scope = String(m.scope).trim().toLowerCase();
       if (blocked.includes('*') || blocked.includes(scope)) return false;
-      if (isWorkIsolated && (scope === 'personal_life' || scope === 'diary')) return false;
       return true;
     });
-  }, [rawMotes, isIncognito, core?.briefingError, blocked, isWorkIsolated]);
+  }, [rawMotes, isIncognito, core?.briefingError, blocked]);
 
   const activeSelected = useMemo(() => {
     if (!selected) return null;
@@ -94,10 +92,9 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         mode,
         visibleCount,
         isIncognito,
-        isWorkIsolated,
         memCounts,
       }),
-    [core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts]
+    [core, mode, visibleCount, isIncognito, memCounts]
   );
   const totalStored = memCounts ? memCounts.episodes_total + memCounts.edges_total : null;
   const pendingTotal = memCounts
@@ -135,7 +132,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         </div>
         <div className="domains">
           <div>
-            <label>可读</label>
+            <label>标签</label>
             {allowed.length ? allowed.map((d) => <span key={d} className="chip">{d}</span>) : <span className="chip mute">无</span>}
           </div>
           <div>
@@ -143,11 +140,9 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             {blocked.length ? blocked.map((d) => <span key={d} className="chip red">{d}</span>) : <span className="chip mute">无</span>}
           </div>
           <p className="domains-note">
-            {face?.isolation === 'work_isolated' || blocked.includes('personal_life')
-              ? '工作隔离态下，个人生活域在代码层被硬性屏蔽，调用方无法降级——防 MemDrift。'
-              : face?.isolation === 'incognito' || blocked.includes('*')
+            {face?.isolation === 'incognito' || blocked.includes('*')
                 ? '零召回、零落盘。无痕隐私会话。'
-                : '全量记忆态允许生活与工作线索按规则协同召回。'}
+                : '工作和生活记忆一起检索，可按标签筛选。'}
           </p>
         </div>
 

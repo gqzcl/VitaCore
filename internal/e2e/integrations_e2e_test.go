@@ -227,7 +227,7 @@ func TestIntegrations_CLI_IngestAndEphemeralRecall(t *testing.T) {
 		t.Fatalf("expected extract_turns job in DB, got %d (err=%v)", queuedJobs, err)
 	}
 
-	// 3. Ephemeral recall enforces work_engineering MemDrift isolation and do_not_mention filtering.
+	// 3. Ephemeral recall combines context tags and preserves do_not_mention filtering.
 	recallCmd := exec.Command(binPath, "recall", "--format", "ephemeral", "--timeout-ms", "200", "--mode", "work_engineering", "--work-tools=true", "VitacoreToken")
 	recallCmd.Env = cliEnv
 	recallOut, err := recallCmd.CombinedOutput()
@@ -241,8 +241,8 @@ func TestIntegrations_CLI_IngestAndEphemeralRecall(t *testing.T) {
 		!strings.Contains(ephemeral, "Implicit VitacoreToken silent hint") {
 		t.Fatalf("expected work + implicit_only subconscious episodes in ephemeral block, got:\n%s", ephemeral)
 	}
-	if strings.Contains(ephemeral, "Personal VitacoreToken") {
-		t.Fatalf("ephemeral block leaked personal_life memory:\n%s", ephemeral)
+	if !strings.Contains(ephemeral, "Personal VitacoreToken") {
+		t.Fatalf("ephemeral block missing personal_life memory:\n%s", ephemeral)
 	}
 
 	// 4. DB failure during ephemeral recall silently exits 0 with empty stdout and stderr.
@@ -381,7 +381,7 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 	}
 	if !strings.Contains(internalRecall.EphemeralText, "Project VitacoreToken uses PG18 work cluster") ||
 		!strings.Contains(internalRecall.EphemeralText, "Implicit VitacoreToken silent hint") ||
-		strings.Contains(internalRecall.EphemeralText, "Personal VitacoreToken") {
+		!strings.Contains(internalRecall.EphemeralText, "Personal VitacoreToken") {
 		t.Fatalf("unexpected /internal/recall ephemeral output:\n%s", internalRecall.EphemeralText)
 	}
 	if !strings.Contains(internalRecall.CompactPersona, "bootstrap_session") {
@@ -541,7 +541,7 @@ func TestIntegrations_StdioAgentIsolationAndDoctor(t *testing.T) {
 		t.Fatalf("recall_memory failed: err=%v res=%+v", err, recallRes)
 	}
 	textMD, ok := recallRes.Content[0].(*mcp.TextContent)
-	if !ok || !strings.Contains(textMD.Text, "WorkClusterSecret") || strings.Contains(textMD.Text, "PrivateWeekendSecret") {
+	if !ok || !strings.Contains(textMD.Text, "WorkClusterSecret") || !strings.Contains(textMD.Text, "PrivateWeekendSecret") {
 		t.Fatalf("unexpected Content[0] recall payload: %+v", recallRes.Content)
 	}
 }

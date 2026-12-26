@@ -25,7 +25,7 @@ func (s *Server) addWritebackGuidance(ctx context.Context, in bootstrapInput, re
 	}
 	result.FallbackSessionID = "mcp:" + uuid.NewString()
 	result.RecommendedNext = status + "无痕或要求不记录时不写，跳过寒暄和密钥。已托管或暂存的轮次不要重交。\n\n" +
-		"每轮答复前，若宿主未接管，主动保存值得接续的新内容，不等提醒。讨论即使未定案，也用 commit_memory 提交一次，按角色保留必要原话、关键词和未决点。单条偏好、决定或经历查重后用 record_insight，勿重复写。仅用允许的域，私人内容不可换域。\n\n" +
+		"每轮答复前，若宿主未接管，主动保存值得接续的新内容，不等提醒。讨论即使未定案，也用 commit_memory 提交一次，按角色保留必要原话、关键词和未决点。单条偏好、决定或经历查重后用 record_insight，勿重复写。按实际情境打标签，生活记忆用 personal_life。\n\n" +
 		"优先沿用宿主 session_id，缺失时本会话复用 " + result.FallbackSessionID + "。明确纠正即使有采集也要先召回、update_memory、再召回复核。\n\n" +
 		result.RecommendedNext
 }

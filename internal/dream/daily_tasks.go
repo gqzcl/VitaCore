@@ -30,11 +30,11 @@ func dailyTask(ctx context.Context, tx pgx.Tx, tenant string, personal bool) (st
 	}
 	rows, err := tx.Query(ctx, `SELECT turn_id,session_id,clean_content FROM conversation_turns t
  WHERE tenant_id=$1 AND created_at>=now()-interval '24 hours' AND created_at<now()
- AND (scope_domain='work' OR ($2 AND scope_domain='personal_life')) AND session_kind='interactive' AND role='user' AND erased_at IS NULL
+ AND scope_domain=ANY($2::text[]) AND session_kind='interactive' AND role='user' AND erased_at IS NULL
  AND source_trust_tier IN ('user_explicit','user_implicit','assistant_derived')
  AND char_length(clean_content) BETWEEN 16 AND 600
  AND NOT EXISTS(SELECT FROM dream_tasks d WHERE d.tenant_id=$1 AND t.turn_id=ANY(d.turn_ids))
- ORDER BY created_at DESC,turn_id DESC LIMIT 40`, tenant, personal)
+ ORDER BY created_at DESC,turn_id DESC LIMIT 40`, tenant, taskTags(personal))
 	if err != nil {
 		return "", err
 	}

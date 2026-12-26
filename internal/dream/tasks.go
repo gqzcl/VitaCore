@@ -7,23 +7,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
 type TaskClaim struct {
-	Status  string     `json:"status"`
-	TaskID  string     `json:"task_id"`
-	LeaseID string     `json:"lease_id"`
-	Until   time.Time  `json:"lease_until"`
-	Items   []TaskItem `json:"items"`
+	ScopeDomain string     `json:"scope_domain,omitempty"`
+	Status      string     `json:"status"`
+	TaskID      string     `json:"task_id"`
+	LeaseID     string     `json:"lease_id"`
+	Until       time.Time  `json:"lease_until"`
+	Items       []TaskItem `json:"items"`
 }
 type TaskItem struct {
 	Ref  string `json:"ref"`
@@ -45,7 +48,16 @@ type TaskReceipt struct {
 var errTask = errors.New("dream task unavailable, expired or already leased")
 var errSource = errors.New("dream task sources changed or excluded")
 
-// Recheck visibility on delegation, claim and submission. Never let a caller label a private source as work.
+// Use the same selection policy for daily discovery, claim and submission.
+func taskTags(personal bool) []string {
+	tags := core.ResolveEffectiveScopes(nil, "", false)
+	if !personal {
+		tags = slices.DeleteFunc(tags, func(tag string) bool { return tag == "personal_life" })
+	}
+	return tags
+}
+
+// The label comes from the original evidence, never the caller.
 func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID, personal bool) (dailyScopeInput, []TaskItem, []byte, error) {
 	sc := dailyScopeInput{byRef: map[string]dailyInputItem{}}
 	var items []TaskItem
@@ -57,11 +69,11 @@ func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID,
 		var x dailyInputItem
 		var scope, channel string
 		err := tx.QueryRow(ctx, `SELECT session_id,clean_content,created_at,scope_domain,channel FROM conversation_turns t
- WHERE tenant_id=$1 AND turn_id=$2 AND erased_at IS NULL AND (scope_domain='work' OR ($3 AND scope_domain='personal_life'))
+ WHERE tenant_id=$1 AND turn_id=$2 AND erased_at IS NULL AND scope_domain=ANY($3::text[])
  AND role='user' AND session_kind='interactive' AND source_trust_tier IN ('user_explicit','user_implicit','assistant_derived')
  AND NOT EXISTS(SELECT FROM forgotten_sessions f WHERE f.tenant_id=$1 AND f.session_id=t.session_id)
  AND NOT EXISTS(SELECT FROM conversation_turns n WHERE n.tenant_id=$1 AND n.session_id=t.session_id AND n.session_kind<>'interactive')
- FOR SHARE OF t`, tenant, id, personal).Scan(&x.SessionID, &x.Text, &x.at, &scope, &channel)
+ FOR SHARE OF t`, tenant, id, taskTags(personal)).Scan(&x.SessionID, &x.Text, &x.at, &scope, &channel)
 		stream, mask := memory.QQStream(x.SessionID)
 		if err != nil || seen[id] || (i > 0 && (scope != sc.Scope || stream != sc.stream)) {
 			return sc, nil, nil, errSource
@@ -102,7 +114,7 @@ func taskSources(ctx context.Context, tx pgx.Tx, tenant string, ids []uuid.UUID,
 		items = append(items, TaskItem{x.Ref, x.Text, x.OccurredAt})
 	}
 	// Keep digests of existing work leases compatible.
-	if sc.Scope == "personal_life" {
+	if sc.Scope != "work" {
 		return sc, items, digest([]any{sc.Scope, sc.stream, ids, items}), nil
 	}
 	return sc, items, digest([]any{ids, items}), nil
@@ -128,10 +140,7 @@ func (e *Engine) Delegate(ctx context.Context, tenant string, ids []uuid.UUID) (
 }
 
 func (e *Engine) ClaimTask(ctx context.Context, tenant, id string) (TaskClaim, error) {
-	return e.ClaimTaskForMode(ctx, tenant, id, false)
-}
-func (e *Engine) ClaimTaskForMode(ctx context.Context, tenant, id string, workOnly bool) (TaskClaim, error) {
-	personal := e.personalTasks && !workOnly
+	personal := e.personalTasks
 	var out TaskClaim
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
 		if id == "daily" {
@@ -158,10 +167,11 @@ func (e *Engine) ClaimTaskForMode(ctx context.Context, tenant, id string, workOn
 		if err != nil {
 			return errTask
 		}
-		_, items, h, err := taskSources(ctx, tx, tenant, ids, personal)
+		sc, items, h, err := taskSources(ctx, tx, tenant, ids, personal)
 		if err != nil || !bytes.Equal(hash, h) {
 			return errSource
 		}
+		out.ScopeDomain = sc.Scope
 		out.Items = items
 		return nil
 	})
@@ -204,10 +214,7 @@ func taskDraft(sc dailyScopeInput, in TaskResult) (resolvedModelDraft, error) {
 }
 
 func (e *Engine) SubmitTask(ctx context.Context, tenant string, in TaskResult) (TaskReceipt, error) {
-	return e.SubmitTaskForMode(ctx, tenant, in, false)
-}
-func (e *Engine) SubmitTaskForMode(ctx context.Context, tenant string, in TaskResult, workOnly bool) (TaskReceipt, error) {
-	personal := e.personalTasks && !workOnly
+	personal := e.personalTasks
 	var out TaskReceipt
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		var ids []uuid.UUID

@@ -54,17 +54,17 @@ modes:
     label: "默认协作模式"
     description: "日常问答、知识沉淀、通用规划与长期个人记忆交互"
     isolation_policy: "full"
-    allowed_domains: ["general", "work", "project", "knowledge", "personal_life"]
+    allowed_domains: ["general", "personal_life", "knowledge", "work", "project"]
     blocked_domains: []
     reasoning_profile: "medium"
     style_directive: "保持自然、清晰、直接的协作风格；善用已确认记忆与知识档案辅助回答，避免冗长客套。"
 
   work:
-    label: "工作隔离模式"
-    description: "专注工程研发、代码排错与严肃分析，屏蔽个人生活域"
+    label: "工作协作模式"
+    description: "专注工程研发、代码排错与严肃分析"
     isolation_policy: "work_isolated"
-    allowed_domains: ["work", "project", "knowledge", "general"]
-    blocked_domains: ["personal_life", "diary"]
+    allowed_domains: ["general", "personal_life", "knowledge", "work", "project"]
+    blocked_domains: ["diary"]
     reasoning_profile: "high"
     style_directive: "切换为简洁严谨的工程分析语气：先结论、后根因与验证步骤，严禁混入个人生活闲聊信息。"
 
@@ -196,8 +196,8 @@ modes:
     label: "冷峻掌局 · 工程模式"
     description: "写代码、排查报错、架构权衡与高风险变更"
     isolation_policy: "work_isolated"
-    allowed_domains: ["work", "project", "general"]
-    blocked_domains: ["personal_life", "diary"]
+    allowed_domains: ["general", "personal_life", "knowledge", "work", "project"]
+    blocked_domains: ["diary"]
     max_warmth: 0.20
     tilde_allowed: false
     playful_self_allowed: false
@@ -207,8 +207,8 @@ modes:
     label: "锐利向导 · 研判模式"
     description: "技术方案调研、商业分析、长文整理与复盘"
     isolation_policy: "work_isolated"
-    allowed_domains: ["work", "project", "knowledge", "general"]
-    blocked_domains: ["personal_life"]
+    allowed_domains: ["general", "personal_life", "knowledge", "work", "project"]
+    blocked_domains: ["diary"]
     max_warmth: 0.40
     tilde_allowed: false
     playful_self_allowed: false
@@ -218,7 +218,7 @@ modes:
     label: "松弛损友 · 日常闲聊模式"
     description: "日常杂谈、生活分享、创意整活、轻松吐槽"
     isolation_policy: "full"
-    allowed_domains: ["general", "personal_life", "knowledge"]
+    allowed_domains: ["general", "personal_life", "knowledge", "work", "project"]
     blocked_domains: []
     max_warmth: 0.75
     tilde_allowed: true
@@ -301,7 +301,7 @@ export const PERSONA_PRESETS: PersonaPreset[] = [
   {
     id: 'generic_minimal',
     label: '通用轻量助手（非定制）',
-    summary: '简洁通用的工作原则 + 3 个常用情境（默认 / 工作隔离 / 无痕隐私），无特定角色设定',
+    summary: '简洁通用的工作原则 + 3 个常用情境（默认 / 工作协作 / 无痕隐私），无特定角色设定',
     files: {
       'persona.ir.yaml': GENERIC_IR_YAML,
       'immutable_rules.yaml': GENERIC_RULES_YAML,

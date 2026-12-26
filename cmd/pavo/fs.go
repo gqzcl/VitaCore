@@ -82,7 +82,7 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 	lsCmd.Flags().StringVar(&lsMode, "mode", "", "情境模态（如 casual_chat / work_engineering / incognito）")
 	lsCmd.Flags().StringSliceVar(&lsScopes, "scopes", nil, "限定作用域（可重复或逗号分隔）")
-	lsCmd.Flags().BoolVar(&lsWork, "work", false, "启用工作隔离（屏蔽 personal_life）")
+	lsCmd.Flags().BoolVar(&lsWork, "work", false, "标记工作情境，记忆仍按标签筛选")
 	lsCmd.Flags().IntVar(&lsLimit, "limit", 50, "返回最大条数（上限 200）")
 	lsCmd.Flags().IntVar(&lsOffset, "offset", 0, "分页偏移")
 	lsCmd.Flags().BoolVar(&lsJSON, "json", false, "以 JSON 格式输出")
@@ -142,7 +142,7 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 	readCmd.Flags().IntVar(&readLimit, "limit", 120, "最大读取行数（上限 400）")
 	readCmd.Flags().StringVar(&readMode, "mode", "", "情境模态")
 	readCmd.Flags().StringSliceVar(&readScopes, "scopes", nil, "限定作用域")
-	readCmd.Flags().BoolVar(&readWork, "work", false, "启用工作隔离（屏蔽 personal_life）")
+	readCmd.Flags().BoolVar(&readWork, "work", false, "标记工作情境，记忆仍按标签筛选")
 	readCmd.Flags().BoolVar(&readJSON, "json", false, "以 JSON 格式输出")
 
 	var (
@@ -202,7 +202,7 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 	grepCmd.Flags().BoolVar(&grepRegex, "regex", false, "启用 RE2 正则模式（忽略大小写）")
 	grepCmd.Flags().StringVar(&grepMode, "mode", "", "情境模态")
 	grepCmd.Flags().StringSliceVar(&grepScopes, "scopes", nil, "限定作用域")
-	grepCmd.Flags().BoolVar(&grepWork, "work", false, "启用工作隔离（屏蔽 personal_life）")
+	grepCmd.Flags().BoolVar(&grepWork, "work", false, "标记工作情境，记忆仍按标签筛选")
 	grepCmd.Flags().IntVar(&grepLimit, "limit", 30, "返回最大命中数（上限 100）")
 	grepCmd.Flags().IntVar(&grepOffset, "offset", 0, "分页偏移")
 	grepCmd.Flags().BoolVar(&grepJSON, "json", false, "以 JSON 格式输出")

@@ -30,7 +30,7 @@ const (
 )
 
 func TestKBWriteScope(t *testing.T) {
-	private := testRecord(testRecordID, "TECH-01", "tech", "personal_life")
+	private := testRecord(testRecordID, "TECH-01", "tech", "diary")
 	public := testRecord(testPeerID, "TECH-02", "tech", "knowledge")
 	lockPrivate := testSelect("GetKBRecordByIDForUpdate", private)
 	lockPublic := testSelect("GetKBRecordByIDForUpdate", public)
@@ -43,7 +43,7 @@ func TestKBWriteScope(t *testing.T) {
 			name: "create private scope",
 			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
 				_, err := s.CreateRecord(t.Context(), core.KBCreateRecordInput{
-					Title: "Test", BodyMarkdown: "Body", ScopeDomain: " Personal_Life ",
+					Title: "Test", BodyMarkdown: "Body", ScopeDomain: " Diary ",
 					ActiveMode: mode, HasWorkTools: tools,
 				})
 				return err
@@ -79,7 +79,7 @@ func TestKBWriteScope(t *testing.T) {
 		{
 			name: "update into private scope",
 			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
-				scope := "personal_life"
+				scope := "diary"
 				_, err := s.UpdateRecord(t.Context(), core.KBUpdateRecordInput{
 					RecordID: testPeerID, ScopeDomain: &scope, ActiveMode: mode, HasWorkTools: tools,
 				})
@@ -117,7 +117,7 @@ func TestKBWriteScope(t *testing.T) {
 			},
 			queries: []testKBQuery{
 				testSelect("GetKBRecordByID", public), testCommand("begin"), lockPublic,
-				testSelect("GetKBRecordVersion", testVersion(testPeerID, 1, "personal_life", "Private origin")),
+				testSelect("GetKBRecordVersion", testVersion(testPeerID, 1, "diary", "Private origin")),
 			},
 		},
 		{
@@ -201,7 +201,7 @@ func TestKBRollbackStagedReceiptAndProposalScope(t *testing.T) {
 		testSelect("GetKBRecordByIDForUpdate", public), testSelect("GetKBRecordVersion", privateVersion),
 		testSelect("agent_write_policy", []any{core.KBPolicyPendingReview}),
 		testSelect("InsertKBWriteProposal", proposal), testCommand("commit"),
-		testCommand(testSnapshot), testSelect("ListKBWriteProposals", proposal), testCommand("commit"),
+		testCommand(testSnapshot), testSelect("ListKBWriteProposals", proposal), testSelect("GetKBRecordByID", public), testSelect("GetKBRecordVersion", privateVersion), testCommand("commit"),
 		testCommand(testSnapshot), testSelect("ListKBWriteProposals", proposal),
 		testSelect("GetKBRecordByID", public), testSelect("GetKBRecordVersion", privateVersion), testCommand("commit"),
 	)
@@ -218,18 +218,18 @@ func TestKBRollbackStagedReceiptAndProposalScope(t *testing.T) {
 		t.Fatalf("unrestricted proposals = %+v, %v", all, err)
 	}
 	work, err := s.ListProposals(t.Context(), core.KBListProposalsRequest{ActiveMode: core.ModeWorkEngineering})
-	if err != nil || len(work.Proposals) != 0 {
-		t.Fatalf("work proposals exposed private rollback = %+v, %v", work, err)
+	if err != nil || len(work.Proposals) != 1 {
+		t.Fatalf("work proposals missing personal rollback = %+v, %v", work, err)
 	}
 }
 
 func TestKBListProposalsExcludesCurrentAndProposedScopes(t *testing.T) {
-	private := testRecord(testRecordID, "TECH-01", "tech", "personal_life")
+	private := testRecord(testRecordID, "TECH-01", "tech", "diary")
 	public := testRecord(testPeerID, "TECH-02", "tech", "knowledge")
 	proposals := testSelect("ListKBWriteProposals",
 		testProposal("update", testRecordID, "TECH-01", "tech", `{"scope_domain":"knowledge"}`, "pending"),
-		testProposal("update", testPeerID, "TECH-02", "tech", `{"scope_domain":"personal_life"}`, "pending"),
-		testProposal("create", "", "NOTE-01", "notes", `{"scope_domain":"personal_life"}`, "pending"),
+		testProposal("update", testPeerID, "TECH-02", "tech", `{"scope_domain":"diary"}`, "pending"),
+		testProposal("create", "", "NOTE-01", "notes", `{"scope_domain":"diary"}`, "pending"),
 		testProposal("create", "", "NOTE-02", "notes", `{"related_codes":["TECH-01"]}`, "pending"),
 		testProposal("link", testPeerID, "TECH-02", "tech", `{"src_code":"TECH-02","dst_code":"TECH-01"}`, "pending"),
 		testProposal("update", testPeerID, "TECH-02", "tech", `{"body_markdown":"Public edit"}`, "pending"),
@@ -247,13 +247,13 @@ func TestKBListProposalsExcludesCurrentAndProposedScopes(t *testing.T) {
 	}
 }
 
-func TestKBHistoryExcludesPrivateVersions(t *testing.T) {
+func TestKBHistoryExcludesDiaryVersions(t *testing.T) {
 	rec := testRecord(testRecordID, "TECH-01", "tech", "knowledge")
 	rec[12] = 3
 	versions := testSelect("ListKBRecordVersions",
 		testVersion(testRecordID, 3, "knowledge", "Public revision"),
 		testVersion(testRecordID, 2, "knowledge", "Public origin"),
-		testVersion(testRecordID, 1, "personal_life", "Private origin"),
+		testVersion(testRecordID, 1, "diary", "Private origin"),
 	)
 	read := testSelect("GetKBRecordByCode", rec)
 	history := []testKBQuery{testCommand(testSnapshot), read, versions, testCommand("commit")}
@@ -294,8 +294,8 @@ func TestKBHistoryExcludesPrivateVersions(t *testing.T) {
 	}
 	req.HasWorkTools, req.CompareFromVersion, req.CompareToVersion = false, 1, 2
 	got, err = newScriptedKB(t, history...).RecordHistory(t.Context(), req)
-	if err != nil || len(got.Versions) != 3 || !strings.Contains(got.UnifiedDiff, "-Private origin") {
-		t.Fatalf("unrestricted history = %+v, %v", got, err)
+	if err == nil || len(got.Versions) != 0 {
+		t.Fatalf("reserved history = %+v, %v", got, err)
 	}
 }
 

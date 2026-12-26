@@ -214,7 +214,7 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 	}
 }
 
-func TestEC4_MemDriftWorkModeIsolation(t *testing.T) {
+func TestEC4_WorkModeCrossTagRecall(t *testing.T) {
 	application, tenantID := setupIsolatedApp(t)
 	ctx := context.Background()
 
@@ -251,8 +251,8 @@ func TestEC4_MemDriftWorkModeIsolation(t *testing.T) {
 			workCount++
 		}
 	}
-	if personalCount != 0 {
-		t.Fatalf("EC4 failed: personal_life leaked %d items in work_engineering mode", personalCount)
+	if personalCount == 0 {
+		t.Fatalf("EC4 failed: personal_life returned %d items in work_engineering mode", personalCount)
 	}
 	if workCount == 0 {
 		t.Fatalf("EC4 failed: expected work item recalled, got %+v", packet)

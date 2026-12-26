@@ -318,7 +318,7 @@ func TestBootstrapSession(t *testing.T) {
 	})
 	if !full.StatelessMode || !full.Persona.ReadOnlyL0 || full.Persona.ActiveMode != core.ModeWorkEngineering ||
 		full.CompiledShell != "人格正文 work_engineering" || full.Persona.StaticShell != "" || full.TokenEstimate != core.EstimateTokens(full.CompiledShell) || full.RecommendedNext == "" ||
-		!slices.Equal(full.ActiveScopes, []string{"work"}) || len(full.MentalModels) != 1 || full.MentalModels[0].TopicSlug != "project" ||
+		!slices.Equal(full.ActiveScopes, scopes) || len(full.MentalModels) != 1 || full.MentalModels[0].TopicSlug != "project" ||
 		len(full.KeyFacts) != 1 || full.KeyFacts[0].Content != "Project fact" || len(full.DeadEnds) != 1 || full.DeadEnds[0].RuleID != "briefing-1" {
 		t.Errorf("full bootstrap returned %+v", full)
 	}

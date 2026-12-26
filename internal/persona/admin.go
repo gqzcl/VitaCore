@@ -28,7 +28,7 @@ type PersonaFileSpec struct {
 var AllowedPersonaFiles = []PersonaFileSpec{
 	{Path: "persona.ir.yaml", Label: "核心人格 IR", Description: "身份标识、通用工作/人格章节、语言风格与自定义约束段落"},
 	{Path: "immutable_rules.yaml", Label: "不可变宪法", Description: "系统最高约束条款（owner_only）"},
-	{Path: "modes.yaml", Label: "情境与隔离策略", Description: "1..N 个自定义情境、默认情境与 MemDrift 域隔离策略"},
+	{Path: "modes.yaml", Label: "情境与记忆标签", Description: "1..N 个自定义情境、默认情境与 记忆标签"},
 	{Path: "style_anchors.yaml", Label: "语气示例锚点", Description: "静态前缀示例与重锚定语料（可留空 []）"},
 	{Path: "patches/model_patches.yaml", Label: "跨模型校准补丁", Description: "按模型家族适配的推理与输出策略（可留空 []）"},
 }
@@ -71,7 +71,7 @@ type PersonaSectionView struct {
 	Items []PersonaTraitView `json:"items"`
 }
 
-// PersonaModeView describes one configured mode and its MemDrift isolation policy.
+// PersonaModeView describes one configured mode and its effective memory settings.
 type PersonaModeView struct {
 	ID                 string   `json:"id"`
 	Label              string   `json:"label"`

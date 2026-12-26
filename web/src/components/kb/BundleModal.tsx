@@ -180,7 +180,7 @@ export function BundleModal({ open, source, mode, categories, onImported, onClos
 
               {expBundle && (
                 <div className="small">
-                  已导出 {expBundle.categories?.length ?? 0} 个分类、{expBundle.records?.length ?? 0} 篇档案（遵循当前模态域隔离）。
+                  已导出 {expBundle.categories?.length ?? 0} 个分类、{expBundle.records?.length ?? 0} 篇档案。
                 </div>
               )}
               {expOutput && <textarea readOnly rows={11} className="mono" value={expOutput} />}

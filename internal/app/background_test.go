@@ -133,8 +133,8 @@ func TestBackgroundWorkerAndREM(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.cfg.ForceWorkMode = true
-	if _, err := e.read(ctx, req); err == nil {
-		t.Fatal("forced work mode allowed private scope")
+	if _, err := e.read(ctx, req); err != nil {
+		t.Fatal(err)
 	}
 	e.cfg.ForceWorkMode = false
 	other := req
@@ -145,8 +145,8 @@ func TestBackgroundWorkerAndREM(t *testing.T) {
 	if err := a.MCPHTTP.SetRuntimeDefaultMode(ctx, core.ModeWorkEngineering); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.read(ctx, req); err == nil {
-		t.Fatal("worker missed a change to work mode")
+	if _, err := e.read(ctx, req); err != nil {
+		t.Fatal(err)
 	}
 	req.Scope = "work"
 	if err := a.MCPHTTP.SetRuntimeDefaultMode(ctx, core.ModeIncognito); err != nil {

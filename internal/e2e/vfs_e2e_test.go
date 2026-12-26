@@ -198,8 +198,6 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 	}
 	for _, forbidden := range []string{
 		"VFSHiddenAskLessonMarker", "VFSExplicitAskOnlyMarker",
-		"SecretPersonalKBMarker", "SecretPersonalModelMarker", "SecretPersonalEpisodeMarker",
-		"SecretPersonalEventMarker", "SecretPersonalFactMarker", "SecretPersonalTurnMarker",
 		"SecretSubconsciousMarker", "SecretImplicitOnlyMarker", "SecretQuarantinedMarker",
 		"SecretCandidateMarker", "SecretForgottenEpisodeMarker", "SecretForgottenTurnMarker",
 		"SecretUntrustedToolTurnMarker", "SecretCronTurnMarker", "SecretEphemeralInjectedMarker",
@@ -216,17 +214,18 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 		t.Fatalf("unexpected alias/slice read: %+v", kbAlias.Read)
 	}
 
-	// Work mode must reject direct read of personal_life paths.
+	// Work mode can read personal paths unless explicitly narrowed.
 	for _, privatePath := range []string{
 		"/kb/notes/NOTE-9001.md",
 		"/models/personal_life/private-life.md",
 		"/memories/facts/personal_life.md",
 		"/sessions/" + vfs.EncodeSegment(personalSess) + ".md",
-		"/sessions/" + vfs.EncodeSegment(forgottenSess) + ".md",
 	} {
-		callKBToolError(t, ctx, workClient, "memory_fs", map[string]any{"op": "read", "path": privatePath})
+		callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "read", "path": privatePath})
+		callKBToolError(t, ctx, workClient, "memory_fs", map[string]any{"op": "read", "path": privatePath, "scopes": []string{"work"}})
 	}
 
+	callKBToolError(t, ctx, workClient, "memory_fs", map[string]any{"op": "read", "path": "/sessions/" + vfs.EncodeSegment(forgottenSess) + ".md"})
 	// Daily, lessons, impressions, facts, graveyard, sessions reads with participant rendering.
 	daily := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "read", "path": "/memories/daily/" + today + ".md", "limit": 300})
 	for _, want := range []string{"猫师傅与小薇确认 VFSProactiveEpisodeMarker", "VFSExplicitAskOnlyMarker", "猫师傅完成了 VFSEventWorkMarker", "/sessions/" + vfs.EncodeSegment(workSess) + ".md"} {
@@ -234,7 +233,7 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 			t.Errorf("daily log missing %q:\n%s", want, daily.Read.Content)
 		}
 	}
-	for _, forbidden := range []string{"SecretSubconsciousMarker", "SecretImplicitOnlyMarker", "SecretQuarantinedMarker", "SecretCandidateMarker", "SecretForgottenEpisodeMarker", "SecretPersonalEpisodeMarker", "SecretPersonalEventMarker"} {
+	for _, forbidden := range []string{"SecretSubconsciousMarker", "SecretImplicitOnlyMarker", "SecretQuarantinedMarker", "SecretCandidateMarker", "SecretForgottenEpisodeMarker"} {
 		if strings.Contains(daily.Read.Content, forbidden) {
 			t.Errorf("daily log leaked %q", forbidden)
 		}
@@ -304,14 +303,14 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 			}
 		}
 	}
-	secretGrep := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "grep", "pattern": "Secret"})
+	secretGrep := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "grep", "pattern": "Secret", "scopes": []string{"work"}})
 	if secretGrep.Grep == nil || secretGrep.Grep.TotalMatches != 0 {
-		t.Fatalf("work mode grep leaked secret items: %+v", secretGrep.Grep)
+		t.Fatalf("explicit work filter returned excluded items: %+v", secretGrep.Grep)
 	}
 
 	// MCP resource read & directory/read extension over real HTTP /mcp.
 	rr, err := workClient.ReadResource(ctx, &mcp.ReadResourceParams{URI: "vitacore://fs/INDEX.md"})
-	if err != nil || len(rr.Contents) == 0 || !strings.Contains(rr.Contents[0].Text, "TECH-1001") || strings.Contains(rr.Contents[0].Text, "SecretPersonal") {
+	if err != nil || len(rr.Contents) == 0 || !strings.Contains(rr.Contents[0].Text, "TECH-1001") || !strings.Contains(rr.Contents[0].Text, "SecretPersonal") {
 		t.Fatalf("ReadResource(vitacore://fs/INDEX.md) failed: err=%v res=%+v", err, rr)
 	}
 	dirRes, err := mcp.CallCustomMethod[*vmcp.ReadResourceDirectoryParams, *vmcp.ReadResourceDirectoryResult](

@@ -8,21 +8,16 @@ import (
 )
 
 func TestResolveEffectiveScopes(t *testing.T) {
-	// work_engineering strips personal_life and diary even if explicitly requested.
-	got := core.ResolveEffectiveScopes([]string{"work", "personal_life", "diary", "general"}, core.ModeWorkEngineering, false)
-	if slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
-		t.Fatalf("expected personal_life and diary stripped in work_engineering, got %v", got)
+	for _, mode := range []core.PersonaMode{core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeCasualChat, "custom"} {
+		for _, tools := range []bool{true, false} {
+			if got := core.ResolveEffectiveScopes(nil, mode, tools); !slices.Equal(got, []string{"general", "personal_life", "knowledge", "work", "project"}) {
+				t.Fatalf("default tags: %v", got)
+			}
+			if got := core.ResolveEffectiveScopes([]string{" Work ", "personal_life", "diary", "work"}, mode, tools); !slices.Equal(got, []string{"work", "personal_life"}) {
+				t.Fatalf("filtered tags: %v", got)
+			}
+		}
 	}
-	if !slices.Contains(got, "work") || !slices.Contains(got, "general") {
-		t.Fatalf("expected work and general kept, got %v", got)
-	}
-
-	// hasWorkTools=true strips personal_life even in casual_chat.
-	gotTools := core.ResolveEffectiveScopes([]string{"general", "personal_life"}, core.ModeCasualChat, true)
-	if slices.Contains(gotTools, "personal_life") {
-		t.Fatalf("expected personal_life stripped when hasWorkTools=true, got %v", gotTools)
-	}
-
 	// incognito returns empty.
 	if gotInc := core.ResolveEffectiveScopes([]string{"general"}, core.ModeIncognito, false); len(gotInc) != 0 {
 		t.Fatalf("expected empty scopes in incognito, got %v", gotInc)

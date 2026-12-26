@@ -23,7 +23,7 @@ var (
 	kbProposalStatusValues   = []any{"pending", "approved", "rejected"}
 	kbExportFormatValues     = []any{"json", "markdown"}
 	deprecatedActiveModeProp = enumProperty{description: "Deprecated alias for mode. Prefer mode; omit to use the server-configured mode."}
-	kbWorkToolsProp          = enumProperty{description: "True with code/ops tools to hide personal_life."}
+	kbWorkToolsProp          = enumProperty{description: "Coding/ops context hint."}
 )
 
 func coalesceKBMode(mode, activeMode core.PersonaMode) core.PersonaMode {
@@ -208,6 +208,9 @@ func (s *Server) kbListCategories(ctx context.Context, _ *mcp.CallToolRequest, i
 	if s.deps.KnowledgeBase == nil {
 		return nil, core.KBTaxonomyResult{}, errKBUnavailable
 	}
+	if s.incognito(ctx) {
+		return nil, core.KBTaxonomyResult{}, errors.New("archive categories disabled in incognito")
+	}
 	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, in.TenantID), in.TagLimit, s.effectiveHasWorkTools(ctx, false))
 	if err != nil {
 		return nil, res, err
@@ -238,12 +241,12 @@ type kbSearchInput struct {
 	CategorySlug    string            `json:"category_slug,omitempty"`
 	Tags            []string          `json:"tags,omitempty"`
 	Status          string            `json:"status,omitempty" jsonschema:"draft, active, archived, or deprecated"`
-	ScopeDomain     string            `json:"scope_domain,omitempty" jsonschema:"Domain filter: general, work, project, knowledge, personal_life."`
+	ScopeDomain     string            `json:"scope_domain,omitempty" jsonschema:"Tag filter: general, work, project, knowledge, personal_life."`
 	MetadataFilters map[string]string `json:"metadata_filters,omitempty"`
 	DeletedMode     string            `json:"deleted_mode,omitempty"`
 	IncludeBody     bool              `json:"include_body,omitempty"`
 	Mode            core.PersonaMode  `json:"mode,omitempty"`
-	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"True with code/ops tools to hide personal_life."`
+	HasWorkTools    bool              `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 	UpdatedAfter    *time.Time        `json:"updated_after,omitempty"`
 	UpdatedBefore   *time.Time        `json:"updated_before,omitempty"`
 	SortBy          string            `json:"sort_by,omitempty" jsonschema:"relevance, updated_desc, created_desc, or code_asc"`
@@ -296,7 +299,7 @@ type kbGetRecordInput struct {
 	IncludeLinks    *bool            `json:"include_links,omitempty"`
 	IncludeVersions bool             `json:"include_versions,omitempty"`
 	Mode            core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"True with code/ops tools to hide personal_life."`
+	HasWorkTools    bool             `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 }
 
 func (s *Server) kbGetRecord(ctx context.Context, _ *mcp.CallToolRequest, in kbGetRecordInput) (*mcp.CallToolResult, core.KBRecordDetail, error) {
@@ -443,7 +446,7 @@ type kbHistoryInput struct {
 	CompareFromVersion int32            `json:"compare_from_version,omitempty"`
 	CompareToVersion   int32            `json:"compare_to_version,omitempty"`
 	Mode               core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Set true with coding/ops tools to exclude personal_life."`
+	HasWorkTools       bool             `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 }
 
 func (s *Server) kbRecordHistory(ctx context.Context, _ *mcp.CallToolRequest, in kbHistoryInput) (*mcp.CallToolResult, core.KBRecordHistoryResult, error) {

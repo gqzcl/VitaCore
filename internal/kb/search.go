@@ -63,7 +63,7 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 		return core.KBSearchResult{}, fmt.Errorf("invalid deleted_mode %q", req.DeletedMode)
 	}
 
-	excludeScopes := excludedKBScopes(req.ActiveMode, req.HasWorkTools)
+	excludeScopes := excludedKBScopes()
 	if req.ActiveMode == core.ModeIncognito || slices.Contains(excludeScopes, scopeDomain) {
 		return core.KBSearchResult{
 			TenantID:       tenant,
@@ -447,15 +447,11 @@ func matchesRecordFilters(rec core.KBRecord, category, status, scope string, exc
 	return true
 }
 
-func excludedKBScopes(mode core.PersonaMode, hasWorkTools bool) []string {
-	if hasWorkTools || strings.HasPrefix(string(mode), "work_") {
-		return []string{"personal_life"}
-	}
-	return []string{}
-}
+// Only the reserved human diary is outside the ordinary archive.
+func excludedKBScopes() []string { return []string{"diary"} }
 
-func scopeAccessError(mode core.PersonaMode, hasWorkTools bool, scope string) error {
-	if slices.Contains(excludedKBScopes(mode, hasWorkTools), scope) {
+func scopeAccessError(scope string) error {
+	if slices.Contains(excludedKBScopes(), strings.ToLower(strings.TrimSpace(scope))) {
 		return ErrScopeRestricted
 	}
 	return nil

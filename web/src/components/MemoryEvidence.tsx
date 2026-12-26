@@ -41,12 +41,11 @@ export function RangeInputs({ ctx, fields, change, reflection }: {
   );
   return (
     <>
-      <label>记忆域
+      <label>记忆标签
         <select value={fields.scope} onChange={(event) => update('scope', event.target.value)}>
           <option value="">当前情境全部</option>
           {SCOPES.map(({ id, label }) => (
-            <option key={id} value={id} disabled={mode?.isolation === 'incognito' || mode?.blocked.includes(id) ||
-              ((mode?.isolation === 'work_isolated' || ctx.mode.startsWith('work_')) && id === 'personal_life')}>{label}</option>
+            <option key={id} value={id} disabled={mode?.isolation === 'incognito' || mode?.blocked.includes(id)}>{label}</option>
           ))}
         </select>
       </label>

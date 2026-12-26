@@ -550,7 +550,7 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	// Verify MCP `memory://dreams/latest-diary` resource also serves the diary!
 	mcpSrv := httptest.NewServer(application.HTTPHandler())
 	defer mcpSrv.Close()
-	agent := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp", cfg.MemoryAPIKey)
+	agent := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp?mode=work_engineering", cfg.MemoryAPIKey)
 	if _, err := agent.ReadResource(ctx, &mcp.ReadResourceParams{URI: "memory://dreams/latest-diary"}); err == nil || !strings.Contains(err.Error(), "administrator authorization required") {
 		t.Fatalf("expected agent diary denial: %v", err)
 	}
@@ -568,6 +568,23 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	list := func(after string) core.PendingDreams {
 		return callKBTool[core.PendingDreams](t, ctx, agent, "vitacore_read", map[string]any{"action": "dream_list_pending", "params": map[string]any{"limit": 1, "after_run_id": after}})
 	}
+	maintenance := map[string]any{"action": "maintenance_status", "params": map[string]any{}}
+	checkStatus := func(want int) {
+		t.Helper()
+		got := callKBTool[struct {
+			Dreams int      `json:"dream_runs"`
+			Reads  []string `json:"next_reads"`
+		}](t, ctx, agent, "vitacore_read", maintenance)
+		if got.Dreams != want || len(got.Reads) == 0 || got.Reads[0] != "dream_list_pending" {
+			t.Fatalf("maintenance snapshot %+v, expected %d dreams", got, want)
+		}
+	}
+	checkStatus(2)
+	private := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp?mode=incognito", cfg.MemoryAPIKey)
+	callKBToolError(t, ctx, private, "vitacore_read", maintenance)
+	for _, action := range []string{"dream_list_pending", "mask_list_lessons", "dream_inspect"} {
+		callKBToolError(t, ctx, private, "vitacore_read", map[string]any{"action": action, "params": map[string]any{}})
+	}
 	first := list("")
 	if len(first.Runs) != 1 || first.Next != inspected.Run.DreamRunID || first.Runs[0].PendingCount < 1 {
 		t.Fatalf("unexpected queue %+v", first)
@@ -583,6 +600,7 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	reject := map[string]any{"action": "dream_decide", "params": map[string]any{"dream_run_id": empty, "action": "reject"}}
 	callKBTool[map[string]any](t, ctx, agent, "vitacore_manage", reject)
 	callKBToolError(t, ctx, agent, "vitacore_manage", reject)
+	checkStatus(1)
 	if len(list(first.Next).Runs) != 0 {
 		t.Fatal("discarded run still pending")
 	}

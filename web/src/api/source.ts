@@ -61,7 +61,6 @@ export const ANONYMOUS_MOTE_TEXT = '潜意识线索（匿名点，不展示正�
 export const EXPLICIT_ASK_ONLY_MOTE_TEXT = '需明确询问的记忆（不直接展示正文）';
 
 const CORE_EPISODE_FETCH_LIMIT = 80;
-const WORK_BLOCKED_SCOPES = new Set(['personal_life', 'diary']);
 const VALID_EPISODE_TRUST_STATES = new Set(['verified', 'corroborated']);
 
 export interface CoreSnapshot {
@@ -96,7 +95,6 @@ export interface CoreEmptyStateInput {
   mode: PersonaMode;
   visibleCount: number;
   isIncognito: boolean;
-  isWorkIsolated: boolean;
   memCounts: AdminMemoryCounts | null;
 }
 
@@ -843,22 +841,13 @@ function isIncognitoMode(mode: PersonaMode): boolean {
   return mode.trim().toLowerCase() === 'incognito';
 }
 
-function isWorkMode(mode: PersonaMode): boolean {
-  const m = mode.trim().toLowerCase();
-  return m === 'work' || m.startsWith('work_');
-}
 
 export function resolveCoreEpisodeScopes(
   mode: PersonaMode,
   activeScopes: readonly string[] | null | undefined
 ): string[] {
   if (isIncognitoMode(mode)) return [];
-  const scopes = normalizeScopes(activeScopes);
-  if (scopes.length === 0) return [];
-  if (isWorkMode(mode)) {
-    return scopes.filter((s) => !WORK_BLOCKED_SCOPES.has(s));
-  }
-  return scopes;
+  return normalizeScopes(activeScopes).filter((tag) => tag !== 'diary');
 }
 
 function sanitizeMoteContent(
@@ -953,7 +942,7 @@ export function summarizeCoreTide(motes: readonly Mote[], blocked: readonly stri
 }
 
 export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNotice | null {
-  const { core, mode, visibleCount, isIncognito, isWorkIsolated, memCounts } = input;
+  const { core, mode, visibleCount, isIncognito, memCounts } = input;
   if (!core || (core.mode && core.mode !== mode)) return null;
   if (core.briefingError) {
     return {
@@ -983,17 +972,6 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
       title: '情景记忆加载失败',
       detail: `精简简报暂无可见事实，且近期 L2 情景读取失败：${core.adminError}`,
       canRetry: true,
-    };
-  }
-  if (isWorkIsolated) {
-    return {
-      tone: 'muted',
-      title: '当前工作范围暂无可展示记忆',
-      detail:
-        totalStored !== null && totalStored > 0
-          ? '个人生活域已硬性屏蔽，其他域或非活跃记录不会跨范围展示。'
-          : '工作隔离态已屏蔽个人生活域；后续工作与项目记忆会沉淀到这里。',
-      canOpenStream: Boolean(totalStored && totalStored > 0),
     };
   }
   if (normalizeScopes(core.briefing.active_scopes).length === 0) {

@@ -13,7 +13,7 @@ import {
 
 const ISOLATION_LABEL: Record<string, string> = {
   full: '全量记忆',
-  work_isolated: '工作隔离 (屏蔽生活域)',
+  work_isolated: '工作协作 (共享记忆)',
   incognito: '无痕隐私',
 };
 
@@ -187,7 +187,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                 <h3>服务端默认情境与客户端绑定（模型无需自判 mode）</h3>
                 <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
                   当外部模型不传 <code>mode</code> 参数时，后端优先按客户端连接绑定，其次使用下方服务端默认情境。
-                  若检测或配置为工作隔离策略，个人生活域会在代码层硬性屏蔽。
+                  工作与日常情境共享记忆，按标签和当前话题取用。
                 </p>
               </div>
               <span className="pill ok">
@@ -282,7 +282,7 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
 
           <section className="canon-sec">
             <div className="sec-head">
-              <h3>情境切档与 MemDrift 隔离矩阵 ({modes.length} 个情境)</h3>
+              <h3>情境与记忆标签 ({modes.length} 个情境)</h3>
               <div className="sec-head-actions">
                 <span>modes.yaml · 点选卡片以预览</span>
                 <button

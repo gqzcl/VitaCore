@@ -48,7 +48,10 @@ func TestAgentArchiveWorkflow(t *testing.T) {
 	}
 	callKBToolError(t, ctx, agent, guide.Tool, change)
 	callKBToolError(t, ctx, agent, guide.Tool, action("kb_update_record", map[string]any{"record_code": code, "summary": "stale"}))
-	callKBToolError(t, ctx, agent, guide.Tool, action("kb_create_record", map[string]any{"category_slug": "notes", "title": "private", "body_markdown": "private", "scope_domain": "personal_life"}))
+	personal := callKBTool[core.KBRecordWriteResult](t, ctx, agent, guide.Tool, action("kb_create_record", map[string]any{"category_slug": "notes", "title": "private", "body_markdown": "private", "scope_domain": "personal_life"}))
+	if personal.Record.ScopeDomain != "personal_life" {
+		t.Fatal(personal)
+	}
 	callKBTool[core.KBAppendEntryResult](t, ctx, agent, guide.Tool, action("kb_append_entry", map[string]any{"record_code": code, "entry_text": "已验证写入和冲突处理。"}))
 	detail := read()
 	if detail.Record.Summary != "验收完成" || len(detail.Entries) != 1 {

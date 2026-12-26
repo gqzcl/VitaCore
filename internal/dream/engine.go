@@ -45,7 +45,7 @@ var (
 func NewEngine(pool *pgxpool.Pool, cfg config.Config) *Engine {
 	engine := &Engine{pool: pool, now: time.Now, gate: promotionGate{0.78, 3, 3, 2}}
 	engine.dailyTasks = cfg.DailyDreamTasks
-	engine.personalTasks = cfg.PersonalDreamTasks && !cfg.ForceWorkMode
+	engine.personalTasks = cfg.PersonalDreamTasks
 	engine.tenantID = tenantOrDefault(cfg.TenantID, core.DefaultTenantID)
 	engine.embeddingModel = cfg.EmbeddingModel
 	if engine.embeddingModel == "" {

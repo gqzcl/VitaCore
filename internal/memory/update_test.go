@@ -157,7 +157,7 @@ func TestUpdateMemoryEnforcesAllowedScopes(t *testing.T) {
 		TrustTier:     core.TrustAssistantDerived,
 	})
 	if err == nil || !strings.Contains(err.Error(), "outside the active mode boundaries") {
-		t.Fatalf("expected MemDrift scope boundary error, got %v", err)
+		t.Fatalf("expected explicit scope filter error, got %v", err)
 	}
 }
 
