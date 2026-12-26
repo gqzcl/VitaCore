@@ -2,10 +2,12 @@ package memory
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/insight"
 )
 
 // Compute tiers at read time. Opening a session neither refreshes a memory nor
@@ -29,46 +31,32 @@ func (s *Service) continuity(ctx context.Context, tenant string, scopes []string
  SELECT e.*,CASE WHEN kind='impression' THEN 'impression' WHEN occurred_at>=now()-interval '7 days' THEN 'hot' ELSE 'warm' END AS tier,
  row_number() OVER (PARTITION BY scope_domain,summary_text ORDER BY occurred_at DESC,episode_id) AS duplicate_no
  FROM eligible e WHERE ((kind='impression' AND occurred_at>=now()-interval '90 days') OR occurred_at>=now()-interval '30 days') AND NOT EXISTS (
- SELECT FROM memory_links l JOIN eligible n ON n.episode_id=l.from_id WHERE l.tenant_id=$1 AND l.to_id=e.episode_id AND l.relation='corrects' AND e.kind=n.kind)
+ SELECT FROM memory_links l JOIN eligible n ON n.episode_id=l.from_id WHERE l.tenant_id=$1 AND l.to_id=e.episode_id AND l.relation='corrects' AND e.scope_domain=n.scope_domain AND e.kind=n.kind)
  ), diverse AS (
- SELECT *, row_number() OVER (PARTITION BY tier, coalesce(nullif(source_session_id,''),episode_id::text)
+ SELECT *, row_number() OVER (PARTITION BY tier, CASE WHEN source_session_id ~ '^codex:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' THEN split_part(source_session_id,':',2) ELSE coalesce(nullif(source_session_id,''),episode_id::text) END
  ORDER BY occurred_at DESC,episode_id) AS same_session,
  ($3::text<>'' AND strpos(lower(summary_text),lower($3))>0) AS matches
  FROM ranked WHERE duplicate_no=1
  ), picks AS (
  SELECT *,row_number() OVER(PARTITION BY tier ORDER BY matches DESC, CASE WHEN tier='hot' THEN same_session END, CASE WHEN tier='warm' THEN importance_score END DESC,occurred_at DESC,episode_id) AS pos FROM diverse)
- SELECT episode_id::text,scope_domain,kind,tier,summary_text,occurred_at FROM picks WHERE pos<=12 ORDER BY tier,pos`, tenant, scopes, strings.TrimSpace(topic))
+ SELECT episode_id::text,scope_domain,kind,tier,summary_text,occurred_at,source_session_id,matches FROM picks WHERE pos<=12 ORDER BY tier,pos`, tenant, scopes, strings.TrimSpace(topic))
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
-	limits := map[string]int{"hot": 3, "warm": 1, "impression": 2}
+	var candidates []recentCandidate
 	for rows.Next() {
-		var m core.BriefMemory
-		if err := rows.Scan(&m.ID, &m.Scope, &m.Kind, &m.Tier, &m.Summary, &m.Occurred); err != nil {
+		var m recentCandidate
+		if err := rows.Scan(&m.ID, &m.Scope, &m.Kind, &m.Tier, &m.Summary, &m.Occurred, &m.session, &m.match); err != nil {
 			return out, err
 		}
 		m.Occurred = m.Occurred.Local()
-		if limits[m.Tier] == 0 {
-			continue
-		}
+
 		summary := compactSpace(names.render(m.Summary, m.Scope))
-		key := m.Scope + "\x00" + summary
-		if m.Kind == "impression" {
-			key = "impression:" + key
-		}
-		if summary == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		limits[m.Tier]--
-		m.Summary = briefSummary(summary)
-		if m.Kind == "impression" {
-			out.Impressions = append(out.Impressions, m)
-		} else {
-			out.Recent = append(out.Recent, m)
-		}
+		m.Summary = summary
+		candidates = append(candidates, m)
 	}
+	out = selectContinuity(candidates, seen)
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
@@ -85,4 +73,68 @@ func briefSummary(text string) string {
 		return text
 	}
 	return string(r[:166]) + "〔中略〕" + string(r[len(r)-190:])
+}
+
+type recentCandidate struct {
+	core.BriefMemory
+	session string
+	match   bool
+	round   int
+}
+
+func selectContinuity(candidates []recentCandidate, seen map[string]bool) core.Continuity {
+	var input []recentCandidate
+	for _, m := range candidates {
+		key := m.Scope + "\x00" + m.Summary
+		if m.Kind == "impression" {
+			key = "impression:" + key
+		}
+		if m.Summary == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		input = append(input, m)
+	}
+	var out core.Continuity
+	limits := map[string]int{"hot": 3, "warm": 1, "impression": 2}
+	counts := map[string]int{}
+	for i, m := range input {
+		if m.Tier != "hot" || m.session == "" {
+			continue
+		}
+		session := insight.SessionKey(m.session)
+		input[i].round = counts[session]
+		counts[session]++
+	}
+	slices.SortStableFunc(input, func(a, b recentCandidate) int {
+		if a.Tier != b.Tier {
+			return strings.Compare(a.Tier, b.Tier)
+		}
+		if a.match != b.match {
+			if a.match {
+				return -1
+			}
+			return 1
+		}
+		return a.round - b.round
+	})
+	var moments []insight.Moment
+	for _, m := range input {
+		if limits[m.Tier] == 0 {
+			continue
+		}
+		limits[m.Tier]--
+		if m.Kind != "impression" {
+			stream, _ := QQStream(m.session)
+			moments = append(moments, insight.Moment{Stream: stream, Source: insight.Source{ID: m.ID, Scope: m.Scope, Session: m.session, Text: m.Summary}, At: m.Occurred, Lesson: m.Kind == "lesson"})
+		}
+		m.Summary = briefSummary(m.Summary)
+		if m.Kind == "impression" {
+			out.Impressions = append(out.Impressions, m.BriefMemory)
+		} else {
+			out.Recent = append(out.Recent, m.BriefMemory)
+		}
+	}
+	out.Timeline = insight.Thread(moments)
+	return out
 }

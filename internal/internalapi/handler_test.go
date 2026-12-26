@@ -614,3 +614,19 @@ func TestHookRejectsSupersededAndTentativeContext(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestHookTimelineRequiresAllCurrentEvidence(t *testing.T) {
+	packet := core.RecallPacket{Observations: []core.Observation{{Scope: "project", Summary: "时间线 · 部署 <验证>", EvidenceIDs: []string{"c", "d"}}}}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		packet.ExplicitFacts = append(packet.ExplicitFacts, core.MemoryItem{ID: id, Kind: "episode", Content: "经验" + id, IsLesson: true, HasCorrection: id == "a" || id == "b", ScopeDomain: "project", DisclosureChannel: core.ChannelExplicit})
+	}
+	render := func() string { return RenderEphemeral(FilterPacket(packet, []string{"project"}, true)) }
+	text := render()
+	if strings.Contains(text, "经验a") || strings.Contains(text, "经验b") || !strings.Contains(text, "经验c") || !strings.Contains(text, "部署 &lt;验证&gt;") {
+		t.Fatal(text)
+	}
+	packet.ExplicitFacts[2].HasCorrection = true
+	if text = render(); strings.Contains(text, "时间线") {
+		t.Fatal(text)
+	}
+}

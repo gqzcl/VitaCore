@@ -234,7 +234,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       {packet && <>
         <div className="result-heading"><strong>「{asked}」</strong><WindowLabel range={packet.time_window} /></div>
         {packet.degraded && <p role="status" className="err-box">召回已降级，结果可能不完整。请稍后重试。</p>}
-        <RecallContext packet={packet} />
+        <RecallContext key={reqSeqRef.current} packet={packet} />
         <Observations items={packet.observations} sources={packet.explicit_facts} />
       </>}
       {packet ? (
@@ -333,6 +333,7 @@ export function RecallContext({ packet }: { packet: RecallPacket }) {
   const links = packet.practice_links?.filter(link =>
     [link.from, link.to].every(id => sources.some(item => item.id === id)));
   return <>
+    {(packet.practice_links?.length ?? 0) > (links?.length ?? 0) && <small role="status">部分关联不在当前结果中，已隐藏。</small>}
     {!!links?.length && <section className="evidence-section">
       <h3>记忆关联</h3>
       {links.map(link => <div className="finding" key={link.from + link.relation + link.to}>

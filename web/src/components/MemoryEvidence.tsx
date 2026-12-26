@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { EvidenceTime, MemoryItem, Observation, RecallOptions, SearchRange } from '../api/types';
 import { modesFromOverview, SCOPES } from '../data/model';
@@ -85,13 +86,23 @@ export function TraceLine({ trace }: { trace: NonNullable<MemoryItem['trace']> }
 }
 
 type SourceRef = { id: string };
+export function focusEvidence(id: string, sources: SourceRef[], root: Pick<Document, 'getElementById'> = document) {
+  if (!sources.some(source => source.id === id)) return false;
+  const target = root.getElementById('evidence-' + id);
+  if (!target || !target.isConnected) return false;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'center', behavior: 'auto' });
+  return true;
+}
+
 export function Citations({ ids, sources }: { ids: string[]; sources: SourceRef[] }) {
-  return ids.map((id) => {
+  const [missing, setMissing] = useState('');
+  return <>{[...new Set(ids)].map((id) => {
     const index = sources.findIndex((item) => item.id === id);
-    if (index < 0) return null;
+    if (index < 0) return <small key={id}>依据不在当前结果中</small>;
     return <button type="button" className="cite" key={id} title={id} aria-label={'定位证据 ' + (index + 1)}
-      onClick={() => document.getElementById('evidence-' + id)?.focus()}>[{index + 1}]</button>;
-  });
+      onClick={() => setMissing(focusEvidence(id, sources) ? '' : id)}>[{index + 1}]</button>;
+  })}{missing && ids.includes(missing) && <small role="status">目标已失效，请重新查询</small>}</>;
 }
 
 export function Observations({ items, sources }: { items?: Observation[]; sources?: SourceRef[] }) {
@@ -99,9 +110,9 @@ export function Observations({ items, sources }: { items?: Observation[]; source
   return <section className="evidence-section">
     <h3>跨会话观察 <small>重复出现的模式，不是规则</small></h3>
     {items.map((item, index) => <div key={index} className="finding">
-      <b>{scopeLabel(item.scope_domain)}</b> {item.summary}{' '}
+      <b>{scopeLabel(item.scope_domain)}</b> <span style={{ whiteSpace: 'pre-line' }}>{item.summary}</span>{' '}
       {sources ? <Citations ids={item.evidence_ids} sources={sources} /> :
-        <details><summary>来源对话轮次 · {item.evidence_ids.length}</summary>{item.evidence_ids.map((id) => <div key={id} className="mono">{id}</div>)}</details>}
+        <details><summary>来源记录 · {item.evidence_ids.length}</summary>{item.evidence_ids.map((id) => <div key={id} className="mono">{id}</div>)}</details>}
     </div>)}
   </section>;
 }

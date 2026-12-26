@@ -761,7 +761,8 @@ function ProposalCard(props: {
   const pending = canReview && p.decision === 'pending';
   const applied = !props.rolledBack && (p.decision === 'accepted' || p.decision === 'auto_applied');
   const [showRaw, setShowRaw] = useState(false);
-  const patterns = p.phase === 'rem' ? (p.after_state as { patterns?: Observation[] } | null)?.patterns : undefined;
+  const evidence = p.phase === 'rem' ? p.after_state as { patterns?: Observation[]; timeline?: Observation[] } | null : null;
+  const patterns = [evidence?.timeline, evidence?.patterns].flatMap(group => Array.isArray(group) ? group : []);
   const showPatterns =
     Array.isArray(patterns) &&
     patterns.length > 0 &&

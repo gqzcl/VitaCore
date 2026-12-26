@@ -33,3 +33,23 @@ it('omits stale evidence and dependent observations from the preview', () => {
   expect(tail).not.toMatch(/旧方法|过期观察|explicit_facts/);
   expect(tail).toContain('&lt;手册&gt;');
 });
+
+import { focusEvidence, Citations } from '../components/MemoryEvidence';
+import { vi } from 'vitest';
+
+it('rechecks the current filter and DOM on every evidence jump', () => {
+  const target = { isConnected: true, focus: vi.fn(), scrollIntoView: vi.fn() };
+  const root = { getElementById: vi.fn(() => target as unknown as HTMLElement) };
+  const sources = [{ id: 'a' }];
+  expect(focusEvidence('a', sources, root)).toBe(true);
+  expect(focusEvidence('a', sources, root)).toBe(true);
+  expect(target.scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(focusEvidence('a', [], root)).toBe(false);
+  target.isConnected = false;
+  expect(focusEvidence('a', sources, root)).toBe(false);
+  expect(focusEvidence('a', sources, { getElementById: () => null })).toBe(false);
+  expect(target.focus).toHaveBeenCalledTimes(2);
+  const html = renderToStaticMarkup(<Citations ids={['a', 'a', 'b']} sources={sources} />);
+  expect(html.match(/定位证据/g)).toHaveLength(1);
+  expect(html).toContain('依据不在当前结果中');
+});

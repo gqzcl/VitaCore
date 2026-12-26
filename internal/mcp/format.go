@@ -384,6 +384,9 @@ func writeContinuity(b *strings.Builder, c core.Continuity) {
 		b.WriteString("\n\n近期记忆、印象和试用状态暂不可用。")
 		return
 	}
+	for _, t := range c.Timeline {
+		fmt.Fprintf(b, "\n\n## %s\n依据：%s", t.Summary, strings.Join(t.EvidenceIDs, "、"))
+	}
 	if len(c.Recent) > 0 {
 		b.WriteString("\n\n## 最近的记忆（仅作背景，按需接续）\n\n")
 		for _, m := range c.Recent {

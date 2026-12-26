@@ -28,6 +28,7 @@ type Trial struct {
 }
 
 type Continuity struct {
+	Timeline    []Observation `json:"timeline,omitempty"`
 	Recent      []BriefMemory `json:"recent_memories,omitempty"`
 	Impressions []BriefMemory `json:"impressions,omitempty"`
 	Trials      []Trial       `json:"practice_trials,omitempty"`

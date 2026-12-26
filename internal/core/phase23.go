@@ -261,7 +261,7 @@ type Observation struct {
 func (observation Observation) SupportedBy(items []MemoryItem) bool {
 	seen := make(map[string]bool)
 	for _, item := range items {
-		if item.Kind == "episode" && item.ScopeDomain == observation.Scope && item.ID != "" {
+		if (item.Kind == "episode" || item.Kind == "event") && !item.HasCorrection && item.ScopeDomain == observation.Scope && item.ID != "" {
 			seen[item.ID] = true
 		}
 	}

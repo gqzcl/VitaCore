@@ -573,3 +573,15 @@ func verifyEpisodeQuotes(ep *sqlcgen.MemoryEpisode, byTurn map[uuid.UUID]sqlcgen
 	}
 	return verifiedQuotes(refs, byTurn)
 }
+
+func remTimeline(scope string, quotes []quoteRef, byTurn map[uuid.UUID]sqlcgen.ConversationTurn) []core.Observation {
+	var input []insight.Moment
+	for _, q := range quotes {
+		t, ok := byTurn[q.TurnID]
+		if !ok || !isUserTurn(t) || t.ScopeDomain != scope || t.ErasedAt.Valid || !t.CreatedAt.Valid || !strings.Contains(t.CleanContent, q.Text) {
+			continue
+		}
+		input = append(input, insight.Moment{Stream: streamOf(t.SessionID), Source: insight.Source{ID: q.TurnID.String(), Scope: scope, Session: logicalSessionID(t.SessionID), Text: q.Text}, At: t.CreatedAt.Time})
+	}
+	return insight.Thread(input)
+}

@@ -191,7 +191,7 @@ func TestMemoryDBLessonCorrection(t *testing.T) {
 	}
 	req := core.RecallRequest{QueryText: "蓝月导出", AccessTrack: "mcp", AllowedScopes: scopes}
 	got, err := svc.Recall(ctx, req)
-	if err != nil || len(got.ExplicitFacts) != 2 || got.ExplicitFacts[0].ID != newer.EpisodeID || !got.ExplicitFacts[1].HasCorrection {
+	if err != nil || len(got.ExplicitFacts) != 1 || got.ExplicitFacts[0].ID != newer.EpisodeID {
 		t.Fatal(got, err)
 	}
 	req.Automatic = true

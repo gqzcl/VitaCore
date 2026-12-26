@@ -735,6 +735,7 @@ func stageSynthesizedModels(ctx context.Context, tx pgx.Tx, d stageData, pre pre
 				edgeIDs = []uuid.UUID{}
 			}
 			change := modelChange{
+				Timeline:           remTimeline(scope, draft.Quotes, d.byTurn),
 				TopicSlug:          draft.Slug,
 				Title:              draft.Title,
 				Markdown:           draft.Markdown,

@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
@@ -28,6 +30,10 @@ const summarySelect = `SELECT e.episode_id,e.scope_domain,e.thematic_scope,e.sum
  AND e.trust_state IN ('verified','corroborated') AND e.lifecycle_state='active'
  AND e.disclosure_channel='explicit' AND e.mention_policy='proactive_ok'
  AND e.source_trust_tier IN ('user_explicit','user_implicit','assistant_derived')
+ AND e.thematic_scope<>'impression'
+ AND NOT EXISTS(SELECT FROM memory_links l JOIN memory_episodes n ON n.tenant_id=l.tenant_id AND n.episode_id=l.from_id
+ WHERE l.tenant_id=e.tenant_id AND l.to_id=e.episode_id AND l.relation='corrects' AND n.scope_domain=e.scope_domain
+ AND n.lifecycle_state='active' AND n.trust_state IN ('verified','corroborated') AND n.mention_policy='proactive_ok' AND n.disclosure_channel='explicit')
  AND length(trim(e.summary_text)) BETWEEN 24 AND 3500
  AND NOT EXISTS(SELECT 1 FROM forgotten_sessions f WHERE f.tenant_id=e.tenant_id AND f.session_id=e.source_session_id)
  AND NOT EXISTS(SELECT 1 FROM conversation_turns t WHERE t.tenant_id=e.tenant_id
@@ -39,10 +45,12 @@ const summarySelect = `SELECT e.episode_id,e.scope_domain,e.thematic_scope,e.sum
 
 func summaryDraft(rows []summaryRow) modelChange {
 	var content strings.Builder
+	var moments []insight.Moment
 	var ids []uuid.UUID
 	var sessions []string
 	hash := sha256.New()
 	for _, r := range rows {
+		moments = append(moments, insight.Moment{Stream: streamOf(r.Session), Source: insight.Source{Scope: r.Scope, Session: logicalSessionID(r.Session), ID: r.ID.String(), Text: r.Body}, At: r.At.In(time.Local), Lesson: r.Theme == "lesson"})
 		ids = append(ids, r.ID)
 		sessions = append(sessions, r.Session)
 		fmt.Fprintf(hash, "%s\x00%s\x00%s\x00%s\x00%d\x00%s\x00", r.ID, r.Scope, r.Session, r.Theme, r.At.UnixMicro(), r.Body)
@@ -51,7 +59,7 @@ func summaryDraft(rows []summaryRow) modelChange {
 	digest := fmt.Sprintf("%x", hash.Sum(nil))
 	title := "经历回顾 · " + rows[0].At.In(time.Local).Format("2006-01-02")
 	sessions, _ = normalizeLineage(sessions, nil)
-	return modelChange{TopicSlug: "summary-" + digest[:24], Title: title, Markdown: "# " + title + "\n\n按发生日期整理的库内摘要，非原话。先后顺序不代表因果。\n\n" + content.String(), Evidence: evidence{Scope: rows[0].Scope, Episodes: ids, SummaryDigest: digest}, EvidenceSessionIDs: sessions, EdgeIDs: []uuid.UUID{}, EvidenceCount: int32(len(ids))}
+	return modelChange{Timeline: insight.Thread(moments), TopicSlug: "summary-" + digest[:24], Title: title, Markdown: "# " + title + "\n\n按发生日期整理的库内摘要，非原话。先后顺序不代表因果。\n\n" + content.String(), Evidence: evidence{Scope: rows[0].Scope, Episodes: ids, SummaryDigest: digest}, EvidenceSessionIDs: sessions, EdgeIDs: []uuid.UUID{}, EvidenceCount: int32(len(ids))}
 }
 
 func stageSummaries(ctx context.Context, tx pgx.Tx, run sqlcgen.DreamRun) ([]proposal, error) {
@@ -72,13 +80,8 @@ func stageSummaries(ctx context.Context, tx pgx.Tx, run sqlcgen.DreamRun) ([]pro
 		return nil, err
 	}
 	var result []proposal
-	for len(entries) > 0 {
-		n := 1
-		for n < len(entries) && n < 8 && entries[n].Scope == entries[0].Scope && streamOf(entries[n].Session) == streamOf(entries[0].Session) && entries[n].At.In(time.Local).Format(time.DateOnly) == entries[0].At.In(time.Local).Format(time.DateOnly) {
-			n++
-		}
-		change := summaryDraft(entries[:n])
-		entries = entries[n:]
+	for _, group := range summaryGroups(entries) {
+		change := summaryDraft(group)
 		result = append(result, proposal{phase: "rem", action: "upsert_mental_model", risk: "high_review", target: rowKey{Table: modelsTable, Scope: change.Evidence.Scope, Slug: change.TopicSlug}, after: change})
 	}
 	return result, nil
@@ -101,8 +104,33 @@ func checkSummaries(ctx context.Context, tx pgx.Tx, tenant string, m modelChange
 		return errors.New("summary no longer available")
 	}
 	current := summaryDraft(entries)
+	if len(m.Timeline) > 0 && !reflect.DeepEqual(m.Timeline, current.Timeline) {
+		return errors.New("timeline changed since review")
+	}
 	if m.Evidence.SummaryDigest != current.Evidence.SummaryDigest || m.Title != current.Title || m.TopicSlug != current.TopicSlug || m.Markdown != current.Markdown || m.Pinned || len(m.EdgeIDs) > 0 || len(m.Evidence.Turns) > 0 || len(m.Evidence.Quotes) > 0 || !slices.Equal(m.EvidenceSessionIDs, current.EvidenceSessionIDs) {
 		return errors.New("summary changed since review")
 	}
 	return nil
+}
+
+// One assignment per source. Keep unrelated material in the existing
+// day buckets. Named tasks can cross midnight within the REM window.
+func summaryGroups(entries []summaryRow) [][]summaryRow {
+	type bucket struct{ scope, stream, topic, day string }
+	groups := [][]summaryRow{}
+	indexes := map[bucket]int{}
+	for _, r := range entries {
+		k := bucket{scope: r.Scope, stream: streamOf(r.Session), topic: insight.TaskKey(r.Body)}
+		if k.topic == "" {
+			k.day = r.At.In(time.Local).Format(time.DateOnly)
+		}
+		i, ok := indexes[k]
+		if !ok || len(groups[i]) == 8 {
+			i = len(groups)
+			indexes[k] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], r)
+	}
+	return groups
 }

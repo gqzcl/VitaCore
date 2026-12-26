@@ -113,3 +113,11 @@ func TestRecallReferencesOnlyVisibleEvidence(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestResumeBootstrapTimeline(t *testing.T) {
+	result := core.BootstrapSessionResult{Continuity: core.Continuity{Timeline: []core.Observation{{Summary: "时间线 · 前端\n结果 · 仍待复测", EvidenceIDs: []string{"a", "b"}}}}}
+	text := formatBootstrapText(result, true, nil)
+	if !strings.Contains(text, "仍待复测") || !strings.Contains(text, "a、b") || strings.Contains(formatBootstrapText(result, false, nil), "复测") {
+		t.Fatal(text)
+	}
+}

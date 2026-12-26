@@ -23,6 +23,7 @@ type observation struct {
 }
 
 type modelChange struct {
+	Timeline           []core.Observation `json:"timeline,omitempty"`
 	Patterns           []core.Observation `json:"patterns,omitempty"`
 	TopicSlug          string             `json:"topic_slug"`
 	Title              string             `json:"title"`
@@ -370,6 +371,7 @@ func stageModel(ctx context.Context, tx pgx.Tx, d stageData, key topicKey, ev ev
 	slug := topicPrefix(key.stream) + strings.ReplaceAll(key.theme, " ", "-")
 	change := modelChange{TopicSlug: slug, Title: key.theme, EdgeIDs: []uuid.UUID{}, Evidence: ev}
 	var draft strings.Builder
+	change.Timeline = remTimeline(key.scope, ev.Quotes, d.byTurn)
 	change.Patterns = observeModelPatterns(key.scope, ev.Quotes, d.byTurn)
 	fmt.Fprintf(&draft, "# %s\n\n## Observations\n", change.Title)
 	for _, pattern := range change.Patterns {

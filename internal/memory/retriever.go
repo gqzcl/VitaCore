@@ -97,6 +97,9 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 	if !req.TimeWindow.Valid() || (req.TimeWindow != nil && req.AsOfTime != nil) {
 		return core.RecallPacket{}, errors.New("invalid recall time window")
 	}
+	if eventQuestion.MatchString(query) {
+		query = projectAliases.ReplaceAllString(query, "VitaCore")
+	}
 	query, req.TimeWindow = resolveRecallTime(query, req, start)
 	req.QueryText = query
 	configured := string(LexicalFTSSimpleTrgm)
@@ -117,6 +120,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 	var pinned []sqlcgen.ListPinnedMentalModelsRow
 	var relevant []sqlcgen.SearchRelevantMentalModelsRow
 	var rules []sqlcgen.SearchActiveRulesLexicalRow
+	resolved := map[string]bool{}
 	run := func(q *sqlcgen.Queries, tx pgx.Tx) error {
 		rows, warnings, pinned, relevant, rules = nil, nil, nil, nil, nil
 		params := sqlcgen.HybridRecallParams{
@@ -145,6 +149,11 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 		}
 		rows, err = q.HybridRecall(ctx, params)
 		if err != nil || params.Overview {
+			return err
+		}
+		clear(resolved)
+		rows, err = resolveCorrections(ctx, tx, req, rows, resolved)
+		if err != nil {
 			return err
 		}
 		if req.IncludeGraveyard {
@@ -212,7 +221,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 	if req.Automatic && query != "" {
 		// Nearest-neighbour search returns a top-k even for unrelated prompts.
 		// Automatic context is deliberately narrower than an explicit MCP search.
-		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return !queryMentionsItem(query, item.Content) })
+		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return !resolved[item.ID] && !queryMentionsItem(query, item.Content) })
 		relevant = slices.DeleteFunc(relevant, func(row sqlcgen.SearchRelevantMentalModelsRow) bool { return !queryMentionsItem(query, row.Title) })
 	}
 	if req.TimeWindow != nil || query != "" {
@@ -276,7 +285,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 		packet.OmittedDiagnostics["archives_unavailable"] = 1
 	}
 	r.attachPracticeLinks(ctx, req, &packet)
-	observeRecall(&packet, rows, req.BudgetTokens)
+	observeRecall(&packet, rows, origins, req.BudgetTokens)
 	if ctx.Err() != nil {
 		return degraded()
 	}
@@ -376,7 +385,7 @@ func (r *PGTRetriever) LatestRecallTelemetry(ctx context.Context, tenantID strin
 	return out
 }
 
-func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, budget int) {
+func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, origins map[string]string, budget int) {
 	if len(packet.ExplicitFacts) < 2 {
 		return
 	}
@@ -390,12 +399,25 @@ func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, bu
 		}
 	}
 	var sources []insight.Source
-	for _, item := range packet.ExplicitFacts {
-		if session := sessions[item.ID]; session != "" && item.Kind == "episode" && !item.HasCorrection {
-			sources = append(sources, insight.Source{ID: item.ID, Session: session, Scope: item.ScopeDomain, Text: item.Content})
+	var moments []insight.Moment
+	times := map[string]time.Time{}
+	for _, r := range rows {
+		if r.TimeStart.Valid {
+			times[r.ItemID.String()] = r.TimeStart.Time
 		}
 	}
-	for _, pattern := range insight.Observe(sources) {
+	for _, item := range packet.ExplicitFacts {
+		if item.Kind == "event" && item.OccurredAt != nil && !item.HasCorrection {
+			stream, _ := QQStream(origins[item.ID])
+			moments = append(moments, insight.Moment{Stream: stream, Source: insight.Source{ID: item.ID, Session: origins[item.ID], Scope: item.ScopeDomain, Text: item.Content}, At: *item.OccurredAt})
+		}
+		if session := sessions[item.ID]; session != "" && item.Kind == "episode" && !item.HasCorrection {
+			sources = append(sources, insight.Source{ID: item.ID, Session: session, Scope: item.ScopeDomain, Text: item.Content})
+			stream, _ := QQStream(session)
+			moments = append(moments, insight.Moment{Stream: stream, Source: sources[len(sources)-1], At: times[item.ID], Lesson: item.IsLesson})
+		}
+	}
+	for _, pattern := range append(insight.Thread(moments), insight.Observe(sources)...) {
 		cost := core.EstimateTokens(pattern.Summary)
 		if packet.IncludedTokens+cost > min(budget, 1800) {
 			packet.OmittedDiagnostics["observations"]++
@@ -616,6 +638,24 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		if topic.requireQualifier {
 			required = regexp.MustCompile(topic.qualifier)
 		}
+		if topic.qualifier != "" && !topic.requireQualifier {
+			preferred := regexp.MustCompile(topic.qualifier)
+			priority := func(item core.MemoryItem) bool {
+				text := strings.ToLower(item.Content)
+				return (item.Kind == "event" || item.Kind == "episode") && (item.ScopeDomain == "project" || item.ScopeDomain == "work") && re.MatchString(text) && preferred.MatchString(text)
+			}
+			items = slices.Clone(items)
+			slices.SortStableFunc(items, func(a, b core.MemoryItem) int {
+				x, y := priority(a), priority(b)
+				if x == y {
+					return 0
+				}
+				if x {
+					return -1
+				}
+				return 1
+			})
+		}
 		for _, item := range items {
 			if item.Kind != "event" || (item.ScopeDomain != "work" && item.ScopeDomain != "project") {
 				continue
@@ -672,7 +712,9 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 // mention check and time/scope filters. Only literal alphanumerics and spaces
 // enter the PostgreSQL pattern.
 var (
-	eventQuestion   = regexp.MustCompile(`上次|上回|当时|那次|后来|进展|做到哪|发生了什么|怎么解决|复盘`)
+	projectAliases  = regexp.MustCompile(`(?i)\b(?:vita[ _-]?core|pavo)\b`)
+	projectFeature  = regexp.MustCompile(`前端|召回|时间线|授权|签名|发布|构建|登录`)
+	eventQuestion   = regexp.MustCompile(`怎么改|如何改|前端|进度|上次|上回|当时|那次|后来|进展|做到哪|发生了什么|怎么解决|复盘`)
 	latinPhrase     = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)+\b`)
 	latinTerm       = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]{2,63}\b`)
 	eventIdentifier = regexp.MustCompile(`[a-z][A-Z]|[A-Z]{2}|[a-zA-Z][0-9]`)
@@ -705,7 +747,7 @@ func matchesProjectName(name, content string) bool {
 }
 
 func namedEventTopic(req core.RecallRequest) eventTopic {
-	query := strings.TrimSpace(req.QueryText)
+	query := projectAliases.ReplaceAllString(strings.TrimSpace(req.QueryText), "VitaCore")
 	if len(query) > 512 {
 		return eventTopic{}
 	}
@@ -719,7 +761,11 @@ func namedEventTopic(req core.RecallRequest) eventTopic {
 	if phrase == "" && req.TimeWindow == nil && req.AsOfTime == nil && eventQuestion.MatchString(query) {
 		for _, name := range latinTerm.FindAllString(query, -1) {
 			if len(name) >= 5 && eventIdentifier.MatchString(name) {
-				return eventTopic{phrase: "(^|[^a-z0-9_-])" + strings.ToLower(name) + "([^a-z0-9_:-]|$)"}
+				pattern := strings.ToLower(name)
+				if pattern == "vitacore" {
+					pattern = "(vita[ _-]?core|pavo)"
+				}
+				return eventTopic{phrase: "(^|[^a-z0-9_-])" + pattern + "([^a-z0-9_:-]|$)", qualifier: projectFeature.FindString(query)}
 			}
 		}
 	}
@@ -767,6 +813,10 @@ func namedEventTopic(req core.RecallRequest) eventTopic {
 // Match complete lexical terms so substrings of unrelated Latin words cannot
 // open the explicit channel. Han text typically has no word separators.
 func queryMentionsItem(query, content string) bool {
+	if eventQuestion.MatchString(query) {
+		query = projectAliases.ReplaceAllString(query, "VitaCore")
+		content = projectAliases.ReplaceAllString(content, "VitaCore")
+	}
 	words := func(text string) []string {
 		return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsNumber(r)

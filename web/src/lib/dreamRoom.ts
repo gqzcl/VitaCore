@@ -256,8 +256,9 @@ export function summarizeProposalEvidence(p: DreamProposalView): ProposalEvidenc
   }
   // Synthesized quotes may carry a zero UUID when no single turn is linked.
   turnIds.delete('00000000-0000-0000-0000-000000000000');
-  if (Array.isArray(afterObj?.patterns)) {
-    for (const pattern of afterObj.patterns) {
+  for (const group of [afterObj?.patterns, afterObj?.timeline]) {
+    if (!Array.isArray(group)) continue;
+    for (const pattern of group) {
       for (const id of stringList(asRecord(pattern)?.evidence_ids)) {
         turnIds.add(id);
       }
