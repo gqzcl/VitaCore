@@ -172,7 +172,7 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. maintenance_status, dream_list_pending, dream_inspect, mask_list_lessons. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
+		readTool:   "vitacore_guide(action) for params. code_search {project,pattern}, code_read {project,ranges:[{path,start,end}]}, code_graph {project,op,symbol}, project_context {project,query}. Timeline: anchor_id. Graph: entity. maintenance_status, dream_list_pending, dream_inspect, mask_list_lessons.",
 		writeTool:  "Guide first. KB: expected_version or append. Links, habits, reflect_synthesis (read_only), vault_request (no secrets).",
 		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
 	} {
@@ -209,6 +209,9 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 	}
 	schema := s.agent.validators[in.Action].Schema()
 	if len(in.Params) > 0 {
+		if _, ok := sourceHelp[in.Action]; ok {
+			in.Params = s.sourceParams(in.Action, in.Params)
+		}
 		if err := s.checkParams(in.Action, in.Params); err != nil {
 			return nil, nil, err
 		}

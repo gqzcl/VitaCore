@@ -253,3 +253,9 @@ vitacore_manage({"action":"mask_review_lesson","params":{"id":"ID_B","status":"r
 每条只选一个结果。来源变更、原文照搬或重复裁决都会失败，请复查列表。
 
 [每日委托](DREAM_TASKS.md)使用独立的 dream_task_claim 和 dream_task_submit。用 daily 选择每日材料，手动任务用任务编号。仅运行定时 REM 时跳过会话预加载和对话回写。每次只认领一次，按序用 ref 引用整条材料（6–300 字）或摘录连续原文，收到 staged 即停。
+
+### 网页端源码查询
+
+在 Gemini 的输入框输入 @ 并从列表选择 Vitacore Pavo，确认应用标签出现后再提问。开发者模式的 Tool schemas 可同步工具列表，Event log 可查看本次实际调用。只看到工具列表不足以确认读到了源码。
+
+通过 vitacore_read 查询时，服务只发布一个源码项目即可省略 project。多个项目请明确指定。project_context 只传项目名时返回主干版本和用法，不召回历史。code_search 支持 query 作为 pattern 的别名，二者不要混用。code_read 只读一段可直接传 path、start、end，多段用 ranges。vitacore_guide 的参数预检也接受这些写法。完整目录直接调用时仍使用各工具声明的标准参数。

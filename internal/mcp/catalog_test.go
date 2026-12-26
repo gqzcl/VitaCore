@@ -327,3 +327,38 @@ func TestAgentDreamReview(t *testing.T) {
 	expectToolError(t, ctx, session, manageTool, map[string]any{"action": "dream_decide", "params": map[string]any{"dream_run_id": "run-2", "action": "partial_accept"}}, "exclude_proposal_ids")
 	expectToolError(t, ctx, session, manageTool, map[string]any{"action": "dream_decide", "params": map[string]any{"dream_run_id": "run-2", "action": "accept", "tenant_id": "other"}}, "tenant_id")
 }
+
+func TestCompactSourceClientInputs(t *testing.T) {
+	deps, _, _ := testDependencies(core.TrustAssistantDerived)
+	deps.Config.SourceProject = "VitaCore"
+	s := NewServer(deps)
+	ctx, session := connectStatelessMCP(t, deps)
+	for _, tc := range []struct{ action, raw string }{
+		{"project_context", `{"project":"VitaCore"}`},
+		{"code_search", `{"query":"RejectDream"}`},
+		{"code_search", `{"query":"dream_decide"}`},
+		{"code_read", `{"path":"internal/dream/review.go","start":169,"end":203}`},
+	} {
+		out := callTool[struct{ Checked bool }](t, ctx, session, guideTool, map[string]any{"action": tc.action, "params": json.RawMessage(tc.raw)})
+		if !out.Checked {
+			t.Fatal(tc)
+		}
+		p := s.sourceParams(tc.action, json.RawMessage(tc.raw))
+		if !strings.Contains(string(p), `"project":"VitaCore"`) || s.checkParams(tc.action, p) != nil {
+			t.Fatal(string(p))
+		}
+	}
+	for _, raw := range []string{`{"pattern":"x","query":"y"}`, `{"query":"x","argv":["y"]}`, `{"query":"x","extra":true}`} {
+		if s.checkParams("code_search", s.sourceParams("code_search", json.RawMessage(raw))) == nil {
+			t.Fatal(raw)
+		}
+	}
+	deps.Config.SourceProject = "A,B"
+	multi := NewServer(deps)
+	if multi.checkParams("code_search", multi.sourceParams("code_search", json.RawMessage(`{"query":"x"}`))) == nil {
+		t.Fatal("ambiguous project")
+	}
+	if got := string(s.sourceParams("code_search", json.RawMessage(`{"project":"Other","query":"x"}`))); !strings.Contains(got, `"Other"`) {
+		t.Fatal(got)
+	}
+}

@@ -119,7 +119,14 @@ func (s *Server) dispatch(ctx context.Context, req *mcp.CallToolRequest, next mc
 		}
 		return toolFailure(fmt.Errorf("action unavailable through %s. For %s use %s with action and params", req.Params.Name, in.Action, spec.route)), nil
 	}
+	_, sourceAction := sourceHelp[in.Action]
+	if sourceAction {
+		in.Params = s.sourceParams(in.Action, in.Params)
+	}
 	if err := s.checkParams(in.Action, in.Params); err != nil {
+		if sourceAction {
+			err = fmt.Errorf(`Use vitacore_read. Replace example values in {"action":%q,"params":%s}. %w`, in.Action, spec.example, err)
+		}
 		return toolFailure(err), nil
 	}
 	inner, params := *req, *req.Params
