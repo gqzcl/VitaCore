@@ -92,6 +92,9 @@ export function focusEvidence(id: string, sources: SourceRef[], root: Pick<Docum
   if (!target || !target.isConnected) return false;
   target.focus({ preventScroll: true });
   target.scrollIntoView({ block: 'center', behavior: 'auto' });
+  if (typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    target.animate?.([{ boxShadow: '0 0 0 5px var(--accent)' }, { boxShadow: 'none' }], { duration: 900 });
+  }
   return true;
 }
 
@@ -105,14 +108,51 @@ export function Citations({ ids, sources }: { ids: string[]; sources: SourceRef[
   })}{missing && ids.includes(missing) && <small role="status">目标已失效，请重新查询</small>}</>;
 }
 
+function Timeline({ item, sources }: { item: Observation; sources?: SourceRef[] }) {
+  const steps = item.steps ?? [];
+  const preview = steps.filter(step => step.label === '结果' || step.label === '后续');
+  return <details className="thread-card">
+    <summary>
+      <strong>{item.topic?.trim() || '跨会话时间线'}</strong>
+      <small>{scopeLabel(item.scope_domain)} · {steps.length} 条记录</small>
+      <span className="thread-action" aria-hidden="true" />
+      {preview.map(step => <span key={step.label} className="thread-preview">{step.label} · {step.text}</span>)}
+    </summary>
+    {(item.basis || item.confidence) ? <p className="thread-basis">
+      {item.basis && <span>归组依据 · {item.basis}</span>}
+      {!!item.confidence && <span title="规则匹配分，并非统计概率">置信度 {item.confidence}/100</span>}
+    </p> : null}
+    <ol>
+      {steps.map((step, i) => <li key={i} data-facet={step.label}>
+        <time>{step.date}</time><b>{step.label}</b>
+        <span>{step.text}{' '}{sources ?
+          <Citations ids={[step.evidence_id]} sources={sources} /> :
+          <small>[{item.evidence_ids.indexOf(step.evidence_id) + 1}]</small>}</span>
+      </li>)}
+    </ol>
+    {!sources && <details><summary>来源记录 · {item.evidence_ids.length}</summary>
+      {item.evidence_ids.map((id, i) => <div key={id} className="mono">[{i + 1}] {id}</div>)}</details>}
+  </details>;
+}
+
 export function Observations({ items, sources }: { items?: Observation[]; sources?: SourceRef[] }) {
-  if (!items?.length) return null;
+  const visible = items?.flatMap(item => {
+    if (!item.steps) return item.summary?.trim() ? [item] : [];
+    if (!Array.isArray(item.steps) || !Array.isArray(item.evidence_ids) ||
+        (sources && !item.evidence_ids.every(id => sources.some(s => s.id === id)))) return [];
+    const steps = item.steps.filter(step => typeof step?.text === 'string' && step.text.trim() &&
+      typeof step.label === 'string' && step.label.trim() && typeof step.date === 'string' && item.evidence_ids.includes(step.evidence_id));
+    return steps.length ? [{ ...item, steps }] : [];
+  });
+  if (!visible?.length) return null;
   return <section className="evidence-section">
-    <h3>跨会话观察 <small>重复出现的模式，不是规则</small></h3>
-    {items.map((item, index) => <div key={index} className="finding">
-      <b>{scopeLabel(item.scope_domain)}</b> <span style={{ whiteSpace: 'pre-line' }}>{item.summary}</span>{' '}
-      {sources ? <Citations ids={item.evidence_ids} sources={sources} /> :
-        <details><summary>来源记录 · {item.evidence_ids.length}</summary>{item.evidence_ids.map((id) => <div key={id} className="mono">{id}</div>)}</details>}
-    </div>)}
+    <h3>跨会话观察 <small>仅供参考</small></h3>
+    {visible.map((item, index) => item.steps ?
+      <Timeline key={item.evidence_ids.join('/')} item={item} sources={sources} /> :
+      <div key={index} className="finding">
+        <b>{scopeLabel(item.scope_domain)}</b> <span style={{ whiteSpace: 'pre-line' }}>{item.summary}</span>{' '}
+        {sources ? <Citations ids={item.evidence_ids} sources={sources} /> :
+          !!item.evidence_ids.length && <details><summary>来源记录 · {item.evidence_ids.length}</summary>{item.evidence_ids.map((id) => <div key={id} className="mono">{id}</div>)}</details>}
+      </div>)}
   </section>;
 }

@@ -418,6 +418,10 @@ func observeRecall(packet *core.RecallPacket, rows []sqlcgen.HybridRecallRow, or
 		}
 	}
 	for _, pattern := range append(insight.Thread(moments), insight.Observe(sources)...) {
+		available := min(budget, 1800) - packet.IncludedTokens
+		if len(pattern.Steps) > 0 && core.EstimateTokens(pattern.Summary) > available {
+			pattern = insight.CompactThread(pattern)
+		}
 		cost := core.EstimateTokens(pattern.Summary)
 		if packet.IncludedTokens+cost > min(budget, 1800) {
 			packet.OmittedDiagnostics["observations"]++
@@ -629,6 +633,13 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 		pack(core.MemoryItem{ID: rule.RuleID.String(), Kind: "rule", ScopeDomain: rule.ScopeDomain,
 			Content:           strings.Join([]string{rule.Title, rule.TriggerCondition, rule.GuidanceBody}, "\n"),
 			DisclosureChannel: core.ChannelExplicit, MentionPolicy: "proactive_ok", Score: rule.Similarity})
+	}
+	// On tight progress requests reserve the result and the open work
+	// before a long account of earlier attempts consumes both channels.
+	if req.TimeWindow == nil && req.AsOfTime == nil && budget <= 720 {
+		for _, item := range progressItems(req.QueryText, items, scopes, explicitBudget) {
+			pack(item)
+		}
 	}
 	// Reserve one slot for a named project experience before generally
 	// related memories can exhaust the budget. Leave historical order intact.

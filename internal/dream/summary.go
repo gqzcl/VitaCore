@@ -113,24 +113,19 @@ func checkSummaries(ctx context.Context, tx pgx.Tx, tenant string, m modelChange
 	return nil
 }
 
-// One assignment per source. Keep unrelated material in the existing
-// day buckets. Named tasks can cross midnight within the REM window.
+// Never combine unrelated records merely because they share a date.
 func summaryGroups(entries []summaryRow) [][]summaryRow {
-	type bucket struct{ scope, stream, topic, day string }
-	groups := [][]summaryRow{}
-	indexes := map[bucket]int{}
-	for _, r := range entries {
-		k := bucket{scope: r.Scope, stream: streamOf(r.Session), topic: insight.TaskKey(r.Body)}
-		if k.topic == "" {
-			k.day = r.At.In(time.Local).Format(time.DateOnly)
+	moments := make([]insight.Moment, len(entries))
+	for i, r := range entries {
+		moments[i] = insight.Moment{Source: insight.Source{Scope: r.Scope, Text: r.Body}, Stream: streamOf(r.Session), At: r.At}
+	}
+	var groups [][]summaryRow
+	for _, cluster := range insight.Clusters(moments, 8) {
+		var group []summaryRow
+		for _, i := range cluster.Indices {
+			group = append(group, entries[i])
 		}
-		i, ok := indexes[k]
-		if !ok || len(groups[i]) == 8 {
-			i = len(groups)
-			indexes[k] = i
-			groups = append(groups, nil)
-		}
-		groups[i] = append(groups[i], r)
+		groups = append(groups, group)
 	}
 	return groups
 }

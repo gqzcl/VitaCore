@@ -72,6 +72,26 @@ func briefSummary(text string) string {
 	if len(r) <= 360 {
 		return text
 	}
+	// Keep short, complete outcome/follow-up sentences even when a long
+	// log follows them. Never splice two fragments into one assertion.
+	var middle []string
+	room := 112
+	for _, line := range strings.Split(text, "。") {
+		if !resultCue.MatchString(line) && !nextCue.MatchString(line) {
+			continue
+		}
+		if strings.Contains(string(r[:112]), line) || strings.Contains(string(r[len(r)-124:]), line) {
+			continue
+		}
+		cost := len([]rune(line)) + 1
+		if cost <= room {
+			middle = append(middle, line)
+			room -= cost
+		}
+	}
+	if len(middle) > 0 {
+		return string(r[:112]) + "〔中略〕" + strings.Join(middle, "。") + "。〔中略〕" + string(r[len(r)-124:])
+	}
 	return string(r[:166]) + "〔中略〕" + string(r[len(r)-190:])
 }
 

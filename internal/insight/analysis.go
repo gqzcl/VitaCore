@@ -258,6 +258,8 @@ type support struct {
 	contexts []string
 }
 
+var taskHeading = regexp.MustCompile(`(?i)^[a-z][a-z0-9_-]*[一-龥]{2,8}\s*#\d+$`)
+
 func Observe(sources []Source) []core.Observation {
 	groups := make(map[pattern]*support)
 	var order []pattern
@@ -268,7 +270,7 @@ func Observe(sources []Source) []core.Observation {
 		session := SessionKey(source.Session)
 		for _, sentence := range unquotedSentences(source.Text) {
 			sentence = strings.TrimSpace(sentence)
-			if uncertain.MatchString(sentence) || utf8.RuneCountInString(sentence) > 160 || utf8.RuneCountInString(sentence) < 4 {
+			if taskHeading.MatchString(sentence) || uncertain.MatchString(sentence) || utf8.RuneCountInString(sentence) > 160 || utf8.RuneCountInString(sentence) < 4 {
 				continue
 			}
 			kind, label, context := "重复表述", sentence, ""

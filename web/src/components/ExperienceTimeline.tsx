@@ -9,7 +9,7 @@ import type {
   TimelineOrder,
 } from '../api/types';
 import { modesFromOverview, SCOPES } from '../data/model';
-import { mergeTimelineLinks, mergeTimelineNodes, visibleTimelineLinks } from '../lib/timeline';
+import { correctionChains, mergeTimelineLinks, mergeTimelineNodes, visibleTimelineLinks } from '../lib/timeline';
 import './ExperienceTimeline.css';
 import { EventPerson } from './ParticipantSettings';
 
@@ -163,6 +163,7 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const visibleLinks = useMemo(() => visibleTimelineLinks(links, nodeMap), [links, nodeMap]);
 
+  const chains = useMemo(() => correctionChains(visibleLinks), [visibleLinks]);
   if (hidden || ctx.tenantOverride) return null;
 
   const anchor = anchorId ? nodeMap.get(anchorId) : undefined;
@@ -330,6 +331,14 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
           <div className="exp-links-h">
             关联边（{visibleLinks.length}）<small>关联不等于因果</small>
           </div>
+          {chains.map(chain => <details key={chain.join('/')} className="correction-chain">
+            <summary>修正顺序 · {chain.length} 条可见记录</summary>
+            <ol>{chain.map((id, i) => <li key={id}>
+              <button type="button" aria-pressed={anchorId === id} onClick={() => pickNode(id)}>
+                <b>{i === chain.length - 1 ? '当前可见末端' : '已修正'}</b> {shortNode(id)}
+              </button>
+            </li>)}</ol>
+          </details>)}
           {!visibleLinks.length ? (
             <p className="exp-tl-empty">
               {anchorId ? '该节点暂无可见关联边。' : '当前已加载节点间暂无关联边，点击左侧节点可查看完整两跳关系。'}

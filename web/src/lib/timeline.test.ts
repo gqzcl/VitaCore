@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineLink, TimelineNode } from '../api/types';
-import { mergeTimelineLinks, mergeTimelineNodes, visibleTimelineLinks } from './timeline';
+import { correctionChains, mergeTimelineLinks, mergeTimelineNodes, visibleTimelineLinks } from './timeline';
 
 const node = (id: string, summary = id): TimelineNode => ({
   id,
@@ -41,4 +41,13 @@ describe('timeline helpers', () => {
     ];
     expect(visibleTimelineLinks(links, map)).toEqual([{ from: 'a', to: 'b', relation: 'related' }]);
   });
+});
+
+it('orders visible corrections and never guesses through branches or cycles', () => {
+  const link = (from: string, to: string): TimelineLink => ({ from, to, relation: 'corrects' });
+  const links = [link('C', 'B'), link('B', 'A')];
+  expect(correctionChains(links)).toEqual([['A', 'B', 'C']]);
+  expect(correctionChains([...links, link('D', 'B')])).toEqual([]);
+  expect(correctionChains([...links, link('A', 'C')])).toEqual([]);
+  expect(correctionChains(links.slice(1))).toEqual([]);
 });

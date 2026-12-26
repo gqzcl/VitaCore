@@ -271,3 +271,5 @@ vitacore_manage({"action":"mask_review_lesson","params":{"id":"ID_B","status":"r
 `bootstrap_session` 的 `timeline` 和 `recall_memory` 的 `observations` 可以包含“时间线”条目。摘要列出有证据的背景、经过、结果、经验、后续，`evidence_ids` 指向当前来源。回顾历史时按记录日期阅读，某次的“后续”不等于今天的待办。原始经历可用 `memory_timeline` 查阅。
 
 “上次VitaCore做到哪”“vitacore前端怎么改的”可以直接询问。识别 VitaCore、Vita Core、Vita-Core 和 pavo 的变体，优先匹配同项目同功能的工作或项目经历。相似名称不等于同一项目。需要明确区分相近工作时，在摘要写入“事项：具体名称。”并在后续记录沿用该名称。
+
+时间线可附带 topic、basis、confidence 和 steps。分数表示归组规则强度，不能当成事实可信度。每步的 evidence_id 指向本次可见来源。若预算紧张，优先读结论与后续，未展示的经过可按需再查。缺项不代表没有发生。

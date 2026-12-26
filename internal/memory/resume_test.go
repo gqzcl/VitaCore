@@ -29,7 +29,7 @@ func TestProjectQuestionVariants(t *testing.T) {
 func TestRecentThreadDiversity(t *testing.T) {
 	c := []recentCandidate{}
 	for i, session := range []string{"one", "one", "one", "two", "three"} {
-		text := "VitaCore前端遇到问题。" + strings.Repeat("测试日志", 120) + "结论仍需复测。"
+		text := "VitaCore前端分页遇到问题。" + strings.Repeat("测试日志", 120) + "结论仍需复测。"
 		if i > 2 {
 			text = "VitaCore前端调整了分页。下一步部署。"
 		}
@@ -78,8 +78,8 @@ func TestResumeEventAndLesson(t *testing.T) {
 	later := now.Add(time.Hour)
 	a, b := uuid.New(), uuid.New()
 	packet := core.RecallPacket{ExplicitFacts: []core.MemoryItem{
-		{ID: a.String(), Kind: "event", ScopeDomain: "project", Content: "VitaCore前端遇到超时。排查接口。", OccurredAt: &now},
-		{ID: b.String(), Kind: "episode", ScopeDomain: "project", Content: "VitaCore前端测试通过。后续部署。", OccurredAt: &later},
+		{ID: a.String(), Kind: "event", ScopeDomain: "project", Content: "VitaCore前端分页遇到超时。排查接口。", OccurredAt: &now},
+		{ID: b.String(), Kind: "episode", ScopeDomain: "project", Content: "VitaCore前端分页测试通过。后续部署。", OccurredAt: &later},
 	}}
 	rows := []sqlcgen.HybridRecallRow{{ItemID: b, ItemKind: "episode", SourceSessionID: "two", TimeStart: timestamp(later)}}
 	observeRecall(&packet, rows, map[string]string{a.String(): "one"}, 1500)

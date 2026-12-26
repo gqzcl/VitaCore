@@ -232,6 +232,9 @@ func RenderEphemeral(packet core.RecallPacket) string {
 		}
 		body.WriteString("<" + section.tag + ">\n" + section.note)
 		for _, item := range section.items {
+			if item.HasCorrection || item.Kind == "impression" || item.MentionPolicy == "do_not_mention" {
+				continue
+			}
 			attrs := ""
 			content := item.Content
 			if section.actionable {

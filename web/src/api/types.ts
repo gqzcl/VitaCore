@@ -107,6 +107,10 @@ export interface ReflectionOptions extends SearchRange {
 }
 
 export interface Observation {
+  topic?: string;
+  confidence?: number;
+  basis?: string;
+  steps?: { date: string; label: string; text: string; evidence_id: string }[];
   scope_domain: string;
   summary: string;
   evidence_ids: string[];

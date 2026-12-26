@@ -39,7 +39,7 @@ func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic
 			item.Trace = &core.RecallTrace{LexicalRank: row.LexicalRank, SemanticRank: row.SemanticRank,
 				GraphRank: row.GraphRank, TemporalRank: row.TemporalRank, RRF: rrf, Modulation: row.Modulation}
 		}
-		if window := req.TimeWindow; window != nil || req.AccessTrack == "mcp" {
+		if window := req.TimeWindow; window != nil || req.AccessTrack == "mcp" || req.Automatic {
 			loc := time.Local
 			if req.QueryTimestamp != nil {
 				loc = req.QueryTimestamp.Location()

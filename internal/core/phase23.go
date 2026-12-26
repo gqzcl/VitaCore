@@ -252,10 +252,21 @@ type ReflectionEvidence struct {
 	ValidTo    *time.Time `json:"valid_to,omitempty"`
 }
 
+type TimelineStep struct {
+	Date       string `json:"date"`
+	Label      string `json:"label"`
+	Text       string `json:"text"`
+	EvidenceID string `json:"evidence_id"`
+}
+
 type Observation struct {
-	Scope       string   `json:"scope_domain"`
-	Summary     string   `json:"summary"`
-	EvidenceIDs []string `json:"evidence_ids"`
+	Topic       string         `json:"topic,omitempty"`
+	Basis       string         `json:"basis,omitempty"`
+	Confidence  int            `json:"confidence,omitempty"`
+	Steps       []TimelineStep `json:"steps,omitempty"`
+	Scope       string         `json:"scope_domain"`
+	Summary     string         `json:"summary"`
+	EvidenceIDs []string       `json:"evidence_ids"`
 }
 
 func (observation Observation) SupportedBy(items []MemoryItem) bool {
@@ -263,6 +274,11 @@ func (observation Observation) SupportedBy(items []MemoryItem) bool {
 	for _, item := range items {
 		if (item.Kind == "episode" || item.Kind == "event") && !item.HasCorrection && item.ScopeDomain == observation.Scope && item.ID != "" {
 			seen[item.ID] = true
+		}
+	}
+	for _, step := range observation.Steps {
+		if !seen[step.EvidenceID] {
+			return false
 		}
 	}
 	for _, id := range observation.EvidenceIDs {

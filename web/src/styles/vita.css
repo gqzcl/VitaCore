@@ -6602,3 +6602,28 @@ p {
   .model-columns { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; }
   .model-results { max-height: 24vh; }
 }
+
+/* Evidence stays readable inside both REM review cards and recall columns. */
+.thread-card, .thread-card *, .recall-grid > *, .finding { min-width: 0; overflow-wrap: anywhere; }
+.thread-card { margin-block: 12px; padding: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sm); }
+.thread-card > summary { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.thread-card > summary::-webkit-details-marker { display: none; }
+.thread-action { margin-left: auto; font-size: 13px; }
+.thread-action::before { content: "展开时间线 ＋"; }
+.thread-card[open] .thread-action::before { content: "收起时间线 −"; }
+.thread-preview { flex-basis: 100%; font-size: 14px; color: var(--ink); }
+.thread-card[open] .thread-preview { display: none; }
+.thread-basis { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0; color: var(--ink-2); font-size: 13px; }
+.thread-card ol { list-style: none; padding: 0; margin: 8px 0; }
+.thread-card li { display: grid; grid-template-columns: 94px 44px minmax(0,1fr); align-items: baseline; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.6; font-size: 14px; }
+.thread-card time { font: 12px var(--font-mono); color: var(--ink-2); }
+.thread-card li[data-facet="结果"] b, .thread-card li[data-facet="后续"] b { color: var(--accent); }
+.thread-card .mono { white-space: normal; }
+.thread-card .cite { padding: 4px 7px; }
+.thread-card summary:focus-visible, .cite:focus-visible { outline: 2px solid var(--accent); }
+@media (max-width: 620px) {
+  .thread-card li { grid-template-columns: auto 1fr; }
+  .thread-card li > span { grid-column: 1 / -1; }
+  .thread-card strong { flex-basis: 100%; }
+  .thread-card .cite { min-height: 32px; min-width: 32px; }
+}

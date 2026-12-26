@@ -1,0 +1,411 @@
+{
+  "brief": {
+    "timeline": [
+      {
+        "topic": "vitacore · 前端",
+        "basis": "相同工单",
+        "confidence": 98,
+        "steps": [
+          {
+            "date": "2026-12-15",
+            "label": "经验",
+            "text": "经验是按稳定 ID 重新定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000006"
+          },
+          {
+            "date": "2026-12-16",
+            "label": "结果",
+            "text": "最终结论：定位测试通过",
+            "evidence_id": "00000000-0000-0000-0000-000000000007"
+          },
+          {
+            "date": "2026-12-17",
+            "label": "后续",
+            "text": "下一步：待部署后验证窄屏",
+            "evidence_id": "00000000-0000-0000-0000-000000000008"
+          }
+        ],
+        "scope_domain": "project",
+        "summary": "时间线 · vitacore · 前端（相同工单，置信度 98/100）\n2026-12-15 经验 · 经验是按稳定 ID 重新定位\n2026-12-16 结果 · 最终结论：定位测试通过\n2026-12-17 后续 · 下一步：待部署后验证窄屏",
+        "evidence_ids": [
+          "00000000-0000-0000-0000-000000000006",
+          "00000000-0000-0000-0000-000000000007",
+          "00000000-0000-0000-0000-000000000008"
+        ]
+      }
+    ],
+    "recent_memories": [
+      {
+        "id": "00000000-0000-0000-0000-000000000008",
+        "scope_domain": "project",
+        "kind": "memory",
+        "tier": "hot",
+        "summary": "VitaCore前端 #417。下一步：待部署后验证窄屏。",
+        "occurred_at": "2026-12-17T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000007",
+        "scope_domain": "project",
+        "kind": "memory",
+        "tier": "hot",
+        "summary": "VitaCore前端 #417。最终结论：定位测试通过。",
+        "occurred_at": "2026-12-16T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "scope_domain": "project",
+        "kind": "lesson",
+        "tier": "hot",
+        "summary": "VitaCore前端 #417。经验是按稳定 ID 重新定位。",
+        "occurred_at": "2026-12-15T09:00:00Z"
+      }
+    ]
+  },
+  "full": {
+    "observations": [
+      {
+        "topic": "vitacore · 前端",
+        "basis": "相同工单",
+        "confidence": 93,
+        "steps": [
+          {
+            "date": "2026-12-10",
+            "label": "背景",
+            "text": "背景是翻页后会丢失定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000001"
+          },
+          {
+            "date": "2026-12-11",
+            "label": "经过",
+            "text": "尝试缓存索引",
+            "evidence_id": "00000000-0000-0000-0000-000000000002"
+          },
+          {
+            "date": "2026-12-11",
+            "label": "经过",
+            "text": "第一次尝试失败，排序后跳错位置",
+            "evidence_id": "00000000-0000-0000-0000-000000000002"
+          },
+          {
+            "date": "2026-12-12",
+            "label": "经过",
+            "text": "尝试按记录 ID 定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000003"
+          },
+          {
+            "date": "2026-12-15",
+            "label": "经验",
+            "text": "经验是按稳定 ID 重新定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000006"
+          },
+          {
+            "date": "2026-12-16",
+            "label": "结果",
+            "text": "最终结论：定位测试通过",
+            "evidence_id": "00000000-0000-0000-0000-000000000007"
+          },
+          {
+            "date": "2026-12-17",
+            "label": "后续",
+            "text": "下一步：待部署后验证窄屏",
+            "evidence_id": "00000000-0000-0000-0000-000000000008"
+          }
+        ],
+        "scope_domain": "project",
+        "summary": "时间线 · vitacore · 前端（相同工单，置信度 93/100）\n2026-12-10 背景 · 背景是翻页后会丢失定位\n2026-12-11 经过 · 尝试缓存索引\n2026-12-11 经过 · 第一次尝试失败，排序后跳错位置\n2026-12-12 经过 · 尝试按记录 ID 定位\n2026-12-15 经验 · 经验是按稳定 ID 重新定位\n2026-12-16 结果 · 最终结论：定位测试通过\n2026-12-17 后续 · 下一步：待部署后验证窄屏",
+        "evidence_ids": [
+          "00000000-0000-0000-0000-000000000001",
+          "00000000-0000-0000-0000-000000000002",
+          "00000000-0000-0000-0000-000000000003",
+          "00000000-0000-0000-0000-000000000006",
+          "00000000-0000-0000-0000-000000000007",
+          "00000000-0000-0000-0000-000000000008"
+        ]
+      }
+    ],
+    "explicit_facts": [
+      {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。背景是翻页后会丢失定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007377049180327869,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-10T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。尝试缓存索引。第一次尝试失败，排序后跳错位置。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007258064516129033,
+        "token_estimate": 54,
+        "occurred_at": "2026-12-11T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000003",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。尝试按记录 ID 定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007142857142857143,
+        "token_estimate": 32,
+        "occurred_at": "2026-12-12T09:00:00Z"
+      },
+      {
+        "is_lesson": true,
+        "id": "00000000-0000-0000-0000-000000000006",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。经验是按稳定 ID 重新定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006818181818181819,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-15T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000007",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。最终结论：定位测试通过。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006716417910447761,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-16T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000008",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。下一步：待部署后验证窄屏。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006617647058823529,
+        "token_estimate": 39,
+        "occurred_at": "2026-12-17T09:00:00Z"
+      }
+    ],
+    "subconscious_hints": null,
+    "graveyard_warnings": null,
+    "pinned_mental_models": null,
+    "included_tokens": 433,
+    "omitted_diagnostics": {},
+    "latency_ms": 0,
+    "degraded": false
+  },
+  "hook": {
+    "observations": [
+      {
+        "topic": "vitacore · 前端",
+        "basis": "相同工单",
+        "confidence": 93,
+        "steps": [
+          {
+            "date": "2026-12-10",
+            "label": "背景",
+            "text": "背景是翻页后会丢失定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000001"
+          },
+          {
+            "date": "2026-12-11",
+            "label": "经过",
+            "text": "尝试缓存索引",
+            "evidence_id": "00000000-0000-0000-0000-000000000002"
+          },
+          {
+            "date": "2026-12-11",
+            "label": "经过",
+            "text": "第一次尝试失败，排序后跳错位置",
+            "evidence_id": "00000000-0000-0000-0000-000000000002"
+          },
+          {
+            "date": "2026-12-12",
+            "label": "经过",
+            "text": "尝试按记录 ID 定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000003"
+          },
+          {
+            "date": "2026-12-15",
+            "label": "经验",
+            "text": "经验是按稳定 ID 重新定位",
+            "evidence_id": "00000000-0000-0000-0000-000000000006"
+          },
+          {
+            "date": "2026-12-16",
+            "label": "结果",
+            "text": "最终结论：定位测试通过",
+            "evidence_id": "00000000-0000-0000-0000-000000000007"
+          },
+          {
+            "date": "2026-12-17",
+            "label": "后续",
+            "text": "下一步：待部署后验证窄屏",
+            "evidence_id": "00000000-0000-0000-0000-000000000008"
+          }
+        ],
+        "scope_domain": "project",
+        "summary": "时间线 · vitacore · 前端（相同工单，置信度 93/100）\n2026-12-10 背景 · 背景是翻页后会丢失定位\n2026-12-11 经过 · 尝试缓存索引\n2026-12-11 经过 · 第一次尝试失败，排序后跳错位置\n2026-12-12 经过 · 尝试按记录 ID 定位\n2026-12-15 经验 · 经验是按稳定 ID 重新定位\n2026-12-16 结果 · 最终结论：定位测试通过\n2026-12-17 后续 · 下一步：待部署后验证窄屏",
+        "evidence_ids": [
+          "00000000-0000-0000-0000-000000000001",
+          "00000000-0000-0000-0000-000000000002",
+          "00000000-0000-0000-0000-000000000003",
+          "00000000-0000-0000-0000-000000000006",
+          "00000000-0000-0000-0000-000000000007",
+          "00000000-0000-0000-0000-000000000008"
+        ]
+      }
+    ],
+    "explicit_facts": [
+      {
+        "id": "00000000-0000-0000-0000-000000000007",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。最终结论：定位测试通过。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006716417910447761,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-16T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000008",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。下一步：待部署后验证窄屏。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006617647058823529,
+        "token_estimate": 39,
+        "occurred_at": "2026-12-17T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。背景是翻页后会丢失定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007377049180327869,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-10T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。尝试缓存索引。第一次尝试失败，排序后跳错位置。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007258064516129033,
+        "token_estimate": 54,
+        "occurred_at": "2026-12-11T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000003",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。尝试按记录 ID 定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007142857142857143,
+        "token_estimate": 32,
+        "occurred_at": "2026-12-12T09:00:00Z"
+      },
+      {
+        "is_lesson": true,
+        "id": "00000000-0000-0000-0000-000000000006",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。经验是按稳定 ID 重新定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006818181818181819,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-15T09:00:00Z"
+      }
+    ],
+    "subconscious_hints": null,
+    "graveyard_warnings": null,
+    "pinned_mental_models": null,
+    "included_tokens": 433,
+    "omitted_diagnostics": {},
+    "latency_ms": 0,
+    "degraded": false
+  },
+  "tight": {
+    "explicit_facts": [
+      {
+        "id": "00000000-0000-0000-0000-000000000007",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。最终结论：定位测试通过。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006716417910447761,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-16T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000008",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。下一步：待部署后验证窄屏。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.006617647058823529,
+        "token_estimate": 39,
+        "occurred_at": "2026-12-17T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。背景是翻页后会丢失定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007377049180327869,
+        "token_estimate": 37,
+        "occurred_at": "2026-12-10T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。尝试缓存索引。第一次尝试失败，排序后跳错位置。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007258064516129033,
+        "token_estimate": 54,
+        "occurred_at": "2026-12-11T09:00:00Z"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000003",
+        "kind": "episode",
+        "content": "VitaCore前端 #417。尝试按记录 ID 定位。",
+        "scope_domain": "project",
+        "disclosure_channel": "explicit",
+        "mention_policy": "proactive_ok",
+        "score": 0.007142857142857143,
+        "token_estimate": 32,
+        "occurred_at": "2026-12-12T09:00:00Z"
+      }
+    ],
+    "subconscious_hints": null,
+    "graveyard_warnings": null,
+    "pinned_mental_models": null,
+    "included_tokens": 199,
+    "omitted_diagnostics": {
+      "explicit": 1,
+      "observations": 1
+    },
+    "latency_ms": 0,
+    "degraded": false
+  }
+}
