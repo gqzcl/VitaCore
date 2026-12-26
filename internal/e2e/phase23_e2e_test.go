@@ -580,6 +580,13 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 		}
 	}
 	checkStatus(2)
+	other := callKBTool[struct {
+		Dreams int      `json:"dream_runs"`
+		Reads  []string `json:"next_reads"`
+	}](t, ctx, session, "maintenance_status", map[string]any{"tenant_id": tenantID + "_empty"})
+	if other.Dreams != 0 || len(other.Reads) != 0 {
+		t.Fatalf("unexpected queues in alternate tenant: %+v", other)
+	}
 	private := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp?mode=incognito", cfg.MemoryAPIKey)
 	callKBToolError(t, ctx, private, "vitacore_read", maintenance)
 	for _, action := range []string{"dream_list_pending", "mask_list_lessons", "dream_inspect"} {

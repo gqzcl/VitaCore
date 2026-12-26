@@ -119,6 +119,10 @@ export function modelLines(markdown: string, title: string) {
 }
 
 export function planDecision(pending: DreamProposalView[], excluded: ReadonlySet<string>) {
+  if (!pending.length) {
+    return { ids: [] as string[], count: 0, action: 'reject', label: '关闭空批次',
+      summary: '这批没有待审提案。关闭后将标记为已驳回，不写入记忆。' } as const;
+  }
   const ids = pending.filter(p => excluded.has(p.proposal_id)).map(p => p.proposal_id);
   const count = pending.length - ids.length;
   const action = count === 0 ? 'reject' : ids.length ? 'partial_accept' : 'accept';

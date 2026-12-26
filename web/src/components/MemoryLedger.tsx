@@ -467,8 +467,8 @@ export function MemoryLedger({
           </button>
         </form>}
 
-        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="按作用域过滤">
-          <option value="">全部作用域</option>
+        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="按情境标签过滤">
+          <option value="">全部情境标签</option>
           {SCOPES.map((s) => (
             <option key={s.id} value={s.id}>
               {s.label}

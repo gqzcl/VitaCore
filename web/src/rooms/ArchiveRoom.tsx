@@ -19,7 +19,7 @@ import { BundleModal } from '../components/kb/BundleModal';
 import { CategoryManagerModal } from '../components/kb/CategoryManagerModal';
 import { KBGraphSVG } from '../components/kb/KBGraphSVG';
 import { RecordEditorModal } from '../components/kb/RecordEditorModal';
-import { SCOPES } from '../data/model';
+import { SCOPES, tagLabel } from '../data/model';
 import { KBMarkdown } from '../lib/kbMarkdown';
 import { parseKBQuery } from '../lib/kbQueryParser';
 import { batchPurgeRecords } from '../lib/kbTrashBatch';
@@ -77,7 +77,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
 
   const [categories, setCategories] = useState<KBCategory[]>([]);
   const [topTags, setTopTags] = useState<KBTagCount[]>([]);
-  const [view, setView] = useState<ViewTab>('list');
+  const [view, setView] = useState<ViewTab>(() => window.location.hash === '#/archive?view=proposals' ? 'proposals' : 'list');
 
   // 检索与筛选条件
   const [rawQuery, setRawQuery] = useState('');
@@ -778,7 +778,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
           )}
 
           <div className="rail-block">
-            <div className="sec-mini-h"><span>状态与作用域</span></div>
+            <div className="sec-mini-h"><span>状态与情境标签</span></div>
             <div className="rail-selects">
               <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); setView('list'); }} aria-label="状态过滤">
                 <option value="">全部状态</option>
@@ -787,8 +787,8 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                 <option value="deprecated">deprecated</option>
                 <option value="archived">archived</option>
               </select>
-              <select value={scopeFilter} onChange={(e) => { setScopeFilter(e.target.value); setPage(1); setView('list'); }} aria-label="作用域过滤">
-                <option value="">全部作用域</option>
+              <select value={scopeFilter} onChange={(e) => { setScopeFilter(e.target.value); setPage(1); setView('list'); }} aria-label="情境标签过滤">
+                <option value="">全部情境标签</option>
                 {SCOPES.map((s) => (
                   <option key={s.id} value={s.id}>{s.label}</option>
                 ))}
@@ -860,8 +860,8 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                   )}
                   {scopeFilter && (
                     <span className="kb-filter-chip on">
-                      作用域: {SCOPES.find((s) => s.id === scopeFilter)?.label ?? scopeFilter}
-                      <button type="button" aria-label="清除作用域筛选" onClick={() => { setScopeFilter(''); setPage(1); }}>×</button>
+                      情境标签: {SCOPES.find((s) => s.id === scopeFilter)?.label ?? scopeFilter}
+                      <button type="button" aria-label="清除情境标签筛选" onClick={() => { setScopeFilter(''); setPage(1); }}>×</button>
                     </span>
                   )}
                   {submittedQuery.trim() && (
@@ -915,7 +915,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                             <p>{h.snippet || h.record.summary || '（无摘要）'}</p>
                           </div>
                           <div className="kb-hit-foot">
-                            <span className="chip">{SCOPES.find((s) => s.id === h.record.scope_domain)?.label ?? h.record.scope_domain}</span>
+                            <span className="chip">{tagLabel(h.record.scope_domain)}</span>
                             {h.record.tags.slice(0, 4).map((t) => (
                               <span key={t} className="tag-mini">#{t}</span>
                             ))}
@@ -1253,7 +1253,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
                       )}
                       <span className="badge">{detail.record.status}</span>
                       <span className="mono dim">v{detail.record.current_version}</span>
-                      <span className="chip">{detail.record.scope_domain}</span>
+                      <span className="chip">{tagLabel(detail.record.scope_domain)}</span>
                     </div>
                     <h2>{detail.record.title}</h2>
                     {detail.code_aliases && detail.code_aliases.length > 0 && (

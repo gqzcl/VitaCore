@@ -139,7 +139,7 @@
 | 资源 URI / 模板 | MIME 类型 | 内容说明 |
 | :--- | :--- | :--- |
 | `kb://categories` | `application/json` | 返回默认租户分类清单（含 `field_schema` 与 `agent_write_policy`）及 Top 50 标签统计 |
-| `kb://records/{code}` | `text/markdown` | 支持旧编号别名重定向（受 `PAVO_FORCE_WORK_MODE` 与 `X-Pavo-Force-Work-Mode` 隔离），输出 Frontmatter、`metadata`、`body_markdown`、`## Timeline Log` 与 `## Related Archives` |
+| `kb://records/{code}` | `text/markdown` | 支持旧编号别名重定向，工作模式也可按编号读取生活档案，输出 Frontmatter、`metadata`、`body_markdown`、`## Timeline Log` 与 `## Related Archives` |
 
 ---
 
@@ -183,7 +183,7 @@
 
 例如调用 `recall_memory({"query":"蓝月"})`。可提及内容按原有排序保留，逐条标明经历、经验、事实等。明确记录的经验在结构化结果中仍为 `kind=episode`，另有 `is_lesson=true`。相关档案单列在 `archives`，可按 `record_code` 调用 `kb_get_record` 读取最新正文。标题只提示相关性，引用前核对版本、适用条件与证据。只有向量命中时会标出“语义相近”。需要检索正文或全面查找近义表达时继续用 `kb_search`。
 
-- 默认只提示当前租户和有效域内未删除的 active 档案，优先匹配编号、标题、查询中出现的标签和摘要，最多补入一条语义线索，合计最多三条。传 `include_archives=false` 关闭。显式或自动识别的历史时段不附当前档案。
+- 默认只提示当前租户和所选情境标签内未删除的 active 档案，优先匹配编号、标题、查询中出现的标签和摘要，最多补入一条语义线索，合计最多三条。传 `include_archives=false` 关闭。显式或自动识别的历史时段不附当前档案。
 - 回顾经过时可用 `vitacore_read({"action":"memory_timeline","params":{"query":"蓝月","events_only":true}})`。也可指定 `time_window`（含起点，不含终点）。选最近的匹配项，再从早到晚展示。默认选取 30 个起点，最多 60 个。省略 `events_only` 可查看关联节点及方向。发生时间不明时按记录时间定位，不能据此推断确切时间或因果。
 - 整理成果时，先读已有主题，按 `expected_version` 修订正文。重要进展再追加带日期的日志。保留当时的经历和经验证据，已经失效的做法要写明适用时期与替代方案。
 

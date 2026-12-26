@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { modesFromOverview } from '../data/model';
 import type { VitaCtx } from '../App';
 import type {
   MaskBindings,
@@ -56,6 +57,10 @@ function entriesToConfig(
 
 export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
   const canManageMasks = ctx.capabilities.isAdmin;
+  const isIncognito = ctx.mode === 'incognito' ||
+    modesFromOverview(ctx.personaOverview).some(m => m.id === ctx.mode && m.isolation === 'incognito');
+  const lessonsSection = useRef<HTMLElement>(null);
+  const lessonRequest = useRef(0);
 
   const [saved, setSaved] = useState<MasksConfig | null>(null);
   const [entries, setEntries] = useState<DraftMaskEntry[]>([]);
@@ -71,7 +76,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
   const [lessonsLoading, setLessonsLoading] = useState(false);
   const [lessonsErr, setLessonsErr] = useState('');
   const [lessonsToast, setLessonsToast] = useState('');
-  const [lessonFilter, setLessonFilter] = useState<LessonFilter>('all');
+  const [lessonFilter, setLessonFilter] = useState<LessonFilter>(() => window.location.hash === '#/canon?lessons=1' ? 'pending' : 'all');
   const [busyLessonId, setBusyLessonId] = useState('');
 
   const newSeqRef = useRef(1);
@@ -107,19 +112,37 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
   }, [applyLoadedConfig, canManageMasks, ctx.source]);
 
   const loadLessons = useCallback(async () => {
-    if (!canManageMasks) return;
+    const request = ++lessonRequest.current;
+    if (isIncognito) return;
     setLessonsLoading(true);
     setLessonsErr('');
     try {
-      const res = await ctx.source.getMaskLessons();
+      const res = await ctx.source.getMaskLessons(!canManageMasks);
+      if (request !== lessonRequest.current) return;
       setLessons(res.items);
       setLessonDrafts(createInitialLessonDrafts(res.items));
     } catch (e) {
-      setLessonsErr(e instanceof Error ? e.message : String(e));
+      if (request === lessonRequest.current) setLessonsErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setLessonsLoading(false);
+      if (request === lessonRequest.current) setLessonsLoading(false);
     }
-  }, [canManageMasks, ctx.source]);
+  }, [canManageMasks, ctx.source, isIncognito]);
+
+  useEffect(() => {
+    if (window.location.hash !== '#/canon?lessons=1' || loading || lessonsLoading) return;
+    const frame = requestAnimationFrame(() => lessonsSection.current?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [loading, lessonsLoading]);
+
+  useEffect(() => {
+    setLessons([]);
+    setLessonDrafts({});
+    setLessonsLoading(false);
+    setLessonsErr('');
+    setLessonsToast('');
+    void loadLessons();
+    return () => { lessonRequest.current += 1; };
+  }, [loadLessons]);
 
   useEffect(() => {
     if (!canManageMasks) {
@@ -127,17 +150,12 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
       setEntries([]);
       setBindings({ aurabot: '', hakimipara: '' });
       setSelectedKey('');
-      setLessons([]);
-      setLessonDrafts({});
       setMasksErr('');
       setMasksToast('');
-      setLessonsErr('');
-      setLessonsToast('');
       return;
     }
     void loadMasks();
-    void loadLessons();
-  }, [canManageMasks, loadLessons, loadMasks]);
+  }, [canManageMasks, loadMasks]);
 
   const draftConfig = useMemo(
     () => entriesToConfig(saved?.revision ?? '', entries, bindings),
@@ -271,7 +289,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
     item: MaskLessonItem,
     nextStatus: 'approved' | 'rejected'
   ) => {
-    if (!canManageMasks || busyLessonId) return;
+    if (busyLessonId || (!canManageMasks && item.status !== 'pending')) return;
     const rawDraft = lessonDrafts[item.id] ?? '';
     const cleanLesson = rawDraft.trim();
     if (nextStatus === 'approved') {
@@ -289,7 +307,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
         id: item.id,
         status: nextStatus,
         lesson: nextStatus === 'approved' ? cleanLesson : '',
-      });
+      }, !canManageMasks);
       if (!res.ok) {
         throw new Error('审核请求未返回 ok: true');
       }
@@ -304,6 +322,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
             : row
         )
       );
+      if (!canManageMasks) await loadLessons();
       if (nextStatus === 'rejected') {
         setLessonDrafts((prev) => ({ ...prev, [item.id]: '' }));
       }
@@ -341,7 +360,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
       <div className="editor-status-bar panel">
         <div className="editor-status-meta">
           <span className="eyebrow">MASKS · 假面管理</span>
-          <div className="editor-status-badges">
+          {canManageMasks && <div className="editor-status-badges">
             <span className="pill mono">
               版本 {saved?.revision?.slice(0,8) || (canManageMasks ? '—' : '只读')}
             </span>
@@ -349,7 +368,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
               共 <b>{entries.length}</b> 张假面 · 已启用 <b>{enabledCount}</b>
             </span>
             {hasChanges && <span className="pill warn">有未保存更改</span>}
-          </div>
+          </div>}
         </div>
         {canManageMasks && (
           <button
@@ -372,7 +391,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
           <div className="masks-isolation-copy">
             <strong>同一位主人，无论戴哪张假面，都能按情境回忆共同经历。</strong>
             <p className="muted">
-              切换假面时保留长期记忆，短期对话各自独立。群聊、其他联系人和工作隔离模式无法读取个人记忆。
+              切换假面时保留长期记忆，短期对话各自独立。群聊、其他联系人和未启用主人记忆的假面无法读取个人记忆。
             </p>
           </div>
         </div>
@@ -381,9 +400,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
       {!canManageMasks && (
         <div className="ro-banner warn-banner">
           <span>
-            假面配置（<code className="mono">GET / PUT /admin/api/masks</code>）与梦境提炼审核（
-            <code className="mono">GET / PUT /admin/api/mask-lessons</code>）仅限人类管理员操作。当前未持有{' '}
-            <code className="mono">PAVO_ADMIN_API_KEY</code>，前端已遵循权限边界未发起管理请求；请在右上角「系统与连接」接入管理员密钥。
+            普通记忆凭据可审核待审课业。修改假面配置与撤回已采纳课业需要管理员权限。
           </span>
         </div>
       )}
@@ -731,17 +748,20 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
             </>
           )}
 
-          <section className="panel masks-lessons-section" aria-label="梦境提炼管理员审核区">
+        </>
+      )}
+      {!isIncognito && (
+          <section ref={lessonsSection} className="panel masks-lessons-section" aria-label="假面课业审核">
             <div className="masks-lessons-head">
               <div>
                 <div className="tool-card-title-row">
-                  <h3>梦境提炼 · 管理员审核区</h3>
-                  <code className="mono muted">GET / PUT /admin/api/mask-lessons</code>
+                  <h3>假面课业 · 梦境提炼</h3>
+                  <code className="mono muted">{canManageMasks ? '管理员' : '待审课业'}</code>
                 </div>
                 <p className="muted" style={{ margin: '6px 0 0', fontSize: 13 }}>
-                  候选只来自主动开启「参加梦境提炼」的假面私聊。待审项须由人类管理员手动输入
+                  候选只来自主动开启「参加梦境提炼」的假面私聊。采纳前请提炼
                   <strong>不同于原文、无隐私、可跨假面复用的经验（{MASK_LESSON_MIN}–{MASK_LESSON_MAX} 字符）</strong>
-                  （绝不自动填入私聊原文）；已采纳项可随时撤回为已驳回，且仅在相同主人私聊且做梦已采纳时生效。
+                  。仅在同一主人私聊且做梦已采纳时生效，管理员可撤回。
                 </p>
               </div>
               <button
@@ -754,7 +774,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
               </button>
             </div>
 
-            <div className="masks-lesson-filters" role="group" aria-label="梦境提炼状态筛选">
+            {canManageMasks && <div className="masks-lesson-filters" role="group" aria-label="梦境提炼状态筛选">
               {(
                 [
                   ['all', `全部 (${lessonCounts.all})`],
@@ -772,7 +792,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
                   {label}
                 </button>
               ))}
-            </div>
+            </div>}
 
             {lessonsErr && <div className="editor-alert err">{lessonsErr}</div>}
             {lessonsToast && <div className="editor-alert ok">{lessonsToast}</div>}
@@ -886,7 +906,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
                           </>
                         )}
 
-                        {item.status === 'approved' && (
+                        {canManageMasks && item.status === 'approved' && (
                           <button
                             type="button"
                             className="btn-seal"
@@ -903,7 +923,6 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
               </div>
             )}
           </section>
-        </>
       )}
     </div>
   );

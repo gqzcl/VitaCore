@@ -13,7 +13,7 @@ type ToolDocMeta struct {
 }
 
 var toolDocsRegistry = map[string]ToolDocMeta{
-	"maintenance_status": {TitleZH: "查看待审概况", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "一次查看当前租户的待审梦境批次、假面课业、记忆和档案数量", WhenToUseZH: "整理前按 next_reads 核对待审详情，处理后复查。档案提案和记忆候选仍需管理员确认。", ParamsSummaryZH: "无参数"},
+	"maintenance_status": {TitleZH: "查看待审概况", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "一次查看当前租户的待审梦境批次、假面课业、记忆和档案数量", WhenToUseZH: "整理前按 next_reads 核对待审详情，处理后复查。档案提案和记忆候选仍需管理员确认。", ParamsSummaryZH: "默认无需参数，管理员可指定 tenant_id"},
 	"vault_request":      {TitleZH: "密匣安全请求", Group: "session", AccessMode: "write", FunctionSummaryZH: "仅返回安全入口、已共享别名或请求状态", WhenToUseZH: "只将链接私下交给本人操作。隐身模式停用，工作会话仅可 add。pending 或 claimed 仍未完成。", ParamsSummaryZH: "operation、alias、ticket、has_work_tools"},
 	"practice_trial":     {TitleZH: "试用新习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "组合触发情境与方法，限期试用并复核实际效果", WhenToUseZH: "先读不带日期的 memory_briefing。observe 用本轮同域、已确认且可主动提及的 memory 或 lesson 的 episode_id。到期后用 memory_timeline 复核，有可见的正向结果才可 keep。", ParamsSummaryZH: "operation、scope_domain、expected_revision、trial_id、occasion、method、days、result、evidence_id"},
 	"set_practice":       {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对租户设置，首次设置用 0。版本冲突先重读。单域试用另选 practice_trial。", ParamsSummaryZH: "habit、intensity、expected_revision"},
@@ -29,7 +29,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "session",
 		AccessMode:        "read",
 		FunctionSummaryZH: "读取只读 L0 人格、当前情境的表达指令及按模型选用的示例，并按有效范围返回记忆简报和档案索引。",
-		WhenToUseZH:       "新会话首次回复前调用一次。默认用 {}，有代码或运维工具时带 has_work_tools: true。仅查看人格时传 include_memory: false。",
+		WhenToUseZH:       "新会话首次回复前调用一次。默认用 {}，有代码或运维工具时带 has_work_tools: true。各情境共享普通记忆，scopes 只筛选标签。仅查看人格时传 include_memory: false。",
 		ParamsSummaryZH:   "mode（默认由服务端决定）、include_shell（默认 true）、include_memory（默认 true）、model_id（可选目标模型）、compact（精简人格文本，不带示例）、topic（焦点主题）",
 	},
 	"recall_memory": {
@@ -37,7 +37,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_read",
 		AccessMode:        "read",
 		FunctionSummaryZH: "结合语义向量、词法全文、图谱关系与时间衰减（Ebbinghaus），返回双通道结果：可引用事实（explicit_facts）、静默校准线索（subconscious_hints）与死胡同警告。",
-		WhenToUseZH:       "问偏好或既往决定时查项目名与功能名。只找到后续讨论时改用功能名或按日期查 memory_timeline。查当前手册用 kb_search，已有编号直接用 kb_get_record。",
+		WhenToUseZH:       "默认跨工作与生活标签召回，需要缩小范围时传 scopes。只找到后续讨论时改用功能名或按日期查 memory_timeline。查当前手册用 kb_search，已有编号直接用 kb_get_record。",
 		ParamsSummaryZH:   "query（如「上周 部署」「昨天发生了什么」）、time_window（RFC3339 start 含、end 不含）、query_timestamp（相对日期基准）、trace（显式结果命中排名）、scopes、budget_tokens、include_graveyard",
 	},
 	"memory_fs": {
@@ -54,7 +54,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "围绕主题一次性汇总高权重 L1 心智模型、已确认核心事实与相关活跃死胡同。",
 		WhenToUseZH:       "接续主题时读概况，具体细节用 recall_memory。调整习惯或试用前不带日期读取当前版本。",
-		ParamsSummaryZH:   "topic（主题关键词）、scopes（可选作用域）、mode（可选）",
+		ParamsSummaryZH:   "topic（主题关键词）、scopes（可选情境标签）、mode（可选）",
 	},
 	"code_search":     {TitleZH: "源码搜索", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "在项目主干只读快照执行受限 rg。", WhenToUseZH: "未知入口先查文件，再读关键行。", ParamsSummaryZH: "project、commit、argv 或 pattern、paths、glob、output、context、limit、cursor"},
 	"code_read":       {TitleZH: "分段读取源码", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "批量返回带行号的源码和可复核的锚点。", WhenToUseZH: "核对实现，保存决策时可把 anchor 放进项目记忆。", ParamsSummaryZH: "project、commit、ranges（path、start、end）"},
@@ -290,7 +290,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		TitleZH:           "批量导出知识档案包",
 		Group:             "kb_read",
 		AccessMode:        "read",
-		FunctionSummaryZH: "按分类、状态与当前作用域导出包含分类定义、档案正文、时间线日志与链接关系的完整 JSON 或 Markdown 迁移包。",
+		FunctionSummaryZH: "按分类和状态导出包含分类定义、档案正文、时间线日志与链接关系的完整 JSON 或 Markdown 迁移包。",
 		WhenToUseZH:       "备份知识库、跨环境迁移或外部归档时使用；读取单篇档案只需 kb_get_record。",
 		ParamsSummaryZH:   "category_slug、status、format（json / markdown）、include_deleted、mode",
 	},

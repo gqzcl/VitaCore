@@ -28,7 +28,7 @@ func (s *Server) registerExtendedTools() {
 	s.registerDreamTasks()
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
-		Description: "Call once before the first reply. Use {} for defaults. Apply persona, check scopes and follow the writeback guidance each turn.",
+		Description: "Call once before the first reply. Use {} for defaults. Apply persona and writeback guidance. Work and personal memory are shared.",
 		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.bootstrapSession)
@@ -151,7 +151,7 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 }
 
 type scopedInput struct {
-	Scopes       []string         `json:"scopes,omitempty" jsonschema:"Optional tags: general, work, project, knowledge, personal_life."`
+	Scopes       []string         `json:"scopes,omitempty" jsonschema:"All by default. Filter by general, work, project, knowledge, personal_life."`
 	Mode         core.PersonaMode `json:"mode,omitempty"`
 	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 	TenantID     string           `json:"tenant_id,omitempty"`
@@ -449,7 +449,7 @@ func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dr
 type memoryEditInput struct {
 	TargetTable     string          `json:"target_table" jsonschema:"Target memory table, e.g. memory_episodes or kg_edges (never L0/persona tables)."`
 	TargetID        string          `json:"target_id,omitempty"`
-	ScopeDomain     string          `json:"scope_domain,omitempty" jsonschema:"Optional domain (general, work, project, knowledge, personal_life)."`
+	ScopeDomain     string          `json:"scope_domain,omitempty" jsonschema:"Optional context tag (general, work, project, knowledge, personal_life)."`
 	ProposedChange  json.RawMessage `json:"proposed_change"`
 	Reason          string          `json:"reason"`
 	TenantID        string          `json:"tenant_id,omitempty"`

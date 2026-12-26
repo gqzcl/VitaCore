@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PendingDream } from '../api/maintenance';
 import type { VitaCtx } from '../App';
 import type { DreamInspectResult, DreamProposalView, DreamRunSummary, Observation } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -70,6 +71,8 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
   const [loading, setLoading] = useState(true);
   const [stage, setStage] = useState<Stage>('all');
   const [view, setView] = useState<'proposals' | 'diff'>('proposals');
+  const [queue, setQueue] = useState<PendingDream[] | null>(null);
+  const [queueError, setQueueError] = useState(false);
   const [runIdQuery, setRunIdQuery] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]).get('run') ?? '');
   const [winFrom, setWinFrom] = useState('');
   const [winTo, setWinTo] = useState('');
@@ -107,15 +110,41 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       cancelPolling();
       const reqId = ++reqIdRef.current;
       diaryReqIdRef.current += 1;
-      const trimmedRunId = targetRunId.trim();
+      let trimmedRunId = targetRunId.trim();
+      let pendingIndex: PendingDream[] = [];
+      setQueueError(false);
+      setQueue(null);
+      if (isIncognito) {
+        setDream(null);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setErr('');
       if (!opts?.preserveNotice) {
         setNotice('');
       }
       try {
-        const res = await ctx.source.dream(trimmedRunId);
+        try {
+          const pending = await ctx.source.pendingDreams();
+          if (reqId !== reqIdRef.current) return;
+          pendingIndex = pending;
+          setQueue(pending);
+          if (!trimmedRunId && pending.length && window.location.hash === '#/dream?pending=1') {
+            trimmedRunId = pending[0].dream_run_id;
+            setRunIdQuery(trimmedRunId);
+          }
+        } catch {
+          if (reqId !== reqIdRef.current) return;
+          setQueueError(true);
+        }
+        const res = await ctx.source.dream(trimmedRunId, ctx.capabilities.isAdmin);
         if (reqId !== reqIdRef.current) return;
+        const indexed = pendingIndex.find(r => r.dream_run_id === (trimmedRunId || res?.run.dream_run_id));
+        if (indexed && (res?.run.dream_run_id !== indexed.dream_run_id || res.run.status !== 'staged'
+          || summarizeDreamRun(res).pendingCount !== indexed.pending_count)) {
+          throw new Error('待审批次发生变化，请刷新后重新核对。');
+        }
         const cloned = res ? structuredClone(res) : null;
         if ((opts?.updateLatest ?? !trimmedRunId) && cloned?.run) {
           latestSeenRunRef.current = cloned.run;
@@ -128,12 +157,13 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         setRawDiary(null);
       } catch (e) {
         if (reqId !== reqIdRef.current) return;
+        setDream(null);
         setErr(e instanceof Error ? e.message : String(e));
       } finally {
         if (reqId === reqIdRef.current) setLoading(false);
       }
     },
-    [cancelPolling, ctx.source, runIdQuery]
+    [cancelPolling, ctx.source, runIdQuery, ctx.capabilities.isAdmin, isIncognito]
   );
 
   useEffect(() => {
@@ -151,7 +181,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       diaryReqIdRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.source, ctx.mode]);
+  }, [ctx.source, ctx.mode, ctx.capabilities.isAdmin, isIncognito]);
 
   const proposals = useMemo(() => dream?.proposals ?? [], [dream]);
   const overview = useMemo(() => (dream ? summarizeDreamRun(dream) : null), [dream]);
@@ -162,6 +192,8 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
 
   const reviewable = useMemo(() => proposals.filter((p) => p.decision === 'pending'), [proposals]);
   const plan = planDecision(reviewable, excluded);
+  const emptyBatch = dream?.run.status === 'staged' && overview?.totalProposals === 0
+    && queue?.some(r => r.dream_run_id === dream.run.dream_run_id && r.pending_count === 0);
   const hasModelDrafts = reviewable.some(p => p.action_type === 'upsert_mental_model');
   const entireList = stage === 'all' && view === 'proposals';
   const decisionDetails = confirm && confirm !== 'trigger' ? reviewable.map(p => {
@@ -197,7 +229,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       setPolling({ jobId, attempt: 0, maxAttempts: DEFAULT_POLL_MAX_ATTEMPTS, phase: 'waiting' });
 
       const outcome = await pollForTriggeredDream({
-        fetchLatest: () => ctx.source.dream(''),
+        fetchLatest: () => ctx.source.dream('', ctx.capabilities.isAdmin),
         expectation,
         signal: controller.signal,
         onProgress: (progress) => {
@@ -235,6 +267,17 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         setExcluded(new Set());
         setConfirm(null);
         setRawDiary(null);
+        const currentRequest = reqIdRef.current;
+        void ctx.source.pendingDreams().then(pending => {
+          if (currentRequest !== reqIdRef.current) return;
+          setQueue(pending);
+          setQueueError(false);
+        }).catch(() => {
+          if (currentRequest === reqIdRef.current) {
+            setQueue(null);
+            setQueueError(true);
+          }
+        });
         const summary = summarizeDreamRun(next);
         if (summary.totalProposals === 0) {
           setNotice(`新梦境 ${next.run.dream_run_id} 已整理完成（job ${jobId}）：共 0 条提案，记忆库未发生任何修改。`);
@@ -267,7 +310,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         );
       }
     },
-    [cancelPolling, ctx.source]
+    [cancelPolling, ctx.source, ctx.capabilities.isAdmin]
   );
 
   const execute = async (kind: ActionKind) => {
@@ -315,7 +358,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       return;
     }
 
-    if (!dream || !overview?.canReview || !entireList || kind !== plan.action || busy || loading) return;
+    if (!dream || (!overview?.canReview && !emptyBatch) || !entireList || kind !== plan.action || busy || loading) return;
     cancelPolling();
     const gen = ++decideGenRef.current;
     const targetRunId = dream.run.dream_run_id;
@@ -325,7 +368,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       if (gen !== decideGenRef.current) return;
       setNotice(
         kind === 'reject'
-          ? '已整轮驳回本轮提案，记忆库未发生修改。'
+          ? (emptyBatch ? '空批次已关闭，记忆库未发生修改。' : '已整轮驳回本轮提案，记忆库未发生修改。')
           : kind === 'partial_accept'
             ? `本轮已采纳 ${plan.count} 条，驳回 ${plan.ids.length} 条。`
             : `已采纳本轮全部 ${reviewable.length} 条提案。`
@@ -378,7 +421,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading || busy}>
             刷新
           </button>
-          <button
+          {ctx.capabilities.isAdmin && !isIncognito && <button
             type="button"
             className="btn-ghost"
             onClick={async () => {
@@ -400,7 +443,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
             }}
           >
             {rawDiary !== null ? '收起日记资源' : '最新日记原文'}
-          </button>
+          </button>}
           <button
             type="button"
             className="btn-ink"
@@ -412,7 +455,24 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         </div>
       </header>
 
-      <details className="dream-history">
+      {!isIncognito && queueError && <p role="alert" className="err-box">未能读取完整待审列表，刷新后再核对数量。</p>}
+      {!isIncognito && queue && (
+        <div className="dream-lookup">
+          <label htmlFor="pending-dream">待审梦境 · {queue.length} 批</label>
+          {queue.length > 0 && <select id="pending-dream" value={queue.some(r => r.dream_run_id === dream?.run.dream_run_id) ? dream?.run.dream_run_id : ''}
+            disabled={busy || loading || !!confirm || !!polling}
+            onChange={e => {
+              setRunIdQuery(e.target.value);
+              void load(e.target.value);
+            }}>
+            <option value="" disabled>选择一批查看</option>
+            {queue.map(r => <option key={r.dream_run_id} value={r.dream_run_id}>
+              {formatDreamTimestamp(r.started_at)} · {r.pending_count} 条提案 · {r.dream_run_id.slice(-6)}
+            </option>)}
+          </select>}
+        </div>
+      )}
+      {!isIncognito && <details className="dream-history">
         <summary>查看运行编号与历史梦境</summary>
         {dream && <p>本轮编号 <code>{dream.run.dream_run_id}</code>　整理范围 {formatDreamWindow(dream.run.watermark_from, dream.run.watermark_to)}</p>}
         <form
@@ -437,16 +497,17 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
               className="link"
               onClick={() => {
                 setRunIdQuery('');
-                void load('');
+                if (window.location.hash.includes('?')) window.location.hash = '/dream';
+                else void load('');
               }}
             >
               回到最新
             </button>
           )}
         </form>
-      </details>
+      </details>}
 
-      {rawDiary !== null && <pre className="res-inline">{rawDiary}</pre>}
+      {ctx.capabilities.isAdmin && !isIncognito && rawDiary !== null && <pre className="res-inline">{rawDiary}</pre>}
 
       {confirm === 'trigger' && (
         <div className="confirm-strip">
@@ -494,11 +555,11 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="dream-empty">正在读取梦境档案…</div>
       ) : !dream || !overview ? (
         <div className="dream-empty">
-          <h3>此刻没有待审的梦</h3>
+          <h3>{isIncognito ? '无痕模式' : err ? '读取失败' : '暂无梦境详情'}</h3>
           <p>
             {isIncognito
               ? '无痕模式下不读取梦境与个人日记。'
-              : '还没有生成做梦运行记录，或数据库尚处于初始状态（记忆库未发生做梦修改）。你可以点右上角「发起做梦」手动触发。'}
+              : err ? '请检查连接后刷新。' : '可选择待审批次或查询运行编号。'}
           </p>
         </div>
       ) : (
@@ -619,6 +680,10 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                 </div>
               )}
 
+              {emptyBatch && entireList && (
+                <button type="button" className="btn-ghost" disabled={busy || !!confirm || !!polling}
+                  onClick={() => setConfirm(plan.action)}>{plan.label}</button>
+              )}
               {overview.canReview && (
                 <div className="decision-wrap">
                   <div className="decision-bar">
@@ -669,10 +734,10 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                 </div>
                 <span className="human-only-badge">仅供你阅读</span>
               </header>
-              {dream.narrative_diary ? (
+              {ctx.capabilities.isAdmin && !isIncognito && dream.narrative_diary ? (
                 <DiaryBlocks text={dream.narrative_diary} />
               ) : (
-                <p className="small">本次做梦未生成叙事日记。</p>
+                <p className="small">{ctx.capabilities.isAdmin ? '本次做梦未生成叙事日记。' : '仅管理员可阅读日记，审核提案无需日记。'}</p>
               )}
             </article>
           </div>

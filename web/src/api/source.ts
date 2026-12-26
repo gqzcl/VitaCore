@@ -1,3 +1,4 @@
+import { collectPendingDreams, type MaintenanceStatus, type PendingDream } from './maintenance';
 import { VitaCoreMcpClient } from './mcpClient';
 import {
   McpClientError,
@@ -138,7 +139,9 @@ export interface VitaSource {
   recall(query: string, mode: PersonaMode, options?: RecallOptions): Promise<RecallPacket>;
   graph(query: string, mode: PersonaMode, asOf?: string): Promise<GraphQueryResult>;
   deadEnds(query: string): Promise<GraveyardEntry[]>;
-  dream(runId?: string): Promise<DreamInspectResult | null>;
+  maintenance(): Promise<MaintenanceStatus>;
+  pendingDreams(): Promise<PendingDream[]>;
+  dream(runId?: string, humanDiary?: boolean): Promise<DreamInspectResult | null>;
   decideDream(runId: string, action: 'accept' | 'partial_accept' | 'reject', exclude: string[]): Promise<void>;
   triggerDream(from?: string, to?: string): Promise<string>;
   remember(summary: string, channel: 'explicit' | 'subconscious', scope: string): Promise<InsightResult>;
@@ -233,8 +236,8 @@ export interface VitaSource {
   resetMcpToolOverride(targetKey: string): Promise<McpToolCatalog>;
   getMasks(): Promise<MasksConfig>;
   saveMasks(payload: MasksConfig): Promise<MasksConfig>;
-  getMaskLessons(): Promise<MaskLessonsResponse>;
-  reviewMaskLesson(payload: MaskLessonReviewRequest): Promise<MaskLessonReviewResponse>;
+  getMaskLessons(agent?: boolean): Promise<MaskLessonsResponse>;
+  reviewMaskLesson(payload: MaskLessonReviewRequest, agent?: boolean): Promise<MaskLessonReviewResponse>;
   callToolRaw(name: string, args: Record<string, unknown>): Promise<McpToolTestResult>;
 
   // 记忆流水与待审队列 (/admin/api/memories*)
@@ -431,16 +434,27 @@ export class LiveSource implements VitaSource {
     return arr(result.entries);
   }
 
-  async dream(runId?: string) {
+  async maintenance() {
+    return (await this.client.callTool<MaintenanceStatus>('maintenance_status', { tenant_id: this.t })).result;
+  }
+
+  pendingDreams() {
+    return collectPendingDreams(async after => (await this.client.callTool<{
+      runs: PendingDream[]; next_after_run_id?: string;
+    }>('dream_list_pending', { after_run_id: after, limit: 100, tenant_id: this.t })).result);
+  }
+
+  async dream(runId?: string, humanDiary = false) {
     try {
       const { result } = await this.client.callTool<DreamInspectResult>('dream_inspect', {
         dream_run_id: runId?.trim() || undefined,
         tenant_id: this.t,
-        include_human_diary: true,
+        include_human_diary: humanDiary || undefined,
       });
       return result?.run ? result : null;
-    } catch {
-      return null;
+    } catch (error) {
+      if (!runId && error instanceof McpClientError && (error.kind === 'not_found' || /no rows|no dream/i.test(error.message))) return null;
+      throw error;
     }
   }
 
@@ -770,11 +784,16 @@ export class LiveSource implements VitaSource {
     return normalizeMasksConfig(await this.client.saveMasks(payload));
   }
 
-  async getMaskLessons() {
+  async getMaskLessons(agent = false) {
+    if (agent) return normalizeMaskLessonsResponse((await this.client.callTool<MaskLessonsResponse>('mask_list_lessons', {})).result);
     return normalizeMaskLessonsResponse(await this.client.getMaskLessons());
   }
 
-  async reviewMaskLesson(payload: MaskLessonReviewRequest) {
+  async reviewMaskLesson(payload: MaskLessonReviewRequest, agent = false) {
+    if (agent) {
+      const { result } = await this.client.callTool<MaskLessonReviewRequest>('mask_review_lesson', { ...payload });
+      return { ok: result.id === payload.id && result.status === payload.status };
+    }
     return this.client.reviewMaskLesson(payload);
   }
 
@@ -977,8 +996,8 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
   if (normalizeScopes(core.briefing.active_scopes).length === 0) {
     return {
       tone: 'muted',
-      title: '当前情境未开放任何记忆域',
-      detail: '激活作用域为空，未做跨范围兜底展示。',
+      title: '没有可用的记忆标签',
+      detail: '简报未返回可用标签，请检查当前情境。',
     };
   }
   if (core.adminRestricted || totalStored === null) {
@@ -995,7 +1014,7 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
       detail:
         pendingTotal > 0
           ? `全库共存量 ${totalStored} 条（含 ${pendingTotal} 条待审），当前情境范围内暂无已生效的活跃记忆。`
-          : `全库共存量 ${totalStored} 条，可能处于退潮/沉底、隔离或当前情境未开放的域，可前往「记忆流水」查看。`,
+          : `全库共存量 ${totalStored} 条，可能已退潮、被隔离或未匹配当前标签，可前往「记忆流水」查看。`,
       canOpenStream: true,
     };
   }

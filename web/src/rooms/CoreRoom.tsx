@@ -7,10 +7,11 @@ import {
   summarizeCoreTide,
 } from '../api/source';
 import type { AdminMemoryCounts, PersonaMode } from '../api/types';
+import { ReviewOverview } from '../components/ReviewOverview';
 import { CoreField } from '../components/CoreField';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { FuseGauge } from '../components/FuseGauge';
-import { enginesFromOverview, modesFromOverview, SCOPES, type Mote } from '../data/model';
+import { enginesFromOverview, modesFromOverview, SCOPES, tagLabel, type Mote } from '../data/model';
 import { LIFE_LABEL, type LifeState } from '../lib/forgetting';
 import { greet, SLOT_TITLE, slotOf } from '../lib/voice';
 import './CoreRoom.css';
@@ -97,9 +98,6 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
     [core, mode, visibleCount, isIncognito, memCounts]
   );
   const totalStored = memCounts ? memCounts.episodes_total + memCounts.edges_total : null;
-  const pendingTotal = memCounts
-    ? memCounts.pending_edges + memCounts.pending_episodes + memCounts.pending_proposals
-    : 0;
   const fuseLimit = recallFuse?.limit_ms && recallFuse.limit_ms > 0 ? recallFuse.limit_ms : 200;
   const serverRecallMs = typeof recallFuse?.last_latency_ms === 'number' ? recallFuse.last_latency_ms : null;
   const serverDegraded = Boolean(recallFuse?.last_degraded);
@@ -133,11 +131,11 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="domains">
           <div>
             <label>标签</label>
-            {allowed.length ? allowed.map((d) => <span key={d} className="chip">{d}</span>) : <span className="chip mute">无</span>}
+            {allowed.length ? allowed.map((d) => <span key={d} className="chip">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
           </div>
           <div>
-            <label>隔离</label>
-            {blocked.length ? blocked.map((d) => <span key={d} className="chip red">{d}</span>) : <span className="chip mute">无</span>}
+            <label>不注入</label>
+            {blocked.length ? blocked.map((d) => <span key={d} className="chip red">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
           </div>
           <p className="domains-note">
             {face?.isolation === 'incognito' || blocked.includes('*')
@@ -305,11 +303,11 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
 
         <div className="card ledger-teaser">
           <div className="card-h">
-            记忆归属于模型
+            记忆流水
             <span>{totalStored !== null ? `全库存量 ${totalStored} 条` : '查看流水'}</span>
           </div>
           <p className="small">
-            模型写入的无冲突记忆默认即时生效，并可在对话中自纠；仅排他冲突与不可信工具输出进入待审队列。
+            无冲突的记忆可直接生效。排他冲突进入待审，不可信来源单独隔离。
           </p>
           {memCounts && (
             <div className="core-stock-meta">
@@ -322,11 +320,8 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('stream')}>
               记忆流水 →
             </button>
-            <button type="button" className="btn-ghost" onClick={() => ctx.openRecallTab('pending')}>
-              待审队列
-              {pendingTotal > 0 ? ` (${pendingTotal})` : ''}
-            </button>
           </div>
+          {!isIncognito && <ReviewOverview ctx={ctx} />}
         </div>
 
         <button className="card dream-teaser" onClick={() => ctx.go('dream')}>
@@ -391,7 +386,7 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
           <button type="button" className={channel === 'explicit' ? 'on' : ''} onClick={() => setChannel('explicit')}>明示</button>
           <button type="button" className={channel === 'subconscious' ? 'on' : ''} onClick={() => setChannel('subconscious')}>潜意识</button>
         </div>
-        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="作用域">
+        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="情境标签">
           {SCOPES.map((s) => (
             <option key={s.id} value={s.id}>{s.label}</option>
           ))}

@@ -131,10 +131,10 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 		compact := *t
 		schemaCopy := schema
 		schemaCopy.Properties = maps.Clone(schema.Properties)
-		// Bootstrap documents shared domains once. Keep resolved validators immutable.
+		// Bootstrap documents context tags once. Keep resolved validators immutable.
 		if t.Name != "bootstrap_session" {
 			for name, desc := range map[string]string{
-				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.", "mode": "Omit by default.", "has_work_tools": "True for code/ops.",
+				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.", "mode": "Omit by default.", "has_work_tools": "Code/ops hint.",
 			} {
 				if prop := schema.Properties[name]; prop != nil {
 					brief := *prop

@@ -61,7 +61,7 @@ function buildPresetArgs(
 ): Record<string, unknown> {
   const presets: Record<string, Record<string, unknown>> = {
     vitacore_guide: { action: 'kb_update_record' },
-    vitacore_read: { action: 'kb_list_categories', params: {} },
+    vitacore_read: { action: 'maintenance_status', params: {} },
     vitacore_write: { action: 'kb_update_record', params: { record_code: '', expected_version: 1, summary: '' } },
     vitacore_manage: { action: 'kb_restore_record', params: { record_code: '' } },
     bootstrap_session: {},
@@ -75,7 +75,13 @@ function buildPresetArgs(
     propose_memory_edit: { target_table: 'memory_facts', target_id: '', proposed_change: { content: '修正后文本' }, reason: '示例修正说明' },
     memory_forget: { claim: '示例待遗忘声明', reason: '测试遗忘边界' },
     reflect_synthesis: { topic: 'PostgreSQL 18', mode, read_only: true },
-    dream_inspect: { include_human_diary: true },
+    maintenance_status: {},
+    dream_list_pending: { limit: 20 },
+    mask_list_lessons: {},
+    mask_review_lesson: { id: '', status: 'approved', lesson: '' },
+    dream_task_claim: { task_id: '' },
+    dream_task_submit: { task_id: '', lease_id: '', title: '', points: [], quotes: [] },
+    dream_inspect: {},
     dream_trigger: {},
     dream_decide: { dream_run_id: '', action: 'accept' },
     kb_list_categories: { tag_limit: 20 },

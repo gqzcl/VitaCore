@@ -1124,7 +1124,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                                   updateModesForm({ ...parsedModes, modes: next });
                                 }}
                               >
-                                <option value="full">全量记忆 (full)</option>
+                                <option value="full">共享记忆 (full)</option>
                                 <option value="work_isolated">工作协作 (work_isolated)</option>
                                 <option value="incognito">无痕隐私 (incognito)</option>
                               </select>
@@ -1164,7 +1164,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                               />
                             </label>
                             <label className="rule-field">
-                              <span>可读域 (allowed_domains，逗号分隔)</span>
+                              <span>情境标签 (allowed_domains，逗号分隔)</span>
                               <input
                                 type="text"
                                 className="mono"
@@ -1178,7 +1178,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                               />
                             </label>
                             <label className="rule-field">
-                              <span>屏蔽域 (blocked_domains，逗号分隔)</span>
+                              <span>不注入 (blocked_domains，逗号分隔)</span>
                               <input
                                 type="text"
                                 className="mono"
@@ -1288,7 +1288,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                               {
                                 id: `custom_${n}`,
                                 label: `自定义情境 ${n}`,
-                                description: '按当前场景定制的记忆域与语感配置',
+                                description: '按当前场景定制的记忆标签与语感配置',
                                 isolation_policy: 'full',
                                 allowed_domains: ['general', 'work', 'knowledge'],
                                 blocked_domains: [],

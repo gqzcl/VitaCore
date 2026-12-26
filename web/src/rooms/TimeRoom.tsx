@@ -165,7 +165,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
           ))}
         </div>
         <span className="mode-pill-inline">
-          {face.short} · {blocked.includes('personal_life') ? '生活域已屏蔽' : blocked.includes('*') ? '无痕屏蔽全部' : '全作用域可读'}
+          {face.short} · {blocked.includes('*') ? '无痕模式' : '按情境标签检索'}
         </span>
       </form>
 
@@ -180,7 +180,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
             </div>
 
             {timelineEdges.length === 0 ? (
-              <p className="empty-note">该日期与作用域下未找到生效的图谱事实。经历和情景记忆请在召回实验中查询。</p>
+              <p className="empty-note">该日期与标签下未找到生效的图谱事实。经历和情景记忆请在召回实验中查询。</p>
             ) : (
               <div className="lane-stage">
                 <div className="lane-axis">

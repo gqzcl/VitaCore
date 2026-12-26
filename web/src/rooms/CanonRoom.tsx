@@ -6,13 +6,14 @@ import { McpToolsEditor } from '../components/McpToolsEditor';
 import { PersonaPreview } from '../components/PersonaPreview';
 import { PersonaEditor } from '../components/PersonaEditor';
 import {
+  tagLabel,
   enginesFromOverview,
   IMMUTABLE_RULES,
   modesFromOverview,
 } from '../data/model';
 
 const ISOLATION_LABEL: Record<string, string> = {
-  full: '全量记忆',
+  full: '共享记忆',
   work_isolated: '工作协作 (共享记忆)',
   incognito: '无痕隐私',
 };
@@ -355,12 +356,12 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                     </div>
                     <div className="mc-domains">
                       <div>
-                        <small>可读</small>
-                        {f.allowed.length ? f.allowed.map((d) => <span key={d} className="chip">{d}</span>) : <span className="chip mute">无</span>}
+                        <small>情境标签</small>
+                        {f.allowed.length ? f.allowed.map((d) => <span key={d} className="chip">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
                       </div>
                       <div>
-                        <small>屏蔽</small>
-                        {f.blocked.length ? f.blocked.map((d) => <span key={d} className="chip red">{d}</span>) : <span className="chip mute">无</span>}
+                        <small>不注入</small>
+                        {f.blocked.length ? f.blocked.map((d) => <span key={d} className="chip red">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
                       </div>
                     </div>
                   </div>

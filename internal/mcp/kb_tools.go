@@ -74,7 +74,7 @@ func (s *Server) registerKBTools() {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: applyEnumProps(rawJSONSchema[kbCreateInput](&jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}), map[string]enumProperty{
 			"status":       {description: "Record status (default active).", values: kbStatusValues},
-			"scope_domain": {description: "Domain (general, work, project, knowledge, personal_life)."},
+			"scope_domain": {description: "Context tag (general, work, project, knowledge, personal_life)."},
 		}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
 	}, s.kbCreateRecord)
@@ -85,7 +85,7 @@ func (s *Server) registerKBTools() {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		InputSchema: applyEnumProps(rawJSONSchema[kbUpdateInput](&jsonschema.Schema{Type: "object", Description: "Use the category field_schema from kb_list_categories."}), map[string]enumProperty{
 			"status":       {description: "Optional new record status.", values: kbStatusValues},
-			"scope_domain": {description: "Optional new domain (general, work, project, knowledge, personal_life)."},
+			"scope_domain": {description: "Optional new context tag (general, work, project, knowledge, personal_life)."},
 		}),
 		OutputSchema: rawJSONSchema[core.KBRecordWriteResult](&jsonschema.Schema{}),
 	}, s.kbUpdateRecord)

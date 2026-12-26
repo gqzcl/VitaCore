@@ -23,7 +23,11 @@ type maintenanceStatus struct {
 	NeedsAdminReview  bool     `json:"needs_admin_review"`
 }
 
-func (s *Server) maintenance(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, maintenanceStatus, error) {
+type maintenanceInput struct {
+	TenantID string `json:"tenant_id,omitempty"`
+}
+
+func (s *Server) maintenance(ctx context.Context, _ *mcp.CallToolRequest, in maintenanceInput) (*mcp.CallToolResult, maintenanceStatus, error) {
 	var out maintenanceStatus
 	if s.incognito(ctx) {
 		return nil, out, errors.New("maintenance disabled in incognito")
@@ -39,7 +43,7 @@ func (s *Server) maintenance(ctx context.Context, _ *mcp.CallToolRequest, _ stru
  (SELECT count(*) FROM kb_write_proposals WHERE tenant_id=$1 AND status='pending'),
  (SELECT count(*) FROM memory_edit_proposals WHERE tenant_id=$1 AND status='pending'),
  (SELECT count(*) FROM memory_episodes WHERE tenant_id=$1 AND lifecycle_state<>'forgotten' AND trust_state='candidate'),
- (SELECT count(*) FROM kg_edges WHERE tenant_id=$1 AND upper_inf(system_period) AND trust_state='candidate')`, s.tenant(ctx, "")).Scan(
+ (SELECT count(*) FROM kg_edges WHERE tenant_id=$1 AND upper_inf(system_period) AND trust_state='candidate')`, s.tenant(ctx, in.TenantID)).Scan(
 		&out.DreamRuns, &out.MaskLessons, &out.ArchiveProposals,
 		&out.MemoryEdits, &out.CandidateEpisodes, &out.CandidateFacts,
 	)

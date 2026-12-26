@@ -10,6 +10,12 @@ export const SCOPES: { id: Scope; label: string; hue: string }[] = [
   { id: 'personal_life', label: '生活', hue: 'var(--s-life)' },
 ];
 
+export function tagLabel(tag: string) {
+  if (tag === 'diary') return '人工日记';
+  if (tag === '*') return '全部';
+  return SCOPES.find(s => s.id === tag)?.label ?? tag;
+}
+
 export type MoteKind = 'episode' | 'fact' | 'rule' | 'graveyard' | 'mental_model';
 
 /** Core 可视化里的一粒记忆。 */

@@ -385,7 +385,7 @@ export function summarizeDreamRun(dream: DreamInspectResult): DreamRunOverview {
         hasAppliedChanges: false,
         modificationTone: 'none',
         modificationHeadline: '零提案 · 记忆库未发生修改',
-        modificationDetail: 'Light / REM / Deep 三阶段已完成检查，本时间窗内未产生可变更提案（共 0 条提案，0 条证据），无需审批，记忆库保持原样。',
+        modificationDetail: 'Light / REM / Deep 三阶段已完成检查，本时间窗内未产生可变更提案（共 0 条提案，0 条证据），可以关闭空批次，记忆库保持原样。',
       };
     }
 

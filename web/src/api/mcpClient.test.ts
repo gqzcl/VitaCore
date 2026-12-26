@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import viteConfig from '../../vite.config';
 import { VitaCoreMcpClient } from './mcpClient';
+import { collectPendingDreams, reviewCounts } from './maintenance';
 import { LiveSource } from './source';
 import { McpClientError, RecallPacket } from './types';
 
@@ -18,6 +19,41 @@ describe('VitaCoreMcpClient', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('reads all pending batches and supports agent review without requesting the human diary', async () => {
+    const calls: string[] = [];
+    const source = new LiveSource(new VitaCoreMcpClient({
+      fetchImpl: async (url, init) => {
+        expect(String(url)).toBe('/mcp');
+        const { name, arguments: args } = JSON.parse(String(init?.body)).params;
+        calls.push(name);
+        const page = args.after_run_id ? 'b' : 'a';
+        const responses: Record<string, unknown> = {
+          maintenance_status: { dream_runs: 2, candidate_facts: 1, candidate_episodes: 2, memory_edits: 1,
+            mask_lessons: 1, archive_proposals: 1, next_reads: [], needs_admin_review: true },
+          dream_list_pending: { runs: [{ dream_run_id: page, pending_count: 0 }], next_after_run_id: page === 'a' ? 'a' : undefined },
+          dream_inspect: { run: { dream_run_id: args.dream_run_id } },
+          mask_list_lessons: { items: [] },
+          mask_review_lesson: { id: args.id, status: args.status },
+        };
+        expect(args).not.toHaveProperty('include_human_diary');
+        return jsonResponse({ jsonrpc: '2.0', id: 1, result: { structuredContent: responses[name] } });
+      },
+    }), '');
+    expect(reviewCounts(await source.maintenance())).toEqual({ total: 8, memory: 4 });
+    expect((await source.pendingDreams()).map(r => r.dream_run_id)).toEqual(['a', 'b']);
+    expect((await source.dream('b'))?.run.dream_run_id).toBe('b');
+    expect((await source.getMaskLessons(true)).items).toEqual([]);
+    expect(await source.reviewMaskLesson({ id: 'x', status: 'rejected', lesson: '' }, true)).toEqual({ ok: true });
+    expect(calls).toEqual(['maintenance_status', 'dream_list_pending', 'dream_list_pending', 'dream_inspect',
+      'mask_list_lessons', 'mask_review_lesson']);
+  });
+
+  it('reports stalled pagination instead of returning a partial list', async () => {
+    await expect(collectPendingDreams(async () => ({
+      runs: [{ dream_run_id: 'a', pending_count: 0, started_at: '' }], next_after_run_id: 'a',
+    }))).rejects.toThrow('分页异常');
   });
 
   it('checks /healthz and handles unreachable backend cleanly', async () => {
@@ -345,7 +381,7 @@ describe('VitaCoreMcpClient', () => {
     });
     const source = new LiveSource(client);
 
-    await source.dream();
+    await source.dream(undefined, true);
     await source.decideDream('run-1', 'partial_accept', ['proposal-1']);
     await source.decideDream('run-1', 'reject', ['proposal-1']);
 

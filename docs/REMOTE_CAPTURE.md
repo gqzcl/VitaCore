@@ -50,7 +50,7 @@ macOS 远程采集已完全收进 `pavo` 单二进制（`CGO_ENABLED=0`，使用
 "$HOME/.local/bin/pavo" hook codex --remote-config "$HOME/.config/pavo/capture.json" --check
 ```
 
-返回各已配置域当前是否允许采集，例如 `{"work":true}`。返回 false 时检查服务器情境和工作隔离。若无法确认策略，检查端点、设备认证和服务端版本。检查成功不代表客户端已经启用钩子。
+返回每个已配置标签当前是否允许采集，例如 `{"work":true}`。返回 false 时检查服务器情境和采集策略。自动采集授权与 MCP 跨标签召回分开判断。若无法确认策略，检查端点、设备认证和服务端版本。检查成功不代表客户端已经启用钩子。
 
 ## 合并 Codex 钩子
 

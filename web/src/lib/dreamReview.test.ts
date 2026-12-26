@@ -41,6 +41,13 @@ test('retention, counts and missing fields never substitute evidence for a chang
   assert.equal(previewProposal({ ...proposal, after_state: null }).body, '');
 });
 
+test('closing an empty batch is explicit and writes no proposals', () => {
+  const plan = planDecision([], new Set());
+  assert.equal(plan.action, 'reject');
+  assert.equal(plan.label, '关闭空批次');
+  assert.deepEqual(plan.ids, []);
+});
+
 test('one action matches the selected pending proposals only', () => {
   const pending = [proposal, { ...proposal, proposal_id: 'two' }];
   assert.equal(planDecision(pending, new Set()).action, 'accept');

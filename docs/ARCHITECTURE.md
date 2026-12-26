@@ -11,7 +11,7 @@
 - **L1/L2 记忆归属模型自主维护**：尽量减少人工事前审批打扰。模型写入的无冲突记忆默认直接生效（`verified`）并在后续对话中立即可召回；当用户在对话中改变偏好或纠正过时事实时（如从“喜欢喝咖啡”变为“不喜欢喝咖啡”），模型可通过 `update_memory` 直接自纠更新或以双时态方式非破坏性取代旧事实（不写阻塞性墓碑）。仅当被动写入触发**排他事实冲突**或来源属于**不可信外部工具/运行时**（`external_tool_untrusted` / `system_runtime`）时，才进入 `candidate` / `quarantined` 缓冲区。Web 管理台提供「记忆流水」与「待审队列」作为事后观察、快速改删与冲突裁决面板。
 
 全系统确立五条不可妥协的工程铁律：
-1. **证据优先于信念（Evidence Before Belief）与范围优先于排序（Scope Before Ranking）**：原始对话证据以不可变日志落盘；所有召回必须在向量/词法打分前完成租户、隐私域、信任态与时间点白名单过滤。
+1. **证据优先于信念（Evidence Before Belief）与范围优先于排序（Scope Before Ranking）**：原始对话证据以不可变日志落盘；所有召回必须在向量/词法打分前完成租户、情境标签、信任态与时间点白名单过滤。
 2. **身份与经验解耦（防记忆-身份悖论）**：L0 核心人格与用户不可变铁律托管于只读挂载的 Git 仓库（`persona-repo/`），任何运行期 Agent、MCP 工具与后台 Worker 均无写权限。
 3. **前缀稳定优先（Split-Prefix KV-Cache 友好）**：工具定义、静态编译人格与基底语料锚点锁定在 Prompt 缓存断点之前；所有动态召回记忆、动态 Few-shot 与 A-Anchor 统一附着在最新用户消息尾部（Ephemeral Tail），并在下一轮历史归一化时剥离。
 4. **热路径零阻塞与 200ms 熔断**：默认读路径零外部 LLM 调用，记忆召回总耗时设置 200ms 硬熔断（故障时自动降级透传静态 L0 壳，绝不吞掉对话）；写路径只在单次短事务内落盘与入队，所有抽取、消歧与做梦全部异步解耦。
@@ -62,7 +62,7 @@
   - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 11 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 15 个入口；完整目录 44 项，管理员 48 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级与 `X-Pavo-Force-Work-Mode`；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
   - [Codex 远程采集](REMOTE_CAPTURE.md) 与普通模型写入共用 HTTPS `/mcp`。客户端在 `tools/call` 的 `params._meta` 设置 `io.vitacore/codex-capture`（值为 `work` 或 `personal_life`），先用 `bootstrap_session` 做无正文策略探测，同名结果元数据须为 true。投递前再次探测，`commit_memory` 处理时再校验 Agent 身份、情境、域与角色配对。此标记只收紧限制，不能授予权限。无额外路由或数据库变更。
-- **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 47 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
+- **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 48 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
   - 无采集器时由客户端模型在答复前主动选择写入。默认指令与启动正文都提供[写入规则](MCP_AGENT.md#网页和移动端没有采集器时)。启动返回随机 `fallback_session_id`，只作缺少宿主会话编号时的归组建议，不建服务端会话、不写记忆、不改静态人格。记忆默认跨标签检索。
   - 记忆与人格只读工具：`bootstrap_session`、`memory_briefing`、`recall_memory`、`memory_fs`、`query_graph`、`check_dead_ends`、`dream_list_pending`、`dream_inspect`、`maintenance_status`
   - 记忆受控写/自纠/任务工具：`commit_memory`、`record_insight`（无排他冲突默认直接 `verified` 生效，排他冲突自动暂存为 `candidate` 并返回冲突边提示）、`update_memory`（模型在对话中直接修改情景或非破坏性双时态取代 L1 事实边，不产生阻断墓碑）、`propose_memory_edit`、`memory_forget`（同步写墓碑并级联清理 Dream/心智模型）、`dream_trigger`（异步 Task）、`dream_decide`（普通 Agent 可审批本租户梦境，使用原事务与回滚快照）、`reflect_synthesis`（显式低配额慢反思）
@@ -95,7 +95,7 @@
 2. **夜间三阶段“做梦”（Light → REM → Deep）**：
    - **Light**：扫描交互会话（排除 `cron`/`heartbeat`/`subagent`），近邻去重与更新共现矩阵；
    - **REM**：动态复用管理页「记忆抽取」配置的 LLM（`runtime_settings` `extraction.v1`，不再读 `PAVO_DREAM_*` 环境变量）：事务外按域分批读取当天的干净输入（对话轮次、情景记忆、经历、事实边与已有模型索引）并脱敏后归纳生成精炼心智模型提案（支持审核时校验引用与遗忘级联擦除），同时保留 L3 规则/死胡同与 L1 候选边原文引证核验（未配置 LLM 时回退本地模板）；
-   - **Deep**：结构性污点门控硬剔除 `external_untrusted`/`system_runtime`；OpenClaw 六维加权门控（默认 `minScore >= 0.78, minRecall >= 3, minUniqueQueries >= 2`）；心智模型守卫（`maxPriorEntryLossFraction <= 0.25`，失败最多重写 3 次）；执行加权艾宾浩斯遗忘；输出 `DREAMS.md` 人类日记（严禁注入 LLM）与 Unified Diff 停驻 `dream_proposals` 等待人类 `accept / partial_accept / reject / rollback`。
+   - **Deep**：结构性污点门控硬剔除 `external_untrusted`/`system_runtime`；OpenClaw 六维加权门控（默认 `minScore >= 0.78, minRecall >= 3, minUniqueQueries >= 2`）；心智模型守卫（`maxPriorEntryLossFraction <= 0.25`，失败最多重写 3 次）；执行加权艾宾浩斯遗忘；输出 `DREAMS.md` 人类日记（严禁注入 LLM）与 Unified Diff 停驻 `dream_proposals` 供管理员或受托 Agent 选择 `accept / partial_accept / reject`，回滚另走管理流程。
    - **管理员预览**由 `web/src/lib/dreamReview.ts` 根据 `dream_inspect` 的结构化结果生成。心智模型展示 `after_state.title` 和 `markdown_content`，引文与旧版分列。已有经验规则验证时保留原文，事实和情景的正文取自 `before_state`。审阅只针对本轮 `pending` 项，`partial_accept` 将排除项标为 `rejected`。服务端仍在事务内重新校验证据与快照，界面预览不写入记忆。
    - **QQ 对话分组**按受信会话格式提取假面、插件与空间，去掉单次事件摘要。每组单独调用 REM，排除其他组和混合来源的已有页面。使用同组唯一的用户原话作为引文，保存对应轮次与上文血缘。新主题以来源摘要区分，同域各组轮流取提案，合计最多 3 条。无 LLM 时的观察、规则分组和独立摘要也区分来源。详见 [假面](MASKS.md)。
    - **心智模型管理**仅通过管理员通道 `/admin/api/mental-models` 访问。GET 支持 `tenant_id`、`mode`、`dream_run_id`，返回 `items`，含当前页面、`masks`、来源梦境和降序 `history`。PUT 接收 `model_page_id`、`expected_version` 以及要修改的 `title`、`markdown_content` 或 `is_pinned_briefing`。读写取当前与请求情境可见域的交集。版本过期或墓碑阻止写入时返回 409。迁移 0020 按仍存在的页面 ID 与实际采纳快照回填来源。审批、手动修改和回滚与版本表在同一事务内完成。来源遗忘删除页面时级联删除历史。
@@ -150,7 +150,7 @@
 | `internal/httpauth/` | HTTP `Origin` 白名单校验与 API Key 常量时间比对公共辅助（`mcp` 与 `internalapi` 复用） |
 | `internal/vault/` | [密匣](VAULT.md) 独立网页与同源 API，PG18 vaults、vault_requests、vault_events 与记忆、档案、做梦和向量索引隔离 |
 | `internal/codegraph/` | [可选代码图谱](CODEGRAPH.md)。CLI 按提交离线发布，可选 Go SCIP 与 AST 调用点核对。SQLite 按预算输出分页调用边，MCP 可仅返回文本。专用工作服务或限单个项目主分支的指定 OAuth 客户端按需只读，SQLite 为可重建缓存，查询独立于记忆召回。 |
-| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口、47 个完整工具（含 4 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
+| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口、48 个完整工具（含 4 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio` |
 | `internal/vfs/` | 只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories`（`daily` / `lessons` / `impressions` / `facts` / `graveyard`）与脱敏交互 `/sessions`；单只读 `REPEATABLE READ` 事务 2s 超时，遵循标签筛选与披露策略 |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
 | `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、混合 RRF 召回与时间回溯、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |

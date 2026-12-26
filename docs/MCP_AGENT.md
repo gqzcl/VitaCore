@@ -8,6 +8,17 @@
 
 整理时调用 `vitacore_read({"action":"maintenance_status","params":{}})`，完整目录直接调用 `maintenance_status({})`。一次读取当前租户待审的梦境批次、假面课业、档案提案、记忆修订、候选情景与事实数量。按 `next_reads` 查看详情，操作后重新查询。梦境按批次统计，批次里的提案数量可从 `dream_list_pending` 获取。若 `needs_admin_review` 为真，仍有记忆或档案项目需要管理员处理。概况不触发审批，读取失败不能当作零待审。
 
+网页和手机使用同一套统计口径。普通凭据使用当前租户，管理员可以给 `maintenance_status` 传 `tenant_id`。无痕情境不提供统计。
+
+| 队列 | 统计字段 | 复核方式 |
+| --- | --- | --- |
+| 梦境 | `dream_runs` | `dream_list_pending` 取批次，再按 `dream_run_id` 调用 `dream_inspect` |
+| 假面 | `mask_lessons` | `mask_list_lessons` 只返回待审课业 |
+| 记忆 | `memory_edits` + `candidate_episodes` + `candidate_facts` | 管理台「回忆 → 待审」 |
+| 档案 | `archive_proposals` | `kb_list_proposals` 核对提案，管理员裁决 |
+
+例如某批含三条提案，另有两条假面课业，其他队列为空，角标合计为 3。检查完一页后按[梦境审批](#梦境审批)说明继续翻页。客户端若仍使用旧目录，重新连接以刷新工具和说明。
+
 凭据录入使用 [密匣](VAULT.md) 的 `vitacore_write({"action":"vault_request","params":{"operation":"add"}})`。将返回链接原样交给本人，不要代开、观察或填写。
 
 简单定位优先本地搜索。无源码或跨文件追踪时，专用工作服务或经单独授权的 OAuth 客户端可查[代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。专用工作服务可附带已发布的 Go 定义，按需检查 definitions 中的截断标记。未知入口用 `explore` 加代码关键词，调用链用 `callers` 或 `callees` 加 `depth`（1–3）。阅读时可传 `text_only=true` 省去结构化副本，只查关系再加 `no_context=true`。按需设置 `dirs`、`exclude_tests` 和 `go_direct`。若结果截断，在原提交上按 `next_offset` 续查。
@@ -227,7 +238,7 @@ vitacore_manage({"action":"dream_decide","params":{"dream_run_id":"RUN_ID","acti
 vitacore_read({"action":"dream_inspect","params":{"dream_run_id":"RUN_ID"}})
 ```
 
-列表按批次 UUIDv7 升序返回，包含零待审提案的批次。默认 20 条，最多 100 条。有 `next_after_run_id` 时将其作为下一页的 `after_run_id`。核对每条待审提案的原文、`before_state` 和 `after_state`，再选择整批通过 `accept`、整批拒绝 `reject` 或部分通过 `partial_accept`。仅部分通过时必填非空排除列表，排除项会被拒绝，其余待审项全部生效。完成后复读批次，检查各项 `decision`。已裁决的批次无法重复审批。
+列表按批次 UUIDv7 升序返回，包含零待审提案的批次。默认 20 条，最多 100 条。确认确实没有提案后，网页和手机可选择「关闭空批次」，以 `reject` 结束该批次，不写入记忆。有 `next_after_run_id` 时将其作为下一页的 `after_run_id`。核对每条待审提案的原文、`before_state` 和 `after_state`，再选择整批通过 `accept`、整批拒绝 `reject` 或部分通过 `partial_accept`。仅部分通过时必填非空排除列表，排除项会被拒绝，其余待审项全部生效。完成后复读批次，检查各项 `decision`。已裁决的批次无法重复审批。
 
 ## 假面课业审批
 

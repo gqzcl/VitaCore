@@ -63,7 +63,7 @@ export function ReflectionPanel({ ctx }: { ctx: VitaCtx }) {
       <p className="small">首轮按原文匹配，不解析相对日期。每租户每分钟一次，含只读。暂存会重新检索，不会直接改写心智模型。</p>
     </form>
     <ConfirmDialog open={confirm} busy={busy} title="复盘并尝试暂存提案"
-      summary={'在' + (fields.scope ? scopeLabel(fields.scope) + '域' : '当前情境允许的域') + '复盘「' + topic.trim() + '」。证据充分、同域且没有检出分歧时，将创建一条待审提案。'}
+      summary={'在' + (fields.scope ? scopeLabel(fields.scope) + '标签下' : '全部标签中') + '复盘「' + topic.trim() + '」。证据充分、同一标签且没有检出分歧时，将创建一条待审提案。'}
       details={fields.period === 'window' ? [fields.start + ' 至 ' + fields.end + '（不含）'] : []}
       confirmLabel="确认复盘并尝试暂存" onCancel={() => setConfirm(false)} onConfirm={() => void run(true)} />
     {error && <div role="alert" className="err-box">{error}</div>}
@@ -93,8 +93,8 @@ function ReflectionReport({ result, requestedStage, openPending }: {
     </div>
     {result.staged_proposal_id ?
       <p>已暂存 <code>{result.staged_proposal_id}</code> <button type="button" className="stage-btn" onClick={openPending}>查看待审队列 →</button></p> :
-      <p className="small">{requestedStage ? '未暂存：需要同域的事实与事件或跨会话观察，且没有分歧。' : '只读结果 · 未创建提案'}</p>}
-    {!sources.length && <p>{result.synthesized || '当前情境没有可引用的证据。'} 请检查记忆域、时间区间或缩短主题。</p>}
+      <p className="small">{requestedStage ? '未暂存：需要同一标签的事实与事件或跨会话观察，且没有分歧。' : '只读结果 · 未创建提案'}</p>}
+    {!sources.length && <p>{result.synthesized || '当前情境没有可引用的证据。'} 请检查情境标签、时间区间或缩短主题。</p>}
     {!!result.conflicts?.length && <section className="evidence-section disputes"><h3>需要核对的分歧</h3>{links(result.conflicts)}</section>}
     <Observations items={result.observations} sources={sources} />
     {!!result.relations?.length && <section className="evidence-section">

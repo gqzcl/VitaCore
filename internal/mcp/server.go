@@ -258,7 +258,7 @@ type recallInput struct {
 	TimeWindow       *core.RecallWindow `json:"time_window,omitempty" jsonschema:"Filter by occurrence/validity; overrides date inference."`
 	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates with tz offset."`
 	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain ranks of returned explicit items."`
-	Scopes           []string           `json:"scopes,omitempty" jsonschema:"Optional tags: general, work, project, knowledge, personal_life."`
+	Scopes           []string           `json:"scopes,omitempty" jsonschema:"All by default. Filter by general, work, project, knowledge, personal_life."`
 	Mode             string             `json:"mode,omitempty"`
 	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 	BudgetTokens     int                `json:"budget_tokens,omitempty" jsonschema:"Default 1500, maximum 1800."`
@@ -425,7 +425,7 @@ type updateMemoryInput struct {
 	MemoryID          string     `json:"memory_id" jsonschema:"Episode or active edge ID from recall_memory/query_graph."`
 	NewContent        string     `json:"new_content" jsonschema:"Updated self-contained summary or fact statement."`
 	Reason            string     `json:"reason,omitempty" jsonschema:"Why the memory changed or was corrected."`
-	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"New domain: general, work, project, knowledge, personal_life."`
+	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"New tag: general, work, project, knowledge, personal_life."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
 	ImportanceScore   *float32   `json:"importance_score,omitempty" jsonschema:"0.0-1.0 importance."`
 	ArousalScore      *float32   `json:"arousal_score,omitempty" jsonschema:"0.0-1.0 emotional salience."`
