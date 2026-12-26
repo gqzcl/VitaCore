@@ -40,7 +40,7 @@ func TestSourceRangesAndChecks(t *testing.T) {
 	if out, err := s.Read(r); err != nil || !strings.Contains(out, "next_start=1001") {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"../main.go", "/tmp/main.go", ".env", "docs/secrets/foo.md", "vendor/source.go"} {
+	for _, path := range []string{"../main.go", "/tmp/main.go", ".git/config", "a/../file", "a\nb"} {
 		r.Ranges[0].Path = path
 		if r.Validate() == nil {
 			t.Fatal(path)
@@ -86,4 +86,64 @@ func TestSearchPages(t *testing.T) {
 	run("demo.go")
 	r = SearchRequest{Pattern: "missing"}
 	run("exit=1")
+}
+
+func TestTrackedPublication(t *testing.T) {
+	f := graphRepo(t)
+	key := "sk-" + strings.Repeat("Q", 25)
+	f.write("internal/store/migrations/001.sql", "select 1;\n")
+	f.write(".agents/rules/test.md", "hiddenFixture\n")
+	f.write(".env.example", "EXAMPLE=ok\n")
+	f.write(".env", "hiddenSecret\n")
+	f.write("web/test.css", "ignoredFixture\n")
+	f.write("asset.bin", "notExposed\x00\xff")
+	f.write("docs/test.md", "line1 "+key+"\n-----BEGIN PRIVATE KEY-----\nnotExposed\n-----END PRIVATE KEY-----\nnext\u200b<![CDATA[here]]>\n")
+	if err := os.Symlink("../../outside", filepath.Join(f.repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	f.commit()
+	f.write(".gitignore", "web/*.css\n")
+	sha := f.commit()
+	f.write("web/test.css", "localChange")
+	f.write("untracked.txt", "localChange")
+	db := filepath.Join(f.db.Dir, "test.db")
+	if err := f.db.publish(t.Context(), f.repo, db, sha); err != nil {
+		t.Fatal(err)
+	}
+	s := Source{sourceDir(db, sha), "demo", sha}
+	r := ReadRequest{}
+	for _, path := range []string{"docs/test.md", ".env", "asset.bin", "link", "web/test.css", ".env.example", "internal/store/migrations/001.sql", ".agents/rules/test.md"} {
+		r.Ranges = append(r.Ranges, Range{Path: path})
+	}
+	out, err := s.Read(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"1:line1 [REDACTED_SECRET]", "5:next\\u{200B}\\u003C![CDATA[here]]\\u003E", "metadata-only kind=binary bytes=12", "kind=symlink", "kind=protected", "ignoredFixture", "hiddenFixture", "EXAMPLE=ok", "select 1;"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	for _, bad := range []string{key, "notExposed", "hiddenSecret", "localChange", "outside", "\u200b"} {
+		if strings.Contains(out, bad) {
+			t.Error("unsanitized read")
+		}
+	}
+	if _, err := s.lines("untracked.txt"); err == nil {
+		t.Error("exposed untracked file")
+	}
+	if got := s.Check(AnchorPattern.FindString(out)); got != "unchanged" {
+		t.Fatal(got)
+	}
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Skip("rg unavailable")
+	}
+	list, err := s.Search(t.Context(), SearchRequest{Output: "list"})
+	if err != nil || !strings.Contains(list, "rows=9/9") || !strings.Contains(list, "asset.bin") {
+		t.Fatal(list, err)
+	}
+	hits, err := s.Search(t.Context(), SearchRequest{Pattern: "hiddenFixture|ignoredFixture|notExposed|hiddenSecret|localChange|" + key})
+	if err != nil || !strings.Contains(hits, "rows=2/2") || !strings.Contains(hits, "hiddenFixture") || !strings.Contains(hits, "ignoredFixture") {
+		t.Fatal(hits, err)
+	}
 }

@@ -54,7 +54,7 @@ func newCodeGraphCmd(load func() config.Config) *cobra.Command {
 	index.Flags().StringVar(&bin, "spannercg", "spannercg", "SpannerCG "+codegraph.Version+" 可执行文件")
 	index.Flags().StringVar(&scip, "scip-go", "", "可选 scip-go 可执行文件，离线解析 Go 跨包调用")
 	index.Flags().BoolVar(&withContext, "with-context", false, "缓存受限的 Go 定义与源码片段（仅限有源码访问权的工作环境）")
-	index.Flags().BoolVar(&publishSource, "publish-source", false, "另存受限的只读源码快照，按源码权限保护目录")
+	index.Flags().BoolVar(&publishSource, "publish-source", false, "另存 Git 已跟踪文件的只读快照，按源码权限保护目录")
 	index.Flags().BoolVar(&rebuild, "rebuild", false, "跳过缓存并完整重建")
 	query := &cobra.Command{Use: "query status|resolve|search|explore|callers|callees|impact [symbol]", Short: "按符号查询已发布索引", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
 		db, err := store()

@@ -148,7 +148,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 ### 方式一：通过 MCP 接入各类 Agent 与桌面客户端
 
-[可选代码图谱](docs/CODEGRAPH.md)支持按 Git 提交找入口、追踪最多三层调用和分析影响范围。可按目录、测试文件和返回预算筛选，MCP 阅读时可用 `text_only` 避免双份结果。用 `pavo codegraph index` 生成可重建的 SQLite 缓存，可选 `--scip-go` 补充 Go 跨包调用。私有工作索引还可用 `--with-context` 附带受限的 Go 签名和函数片段。可选发布只读源码后，已连接的受信客户端可搜索、按行阅读和核验项目记忆的代码依据。仅开放图谱时，工作服务或单独授权的 OAuth 客户端通过 `vitacore_read` 的 `code_graph` 操作按需查询。
+[可选代码图谱](docs/CODEGRAPH.md)支持按 Git 提交找入口、追踪最多三层调用和分析影响范围。可按目录、测试文件和返回预算筛选，MCP 阅读时可用 `text_only` 避免双份结果。用 `pavo codegraph index` 生成可重建的 SQLite 缓存，可选 `--scip-go` 补充 Go 跨包调用。私有工作索引还可用 `--with-context` 附带受限的 Go 签名和函数片段。可选发布只读快照后，已连接的受信客户端可搜索各类 Git 已跟踪文本、按行阅读和核验项目记忆的代码依据。二进制与受保护文件只提供元数据。仅开放图谱时，工作服务或单独授权的 OAuth 客户端通过 `vitacore_read` 的 `code_graph` 操作按需查询。
 
 需要 OAuth 的远程客户端请参阅 [MCP OAuth 2.1 授权、接入和撤销](docs/OAUTH.md)。
 

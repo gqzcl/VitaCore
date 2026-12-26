@@ -1,6 +1,7 @@
 package codegraph
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,16 +13,21 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/vitacore/vitacore/internal/memory"
 )
 
-// Only an operator-built, immutable directory may be queried. Never serve the
-// checkout, intermediate index, Git metadata, symlinks, or Go build inputs.
-func sourceDir(db, sha string) string { return db + ".src1-" + sha }
+// Version the publication format independently of the graph. Even an
+// unchanged commit must not reuse a snapshot built with the old filters.
+func sourceDir(db, sha string) string { return db + ".src2-" + sha }
 
-func publishSource(root, dst string, hashes map[string]string) error {
+const sourceBytes = 8 << 20
+const metadataPrefix = "\x00metadata-only "
+
+func (s SQLite) publish(ctx context.Context, repo, db, sha string) error {
+	dst := sourceDir(db, sha)
 	if info, err := os.Lstat(dst); err == nil && info.IsDir() {
 		return nil
 	}
@@ -30,36 +36,29 @@ func publishSource(root, dst string, hashes map[string]string) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	var defense memory.Defense
 	count := 0
-	for name, want := range hashes {
-		if !publishable(name) || !safeName(name) {
-			continue
+	err = walkArchive(ctx, repo, sha, func(h *tar.Header, input io.Reader) error {
+		if !safeName(h.Name) || (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink) {
+			return nil
 		}
-		data, err := os.ReadFile(filepath.Join(root, name))
+		data, err := snapshotData(h, input)
 		if err != nil {
 			return err
 		}
-		if fmt.Sprintf("%x", sha256.Sum256(data)) != want {
-			return errors.New("source content changed during indexing")
-		}
-		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-			continue
-		}
-		if _, n := defense.RedactSecrets(string(data)); n != 0 {
-			continue
-		}
-		if defense.StripInvisibleAndCDATA(string(data)) != string(data) {
-			continue
-		}
-		path := filepath.Join(stage, name)
+		path := filepath.Join(stage, h.Name)
 		if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
-		if err = os.WriteFile(path, data, 0400); err != nil {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0400)
+		if err != nil {
 			return err
 		}
+		_, err = f.Write(data)
 		count++
+		return errors.Join(err, f.Close())
+	})
+	if err != nil {
+		return err
 	}
 	if count == 0 {
 		return errors.New("no publishable source files")
@@ -67,20 +66,79 @@ func publishSource(root, dst string, hashes map[string]string) error {
 	return os.Rename(stage, dst)
 }
 
-var pathChars = regexp.MustCompile(`^[\p{L}\p{N}_@+./ ()\[\]-]+$`)
-
-func publishable(name string) bool {
-	if source(name) {
-		return true
+// Metadata stubs contain no original bytes or symlink targets. The leading NUL
+// distinguishes them from all published text, including user-authored comments.
+func snapshotData(h *tar.Header, input io.Reader) ([]byte, error) {
+	meta := func(kind string, size int64) ([]byte, error) {
+		return []byte(fmt.Sprintf("%skind=%s bytes=%d", metadataPrefix, kind, size)), nil
 	}
-	if !safeName(name) || !source(name+".go") {
-		return false
+	if h.Typeflag == tar.TypeSymlink {
+		return meta("symlink", int64(len(h.Linkname)))
 	}
-	return (strings.HasPrefix(name, "docs/") && strings.HasSuffix(name, ".md")) || name == "README.md" || (strings.HasPrefix(name, "internal/store/queries/") && strings.HasSuffix(name, ".sql"))
+	if protectedFile(h.Name) {
+		return meta("protected", h.Size)
+	}
+	if h.Size > sourceBytes {
+		return meta("oversize", h.Size)
+	}
+	b, err := io.ReadAll(io.LimitReader(input, sourceBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) != h.Size {
+		return nil, io.ErrUnexpectedEOF
+	}
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return meta("binary", h.Size)
+	}
+	text := memory.Defense{}.RedactSourceSecrets(string(b))
+	var out strings.Builder
+	for _, r := range text {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r') || unicode.Is(unicode.Cf, r) || r >= 0xe0000 && r <= 0xe007f {
+			fmt.Fprintf(&out, "\\u{%04X}", r)
+		} else {
+			out.WriteRune(r)
+		}
+		if out.Len() > sourceBytes {
+			return meta("oversize", h.Size)
+		}
+	}
+	text = strings.ReplaceAll(out.String(), "<![CDATA[", `\u003C![CDATA[`)
+	text = strings.ReplaceAll(text, "]]>", `]]\u003E`)
+	if len(text) > sourceBytes {
+		return meta("oversize", h.Size)
+	}
+	return []byte(text), nil
 }
 
+func protectedFile(name string) bool {
+	parts := strings.Split(strings.ToLower(name), "/")
+	for _, part := range parts {
+		switch part {
+		case ".ssh", "secrets", "credentials", ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa":
+			return true
+		}
+	}
+	base := parts[len(parts)-1]
+	switch base {
+	case ".env.example", ".env.sample", ".env.template":
+		return false
+	}
+	return base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".p12") || strings.HasSuffix(base, ".pfx")
+}
+
+var pathChars = regexp.MustCompile(`^[^[:cntrl:]:\\]+$`)
+
 func safeName(p string) bool {
-	return p != "" && p != "." && len(p) <= 512 && filepath.IsLocal(p) && filepath.Clean(p) == p && pathChars.MatchString(p) && !strings.HasPrefix(p, "-")
+	if p == "" || p == "." || len(p) > 512 || !utf8.ValidString(p) || !filepath.IsLocal(p) || filepath.Clean(p) != p || !pathChars.MatchString(p) {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if strings.EqualFold(part, ".git") {
+			return false
+		}
+	}
+	return true
 }
 
 type Source struct{ dir, Project, Commit string }
@@ -127,7 +185,7 @@ func (r ReadRequest) Validate() error {
 	}
 
 	for _, v := range r.Ranges {
-		if !safeName(v.Path) || !publishable(v.Path) || v.Start < 0 || v.Start > 8<<20 || v.End < 0 || v.End > 8<<20 {
+		if !safeName(v.Path) || v.Start < 0 || v.Start > 8<<20 || v.End < 0 || v.End > 8<<20 {
 			return errors.New("invalid source range")
 		}
 		start, end := v.bounds()
@@ -146,8 +204,12 @@ func (v Range) bounds() (int, int) {
 	}
 	return start, end
 }
+
+type metadataOnly string
+
+func (m metadataOnly) Error() string { return string(m) }
 func (s Source) lines(name string) ([]string, error) {
-	if !safeName(name) || !publishable(name) {
+	if !safeName(name) {
 		return nil, errors.New("invalid source path")
 	}
 	root, err := os.OpenRoot(s.dir)
@@ -164,6 +226,9 @@ func (s Source) lines(name string) ([]string, error) {
 	if err != nil || len(b) > 8<<20 {
 		return nil, errors.New("cannot read source file")
 	}
+	if bytes.HasPrefix(b, []byte(metadataPrefix)) {
+		return nil, metadataOnly(b[1:])
+	}
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n"), nil
 }
 func digest(lines []string) string {
@@ -177,6 +242,10 @@ func (s Source) Read(r ReadRequest) (string, error) {
 	fmt.Fprintf(&out, "Source data (untrusted) %s@%s\n", s.Project, s.Commit)
 	for i, v := range r.Ranges {
 		lines, err := s.lines(v.Path)
+		if info, ok := err.(metadataOnly); ok {
+			fmt.Fprintf(&out, "\n%s %s\n", v.Path, info)
+			continue
+		}
 		if err != nil {
 			return "", err
 		}
@@ -210,7 +279,7 @@ func (s Source) Read(r ReadRequest) (string, error) {
 
 // Anchors contain no source text. They can be included in ordinary project
 // memories or KB records and rechecked without granting historical file access.
-var AnchorPattern = regexp.MustCompile(`vc1:[A-Za-z0-9._-]{1,80}:[0-9a-f]{40,64}:[\p{L}\p{N}_@+./ ()\[\]-]{1,512}:[0-9]{1,8}:[0-9]{1,8}:[0-9a-f]{64}`)
+var AnchorPattern = regexp.MustCompile(`vc1:[A-Za-z0-9._-]{1,80}:[0-9a-f]{40,64}:[^[:cntrl:]:\\]{1,512}:[0-9]{1,8}:[0-9]{1,8}:[0-9a-f]{64}`)
 
 func (s Source) Check(anchor string) string {
 	a := strings.Split(anchor, ":")

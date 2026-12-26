@@ -123,6 +123,17 @@ var secretRules = func() []secretRule {
 const redactedSecret = "[REDACTED_SECRET]"
 
 func (Defense) RedactSecrets(s string) (string, int) {
+	return redactSecrets(s, false)
+}
+
+// RedactSourceSecrets preserves physical line numbers even for multi-line
+// private keys. Memory cleaning retains its existing compact replacement.
+func (Defense) RedactSourceSecrets(s string) string {
+	text, _ := redactSecrets(s, true)
+	return text
+}
+
+func redactSecrets(s string, preserveLines bool) (string, int) {
 	var matches [][]int
 	for _, rule := range secretRules {
 		for _, loc := range rule.re.FindAllStringIndex(s, -1) {
@@ -139,14 +150,16 @@ func (Defense) RedactSecrets(s string) (string, int) {
 	var out strings.Builder
 	end, count := 0, 0
 	for _, loc := range matches {
-		if loc[0] < end {
-			end = max(end, loc[1])
-			continue
+		if loc[0] >= end {
+			out.WriteString(s[end:loc[0]])
+			out.WriteString(redactedSecret)
+			count++
 		}
-		out.WriteString(s[end:loc[0]])
-		out.WriteString(redactedSecret)
-		end = loc[1]
-		count++
+		// Count only the newly covered suffix of overlapping matches.
+		if start := max(end, loc[0]); preserveLines && start < loc[1] {
+			out.WriteString(strings.Repeat("\n", strings.Count(s[start:loc[1]], "\n")))
+		}
+		end = max(end, loc[1])
 	}
 	out.WriteString(s[end:])
 	return out.String(), count

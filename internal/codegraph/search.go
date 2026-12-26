@@ -133,7 +133,7 @@ func (s SearchRequest) args() ([]string, error) {
 	}
 	// Parse a closed grammar, then reconstruct the command. No caller-supplied
 	// token is ever used as an option name without matching this list.
-	args := []string{"--no-config", "--sort", "path", "--color", "never", "--no-heading", "-n", "--max-columns", "2000", "--max-columns-preview", "--regex-size-limit", "4M"}
+	args := []string{"--no-config", "--hidden", "--no-ignore", "--sort", "path", "--color", "never", "--no-heading", "-n", "--max-columns", "2000", "--max-columns-preview", "--regex-size-limit", "4M"}
 	var paths, patterns []string
 	mode := ""
 	flags := true
@@ -154,12 +154,15 @@ func (s SearchRequest) args() ([]string, error) {
 			if a != "." && !safeName(a) {
 				return nil, errors.New("use clean relative paths")
 			}
+			if a == "-" {
+				a = "./-"
+			} // a tracked file, never stdin
 			paths = append(paths, a)
 			continue
 		}
 		switch a {
-		case "-n", "--line-number":
-		case "--column", "--no-ignore", "--hidden", "--line-regexp", "-x", "-o", "--only-matching", "-v", "--invert-match", "-U", "--multiline", "--multiline-dotall", "-s", "--case-sensitive", "-i", "--ignore-case", "-F", "--fixed-strings", "-w", "--word-regexp", "-S", "--smart-case":
+		case "-n", "--line-number", "--no-ignore", "--hidden":
+		case "--column", "--line-regexp", "-x", "-o", "--only-matching", "-v", "--invert-match", "-U", "--multiline", "--multiline-dotall", "-s", "--case-sensitive", "-i", "--ignore-case", "-F", "--fixed-strings", "-w", "--word-regexp", "-S", "--smart-case":
 			args = append(args, a)
 		case "-l", "--files-with-matches", "-c", "--count", "--files":
 			if mode != "" {

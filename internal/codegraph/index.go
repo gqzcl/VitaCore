@@ -159,63 +159,22 @@ func source(path string) bool {
 // Work from a clean, immutable export. Never follow symlinks or copy repository
 // config into the indexer. Require a matching file digest for every input.
 func export(ctx context.Context, repo, sha, root string, withGoModule bool, collect func(string, []byte)) (map[string]string, error) {
-	return exportFiltered(ctx, repo, sha, root, withGoModule, collect, source)
-}
-func (s SQLite) publish(ctx context.Context, repo, db, sha string) error {
-	dst := sourceDir(db, sha)
-	if info, err := os.Lstat(dst); err == nil && info.IsDir() {
-		return nil
-	}
-	root, err := os.MkdirTemp(s.Dir, ".export-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(root)
-	hashes, err := exportFiltered(ctx, repo, sha, root, false, nil, publishable)
-	if err != nil {
-		return err
-	}
-	return publishSource(root, dst, hashes)
-}
-func exportFiltered(ctx context.Context, repo, sha, root string, withGoModule bool, collect func(string, []byte), include func(string) bool) (map[string]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=tar", sha)
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}()
-	tr := tar.NewReader(pipe)
 	hashes := map[string]string{}
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
+	err := walkArchive(ctx, repo, sha, func(h *tar.Header, input io.Reader) error {
 		moduleFile := withGoModule && (h.Name == "go.mod" || h.Name == "go.sum")
-		if h.Typeflag != tar.TypeReg || (!moduleFile && !include(h.Name)) {
-			continue
+		if h.Typeflag != tar.TypeReg || (!moduleFile && !source(h.Name)) {
+			return nil
 		}
 		if h.Size > 8<<20 {
-			return nil, fmt.Errorf("source file exceeds 8 MiB: %s", h.Name)
+			return fmt.Errorf("source file exceeds 8 MiB: %s", h.Name)
 		}
 		path := filepath.Join(root, h.Name)
-		if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return nil, err
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return err
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		hash := sha256.New()
 		var buf bytes.Buffer
@@ -224,9 +183,9 @@ func exportFiltered(ctx context.Context, repo, sha, root string, withGoModule bo
 		if capture {
 			dst = io.MultiWriter(dst, &buf)
 		}
-		_, err = io.Copy(dst, tr)
+		_, err = io.Copy(dst, input)
 		if err = errors.Join(err, f.Close()); err != nil {
-			return nil, err
+			return err
 		}
 		if capture {
 			collect(h.Name, buf.Bytes())
@@ -234,17 +193,51 @@ func exportFiltered(ctx context.Context, repo, sha, root string, withGoModule bo
 		if !moduleFile {
 			hashes[h.Name] = fmt.Sprintf("%x", hash.Sum(nil))
 		}
-	}
-	if _, err = io.Copy(io.Discard, pipe); err != nil {
-		return nil, err
-	}
-	if err = cmd.Wait(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	if len(hashes) == 0 {
 		return nil, errors.New("no supported source files")
 	}
 	return hashes, nil
+}
+
+// Both consumers use the same immutable Git export. Only the graph builder
+// selects language-specific inputs. The MCP publisher never runs these files.
+func walkArchive(ctx context.Context, repo, sha string, visit func(*tar.Header, io.Reader) error) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=tar", sha)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	tr := tar.NewReader(pipe)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err = visit(h, tr); err != nil {
+			return err
+		}
+	}
+	if _, err = io.Copy(io.Discard, pipe); err != nil {
+		return err
+	}
+	return cmd.Wait()
 }
 
 // indexGo runs only on an operator-selected, trusted Go module. Resolve the
