@@ -68,7 +68,7 @@ var agentActions = map[string]actionSpec{
 	"propose_memory_edit": {writeTool, `{"target_table":"memory_episodes","target_id":"00000000-0000-4000-8000-000000000001","proposed_change":{"summary_text":"<correction>"},"reason":"需要人工复核"}`},
 	"reflect_synthesis":   {writeTool, `{"topic":"部署","read_only":true}`},
 	"dream_task_claim":    {"", `{"task_id":"00000000-0000-4000-8000-000000000001"}`},
-	"dream_task_submit":   {"", `{"task_id":"00000000-0000-4000-8000-000000000001","lease_id":"00000000-0000-4000-8000-000000000002","title":"发布核验","points":["发布前核对目录"],"quotes":["发布前核对目录"]}`},
+	"dream_task_submit":   {"", `{"task_id":"00000000-0000-4000-8000-000000000001","lease_id":"00000000-0000-4000-8000-000000000002","title":"发布核验","points":["发布前核对目录"],"quotes":["T1"]}`},
 	"dream_trigger":       {writeTool, `{}`},
 
 	"kb_manage_links":    {manageTool, `{"action":"add","src_code":"TECH-0001","dst_code":"TECH-0002"}`},
@@ -173,12 +173,12 @@ func (s *Server) registerAgentCatalog() {
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
 		readTool:   "memory_timeline by anchor_id, query_graph by entity. Projects: project_context, code_search (rg), code_read, code_graph. maintenance_status, dream_list_pending, dream_inspect, mask_list_lessons. Habits: memory_briefing. KB versions: kb_record_history. See vitacore_guide(action).",
-		writeTool:  "Use vitacore_guide(action) first. KB edits require expected_version or append. Memory links, habits, reflect_synthesis (read_only for analysis), vault_request (no secrets).",
+		writeTool:  "Guide first. KB: expected_version or append. Links, habits, reflect_synthesis (read_only), vault_request (no secrets).",
 		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})
 		for _, key := range slices.Sorted(maps.Keys(agentActions)) {
-			if agentActions[key].route == name {
+			if agentActions[key].route == name || acceptsDreamWrite(name, key) {
 				schema.Properties["action"].Enum = append(schema.Properties["action"].Enum, key)
 			}
 		}

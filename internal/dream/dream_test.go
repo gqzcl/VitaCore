@@ -796,6 +796,49 @@ func TestTaskPG18(t *testing.T) {
 	}
 }
 
+func TestTaskQuoteRefsPG18(t *testing.T) {
+	db := openDreamDB(t)
+	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})
+	const first = "纸船项目发布前必须逐章核对目录。"
+	const excerpt = "审核时核对图表和正文是否一致。"
+	ids := []uuid.UUID{
+		db.turn(t, "book", "interactive", "user_explicit", first),
+		db.turn(t, "book", "interactive", "user_explicit", excerpt+strings.Repeat("甲", 301)),
+	}
+	id, err := e.Delegate(db.ctx, db.tenant, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.ClaimTask(db.ctx, db.tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := TaskResult{TaskID: id, LeaseID: c.LeaseID, Title: "发布检查", Points: []string{"检查目录、图表与正文。"}}
+	for _, quotes := range [][]string{{"T1"}, {"T2", excerpt}, {"T1", "T1"}, {"T1", "T2"}, {"T1", "T3"}} {
+		in.Quotes = quotes
+		if _, err = e.SubmitTask(db.ctx, db.tenant, in); err == nil {
+			t.Fatal("accepted invalid refs", quotes)
+		}
+	}
+	in.Quotes = []string{c.Items[0].Ref, excerpt}
+	r, err := e.SubmitTask(db.ctx, db.tenant, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Quotes[0] != "T1" {
+		t.Fatal("mutated caller's payload")
+	}
+	again, err := e.SubmitTask(db.ctx, db.tenant, in)
+	if err != nil || again != r {
+		t.Fatal(again, err)
+	}
+	got, err := e.Inspect(db.ctx, db.tenant, r.RunID)
+	if err != nil || got.Run.Status != "staged" || len(got.Proposals) != 1 ||
+		!slices.Equal(got.Proposals[0].EvidenceQuotes, []string{first, excerpt}) {
+		t.Fatal("expected original evidence in staged proposal", err)
+	}
+}
+
 func TestTaskPG18SourceGuards(t *testing.T) {
 	db := openDreamDB(t)
 	e := NewEngine(db.pool, config.Config{TenantID: db.tenant})

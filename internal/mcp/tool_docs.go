@@ -141,7 +141,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		ParamsSummaryZH:   "dream_run_id（可选，默认最新）、include_human_diary（是否包含人类日记）",
 	},
 	"dream_task_claim":  {TitleZH: "领取梦境任务", Group: "dream", AccessMode: "write", FunctionSummaryZH: "领取指定材料或当日一组新材料，租期至多十五分钟。", WhenToUseZH: "受托后用任务编号或 daily 领取，idle 时停止。", ParamsSummaryZH: "task_id（UUID 或 daily）"},
-	"dream_task_submit": {TitleZH: "回交梦境草稿", Group: "dream", AccessMode: "write", FunctionSummaryZH: "校验原文并暂存一条心智模型提案。", WhenToUseZH: "领取后据实整理，逐条引用，不自动采纳。", ParamsSummaryZH: "task_id、lease_id、title、points、quotes"},
+	"dream_task_submit": {TitleZH: "回交梦境草稿", Group: "dream", AccessMode: "write", FunctionSummaryZH: "校验原文并暂存一条心智模型提案。", WhenToUseZH: "按材料顺序用 ref 引用整条或摘录连续原文（6–300 字）。仅暂存，不审批。", ParamsSummaryZH: "task_id、lease_id、title、points、quotes"},
 	"dream_trigger": {
 		TitleZH:           "排队一次离线做梦任务",
 		Group:             "dream",

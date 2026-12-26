@@ -492,6 +492,11 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		}
 		checkToolEnums(t, tool)
 		a := tool.Annotations
+		if tool.Name == "dream_task_claim" || tool.Name == "dream_task_submit" {
+			if a == nil || a.OpenWorldHint == nil || *a.OpenWorldHint || a.IdempotentHint != (tool.Name == "dream_task_submit") {
+				t.Errorf("incorrect REM write annotations for %s: %+v", tool.Name, a)
+			}
+		}
 		if a == nil || a.ReadOnlyHint != expected.readOnly ||
 			a.DestructiveHint == nil || *a.DestructiveHint != expected.destructive {
 			t.Errorf("annotations for %q = %+v", tool.Name, a)

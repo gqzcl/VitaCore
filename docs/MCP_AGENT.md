@@ -252,4 +252,4 @@ vitacore_manage({"action":"mask_review_lesson","params":{"id":"ID_B","status":"r
 
 每条只选一个结果。来源变更、原文照搬或重复裁决都会失败，请复查列表。
 
-[每日委托](DREAM_TASKS.md)使用独立的 dream_task_claim 和 dream_task_submit。用 daily 选择每日材料，手动任务用任务编号。
+[每日委托](DREAM_TASKS.md)使用独立的 dream_task_claim 和 dream_task_submit。用 daily 选择每日材料，手动任务用任务编号。仅运行定时 REM 时跳过会话预加载和对话回写。每次只认领一次，按序用 ref 引用整条材料（6–300 字）或摘录连续原文，收到 staged 即停。

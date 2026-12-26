@@ -95,6 +95,11 @@ func toolFailure(err error) *mcp.CallToolResult {
 	return &res
 }
 
+// Prefer standalone tools. Keep older clients' action schema and dispatch in sync.
+func acceptsDreamWrite(tool, action string) bool {
+	return tool == writeTool && (action == "dream_task_claim" || action == "dream_task_submit")
+}
+
 // Rewrite only the inner call after routing headers and authentication have
 // been checked. Keep the request, auth context, SDK validation and receipts.
 func (s *Server) dispatch(ctx context.Context, req *mcp.CallToolRequest, next mcp.MethodHandler) (mcp.Result, error) {
@@ -108,9 +113,7 @@ func (s *Server) dispatch(ctx context.Context, req *mcp.CallToolRequest, next mc
 	if !ok || adminOnlyTools[in.Action] {
 		return toolFailure(fmt.Errorf("action unavailable through %s. Call vitacore_guide({}) to choose the correct tool", req.Params.Name)), nil
 	}
-	// Keep old clients working while they refresh the grouped write schema.
-	legacyDream := req.Params.Name == writeTool && (in.Action == "dream_task_claim" || in.Action == "dream_task_submit")
-	if spec.route != req.Params.Name && !legacyDream {
+	if spec.route != req.Params.Name && !acceptsDreamWrite(req.Params.Name, in.Action) {
 		if spec.route == "" {
 			return toolFailure(fmt.Errorf("action unavailable through %s. Call %s directly with the inner params", req.Params.Name, in.Action)), nil
 		}

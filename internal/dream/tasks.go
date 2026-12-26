@@ -38,7 +38,7 @@ type TaskResult struct {
 	LeaseID string   `json:"lease_id"`
 	Title   string   `json:"title"`
 	Points  []string `json:"points"`
-	Quotes  []string `json:"quotes" jsonschema:"One exact contiguous quote per item in original order (6-300 characters)"`
+	Quotes  []string `json:"quotes" jsonschema:"In order: item ref (whole text) or exact excerpt, 6-300 chars."`
 }
 type TaskReceipt struct {
 	RunID  string `json:"dream_run_id"`
@@ -191,14 +191,20 @@ func taskDraft(sc dailyScopeInput, in TaskResult) (resolvedModelDraft, error) {
 			return zero, errors.New("use short plain text lines")
 		}
 	}
-	d := synthesizedModelDraft{TopicSlug: "delegated-" + in.TaskID, Title: in.Title, Points: in.Points, EvidenceQuotes: in.Quotes}
+	d := synthesizedModelDraft{TopicSlug: "delegated-" + in.TaskID, Title: in.Title, Points: in.Points}
 	for i, q := range in.Quotes {
 		x := sc.Items[i]
+		// Resolve only this position's ref, after reloading and verifying the
+		// leased sources. Keep the original request intact for idempotent retries.
+		if q == x.Ref {
+			q = x.Text
+		}
 		n := utf8.RuneCountInString(q)
 		if n < 6 || n > 300 || sanitizeDreamText(q) != q || !strings.Contains(x.Text, q) {
 			return zero, fmt.Errorf("copy 6-300 exact characters from %s", x.Ref)
 		}
 		d.SourceRefs = append(d.SourceRefs, x.Ref)
+		d.EvidenceQuotes = append(d.EvidenceQuotes, q)
 	}
 	raw, _ := json.Marshal(map[string]any{"models": []synthesizedModelDraft{d}})
 	ds, _, err := resolveModels(sc, string(raw))

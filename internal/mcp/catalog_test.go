@@ -66,6 +66,15 @@ func TestAgentCatalogCoverageAndExamples(t *testing.T) {
 	for _, tool := range listing.Tools {
 		toolsByName[tool.Name] = tool
 	}
+	writeSchema, err := json.Marshal(toolsByName[writeTool].InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"dream_task_claim", "dream_task_submit"} {
+		if !strings.Contains(string(writeSchema), `"`+action+`"`) {
+			t.Errorf("missing legacy write action %s", action)
+		}
+	}
 	propDesc := func(toolName, propName string) string {
 		data, err := json.Marshal(toolsByName[toolName].InputSchema)
 		if err != nil {
@@ -126,6 +135,9 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{guideTool, "memory_timeline", `{"anchor_id":"not-an-id"}`, "anchor_id"},
 		{guideTool, "memory_timeline", `{"time_window":{"start":"2026-01-02T00:00:00Z","end":"2026-01-01T00:00:00Z"}}`, "time_window"},
 		{guideTool, "propose_memory_edit", `{"target_table":"memory_episodes","proposed_change":"text","reason":"review"}`, "proposed_change"},
+		{writeTool, "dream_task_claim", `{"task_id":"daily"}`, errDreamUnavailable.Error()},
+		{writeTool, "dream_task_submit", agentActions["dream_task_submit"].example, errDreamUnavailable.Error()},
+		{readTool, "dream_task_claim", `{"task_id":"daily"}`, "directly"},
 		{writeTool, "dream_decide", `{}`, "vitacore_manage"},
 		{manageTool, "kb_delete_category", `{}`, "unavailable"},
 		{manageTool, "kb_delete_record", `{"record_code":"TECH-0001","hard_delete":true}`, "hard_delete"},

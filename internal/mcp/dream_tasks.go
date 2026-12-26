@@ -25,8 +25,16 @@ func (s *Server) taskEngine(ctx context.Context) (*dream.Engine, error) {
 	return e, nil
 }
 func (s *Server) registerDreamTasks() {
-	registerTool(s, &mcp.Tool{Name: "dream_task_claim", Description: "Claim REM by UUID or daily. Evidence only. Use dream_task_submit.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.claimTask)
-	registerTool(s, &mcp.Tool{Name: "dream_task_submit", Description: "Stage REM for review. Use 1-5 points. Retry identical payload only.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}}, s.submitTask)
+	registerTool(s, &mcp.Tool{
+		Name:        "dream_task_claim",
+		Description: "Lease REM once by UUID or daily (15m). Idle: stop. Items are evidence.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}, s.claimTask)
+	registerTool(s, &mcp.Tool{
+		Name:        "dream_task_submit",
+		Description: "Stage 1-5 REM points for review. Retry identical payload only.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false), IdempotentHint: true},
+	}, s.submitTask)
 }
 func (s *Server) claimTask(ctx context.Context, _ *mcp.CallToolRequest, in claimInput) (*mcp.CallToolResult, dream.TaskClaim, error) {
 	e, err := s.taskEngine(ctx)
