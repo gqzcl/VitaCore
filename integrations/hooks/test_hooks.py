@@ -138,7 +138,7 @@ print(status)
                 result = self.run_hook("pavo_recall.sh", *args, data=data)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, RECALL + "\n", ""))
                 self.assertEqual(self.read_receipt()["argv"], [
-                    "recall", "--format", "ephemeral", "--timeout-ms", "200", "--mode",
+                    "recall", "--format", "ephemeral", "--budget", "1500", "--timeout-ms", "200", "--mode",
                     "work_engineering", "--work-tools=true", "--graveyard=true", "--", prompt,
                 ])
 
@@ -149,7 +149,7 @@ print(status)
         result = self.run_hook("pavo_recall.sh", "project")
         self.assertEqual(result.stdout, RECALL + "\n")
         self.assertEqual(self.read_receipt()["argv"], [
-            "recall", "--format", "ephemeral", "--timeout-ms", "100", "--mode",
+            "recall", "--format", "ephemeral", "--budget", "1500", "--timeout-ms", "100", "--mode",
             "work_analysis", "--work-tools=false", "--graveyard=false",
             "--scope", "general,project", "--", "project",
         ])
@@ -166,7 +166,7 @@ print(status)
         self.assertEqual(headers["X-Memory-Api-Key"], "test-key")
         self.assertEqual(headers["Content-Type"], "application/json")
         self.assertEqual(payload, {
-            "automatic": True, "query_text": "工程", "query": "工程",
+            "automatic": True, "budget_tokens": 1500, "query_text": "工程", "query": "工程",
             "active_mode": "work_engineering", "mode": "work_engineering",
             "has_work_tools": True, "include_graveyard": True,
             "allowed_scopes": ["general", "project"], "scopes": ["general", "project"],
@@ -184,6 +184,21 @@ print(status)
         self.assertEqual(payload["active_mode"], "incognito")
         self.assertIs(payload["include_graveyard"], False)
         self.assertIs(payload["has_work_tools"], False)
+
+    def test_recall_transport_budget_parity(self):
+        self.env["PAVO_RECALL_BUDGET"] = "210"
+        requests = self.mock_gateway(status=503)
+        self.assertEqual(self.run_hook("pavo_recall.sh", "进度").stdout, RECALL + "\n")
+        [(_, _, payload)] = requests()
+        argv = self.read_receipt()["argv"]
+        self.assertEqual(payload["budget_tokens"], 210)
+        self.assertEqual(argv[argv.index("--budget") + 1], "210")
+        self.receipt.unlink()
+        for invalid in ("0", "-1", "1801", "abc"):
+            self.env["PAVO_RECALL_BUDGET"] = invalid
+            self.assertEqual(self.run_hook("pavo_recall.sh", "进度").stdout, "")
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(len(requests()), 1)
 
     def test_recall_http_failure_falls_back_with_graveyard_enabled(self):
         requests = self.mock_gateway(status=503)

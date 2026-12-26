@@ -636,7 +636,7 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 	}
 	// On tight progress requests reserve the result and the open work
 	// before a long account of earlier attempts consumes both channels.
-	if req.TimeWindow == nil && req.AsOfTime == nil && budget <= 720 {
+	if req.TimeWindow == nil && req.AsOfTime == nil && budget <= compactProgressBudget {
 		for _, item := range progressItems(req.QueryText, items, scopes, explicitBudget) {
 			pack(item)
 		}

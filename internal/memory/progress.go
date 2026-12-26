@@ -9,6 +9,9 @@ import (
 	"github.com/vitacore/vitacore/internal/insight"
 )
 
+// Above the compact Hook replay budget, preserve normal recall ranking.
+const compactProgressBudget = 720
+
 var resultCue = regexp.MustCompile(`最终|结论|结果|已验证|测试通过|已解决|已修复`)
 var nextCue = regexp.MustCompile(`下一步|后续|待办|待部署|待验证`)
 

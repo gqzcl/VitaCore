@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -277,7 +278,7 @@ func (observation Observation) SupportedBy(items []MemoryItem) bool {
 		}
 	}
 	for _, step := range observation.Steps {
-		if !seen[step.EvidenceID] {
+		if !seen[step.EvidenceID] || !slices.Contains(observation.EvidenceIDs, step.EvidenceID) {
 			return false
 		}
 	}

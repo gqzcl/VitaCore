@@ -55,6 +55,9 @@ else:
 fi
 [[ $query == *[![:space:]]* ]] || exit 0
 
+budget=${PAVO_RECALL_BUDGET:-1500}
+# Reject malformed limits before either transport can silently widen them.
+[[ $budget =~ ^[1-9][0-9]{0,3}$ ]] && (( budget <= 1800 )) || exit 0
 mode=${PAVO_MODE:-work_engineering}
 work_tools=${PAVO_WORK_TOOLS:-true}
 include_graveyard=${PAVO_INCLUDE_GRAVEYARD:-true}
@@ -68,15 +71,15 @@ if [[ -n ${PAVO_URL:-} ]] && command -v curl >/dev/null && command -v python3 >/
 import json
 import sys
 
-query, mode, work_tools, graveyard, scopes = sys.argv[1:]
+query, mode, work_tools, graveyard, scopes, budget = sys.argv[1:]
 flags = {"1": True, "t": True, "true": True, "0": False, "f": False, "false": False}
 # Existing gateways read query/mode/scopes. Keep both names on the wire.
-payload = {"automatic": True, "query_text": query, "query": query, "active_mode": mode, "mode": mode,
+payload = {"automatic": True, "budget_tokens": int(budget), "query_text": query, "query": query, "active_mode": mode, "mode": mode,
            "has_work_tools": flags[work_tools.lower()], "include_graveyard": flags[graveyard.lower()]}
 if scopes:
     payload["allowed_scopes"] = payload["scopes"] = scopes.split(",")
 print(json.dumps(payload))
-' "$query" "$mode" "$work_tools" "$include_graveyard" "${PAVO_SCOPES:-}") &&
+' "$query" "$mode" "$work_tools" "$include_graveyard" "${PAVO_SCOPES:-}" "$budget") &&
         response=$(curl -q -fsS --max-time 0.25 "${headers[@]}" --data-binary @- \
             --write-out $'\n%{http_code}' -- "${PAVO_URL%/}/internal/recall" <<< "$payload") &&
         [[ ${response##*$'\n'} == 2[0-9][0-9] ]]; then
@@ -105,7 +108,7 @@ if [[ -z ${PAVO_BIN:-} && -x ./bin/pavo ]]; then
 fi
 command -v -- "$pavo_bin" >/dev/null || { log_debug "pavo executable unavailable"; exit 0; }
 
-args=(recall --format ephemeral --timeout-ms "${PAVO_RECALL_TIMEOUT_MS:-200}"
+args=(recall --format ephemeral --budget "$budget" --timeout-ms "${PAVO_RECALL_TIMEOUT_MS:-200}"
       --mode "$mode" "--work-tools=$work_tools" "--graveyard=$include_graveyard")
 if [[ -n ${PAVO_SCOPES:-} ]]; then
     args+=(--scope "$PAVO_SCOPES")

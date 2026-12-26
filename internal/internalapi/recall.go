@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -251,7 +252,16 @@ func RenderEphemeral(packet core.RecallPacket) string {
 	}
 	for _, pattern := range packet.Observations {
 		if pattern.SupportedBy(packet.ExplicitFacts) {
-			body.WriteString("<observation>跨会话观察（非规则）：" + xmlText.Replace(pattern.Summary) + "</observation>\n")
+			body.WriteString("<observation")
+			if len(pattern.Steps) > 0 {
+				body.WriteString(` evidence_ids="`)
+				_ = xml.EscapeText(&body, []byte(strings.Join(pattern.EvidenceIDs, ",")))
+				body.WriteString(`"`)
+				if pattern.Confidence > 0 {
+					body.WriteString(` confidence="` + strconv.Itoa(pattern.Confidence) + `"`)
+				}
+			}
+			body.WriteString(">跨会话观察（非规则）：" + xmlText.Replace(pattern.Summary) + "</observation>\n")
 		}
 	}
 	if len(packet.PinnedMentalModels) != 0 {

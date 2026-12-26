@@ -616,7 +616,7 @@ func TestHookRejectsSupersededAndTentativeContext(t *testing.T) {
 }
 
 func TestHookTimelineRequiresAllCurrentEvidence(t *testing.T) {
-	packet := core.RecallPacket{Observations: []core.Observation{{Scope: "project", Summary: "时间线 · 部署 <验证>", EvidenceIDs: []string{"c", "d"}}}}
+	packet := core.RecallPacket{Observations: []core.Observation{{Scope: "project", Summary: "时间线 · 部署 <验证>", Confidence: 93, Steps: []core.TimelineStep{{EvidenceID: "c"}}, EvidenceIDs: []string{"c", "d"}}}}
 	for _, id := range []string{"a", "b", "c", "d"} {
 		packet.ExplicitFacts = append(packet.ExplicitFacts, core.MemoryItem{ID: id, Kind: "episode", Content: "经验" + id, IsLesson: true, HasCorrection: id == "a" || id == "b", ScopeDomain: "project", DisclosureChannel: core.ChannelExplicit})
 	}
@@ -625,6 +625,30 @@ func TestHookTimelineRequiresAllCurrentEvidence(t *testing.T) {
 	if strings.Contains(text, "经验a") || strings.Contains(text, "经验b") || !strings.Contains(text, "经验c") || !strings.Contains(text, "部署 &lt;验证&gt;") {
 		t.Fatal(text)
 	}
+	if !strings.Contains(text, `evidence_ids="c,d" confidence="93"`) {
+		t.Fatal(text)
+	}
+	requests := make(chan core.RecallRequest, 1)
+	h := NewHandler(Dependencies{Config: config.Config{TenantID: "local-tenant"}, Retriever: retrieveFunc(
+		func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
+			requests <- req
+			return packet, nil
+		},
+	)})
+	w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"进度","automatic":true,"budget_tokens":210,"scopes":["project"],"mode":"work_engineering","include_graveyard":true}`, nil)
+	out := decodeOK[recallResponse](t, w)
+	if out.EphemeralText != text || len(requests) != 1 {
+		t.Fatal("HTTP and CLI Hook output differ", out)
+	}
+	if req := <-requests; !req.Automatic || req.BudgetTokens != 210 {
+		t.Fatal(req)
+	}
+	packet.ExplicitFacts = append(packet.ExplicitFacts, core.MemoryItem{ID: "x", Kind: "episode", ScopeDomain: "project", Content: "其他记录"})
+	packet.Observations[0].Steps[0].EvidenceID = "x"
+	if strings.Contains(render(), "时间线") {
+		t.Fatal("unlisted step accepted")
+	}
+	packet.Observations[0].Steps[0].EvidenceID = "c"
 	packet.ExplicitFacts[2].HasCorrection = true
 	if text = render(); strings.Contains(text, "时间线") {
 		t.Fatal(text)

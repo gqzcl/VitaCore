@@ -176,3 +176,5 @@ Codex 日常聊天遇到纠正线索时会尝试召回。若首次可见的事�
 ### 自动上下文筛选
 
 `pavo_recall.sh` 在 HTTP 请求中发送 `automatic: true`，CLI 回退的 `--format ephemeral` 也使用自动筛选。有查询文本时，普通记忆与相关心智模型须有词面命中，避免单靠向量近邻注入无关内容。自动上下文排除已修正记录与暂时印象，经验用 `lesson="true"` 标识。静默线索不带来源编号。
+
+`pavo_recall.sh` 的 HTTP 请求和 CLI 回退共用 `PAVO_RECALL_BUDGET`，默认 1500，允许 1–1800 的十进制整数（不带前导零）。无效预算会静默跳过注入。可用 720 或 210 验收紧预算。该值约束召回材料估算，不含 XML 标签与提示。带步骤的时间线会在 observation 上标注 evidence_ids 和可用的 confidence，便于核对明示来源。

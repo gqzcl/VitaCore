@@ -1,5 +1,20 @@
 # 时间线与修正链发布检查
 
+## 一键验收
+
+先核对 GitHub main 与本机 HEAD。旧只读工作区可能仍指向 14cfc66，文件已更新，勿直接 reset 或覆盖本地修改。建议在小主机用干净的 main 检出，安装 Go、race 所需 C 工具链、Python 3 和 Node 依赖（在 web 目录执行 npm ci）。
+
+```bash
+# 默认只执行定向 race、三档预算契约回放、前端和 Hook 测试
+bash scripts/verify_recall_release.sh
+
+# 仅限可丢弃的独立 PG18 测试库。会执行 goose up 和测试写入
+RECALL_TEST_DSN='postgres://tester@127.0.0.1:5432/vitacore_test?sslmode=disable' \
+  bash scripts/verify_recall_release.sh --pg-test
+```
+
+默认不迁移、不读取生产 DATABASE_URL、不更新回放样本、不重启服务。逐步输出 PASS、FAIL 或 SKIP，失败即退出。第二种模式需要 psql、goose 和专用测试账号，使用 .pgpass 提供密码。URI 只接受单主机和以 _test 结尾的库名，可选 sslmode，禁止内嵌密码。脚本先只读核实实际库名和 PG18 版本，再跑离线检查、迁移和五项集成测试。库名无法证明物理隔离，先确认账号与实例均为测试专用。完整数据库、性能与真机验收仍按下文执行。
+
 ## 离线回放与误归组抽检
 
 - 从仓库根目录运行下列命令。固定样本从查询结果行开始，覆盖 REM 草稿、召回打包、启动简报、Hook 渲染及前端渲染。它不检验真实 SQL、网络传输或设备端注入。
