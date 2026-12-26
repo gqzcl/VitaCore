@@ -78,26 +78,26 @@ func (r *PGTRetriever) attachPracticeLinks(ctx context.Context, req core.RecallR
 	if d, ok := ctx.Deadline(); ok && time.Until(d) < 25*time.Millisecond {
 		return
 	}
-	var events, targets []uuid.UUID
+	var targets []uuid.UUID
 	for _, item := range p.ExplicitFacts {
-		if item.Kind != "event" && !item.IsLesson {
+		if item.Kind != "event" && item.Kind != "episode" && item.Kind != "fact" {
 			continue
 		}
 		id, err := uuid.Parse(item.ID)
 		if err != nil {
 			continue
 		}
-		if item.Kind == "event" {
-			events = append(events, id)
-		}
 		targets = append(targets, id)
 	}
-	if len(events) == 0 || len(targets) < 2 {
+	if len(targets) < 2 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Millisecond)
 	defer cancel()
-	rows, err := r.pool.Query(ctx, `SELECT from_id::text,to_id::text,relation FROM memory_links WHERE tenant_id=$1 AND from_id=ANY($2::uuid[]) AND to_id=ANY($3::uuid[]) AND relation IN ('continues','supports','challenges') ORDER BY (relation='challenges') DESC,created_at DESC,from_id,to_id LIMIT 4`, req.TenantID, events, targets)
+	rows, err := r.pool.Query(ctx, `SELECT from_id::text,to_id::text,relation FROM memory_links WHERE tenant_id=$1 AND from_id=ANY($2::uuid[]) AND to_id=ANY($2::uuid[])
+ AND relation IN ('continues','supports','challenges','derived_from','corrects','reported_cause')
+ ORDER BY (relation='corrects') DESC,(relation='challenges') DESC,(relation='derived_from') ASC,
+ created_at DESC,from_id,to_id LIMIT 4`, req.TenantID, targets)
 	if err != nil {
 		p.OmittedDiagnostics["practice_links_unavailable"] = 1
 		return
@@ -109,7 +109,14 @@ func (r *PGTRetriever) attachPracticeLinks(ctx context.Context, req core.RecallR
 			p.OmittedDiagnostics["practice_links_unavailable"] = 1
 			return
 		}
-		cost := core.EstimateTokens("- " + l.From + " → " + l.Relation + " → " + l.To + "\n")
+		line := l.Reference(p.ExplicitFacts)
+		if line == "" {
+			continue
+		}
+		cost := core.EstimateTokens(line)
+		if len(p.PracticeLinks) == 0 {
+			cost += 3 * len(p.ExplicitFacts)
+		}
 		if p.IncludedTokens+cost > recallBudget(req.BudgetTokens) {
 			break
 		}

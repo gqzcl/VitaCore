@@ -7,20 +7,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vitacore/vitacore/internal/codexcapture"
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/internalapi"
 )
 
 var (
-	recallCue     = regexp.MustCompile(`(?i)记得|记忆里|回忆|回顾|当时|上次|之前|以前|原来怎么|后来|昨天|前天|上周|上个|最近几|曾经|那次|那天|那时候|我们一起|还记|我的偏好|我的习惯|按惯例|往常|老规矩|接着上|沿用|照旧|按之前|怎么解决的|踩过|又遇到|又失败|经验|复盘|档案|知识库|时间线|上回|之前说过|\b(?:remember|last time|previously|yesterday|timeline|last week|used to|as usual|past decision)\b`)
 	archiveLookup = regexp.MustCompile(`(?i)档案|知识库|操作手册|项目资料|\b(?:sop|runbook|archive|knowledge base)\b`)
-	noLookup      = regexp.MustCompile(`(?i)不要.{0,8}(?:查|读取|回忆|检索)|别查|不许查|禁止.{0,6}(?:查|回忆)|只凭|仅凭|不要使用记忆|do not (?:search|recall|use)|don't (?:search|recall|use)`)
 )
 
 // CodexContext is called only after privacy and workspace checks. Return
 // bounded reference data, never entire documents, private diaries or tool logs.
 func (a *App) CodexContext(parent context.Context, text string, review bool) (string, []string) {
-	if (!review && !recallCue.MatchString(text)) || noLookup.MatchString(text) || len(text) > 4096 {
+	if !codexcapture.WantsRecall(text, review) {
 		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(parent, 200*time.Millisecond)

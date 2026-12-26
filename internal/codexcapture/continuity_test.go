@@ -68,3 +68,14 @@ func TestCorrectionStop(t *testing.T) {
 		}
 	}
 }
+
+func TestHookGuidanceMatchesIntent(t *testing.T) {
+	s, e := fixture(t)
+	for prompt, want := range map[string]bool{"继续上次的部署": true, "打印版本号": false, "不用查之前的进展": false} {
+		e.Prompt = prompt
+		out := s.Handle(t.Context(), e)
+		if out.Details == nil || strings.Contains(out.Details.Context, "recall_memory") != want || !strings.Contains(out.Details.Context, "勿重复 commit_memory") {
+			t.Fatal(prompt, out.Details)
+		}
+	}
+}

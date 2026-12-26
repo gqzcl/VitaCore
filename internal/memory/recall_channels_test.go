@@ -124,3 +124,31 @@ func TestMemoryDBNamedProjectBeforeEventLimit(t *testing.T) {
 		t.Error("automatic recall expanded an identifier query")
 	}
 }
+
+func TestProjectProgressWithAdjacentHan(t *testing.T) {
+	req := core.RecallRequest{QueryText: "上次VitaCore做到哪一步了", BudgetTokens: 120}
+	item := func(kind, text string) core.MemoryItem {
+		return core.MemoryItem{ID: uuid.NewString(), Kind: kind, Content: text, ScopeDomain: "project", DisclosureChannel: core.ChannelExplicit, MentionPolicy: "explicit_ask_only"}
+	}
+	event := item("event", "VitaCore修复了授权提示，已验证。")
+	for _, bad := range []string{"VitaCorePlus", "VitaCore-Mobile", "vitacore://fs", "vitacore_hook"} {
+		if queryMentionsItem(req.QueryText, bad) {
+			t.Fatal(bad)
+		}
+	}
+	for _, auto := range []bool{true, false} {
+		req.Automatic = auto
+		packet, _ := packRecall(req, []string{"project"}, []core.MemoryItem{item("episode", "VitaCore 的长期约定"), item("event", "VitaCore-Mobile 已发布"), event}, nil, nil, nil, nil)
+		if len(packet.ExplicitFacts) == 0 || packet.ExplicitFacts[0].ID != event.ID {
+			t.Fatal(packet)
+		}
+	}
+}
+
+func TestBriefSummaryPreservesOutcome(t *testing.T) {
+	text := "因构建失败，" + strings.Repeat("排查日志。", 100) + "仍未解决，等待复测。"
+	got := briefSummary(text)
+	if !strings.HasPrefix(got, "因构建失败") || !strings.Contains(got, "〔中略〕") || !strings.HasSuffix(got, "仍未解决，等待复测。") || len([]rune(got)) > 360 {
+		t.Fatal(got)
+	}
+}

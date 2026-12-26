@@ -166,7 +166,7 @@
 
 ## 近期记忆和印象
 
-`bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 按发生时间选最近 7 天的三条热记忆，以及 7 到 30 天内优先级最高的一条温记忆。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 150 字的节选。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。无痕、纯人格预览和带历史时段的主题不附这组三类当前内容。
+`bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 选最近 7 天最多三条热记忆，优先覆盖不同来源会话，再选 7 到 30 天内最多一条高优先级温记忆。指定 topic 时各层优先展示包含该短语的摘要。相同标签下与关键事实同文的普通摘要不重复展示。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 360 字的节选，长文用〔中略〕隔开开头与结尾。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。无痕、纯人格预览和带历史时段的主题不附这组三类当前内容。
 
 用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
 
@@ -259,3 +259,9 @@ vitacore_manage({"action":"mask_review_lesson","params":{"id":"ID_B","status":"r
 在 Gemini 的输入框输入 @ 并从列表选择 Vitacore Pavo，确认应用标签出现后再提问。开发者模式的 Tool schemas 可同步工具列表，Event log 可查看本次实际调用。只看到工具列表不足以确认读到了源码。
 
 通过 vitacore_read 查询时，服务只发布一个源码项目即可省略 project。多个项目请明确指定。project_context 只传项目名时返回主干版本和用法，不召回历史。code_search 支持 query 作为 pattern 的别名，二者不要混用。code_read 只读一段可直接传 path、start、end，多段用 ranges。vitacore_guide 的参数预检也接受这些写法。完整目录直接调用时仍使用各工具声明的标准参数。
+
+## 如何接续上次讨论
+
+询问“上次 VitaCore 做到哪一步了”时，先查看带日期的经历，区分计划、实际行动、已验证的结果和未决问题。若只有经验或一般事实，继续按具体功能或时间查询。省略号、检索降级和缺少后续记录都不能证明任务已经完成。
+
+无时间限制的主动主题查询可在 `practice_links` 中返回最多四条已有关系，两个端点均须在本次明示结果内。文本中的 #1、#2 是当次结果序号，维护记忆仍用原 ID。优先核对修正和反例。提炼关系说明结论来源，报告的因果关系仍需核实。

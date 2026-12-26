@@ -230,6 +230,15 @@ func (s Store) Accepts(cwd string) bool {
 	return err == nil && filepath.Dir(dir) == root
 }
 
+var (
+	recallCue = regexp.MustCompile(`(?i)记得|记忆里|回忆|回顾|当时|上次|进展|做到哪|接着做|继续上|进度|之前|以前|原来怎么|后来|昨天|前天|上周|上个|最近几|曾经|那次|那天|那时候|我们一起|还记|我的偏好|我的习惯|按惯例|往常|老规矩|接着上|沿用|照旧|按之前|怎么解决的|踩过|又遇到|又失败|经验|复盘|档案|知识库|时间线|上回|之前说过|\b(?:remember|last time|previously|yesterday|timeline|last week|used to|as usual|past decision)\b`)
+	noLookup  = regexp.MustCompile(`(?i)不要.{0,8}(?:查|读取|回忆|检索)|别查|不用查|不要用记忆|别用记忆|不许查|禁止.{0,6}(?:查|回忆)|只凭|仅凭|不要使用记忆|do not (?:search|recall|use)|don't (?:search|recall|use)`)
+)
+
+func WantsRecall(text string, review bool) bool {
+	return len(text) <= 4096 && !noLookup.MatchString(text) && (review || recallCue.MatchString(text))
+}
+
 func (s Store) Handle(ctx context.Context, e Event) Output {
 	if !s.Accepts(e.CWD) || !validID(e.Session) || !validID(e.Turn) || e.Agent != "" {
 		return Output{}
@@ -263,8 +272,8 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 		}
 		p := Pair{Session: id, CWD: e.CWD, Prompt: text}
 		var extra string
-		if s.Recall != nil {
-			review := len(text) <= 4096 && correctionCue.MatchString(text)
+		review := len(text) <= 4096 && correctionCue.MatchString(text)
+		if s.Recall != nil && !noLookup.MatchString(text) {
 			var ids []string
 			extra, ids = s.Recall(ctx, text, review)
 			if review && len(ids) > 0 {
@@ -274,8 +283,18 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 		if os.MkdirAll(s.Dir, 0700) != nil || save(pending, p) != nil {
 			return signal("暂存失败，未安排自动采集。")
 		}
-		out := signal("本轮 session_id=" + id + "。已暂存本轮请求，Stop 将自动分流，勿重复 commit_memory。按需主动 recall_memory；经验保留条件与结果，可复用文档先 kb_search。摘要须独立可读。")
-		out.Details.Context += " 用户明确纠正旧记忆时，本轮主动 recall_memory → update_memory → 再召回复核。自动采集不会代替修正。" + extra
+		out := signal("本轮 session_id=" + id + "。已暂存本轮请求，Stop 将自动分流，勿重复 commit_memory。")
+		if WantsRecall(text, review) {
+			switch {
+			case review:
+				out.Details.Context += " 明确纠正时先 recall_memory 核对目标，再 update_memory 并复查。"
+			case extra == "":
+				out.Details.Context += " 用 recall_memory 查具体主题和时间，区分已验证的结果与尚未完成的计划。"
+			default:
+				out.Details.Context += " 按日期核对经过与结果，缺少后续时再按主题补查。"
+			}
+		}
+		out.Details.Context += extra
 		return out
 	case "Stop":
 		p, ok := read(pending)

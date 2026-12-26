@@ -603,3 +603,14 @@ func TestIngestRejectsEmptyInvalidAndL0Inputs(t *testing.T) {
 		})
 	}
 }
+
+func TestHookRejectsSupersededAndTentativeContext(t *testing.T) {
+	packet := core.RecallPacket{ExplicitFacts: []core.MemoryItem{
+		{ScopeDomain: "work", IsLesson: true, Content: "可复用", DisclosureChannel: core.ChannelExplicit},
+		{ScopeDomain: "work", HasCorrection: true, Content: "已失效"},
+	}, SubconsciousHints: []core.MemoryItem{{ScopeDomain: "work", Kind: "impression", Content: "待核实"}}}
+	got := RenderEphemeral(FilterPacket(packet, []string{"work"}, true))
+	if strings.Contains(got, "已失效") || strings.Contains(got, "待核实") || !strings.Contains(got, `lesson="true">可复用`) {
+		t.Fatal(got)
+	}
+}

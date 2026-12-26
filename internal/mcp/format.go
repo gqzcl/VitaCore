@@ -193,7 +193,7 @@ func formatRecallText(packet core.RecallPacket) string {
 	if len(packet.ExplicitFacts) > 0 {
 		wroteAny = true
 		b.WriteString("## 可提及的记忆\n\n")
-		for _, item := range packet.ExplicitFacts {
+		for i, item := range packet.ExplicitFacts {
 			label := "记忆"
 			switch {
 			case item.Kind == "impression":
@@ -211,6 +211,9 @@ func formatRecallText(packet core.RecallPacket) string {
 			case item.Kind == "mental_model":
 				label = "心智模型"
 			}
+			if len(packet.PracticeLinks) > 0 {
+				label = fmt.Sprintf("#%d %s", i+1, label)
+			}
 			writeLabeledItem(&b, item.ID, item.ScopeDomain, "〔"+label+"〕"+item.DatedContent())
 			if item.Trace != nil {
 				fmt.Fprintf(&b, "  - %s\n", item.Trace)
@@ -218,13 +221,14 @@ func formatRecallText(packet core.RecallPacket) string {
 		}
 	}
 	for _, l := range packet.PracticeLinks {
-		fmt.Fprintf(&b, "- %s → %s → %s\n", l.From, l.Relation, l.To)
+		b.WriteString(l.Reference(packet.ExplicitFacts))
 	}
 	if len(packet.Archives) > 0 {
 		wroteAny = true
 		writeArchiveRefs(&b, packet.Archives)
 	}
 	if len(packet.Observations) > 0 {
+		wroteAny = true
 		b.WriteString("\n## 跨会话观察（非规则）\n\n")
 		for _, pattern := range packet.Observations {
 			writeMarkdownBullet(&b, pattern.Summary+" · 证据："+strings.Join(pattern.EvidenceIDs, "、"))
@@ -265,7 +269,7 @@ func formatRecallText(packet core.RecallPacket) string {
 			}
 		}
 	}
-	if !wroteAny {
+	if !wroteAny && !packet.Degraded {
 		b.WriteString("未检索到相关记忆。")
 	}
 	if packet.Degraded {
@@ -380,12 +384,6 @@ func writeContinuity(b *strings.Builder, c core.Continuity) {
 		b.WriteString("\n\n近期记忆、印象和试用状态暂不可用。")
 		return
 	}
-	if len(c.Trials) > 0 {
-		b.WriteString("\n\n## 习惯试用与复核\n实际用过再用 practice_trial 记录效果。到期后核对依据，选择保留、调整或放弃。\n")
-		for _, t := range c.Trials {
-			b.WriteString("\n- " + trialLine(t))
-		}
-	}
 	if len(c.Recent) > 0 {
 		b.WriteString("\n\n## 最近的记忆（仅作背景，按需接续）\n\n")
 		for _, m := range c.Recent {
@@ -393,7 +391,16 @@ func writeContinuity(b *strings.Builder, c core.Continuity) {
 			if m.Tier == "warm" {
 				label = "此前一个月内"
 			}
+			if m.Kind == "lesson" {
+				label += " · 经验"
+			}
 			writeLabeledItem(b, m.ID, m.Scope, label+" · "+m.Occurred.Format("2006-01-02")+" · "+m.Summary)
+		}
+	}
+	if len(c.Trials) > 0 {
+		b.WriteString("\n\n## 习惯试用与复核\n实际用过再用 practice_trial 记录效果。到期后核对依据，选择保留、调整或放弃。\n")
+		for _, t := range c.Trials {
+			b.WriteString("\n- " + trialLine(t))
 		}
 	}
 	if len(c.Impressions) > 0 {

@@ -113,6 +113,8 @@ export interface Observation {
 }
 
 export interface MemoryItem extends EvidenceTime {
+  has_correction?: boolean;
+  is_lesson?: boolean;
   trace?: {
     lexical_rank?: number;
     semantic_rank?: number;
@@ -132,6 +134,8 @@ export interface MemoryItem extends EvidenceTime {
 }
 
 export interface RecallPacket {
+  practice_links?: { from: string; to: string; relation: string }[];
+  archives?: { record_code: string; title: string; scope_domain: string; version: number; semantic?: boolean }[];
   time_window?: SearchRange['time_window'];
   observations?: Observation[];
   explicit_facts: MemoryItem[];

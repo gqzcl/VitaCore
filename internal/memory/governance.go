@@ -504,7 +504,7 @@ func (s *Service) Briefing(ctx context.Context, req core.MemoryBriefingRequest) 
 	result.DeadEnds, err = s.ListActiveGraveyard(ctx, result.TenantID, scopes, 10)
 	if err == nil {
 		if _, window := resolveRecallTime(req.Topic, core.RecallRequest{}, time.Now()); window == nil {
-			if c, err := s.continuity(ctx, result.TenantID, scopes, names); err == nil {
+			if c, err := s.continuity(ctx, result.TenantID, scopes, names, req.Topic, result.KeyFacts); err == nil {
 				result.Continuity = c
 			} else {
 				result.Continuity.Unavailable = true

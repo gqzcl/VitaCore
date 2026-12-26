@@ -187,7 +187,7 @@ func renderTail(anchors []styleAnchor, family string, config modeConfig, opts co
 		overhead := core.EstimateTokens(start + end)
 		var items strings.Builder
 		for _, item := range section.items {
-			if item.MentionPolicy == "do_not_mention" {
+			if item.HasCorrection || item.Kind == "impression" || item.MentionPolicy == "do_not_mention" {
 				continue
 			}
 			domain := strings.ToLower(strings.TrimSpace(item.ScopeDomain))

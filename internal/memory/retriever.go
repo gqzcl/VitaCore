@@ -228,6 +228,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
    AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10
         OR ($7<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7 AND (NOT $9 OR lower(process_text) ~ $8)))
    ORDER BY ($8<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7 AND lower(process_text) ~ $8) DESC,
+            ($7<>'' AND NOT $9 AND scope_domain IN ('work','project') AND lower(process_text) ~ $7) DESC,
             occurred_at DESC, event_id DESC LIMIT 8`, req.TenantID, scopes, lo, hi, query, search, topic.phrase, topic.qualifier, topic.requireQualifier)
 		if err == nil {
 			var events []core.MemoryItem
@@ -671,6 +672,7 @@ func packRecall(req core.RecallRequest, scopes []string, items []core.MemoryItem
 // mention check and time/scope filters. Only literal alphanumerics and spaces
 // enter the PostgreSQL pattern.
 var (
+	eventQuestion   = regexp.MustCompile(`上次|上回|当时|那次|后来|进展|做到哪|发生了什么|怎么解决|复盘`)
 	latinPhrase     = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)+\b`)
 	latinTerm       = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]{2,63}\b`)
 	eventIdentifier = regexp.MustCompile(`[a-z][A-Z]|[A-Z]{2}|[a-zA-Z][0-9]`)
@@ -679,6 +681,27 @@ var (
 type eventTopic struct {
 	phrase, qualifier string
 	requireQualifier  bool
+}
+
+// Match the same boundaries as the SQL label pattern without compiling a
+// query-specific regular expression on every automatic recall candidate.
+func matchesProjectName(name, content string) bool {
+	text := strings.ToLower(content)
+	name = strings.ToLower(name)
+	boundary := func(c byte) bool { return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') }
+	for offset := 0; offset < len(text); {
+		pos := strings.Index(text[offset:], name)
+		if pos < 0 {
+			break
+		}
+		pos += offset
+		end := pos + len(name)
+		if (pos == 0 || boundary(text[pos-1])) && (end == len(text) || boundary(text[end]) && text[end] != ':') {
+			return true
+		}
+		offset = end
+	}
+	return false
 }
 
 func namedEventTopic(req core.RecallRequest) eventTopic {
@@ -690,6 +713,14 @@ func namedEventTopic(req core.RecallRequest) eventTopic {
 	for _, part := range latinPhrase.FindAllString(query, -1) {
 		if len(part) > len(phrase) {
 			phrase = part
+		}
+	}
+	// A project name often touches a Chinese verb without a space.
+	if phrase == "" && req.TimeWindow == nil && req.AsOfTime == nil && eventQuestion.MatchString(query) {
+		for _, name := range latinTerm.FindAllString(query, -1) {
+			if len(name) >= 5 && eventIdentifier.MatchString(name) {
+				return eventTopic{phrase: "(^|[^a-z0-9_-])" + strings.ToLower(name) + "([^a-z0-9_:-]|$)"}
+			}
 		}
 	}
 	if len(phrase) < 8 || len(phrase) > 96 {
@@ -740,6 +771,14 @@ func queryMentionsItem(query, content string) bool {
 		return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
 		})
+	}
+	// In progress questions the project name may touch a Han verb.
+	if len(query) <= 512 && eventQuestion.MatchString(query) {
+		for _, name := range latinTerm.FindAllString(query, -1) {
+			if len(name) >= 5 && eventIdentifier.MatchString(name) && matchesProjectName(name, content) {
+				return true
+			}
+		}
 	}
 	queryWords := words(query)
 	for _, term := range words(content) {

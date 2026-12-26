@@ -103,3 +103,5 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/io.vitacore.codex
 
 - 本地状态在 `$XDG_STATE_HOME/pavo/codex/remote-*`，默认 `~/.local/state/pavo/codex/remote-*`。暂存与队列含清洗过的文本，定时补投会清理超过 24 小时的暂存、队列和超过七天的回执。更换目录、地址或设备密钥会切换队列，原队列不会自动转发或清理。
 - 停用时移除三条对应命令，已安装定时器的再执行 `launchctl bootout "gui/$(id -u)/io.vitacore.codex-retry"`。检查剩余本地文件，按需单独处理。停用采集后模型仍可依授权主动写入。拒绝记录时应同时明确告知模型。
+
+远程 Codex 采集成功暂存后，普通轮次只提示采集状态和避免重复提交。接续话题时提示模型按主题及时间查证，纠正时提示先核对目标再修订。明确要求不查询时不追加召回建议。远程采集器本身不额外发送提示词进行检索。

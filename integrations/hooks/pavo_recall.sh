@@ -19,7 +19,16 @@ esac
 if (( $# == 0 )); then
     [[ ! -t 0 ]] || exit 0
     # A hook host must close its input. Bound the read even if it doesn't.
-    IFS= read -r -d '' -t 0.3 query || [[ $? -eq 1 ]] || exit 0
+    if (( BASH_VERSINFO[0] < 4 )); then
+        # macOS Bash 3.2 rejects fractional read deadlines.
+        query=$(python3 -c '
+import signal, sys
+signal.setitimer(signal.ITIMER_REAL, 0.3)
+sys.stdout.buffer.write(sys.stdin.buffer.read())
+') || exit 0
+    else
+        IFS= read -r -d '' -t 0.3 query || [[ $? -eq 1 ]] || exit 0
+    fi
     case ${query#"${query%%[![:space:]]*}"} in
         '{'*|'['*)
             # Without a decoder, skip structured input instead of recalling on metadata.
@@ -62,7 +71,7 @@ import sys
 query, mode, work_tools, graveyard, scopes = sys.argv[1:]
 flags = {"1": True, "t": True, "true": True, "0": False, "f": False, "false": False}
 # Existing gateways read query/mode/scopes. Keep both names on the wire.
-payload = {"query_text": query, "query": query, "active_mode": mode, "mode": mode,
+payload = {"automatic": True, "query_text": query, "query": query, "active_mode": mode, "mode": mode,
            "has_work_tools": flags[work_tools.lower()], "include_graveyard": flags[graveyard.lower()]}
 if scopes:
     payload["allowed_scopes"] = payload["scopes"] = scopes.split(",")

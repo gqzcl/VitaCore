@@ -41,6 +41,11 @@ if argv[0] == "recall":
     print("<vitacore_ephemeral>project details</vitacore_ephemeral>")
 """, encoding="utf-8")
         pavo.chmod(0o755)
+        # macOS may spend longer than the entire 300 ms CLI deadline
+        # checking a newly created executable on its very first launch.
+        if sys.platform == "darwin":
+            subprocess.run([str(pavo), "--version"], check=True,
+                           env={**os.environ, "PAVO_TEST_RECEIPT": os.devnull, "PAVO_TEST_BEHAVIOR": ""})
         self.env = {name: value for name, value in os.environ.items() if not name.startswith("PAVO_")}
         self.env.update(PAVO_BIN=str(pavo), PAVO_TEST_RECEIPT=str(self.receipt))
 
@@ -161,7 +166,7 @@ print(status)
         self.assertEqual(headers["X-Memory-Api-Key"], "test-key")
         self.assertEqual(headers["Content-Type"], "application/json")
         self.assertEqual(payload, {
-            "query_text": "工程", "query": "工程",
+            "automatic": True, "query_text": "工程", "query": "工程",
             "active_mode": "work_engineering", "mode": "work_engineering",
             "has_work_tools": True, "include_graveyard": True,
             "allowed_scopes": ["general", "project"], "scopes": ["general", "project"],

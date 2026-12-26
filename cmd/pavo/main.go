@@ -407,6 +407,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				return nil
 			}
 			packet, err := application.Memory.Recall(ctx, core.RecallRequest{
+				Automatic:        outFormat == "ephemeral",
 				TimeWindow:       window,
 				QueryTimestamp:   reference,
 				Trace:            trace,

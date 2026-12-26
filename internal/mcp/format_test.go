@@ -10,7 +10,7 @@ import (
 
 func TestFormattedMemoryBoundaries(t *testing.T) {
 	text := formatRecallText(core.RecallPacket{Degraded: true})
-	if !strings.Contains(text, "未检索到") || !strings.Contains(text, "超时降级") {
+	if strings.Contains(text, "未检索到") || !strings.Contains(text, "超时降级") {
 		t.Fatal(text)
 	}
 	text = formatRecallText(core.RecallPacket{SubconsciousHints: []core.MemoryItem{{ID: "hidden-id", Content: "第一行\n第二行"}}})
@@ -103,5 +103,13 @@ func TestContinuitySections(t *testing.T) {
 	in := insightInput{Kind: "impression"}
 	if err := in.normalizeKind(); err != nil || in.ThematicScope != "impression" || in.MentionPolicy != "explicit_ask_only" {
 		t.Fatal(in, err)
+	}
+}
+
+func TestRecallReferencesOnlyVisibleEvidence(t *testing.T) {
+	p := core.RecallPacket{ExplicitFacts: []core.MemoryItem{{ID: "a", Kind: "episode", Content: "恢复方法", IsLesson: true}, {ID: "b", Kind: "event", Content: "实测恢复"}}, PracticeLinks: []core.MemoryLink{{From: "a", To: "b", Relation: "derived_from"}, {From: "hidden", To: "b", Relation: "corrects"}}}
+	got := formatRecallText(p)
+	if !strings.Contains(got, "#1 提炼自 #2") || !strings.Contains(got, "#2 经历") || strings.Contains(got, "hidden") || strings.Contains(got, "修正") {
+		t.Fatal(got)
 	}
 }

@@ -139,6 +139,24 @@ type MemoryLink struct {
 	Relation string `json:"relation"`
 }
 
+// Reference uses positions in the disclosed packet. Never expose a missing endpoint.
+func (link MemoryLink) Reference(items []MemoryItem) string {
+	var from, to int
+	for i, item := range items {
+		if item.ID == link.From {
+			from = i + 1
+		}
+		if item.ID == link.To {
+			to = i + 1
+		}
+	}
+	verb := map[string]string{"continues": "接续", "supports": "支持", "challenges": "提供反例，需复核", "corrects": "修正", "reported_cause": "被报告为原因，关联", "derived_from": "提炼自"}[link.Relation]
+	if from == 0 || to == 0 || verb == "" {
+		return ""
+	}
+	return fmt.Sprintf("- #%d %s #%d\n", from, verb, to)
+}
+
 // RecallPacket 包含双通道预算打包后的记忆结果与省略诊断。
 type RecallPacket struct {
 	PracticeLinks      []MemoryLink   `json:"practice_links,omitempty"`

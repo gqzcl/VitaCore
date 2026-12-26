@@ -1399,7 +1399,7 @@ p {
 
 .recall-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) 310px;
+  grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr) minmax(220px, .85fr);
   gap: 18px;
   align-items: start;
 }
@@ -1425,6 +1425,7 @@ p {
 }
 
 .rcol header {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1483,6 +1484,7 @@ p {
 }
 
 .rmeta {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5817,7 +5819,10 @@ p {
     order: -1;
   }
   .recall-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+  .recall-grid > aside {
+    grid-column: 1 / -1;
   }
   .time-grid,
   .dream-spread,
