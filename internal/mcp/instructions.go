@@ -18,7 +18,7 @@ const workflows = `Use only the workflow needed. Load the matching skill on dema
 • vitacore-practices — Read memory_briefing for revisions before changing reminders or testing a habit. Observe real outcomes before deciding what to keep. For secrets use vault_request and let the human open the link. Never request credentials in chat or tool arguments.
 
 If corrected, recall the target, update_memory with reason and any changed object_value, then recall again to verify. Keep one-off exceptions narrow. Use memory_forget only for explicit erasure.
-Keep distinctive terms, speaker roles, results and uncertainty. In summaries use {{owner}} and {{agent}} for the current pair. Keep third parties and quotes literal. Never infer a permanent trait from one choice. A queue receipt proves submission only.`
+Keep the canonical project, feature, ticket/path, attempts, result, limits and next step. Skip debug noise. For two verified lesson versions link_memory corrects from new to old. Recheck hints and candidates before acting. In summaries use {{owner}} and {{agent}} for the current pair. Keep third parties and quotes literal. Never infer a permanent trait from one choice. A queue receipt proves submission only.`
 
 const serverInstructions = sessionInstructions + `Use listed operations directly with their own arguments. For skill resources read skill://vitacore/<skill-name>/SKILL.md when supported.
 

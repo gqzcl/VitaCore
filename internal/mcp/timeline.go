@@ -77,7 +77,9 @@ func (s *Server) timeline(ctx context.Context, _ *mcp.CallToolRequest, in timeli
 	return textResult(b.String()), out, nil
 }
 func (s *Server) linkMemory(ctx context.Context, _ *mcp.CallToolRequest, in memory.Link) (*mcp.CallToolResult, memory.Link, error) {
-	svc, ok := s.deps.Memory.(*memory.Service)
+	svc, ok := s.deps.Memory.(interface {
+		LinkMemory(context.Context, []string, memory.Link) error
+	})
 	if !ok {
 		return nil, in, errors.New("memory unavailable")
 	}

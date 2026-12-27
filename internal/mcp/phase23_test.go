@@ -376,7 +376,7 @@ func TestCommitMemory(t *testing.T) {
 			TenantID: deps.Config.TenantID, SessionID: "session-1", ScopeDomain: "work",
 			TurnsIngested: inserted, QueuedAsync: inserted > 0, TrustTier: string(deps.DefaultTrustTier),
 		}
-		if result != want {
+		if !reflect.DeepEqual(result, want) {
 			t.Errorf("commit result = %+v, want %+v", result, want)
 		}
 	}

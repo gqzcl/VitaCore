@@ -273,3 +273,9 @@ vitacore_manage({"action":"mask_review_lesson","params":{"id":"ID_B","status":"r
 “上次VitaCore做到哪”“vitacore前端怎么改的”可以直接询问。识别 VitaCore、Vita Core、Vita-Core 和 pavo 的变体，优先匹配同项目同功能的工作或项目经历。相似名称不等于同一项目。需要明确区分相近工作时，在摘要写入“事项：具体名称。”并在后续记录沿用该名称。
 
 时间线可附带 topic、basis、confidence 和 steps。分数表示归组规则强度，不能当成事实可信度。每步的 evidence_id 指向本次可见来源。若预算紧张，优先读结论与后续，未展示的经过可按需再查。缺项不代表没有发生。
+
+### 写入与复核
+
+1. 无痕或拒绝记录时跳过。已有采集不重交。讨论、事实材料与阶段进展通过 commit_memory 按真实角色保留原话，排队只代表已提交。单条可复用经验先 recall_memory 查重，再用 record_insight 的 lesson。遵守真实可见性，切勿为了获得候选或进入 Hook 而放宽披露策略。
+2. 同一项目中英文沿用标准名、具体功能和真实锚点。示例「VitaCore前端 #417。背景：翻页后定位错位。经过：缓存下标失败。结果：稳定 ID 定位测试通过。经验：排序后按 ID 查找。后续：待验窄屏。」缺信息时标明未完成与阻塞。避免「刚修完」「可能是缓存，已解决」、原始日志、凭证和无上下文碎片。
+3. 写前可用 vitacore_guide 携带 action 和 params 预检。写后核对 ID、trust_state、hints。candidate_ids 只列可能相关的同域活跃经验，conflicting_edge_ids 标识排他事实冲突。二者都需核查内容，不据此自动覆盖。已有 episode 可用 update_memory 原位完善，事实值变化要同步 object_value。需要保留两版经验时，用 link_memory 的 corrects 从新指向旧，再召回验证。仅明确要求抹除才使用 memory_forget。

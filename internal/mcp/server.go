@@ -15,6 +15,7 @@ import (
 	"github.com/vitacore/vitacore/internal/codegraph"
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/mcpaudit"
 )
 
@@ -213,17 +214,17 @@ func NewServer(deps Dependencies) *Server {
 	}, s.recallMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "record_insight",
-		Description: "Proactively save one new preference, decision or milestone after recall. Verify ID and trust. For corrections use update_memory.",
+		Description: "After recall_memory save one new decision or tested lesson (conditions, outcome, limits, next). Check ID/trust/hints. Correct via update_memory.",
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
-			"kind":               {description: "memory for a conclusion, fact for a triple, event for an experience, lesson for a tested method, impression for a tentative view with limits.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
-			"disclosure_channel": {description: "Use explicit for facts that may be mentioned, or subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
+			"kind":               {description: "memory: conclusion, fact: triple, event: experience, lesson: tested method, impression: tentative view.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
+			"disclosure_channel": {description: "explicit for mentionable material, subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
 			"mention_policy":     {description: "Default explicit_ask_only. Reserve proactive_ok for safe unprompted mention.", values: []any{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.recordInsight)
 	registerTool(s, &mcp.Tool{
 		Name:        "update_memory",
-		Description: "Correct a recalled episode or active fact edge, never an event ID. Supply reason and any changed object_value. Recall again and check the replacement edge. Preserve one-off limits.",
+		Description: "Recall first. Correct an episode in place or replace an active fact edge, never an event ID. Supply reason and any changed object_value. Recall again and check the replacement edge. Preserve one-off limits.",
 		InputSchema: enumSchema[updateMemoryInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Optional new disclosure channel (explicit or subconscious).", values: []any{"explicit", "subconscious"}},
 			"mode":               modeProperty,
@@ -304,7 +305,7 @@ type insightInput struct {
 	HasWorkTools      bool       `json:"has_work_tools,omitempty"`
 	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method; impression for a tentative view of the owner. For documents use kb_search and KB tools."`
 	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
-	Summary           string     `json:"summary" jsonschema:"Self-contained account; use {{owner}}/{{agent}} for current pair. Include context, reason, outcome and caveats."`
+	Summary           string     `json:"summary" jsonschema:"Self-contained account; use {{owner}}/{{agent}} for current pair. Project + feature + ticket/path, context, attempts, outcome, limits and next."`
 	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"Tag: general (default), work, project, knowledge, personal_life."`
 	ThematicScope     string     `json:"thematic_scope,omitempty" jsonschema:"Optional sub-topic (auto-set for memory, impression, event or lesson)."`
 	SessionID         string     `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id."`
@@ -355,7 +356,11 @@ func (in *insightInput) normalizeKind() error {
 }
 
 func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in insightInput) (*mcp.CallToolResult, core.InsightResult, error) {
-	if strings.TrimSpace(in.Summary) == "" {
+	in.ScopeDomain = strings.ToLower(strings.TrimSpace(in.ScopeDomain))
+	in.SessionID = strings.TrimSpace(in.SessionID)
+	in.ThematicScope = strings.TrimSpace(in.ThematicScope)
+	in.Summary = insight.NormalizeSummary(in.Summary)
+	if in.Summary == "" {
 		return nil, core.InsightResult{}, errors.New("summary must not be blank")
 	}
 	// Reject protected targets on the write path. L0 inspection uses a separate tool.
@@ -410,20 +415,25 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 	var text strings.Builder
 	text.WriteString("Recorded insight.")
 	writeNamedValues(&text, "Event ID", result.EventID, "Episode ID", result.EpisodeID, "Edge ID", result.EdgeID, "Trust state", result.TrustState)
+	result.Hints = insight.WriteHints(in.Summary, scope, in.SessionID == "")
+	if len(result.CandidateIDs) > 0 {
+		result.Hints = append(result.Hints, "相近经验 "+strings.Join(result.CandidateIDs, ", ")+"。先 recall_memory 核对条件，仅确认推翻旧经验时用 link_memory(corrects，新→旧)，再召回复核。")
+	}
 	if result.ConflictFlag {
-		fmt.Fprintf(&text, "\n\n检测到与已有排他事实冲突（冲突边 ID: %s），已暂存为 candidate；若用户当前状态已变更，可直接调用 update_memory(memory_id=...) 取代旧事实。",
+		result.Hints = append(result.Hints, "先用 query_graph 核对 conflicting_edge_ids，再用 update_memory 修正当前事实值，勿重复新建。")
+		fmt.Fprintf(&text, "\n\n检测到与已有排他事实冲突（冲突边 ID: %s），已暂存为 candidate；请核实当前值。",
 			strings.Join(result.ConflictingEdgeIDs, ", "))
 	}
 	if result.RedactedSecrets > 0 {
 		fmt.Fprintf(&text, "\n\nRedacted secrets: %d", result.RedactedSecrets)
 	}
-	return textResult(text.String()), result, nil
+	return textResult(text.String() + hintText(result.Hints)), result, nil
 }
 
 type updateMemoryInput struct {
 	HasWorkTools      bool       `json:"has_work_tools,omitempty"`
 	MemoryID          string     `json:"memory_id" jsonschema:"Episode or active edge ID from recall_memory/query_graph."`
-	NewContent        string     `json:"new_content" jsonschema:"Updated self-contained summary or fact statement."`
+	NewContent        string     `json:"new_content" jsonschema:"Complete replacement including conditions, corrected result and next."`
 	Reason            string     `json:"reason,omitempty" jsonschema:"Why the memory changed or was corrected."`
 	ScopeDomain       string     `json:"scope_domain,omitempty" jsonschema:"New tag: general, work, project, knowledge, personal_life."`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
@@ -439,6 +449,9 @@ type updateMemoryInput struct {
 }
 
 func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in updateMemoryInput) (*mcp.CallToolResult, core.MemoryUpdateResult, error) {
+	in.MemoryID = strings.TrimSpace(in.MemoryID)
+	in.ScopeDomain = strings.ToLower(strings.TrimSpace(in.ScopeDomain))
+	in.NewContent = insight.NormalizeSummary(in.NewContent)
 	if strings.TrimSpace(in.MemoryID) == "" || strings.TrimSpace(in.NewContent) == "" {
 		return nil, core.MemoryUpdateResult{}, errors.New("memory_id and new_content must not be blank")
 	}
@@ -494,7 +507,11 @@ func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in up
 	if result.RedactedSecrets > 0 {
 		fmt.Fprintf(&text, "\n\nRedacted secrets: %d", result.RedactedSecrets)
 	}
-	return textResult(text.String()), result, nil
+	result.Hints = insight.WriteHints(in.NewContent, in.ScopeDomain, false)
+	if strings.TrimSpace(in.Reason) == "" {
+		result.Hints = append(result.Hints, "修正时附 reason，说明变化依据与适用边界。")
+	}
+	return textResult(text.String() + hintText(result.Hints)), result, nil
 }
 
 type forgetInput struct {

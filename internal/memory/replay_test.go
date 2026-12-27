@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/insight"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
@@ -32,10 +33,19 @@ func TestResumeContract(t *testing.T) {
 	for i, text := range texts {
 		id := uuid.UUID{15: byte(i + 1)}
 		at := time.Date(2026, 12, 10+i, 9, 0, 0, 0, time.UTC)
-		rows = append(rows, row{ItemID: id, ItemKind: "episode", ScopeDomain: "project", Content: "VitaCore前端 #417。" + text, SourceSessionID: id.String(), TimeStart: timestamp(at), DisclosureChannel: "explicit", MentionPolicy: "proactive_ok", LexicalRank: int32(i + 1), Modulation: 1, IsLesson: i >= 3 && i <= 5, HasCorrection: i == 3 || i == 4})
+		rows = append(rows, row{ItemID: id, ItemKind: "episode", ScopeDomain: "project", Content: insight.NormalizeSummary([]string{" vita-core", "VITA CORE", "vitacore"}[i%3] + "前端 #417。" + text), SourceSessionID: id.String(), TimeStart: timestamp(at), DisclosureChannel: "explicit", MentionPolicy: "proactive_ok", LexicalRank: int32(i + 1), Modulation: 1, IsLesson: i >= 3 && i <= 5, HasCorrection: i == 3 || i == 4})
 	}
 	a, b, c := rows[3], rows[4], rows[5]
 	rows = replaceCorrected(rows, []correctionEdge{{a.ItemID, a.ItemID, b}, {a.ItemID, b.ItemID, c}, {b.ItemID, b.ItemID, c}}, map[string]bool{})
+	for _, query := range []string{"上次VitaCore做到哪", "vitacore前端怎么改的", "上回Pavo前端如何改"} {
+		req := core.RecallRequest{QueryText: query, AccessTrack: "mcp", BudgetTokens: 1500}
+		p, _ := packRecall(req, []string{"project"}, rankRecall(rows, req, false), nil, nil, nil, nil)
+		observeRecall(&p, rows, nil, req.BudgetTokens)
+		raw, _ := json.Marshal(p)
+		if len(p.Observations) != 1 || bytes.Contains(raw, []byte("旧方案")) || !bytes.Contains(raw, []byte("稳定 ID")) || !bytes.Contains(raw, []byte("待部署")) {
+			t.Fatal(query, string(raw))
+		}
+	}
 	var recent []recentCandidate
 	for i := len(rows) - 1; i >= 0; i-- {
 		r := rows[i]
@@ -107,5 +117,13 @@ func TestResumeCompactOutcome(t *testing.T) {
 	p, _ := packRecall(core.RecallRequest{BudgetTokens: 180, QueryText: "上次VitaCore前端做到哪"}, []string{"project"}, []core.MemoryItem{m}, nil, nil, nil, nil)
 	if len(p.ExplicitFacts) != 1 || p.IncludedTokens > 180 || !strings.Contains(p.ExplicitFacts[0].Content, "失败，未发布") || !strings.Contains(p.ExplicitFacts[0].Content, "等待修正") {
 		t.Fatal(p)
+	}
+}
+
+func TestWriteCandidateSimilarity(t *testing.T) {
+	at := time.Now()
+	a := "VitaCore前端 #417。经验：按页码。"
+	if !similarLesson(a, "VitaCore前端 #417。经验：按 ID。", at, at.AddDate(0, 0, -5)) || similarLesson(a, "VitaCore前端 #418。经验：按 ID。", at, at) || similarLesson(a, "VitaCore前端仅讨论样式。", at, at) {
+		t.Fatal("candidate grouping mismatch")
 	}
 }

@@ -482,6 +482,9 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	if err != nil {
 		return core.InsightResult{}, err
 	}
+	if result.EpisodeID != "" && in.Kind == "lesson" && episode.DisclosureChannel == "explicit" && episode.MentionPolicy == "proactive_ok" && result.TrustState == "verified" {
+		result.CandidateIDs = s.lessonCandidates(ctx, episode.TenantID, episode.ScopeDomain, result.EpisodeID, summary, episode.OccurredAt.Time)
+	}
 	return result, nil
 }
 

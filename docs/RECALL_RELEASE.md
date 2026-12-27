@@ -13,7 +13,7 @@ RECALL_TEST_DSN='postgres://tester@127.0.0.1:5432/vitacore_test?sslmode=disable'
   bash scripts/verify_recall_release.sh --pg-test
 ```
 
-默认不迁移、不读取生产 DATABASE_URL、不更新回放样本、不重启服务。逐步输出 PASS、FAIL 或 SKIP，失败即退出。第二种模式需要 psql、goose 和专用测试账号，使用 .pgpass 提供密码。URI 只接受单主机和以 _test 结尾的库名，可选 sslmode，禁止内嵌密码。脚本先只读核实实际库名和 PG18 版本，再跑离线检查、迁移和五项集成测试。库名无法证明物理隔离，先确认账号与实例均为测试专用。完整数据库、性能与真机验收仍按下文执行。
+默认不迁移、不读取生产 DATABASE_URL、不更新回放样本、不重启服务。逐步输出 PASS、FAIL 或 SKIP，失败即退出。第二种模式需要 psql、goose 和专用测试账号，使用 .pgpass 提供密码。URI 只接受单主机和以 _test 结尾的库名，可选 sslmode，禁止内嵌密码。脚本先只读核实实际库名和 PG18 版本，再跑离线检查、迁移和六项集成测试。库名无法证明物理隔离，先确认账号与实例均为测试专用。完整数据库、性能与真机验收仍按下文执行。
 
 ## 离线回放与误归组抽检
 
@@ -29,10 +29,16 @@ python3 integrations/hooks/test_hooks.py
 - 抽检同项目同功能的不同工单、不同文件、不同任务对象、桥接两组的模糊记录和超过 60 天的记录，应分开。再检查跨多天相同工单能合并、证据编号对应原文。对比阈值 75 两侧，记录误并与漏并，重点看重复使用的宽泛事项名。
 - 浏览器按 320、375 像素和桌面宽度检查长标题、缺失字段、展开收起、重复定位高亮、筛选后失效、减少动态效果。核对 A→B→C 顺序，环和分叉不得伪装为线性修正链。
 
+## 写入闭环
+
+- 用 vitacore_guide 预检缺少锚点的项目草稿，核实返回建议且不写库。对照原始 turns，确认提交只排队，检查 lesson 的 ID、可信状态和 hints。测试含凭证的场景仅用模拟值。
+- TestMemoryDBWriteCandidates 验证同域候选排除仅询问、跨域及已修正记录。候选读取只针对已验证且可主动提及的明示经验，限最近 24 条、最多返回 3 个 ID，25ms 超时即省略。无候选不保证唯一。模拟阻塞时确认写入仍成功。
+- 对同域经验用 corrects 从新版指向前版，再用混排问句核对 MCP、简报、Hook。原位 update_memory 不会额外生成经验链。核查旧客户端忽略新增字段后仍可读回执。
+
 ## 独立 PG18 验证
 
 - 使用已迁移的独立测试库，确认 pgvector、btree_gist、pg_trgm 和现用中文检索后端可用。设置 PAVO_MEMORY_TEST_DATABASE_URL 与 PAVO_DREAM_TEST_DATABASE_URL，避免连接正式数据。此版本没有新增表或迁移。
-- 运行 `go test -race -count=1 ./internal/memory -run 'TestMemoryDB(ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit)'` 和 `go test -race -count=1 ./internal/dream -run 'TestDreamDB|TestREM'`，确认没有因环境变量缺失而跳过。完整 E2E 需要单独确认默认连接也指向测试库后再运行 `make test`。
+- 运行 `go test -race -count=1 ./internal/memory -run 'TestMemoryDB(WriteCandidates|ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit)'` 和 `go test -race -count=1 ./internal/dream -run 'TestDreamDB|TestREM'`，确认没有因环境变量缺失而跳过。完整 E2E 需要单独确认默认连接也指向测试库后再运行 `make test`。
 - 在测试库建立 A 被 B 修正、B 被 C 修正的链。只用 A 的关键词查询，核对普通 MCP、自动召回和启动简报都只提供 C。另测跨域、仅询问可见、遗忘、环和分叉。历史时段不应引入未来版本。
 - 用两次会话跨日记录同一事项及干扰事项。重复同窗口 REM，检查源记录未改、没有额外总结行、证据可回查。核对审批前后、撤销、删除来源、无痕模式及预算耗尽。测量简报子查询和总召回耗时，确认 45ms 子预算和 200ms 降级。
 - 在真实浏览器验证 REM 依据、重复点击、筛选切换、失效引用和窄屏显示。核对 CLI 和 HTTP Hook 对同一问题的明示与静默边界。

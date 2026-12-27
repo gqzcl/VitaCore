@@ -473,12 +473,13 @@ type BootstrapSessionResult struct {
 
 // CommitMemoryResult summarizes asynchronous turn ingestion triggered via MCP commit_memory or internal ingest.
 type CommitMemoryResult struct {
-	TenantID      string `json:"tenant_id"`
-	SessionID     string `json:"session_id"`
-	ScopeDomain   string `json:"scope_domain"`
-	TurnsIngested int    `json:"turns_ingested"`
-	QueuedAsync   bool   `json:"queued_async"`
-	TrustTier     string `json:"trust_tier"`
+	Hints         []string `json:"hints,omitempty"`
+	TenantID      string   `json:"tenant_id"`
+	SessionID     string   `json:"session_id"`
+	ScopeDomain   string   `json:"scope_domain"`
+	TurnsIngested int      `json:"turns_ingested"`
+	QueuedAsync   bool     `json:"queued_async"`
+	TrustTier     string   `json:"trust_tier"`
 }
 
 // MemoryEpisodeRecord exposes an L2 episode row for the admin memory ledger and review queue.
@@ -585,3 +586,6 @@ type PendingDreams struct {
 	Runs []PendingDream `json:"runs"`
 	Next string         `json:"next_after_run_id,omitempty"`
 }
+
+// WriteMomentHint is shared by bootstrap and both Hook transports.
+const WriteMomentHint = "阶段收口、定位根因或交接待办时留结果和后续。已采集勿重交。推翻旧经验先查再修正，保留两版用 corrects（新→旧）。"

@@ -119,3 +119,21 @@ func TestMemoryDBResumeCorrectionChain(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+func TestMemoryDBWriteCandidates(t *testing.T) {
+	_, s, _ := integrationMemory(t)
+	save := func(scope, policy, body string) core.InsightResult {
+		return requireInsight(t, s, core.InsightInput{Kind: "lesson", ThematicScope: "lesson", ScopeDomain: scope, SessionID: uuid.NewString(), Summary: "VitaCore前端 #417。经验：" + body, TrustTier: core.TrustAssistantDerived, MentionPolicy: policy})
+	}
+	a := save("project", "proactive_ok", "旧方案甲。")
+	b := save("project", "proactive_ok", "方案乙。")
+	if err := s.LinkMemory(t.Context(), []string{"project"}, Link{From: b.EpisodeID, To: a.EpisodeID, Relation: "corrects"}); err != nil {
+		t.Fatal(err)
+	}
+	save("work", "proactive_ok", "其他范围。")
+	private := save("project", "explicit_ask_only", "仅询问时可见。")
+	c := save("project", "proactive_ok", "最终方案。")
+	if len(private.CandidateIDs) != 0 || len(c.CandidateIDs) != 1 || c.CandidateIDs[0] != b.EpisodeID {
+		t.Fatal(private.CandidateIDs, c.CandidateIDs)
+	}
+}

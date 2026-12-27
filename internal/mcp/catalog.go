@@ -32,13 +32,13 @@ var agentActions = map[string]actionSpec{
 	"memory_timeline":   {readTool, `{"query":"昨天我们一起做了什么","limit":12}`},
 	"practice_trial":    {writeTool, `{"operation":"start","scope_domain":"general","occasion":"resume","method":"check_context","days":7,"expected_revision":0}`},
 	"set_practice":      {writeTool, `{"habit":"continuity","intensity":"brief","expected_revision":0}`},
-	"link_memory":       {writeTool, `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"derived_from"}`},
+	"link_memory":       {writeTool, `{"from":"00000000-0000-4000-8000-000000000001","to":"00000000-0000-4000-8000-000000000002","relation":"corrects"}`},
 	"bootstrap_session": {"", `{}`},
 	"recall_memory":     {"", `{"query":"上次部署决定","include_graveyard":true}`},
 	"memory_fs":         {"", `{"op":"grep","path":"/kb","pattern":"PG18"}`},
-	"record_insight":    {"", `{"kind":"memory","summary":"{{owner}}要求部署后检查健康端点。","scope_domain":"work","mention_policy":"proactive_ok"}`},
+	"record_insight":    {"", `{"kind":"lesson","summary":"VitaCore前端 #417。背景：分页错位。尝试按下标定位失败。结果：按 ID 测试通过。经验：排序后用稳定 ID。后续：待验窄屏。","scope_domain":"project","session_id":"<host-id-or-fallback_session_id>","mention_policy":"proactive_ok"}`},
 	"update_memory":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","new_content":"仅本次部署需额外检查后台任务。","reason":"明确为一次性例外"}`},
-	"commit_memory":     {"", `{"session_id":"<host-id-or-fallback_session_id>","scope_domain":"project","turns":[{"role":"user","content":"离线地图先试两种缓存策略，等实测再选。"},{"role":"assistant","content":"先比较冷启动耗时和离线命中率。"}]}`},
+	"commit_memory":     {"", `{"session_id":"<host-id-or-fallback_session_id>","scope_domain":"project","turns":[{"role":"user","content":"VitaCore前端 #417 分页错位，定位测试结果如何？"},{"role":"assistant","content":"按下标失败，改用稳定 ID 测试通过。后续待验窄屏。"}]}`},
 	"memory_forget":     {"", `{"memory_id":"00000000-0000-4000-8000-000000000001","reason":"用户明确要求永久遗忘"}`},
 	"kb_search":         {"", `{"query":"部署流程","limit":5}`},
 	"kb_get_record":     {"", `{"record_code":"TECH-0001"}`},
@@ -134,6 +134,8 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 		// Bootstrap documents context tags once. Keep resolved validators immutable.
 		if t.Name != "bootstrap_session" {
 			for name, desc := range map[string]string{
+				"importance_score": "0–1", "arousal_score": "0–1", "thematic_scope": "Auto for typed entries.", "occurred_at": "Past RFC3339 if known.",
+				"disclosure_channel": "explicit or silent subconscious.", "valid_from": "RFC3339", "valid_to": "RFC3339",
 				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.", "mode": "Omit by default.", "has_work_tools": "Code/ops hint.",
 			} {
 				if prop := schema.Properties[name]; prop != nil {
@@ -163,7 +165,7 @@ type guideInput struct {
 
 func (s *Server) registerAgentCatalog() {
 	guide := s.tool(&mcp.Tool{Name: guideTool,
-		Description: "Use {} for tasks, skill for workflow, action for schema. Add params for dry validation.",
+		Description: "Use {} for write choices, skill for workflow, action for schema. Add params for dry validation.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 		InputSchema: applyEnumProps(rawJSONSchema[guideInput](&jsonschema.Schema{Type: "object"}), map[string]enumProperty{
 			"skill": {values: []any{"vitacore-memory", "vitacore-kb", "vitacore-practices"}},
@@ -173,7 +175,7 @@ func (s *Server) registerAgentCatalog() {
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
 		readTool:   "vitacore_guide(action) for params. code_search {project,pattern}, code_read {project,ranges:[{path,start,end}]}, code_graph {project,op,symbol}, project_context {project,query}. Timeline: anchor_id. Graph: entity. maintenance_status, dream_list_pending, dream_inspect, mask_list_lessons.",
-		writeTool:  "Guide first. KB: expected_version or append. Links, habits, reflect_synthesis (read_only), vault_request (no secrets).",
+		writeTool:  "Guide first. link_memory corrects: new lesson to old. KB: expected_version or append. Links, habits, reflect_synthesis (read_only), vault_request (no secrets).",
 		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})
@@ -215,6 +217,7 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 		if err := s.checkParams(in.Action, in.Params); err != nil {
 			return nil, nil, err
 		}
+		b.WriteString(draftHints(in))
 		b.WriteString("参数格式检查通过，未执行。分类、权限、版本和写入结果以实际调用为准。\n\n")
 	}
 	desc := s.defaultDescriptions[in.Action]
@@ -237,6 +240,10 @@ func (s *Server) guide(_ context.Context, _ *mcp.CallToolRequest, in guideInput)
 	} else {
 		fmt.Fprintf(&b, "\n\n调用 %s · 示例中的编号、版本和内容请换成实际值", tool)
 		writeCodeBlock(&b, "json", example)
+	}
+	switch in.Action {
+	case "commit_memory", "record_insight", "update_memory", "link_memory", "memory_forget", "propose_memory_edit":
+		b.WriteString(writeGuide)
 	}
 	b.WriteString(sourceHelp[in.Action])
 	fmt.Fprintf(&b, "\n\n完整流程 vitacore_guide({\"skill\":%q})", skill)

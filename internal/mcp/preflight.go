@@ -114,6 +114,9 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 		}
 		return checkMemoryFSInput(in)
 	case "record_insight":
+		if str("summary") == "" {
+			return errors.New("summary must not be blank")
+		}
 		var in insightInput
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return err
@@ -126,6 +129,9 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 		}
 		return checkFact(in.SubjectEntity, in.Predicate, in.ObjectValue, in.IsObjectEntity, in.ValidFrom, in.ValidTo)
 	case "update_memory":
+		if str("memory_id") == "" || str("new_content") == "" {
+			return errors.New("memory_id and new_content must not be blank")
+		}
 		var in updateMemoryInput
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return err

@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/codexcapture"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/insight"
 )
 
 var (
@@ -34,7 +35,7 @@ func (s *Server) registerExtendedTools() {
 	}, s.bootstrapSession)
 	registerTool(s, &mcp.Tool{
 		Name:        "commit_memory",
-		Description: "Before replying, proactively queue a discussion worth resuming, even if undecided. Skip host capture, incognito and opt-outs. Retry with the same session_id and turns.",
+		Description: "Queue actual turns for facts, attempts and progress, including result or open next step. Skip host capture, incognito and opt-outs. Retry with the same session_id and turns.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
 	}, s.commitMemory)
 	registerTool(s, &mcp.Tool{
@@ -251,7 +252,7 @@ func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest,
 
 type commitTurnInput struct {
 	Role    string `json:"role,omitempty" jsonschema:"user, assistant, or tool. Defaults to user."`
-	Content string `json:"content"`
+	Content string `json:"content" jsonschema:"Actual excerpt. Preserve project, anchor, outcome and next. No credentials."`
 }
 
 type commitMemoryInput struct {
@@ -339,7 +340,16 @@ func (s *Server) commitMemory(ctx context.Context, req *mcp.CallToolRequest, in 
 	if result.QueuedAsync {
 		summary += " Queued asynchronous memory extraction. This is not a recall receipt."
 	}
-	return textResult(summary), result, nil
+	if inserted > 0 {
+		var excerpts []string
+		for _, r := range records {
+			if r.Role != "tool" {
+				excerpts = append(excerpts, r.RawContent)
+			}
+		}
+		result.Hints = insight.WriteHints(strings.Join(excerpts, "\n"), template.ScopeDomain, strings.TrimSpace(in.SessionID) == "")
+	}
+	return textResult(summary + hintText(result.Hints)), result, nil
 }
 
 func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in briefingInput) (*mcp.CallToolResult, core.MemoryBriefing, error) {

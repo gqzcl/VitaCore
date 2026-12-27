@@ -88,6 +88,8 @@ type InsightInput struct {
 
 // InsightResult summarizes the persisted memory write or tombstone rejection.
 type InsightResult struct {
+	Hints              []string `json:"hints,omitempty"`
+	CandidateIDs       []string `json:"candidate_ids,omitempty"`
 	EventID            string   `json:"event_id,omitempty"`
 	EpisodeID          string   `json:"episode_id,omitempty"`
 	EdgeID             string   `json:"edge_id,omitempty"`
@@ -120,14 +122,15 @@ type MemoryUpdateInput struct {
 
 // MemoryUpdateResult summarizes a direct memory update or bi-temporal edge supersession.
 type MemoryUpdateResult struct {
-	MemoryID           string `json:"memory_id"`
-	PreviousID         string `json:"previous_id,omitempty"`
-	Kind               string `json:"kind"` // "episode" | "fact"
-	TrustState         string `json:"trust_state"`
-	SupersededCount    int    `json:"superseded_count,omitempty"`
-	RedactedSecrets    int    `json:"redacted_secrets"`
-	BlockedByTombstone bool   `json:"blocked_by_tombstone,omitempty"`
-	TombstoneReason    string `json:"tombstone_reason,omitempty"`
+	Hints              []string `json:"hints,omitempty"`
+	MemoryID           string   `json:"memory_id"`
+	PreviousID         string   `json:"previous_id,omitempty"`
+	Kind               string   `json:"kind"` // "episode" | "fact"
+	TrustState         string   `json:"trust_state"`
+	SupersededCount    int      `json:"superseded_count,omitempty"`
+	RedactedSecrets    int      `json:"redacted_secrets"`
+	BlockedByTombstone bool     `json:"blocked_by_tombstone,omitempty"`
+	TombstoneReason    string   `json:"tombstone_reason,omitempty"`
 }
 
 // ForgetRequest targets a single memory ID, claim phrase, or an entire session lineage.

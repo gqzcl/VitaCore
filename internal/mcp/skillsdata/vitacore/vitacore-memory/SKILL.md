@@ -46,3 +46,5 @@ Check this turn's host signal first. A staged or managed turn needs no transcrip
 - **Explicit erasure** uses `memory_forget` with exactly one target. Prefer the exact ID. Check the impact before removing a whole session.
 
 For call shapes, IDs, evidence links, write verification and offline review, read [Memory fields and receipts](references/memory-kinds.md). For virtual directory paths, line-sliced reads, exact/regex grep and MCP resource browsing, read [Virtual Markdown filesystem](references/filesystem.md).
+
+Keep a stable project spelling across languages, feature and concrete task anchors (ticket/PR, path, module, command, task object or explicit task name). Summarize context, attempts, actual result including failure or unfinished status, reusable lesson and next action. Skip credentials, debug logs and guesses stated as facts. Review hints and candidate_ids before acting. To preserve two independently verified lesson versions in one scope use link_memory with corrects from new to old, then recall to verify. An in-place episode update does not create this link.

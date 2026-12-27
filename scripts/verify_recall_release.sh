@@ -31,8 +31,8 @@ if [[ $# == 1 ]]; then
     echo "PASS  $step ($db)"
 fi
 
-run "offline race" go test -count=1 -race ./internal/core ./internal/insight ./internal/internalapi ./internal/memory \
-    -run '^Test(ResolveEffectiveScopes|RecallScopeAndRendering|Hook|RenderEphemeral|Thread|ProjectQuestion|RecentThread|CurrentLesson|ResumeDeduplicates|ResumeEvent|ResumeCompact)'
+run "offline race" go test -count=1 -race ./internal/core ./internal/insight ./internal/internalapi ./internal/memory ./internal/mcp \
+    -run '^Test(Write|CommitMemory|CaptureGuidance|AgentCatalogCoverageAndExamples|ResolveEffectiveScopes|RecallScopeAndRendering|Hook|RenderEphemeral|Thread|ProjectQuestion|RecentThread|CurrentLesson|ResumeDeduplicates|ResumeEvent|ResumeCompact)'
 run "1500/720/210 replay" go test -count=1 -race ./internal/dream ./internal/memory ./internal/mcp \
     -run '^Test(REMResumeContract|ResumeContract|ResumeWireContract)$'
 run "frontend" npm --prefix web test
@@ -49,8 +49,8 @@ step="PG18 correction chain"
 log=$(mktemp)
 trap 'rm -f "$log"; echo "FAIL  $step" >&2' EXIT
 PAVO_MEMORY_TEST_DATABASE_URL="$dsn" go test -race -count=1 -v ./internal/memory \
-    -run '^TestMemoryDB(ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit)$' | tee "$log"
-[[ $(grep -c '^--- PASS: TestMemoryDB' "$log") == 5 ]]
+    -run '^TestMemoryDB(WriteCandidates|ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit)$' | tee "$log"
+[[ $(grep -c '^--- PASS: TestMemoryDB' "$log") == 6 ]]
 rm -f "$log"
 trap - EXIT
 echo "PASS  $step"

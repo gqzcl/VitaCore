@@ -46,6 +46,7 @@ func workflowMap() (*mcp.CallToolResult, any, error) {
 	var b strings.Builder
 	b.WriteString("# VitaCore · 按任务选入口\n\n按任务选择所需操作，无需逐项执行。直接工具传原参数，分组工具传 action 和 params，例如 vitacore_read({\"action\":\"memory_timeline\",\"params\":{\"query\":\"部署\"}})。\n")
 	b.WriteString("\n修订档案前可用 vitacore_guide({\"action\":\"kb_update_record\"})，加 params 只检查草稿。读完整流程用 vitacore_guide({\"skill\":\"vitacore-kb\"})。\n")
+	b.WriteString(writeGuide)
 	routes := make(map[string]string, len(agentActions))
 	var skill string
 	for _, group := range workflowsByTask {
