@@ -2,7 +2,9 @@ package memory
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -18,6 +20,16 @@ func reciprocalRank(rank int32, weight float64) float64 {
 }
 
 func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic bool) []core.MemoryItem {
+	return rankRecallWithPatterns(rows, req, semantic, nil)
+}
+
+func rankRecallWithPatterns(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic bool, patterns []string) []core.MemoryItem {
+	var project, qualifier *regexp.Regexp
+	var exact map[string]bool
+	if len(patterns) == 2 {
+		project, qualifier = regexp.MustCompile(patterns[0]), regexp.MustCompile(patterns[1])
+		exact = make(map[string]bool)
+	}
 	episodeLex, factLex, graph := 0.45, 0.25, 0.30
 	if semantic {
 		episodeLex, factLex, graph = 0.20, 0.20, 0.25
@@ -60,6 +72,10 @@ func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic
 				item.ValidFrom, item.ValidTo = local(row.TimeStart), local(row.TimeEnd)
 			}
 		}
+		if exact != nil {
+			body := strings.ToLower(item.Content)
+			exact[item.ID] = project.MatchString(body) && qualifier.MatchString(body)
+		}
 		items = append(items, item)
 	}
 	slices.SortFunc(items, func(left, right core.MemoryItem) int {
@@ -68,6 +84,14 @@ func rankRecall(rows []sqlcgen.HybridRecallRow, req core.RecallRequest, semantic
 				return 1
 			}
 			return -1
+		}
+		// Preserve the lexical preference through vector/graph fusion. Never
+		// override the correction boundary or change the disclosure policy.
+		if exact[left.ID] != exact[right.ID] {
+			if exact[left.ID] {
+				return -1
+			}
+			return 1
 		}
 		return cmp.Or(cmp.Compare(right.Score, left.Score), cmp.Compare(left.ID, right.ID))
 	})

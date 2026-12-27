@@ -137,3 +137,49 @@ func TestMemoryDBWriteCandidates(t *testing.T) {
 		t.Fatal(private.CandidateIDs, c.CandidateIDs)
 	}
 }
+
+func TestMemoryDBProjectTermsBeforeLimit(t *testing.T) {
+	_, s, _ := integrationMemory(t)
+	insert := func(scope, summary string) string {
+		return requireInsight(t, s, core.InsightInput{
+			ScopeDomain: scope, SessionID: uuid.NewString(), Summary: summary,
+			TrustTier: core.TrustAssistantDerived, MentionPolicy: "proactive_ok",
+		}).EpisodeID
+	}
+	want := insert("work", "OrchidCore 的索引功能在第五轮复核后发布，报告结果见提交 2b8cd91。")
+	insert("personal_life", "OrchidCore 2b8cd91 第五轮不应跨越指定范围。")
+	for i := range 34 {
+		insert("work", "OrchidCore 处理其他需求，普通项目记忆 "+string(rune('一'+i)))
+	}
+	for _, query := range []string{"OrchidCore 2B8CD91", "OrchidCore 第五轮", "OrchidCore 2b8cd91 部署"} {
+		for _, automatic := range []bool{false, true} {
+			p, err := s.Recall(t.Context(), core.RecallRequest{QueryText: query, AccessTrack: "mcp", Automatic: automatic, AllowedScopes: []string{"work"}, BudgetTokens: 210})
+			if err != nil || p.Degraded || len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != want {
+				t.Fatalf("query %q automatic=%t missed the qualified project result: %v, %v", query, automatic, p.ExplicitFacts, err)
+			}
+		}
+	}
+}
+
+func TestProjectQuestionTermBoundaries(t *testing.T) {
+	for _, query := range []string{"OrchidCore", "OrchidCore #418", "OrchidCore .*", "OrchidCore abc", strings.Repeat("X", 257) + " 2b8cd91"} {
+		if len(projectPatterns(query)) != 0 {
+			t.Errorf("unexpected pattern for %q", query)
+		}
+	}
+	type row = sqlcgen.HybridRecallRow
+	mk := func(body string) row {
+		return row{ItemID: uuid.New(), ScopeDomain: "work", ItemKind: "episode", Modulation: 1, LexicalRank: 1, SemanticRank: 1, Content: body, DisclosureChannel: "explicit", MentionPolicy: "proactive_ok"}
+	}
+	want := mk("OrchidCore 发布完成，提交 2B8Cd91。")
+	want.LexicalRank, want.SemanticRank = 2, 0
+	hidden := mk("OrchidCore 2b8cd91 静默校准")
+	hidden.MentionPolicy = "implicit_only"
+	req := core.RecallRequest{QueryText: "OrchidCore 2b8cd91"}
+	input := []row{mk("OrchidCore-Mobile 2b8cd91"), mk("OrchidCore 2b8cd912"), mk("OtherOrchidCore 2b8cd91"), hidden, want}
+	items := rankRecallWithPatterns(input, req, true, projectPatterns(req.QueryText))
+	p, _ := packRecall(req, []string{"work"}, items, nil, nil, nil, nil)
+	if len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != want.ItemID.String() || len(p.SubconsciousHints) != 1 || p.SubconsciousHints[0].ID != hidden.ItemID.String() {
+		t.Fatalf("project terms changed disclosure or matched a partial label: %+v", p)
+	}
+}

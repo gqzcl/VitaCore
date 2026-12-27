@@ -114,6 +114,10 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 	}
 	names := readNames(ctx, r.pool, req.TenantID)
 	search := names.canonicalQuery(query, scopes)
+	var patterns []string
+	if req.TimeWindow == nil && req.AsOfTime == nil {
+		patterns = projectPatterns(search)
+	}
 	vector, embedReason := r.recallVector(ctx, search)
 	var rows []sqlcgen.HybridRecallRow
 	var warnings []sqlcgen.SearchGraveyardLexicalRow
@@ -143,7 +147,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 			if err != nil {
 				return err
 			}
-			if err := lexicalIDs(ctx, tx, backend, search, &params); err != nil {
+			if err := lexicalIDs(ctx, tx, backend, search, &params, patterns); err != nil {
 				return err
 			}
 		}
@@ -198,7 +202,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 		return packet, nil
 	}
 
-	items := rankRecall(rows, req, vector != nil)
+	items := rankRecallWithPatterns(rows, req, vector != nil, patterns)
 	// A superseded lesson can be inspected, but must not become automatic guidance.
 	if req.Automatic || req.AccessTrack != "mcp" {
 		items = slices.DeleteFunc(items, func(item core.MemoryItem) bool { return item.HasCorrection || item.Kind == "impression" })

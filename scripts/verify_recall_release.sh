@@ -50,8 +50,8 @@ step="PG18 correction chain"
 log=$(mktemp)
 trap 'rm -f "$log"; echo "FAIL  $step" >&2' EXIT
 PAVO_MEMORY_TEST_DATABASE_URL="$dsn" go test -race -count=1 -v ./internal/memory \
-    -run '^TestMemoryDB(WriteCandidates|ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit)$' | tee "$log"
-[[ $(grep -c '^--- PASS: TestMemoryDB' "$log") == 6 ]]
+    -run '^TestMemoryDB(WriteCandidates|ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit|ProjectTermsBeforeLimit)$' | tee "$log"
+[[ $(grep -c '^--- PASS: TestMemoryDB' "$log") == 7 ]]
 echo "PASS  $step"
 step="PG18 legacy summary grouping"
 PAVO_DREAM_TEST_DATABASE_URL="$dsn" go test -race -count=1 -v ./internal/dream \
