@@ -40,8 +40,8 @@ export function GraveyardRoom({ ctx }: { ctx: VitaCtx }) {
     <div className="grave-room">
       <header className="room-head">
         <div>
-          <div className="eyebrow">L3 · Dead-End Graveyard · 避坑四元组</div>
-          <h1>走不通的路，在这里立碑为鉴</h1>
+          <div className="eyebrow">墓园 · 重试前检查</div>
+          <h1>失败记录</h1>
           <p className="lead">
             每一次把你卡到凌晨的死胡同，都会记成「触发条件 · 放弃方案 · 死因 · 替代方案」四元组。下次动工前先问一声，别交两次同一笔学费。
           </p>

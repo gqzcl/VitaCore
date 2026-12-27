@@ -49,11 +49,11 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   return (
     <div className="canon-room">
       <header className="ro-banner">
-        <div className="ro-seal">L0 · 假面 · :ro</div>
+        <div className="ro-seal">L0 · 人格</div>
         <div className="ro-copy">
-          <h1>薇塔的假面</h1>
+          <h1>人格与工具</h1>
           <p>
-            一个薇塔，一份完整的人生，许许多多张假面。名字与表达随假面变化，长期记忆归于薇塔（小薇）。只有管理员可以修改假面、人格和宪法。
+            假面可以改变名字和表达方式，长期记忆依然共享。只有管理员可以编辑人格和工具说明。
           </p>
         </div>
       </header>

@@ -113,6 +113,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
 
   return (
     <div className="recall-room">
+      <h1>记忆管理</h1>
       <div className="recall-tabs" role="tablist" aria-label="回忆视图切换">
         <button
           type="button"

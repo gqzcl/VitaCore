@@ -97,7 +97,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
       <header className="room-head">
         <div>
           <div className="eyebrow">L1 · 双时态图谱</div>
-          <h1>图谱事实随时间的变化</h1>
+          <h1>时间线</h1>
           <p className="lead">
             按生效时间查看当时成立的事实，点选关系可核对系统记录时间和原文。已撤销的错误记录不参与展示。
           </p>

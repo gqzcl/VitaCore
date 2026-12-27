@@ -2,22 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomId } from '../App';
 import { parseKBQuery } from '../lib/kbQueryParser';
 
-interface RoomEntry {
-  id: RoomId;
-  n: string;
-  zh: string;
-  desc: string;
-}
-
-const ROOM_ENTRIES: RoomEntry[] = [
-  { id: 'core', n: '00', zh: '核', desc: 'L0–L3 四层记忆星图、标签检索与 200ms 熔断' },
-  { id: 'recall', n: '01', zh: '回忆', desc: 'Split-Prefix 拓扑、四路召回与遗忘实验台' },
-  { id: 'time', n: '02', zh: '时间', desc: '双时态图谱、心智模型与记忆治理动作' },
-  { id: 'dream', n: '03', zh: '梦', desc: 'Light → REM → Deep 做梦日记与 Diff 审阅' },
-  { id: 'graveyard', n: '04', zh: '墓园', desc: '死胡同四元组避坑碑文预检' },
-  { id: 'canon', n: '05', zh: '假面', desc: '假面管理与受众隔离、L0 :ro 薇塔核心宪法与声线锚点' },
-  { id: 'archive', n: '06', zh: '档案', desc: '个人与 Agent 共享知识档案库 (kb)' },
-];
+import { ROOMS as ROOM_ENTRIES } from '../data/navigation';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -79,7 +64,7 @@ export function CommandPalette({ open, onClose, onGoRoom, onJumpArchive }: Comma
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="输入档案编号 (TECH-0001)、检索式 (cat:tech tag:pg18 索引) 或跳往房间…"
+            placeholder="输入档案编号 (TECH-0001)、检索式 (cat:tech tag:pg18 索引) 或切换页面…"
           />
           <button type="submit" className="btn-ink" disabled={!input.trim()}>
             {parsed.code ? `直达 ${parsed.code}` : '在档案库检索'}

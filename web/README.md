@@ -2,20 +2,22 @@
 
 本目录为 VitaCore 的个人记忆、人格与共享知识档案库界面（Vite + React + TypeScript），通过 Go 后端挂载的 `/healthz`、`/mcp`（及 `/mcp/legacy`）与人类管理员专属的 `/admin/api/*` 接入。打开后输入运行期 `PAVO_ADMIN_API_KEY` 或 `PAVO_MEMORY_API_KEY`（或经 Cloudflare Access 自动登录）连接本机 `pavo` 实时数据。
 
-## 八个房间、独立密匣与诊断抽屉
+## 八个管理页面、独立密匣与诊断抽屉
 
-| 路径 | 房间 | 对应能力与 MCP 接口 |
+桌面侧栏和窄屏横向导航共用同一组入口。按 Cmd/Ctrl + K 搜索档案或切换页面。在总览点选统计数字进入记忆流水、待审队列或召回测试。手机上点「记一笔」可直接聚焦输入框，修改标签或类型后需要重新确认。
+
+| 路径 | 管理页面 | 对应能力与 MCP 接口 |
 | --- | --- | --- |
-| `#/core` | **00 核** | L0–L3 四层同心核心画布、标签筛选、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-status` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
-| `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
-| `#/time` | **02 时间** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
-| `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与网页二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 按情境标签归纳心智模型，QQ 假面对话按来源分别整理 |
-| `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
-| `#/canon` | **05 假面** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为48 个原始工具、4 个精简入口与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
-| `#/archive` | **06 档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
+| `#/core` | **00 总览** | 记忆星图、标签与模型适配预览、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-status` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
+| `#/recall` | **01 记忆管理** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
+| `#/time` | **02 时间线** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
+| `#/dream` | **03 梦境** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与网页二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 按情境标签归纳心智模型，QQ 假面对话按来源分别整理 |
+| `#/graveyard` | **04 失败记录** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
+| `#/canon` | **05 人格与工具** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为48 个原始工具、4 个精简入口与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
+| `#/archive` | **06 知识档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
 | `#/models` | **07 心智模型** | 搜索、查看对话来源与历史版本、修正内容、置顶或取消置顶。按 `#/models?run=<dream_run_id>` 查看本轮写入结果。 |
 | `/vault/` | **08 密匣** | [浏览器加密、独立解锁、备份、受控使用](../docs/VAULT.md) |
-| 顶栏右侧 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手、精简与完整工具目录权限检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
+| 导航区 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手、精简与完整工具目录权限检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
 
 ## 共享记忆和待审入口
 
@@ -74,7 +76,7 @@ make build-with-web
 ./bin/pavo serve
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。点击顶栏右侧「未连接 pavo」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 48 个工具、知识库提案审批、分类管理、硬删除与正式批量导入）或 `PAVO_MEMORY_API_KEY`。
+访问 `http://127.0.0.1:8080/admin/`。点击导航区「未连接 pavo」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 48 个工具、知识库提案审批、分类管理、硬删除与正式批量导入）或 `PAVO_MEMORY_API_KEY`。
 
 ## 验证前端
 

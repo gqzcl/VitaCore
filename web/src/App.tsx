@@ -26,7 +26,9 @@ import { GraveyardRoom } from './rooms/GraveyardRoom';
 import { RecallRoom } from './rooms/RecallRoom';
 import { TimeRoom } from './rooms/TimeRoom';
 
-export type RoomId = 'core' | 'recall' | 'time' | 'dream' | 'graveyard' | 'canon' | 'archive' | 'models';
+import { Search, Vault, Settings2 } from 'lucide-react';
+import { ROOMS, type RoomId } from './data/navigation';
+export type { RoomId } from './data/navigation';
 export type CanonTab = 'masks' | 'overview' | 'persona' | 'tools' | 'oauth';
 export type RecallTab = 'recall' | 'reflect' | 'stream' | 'pending';
 
@@ -35,17 +37,6 @@ export interface PersonaEditTarget {
   sectionKey?: string;
   nonce: number;
 }
-
-const ROOMS: { id: RoomId; n: string; zh: string; en: string }[] = [
-  { id: 'core', n: '00', zh: '核', en: 'Core' },
-  { id: 'recall', n: '01', zh: '回忆', en: 'Recall' },
-  { id: 'time', n: '02', zh: '时间', en: 'Bi-temporal' },
-  { id: 'dream', n: '03', zh: '梦', en: 'Dream' },
-  { id: 'graveyard', n: '04', zh: '墓园', en: 'Dead ends' },
-  { id: 'canon', n: '05', zh: '假面', en: 'Masks' },
-  { id: 'archive', n: '06', zh: '档案', en: 'Archive' },
-  { id: 'models', n: '07', zh: '心智模型', en: 'Models' },
-];
 
 export interface ArchiveIntent {
   code?: string;
@@ -158,7 +149,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     window.scrollTo(0, 0);
-    document.querySelector('.rooms a.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.querySelector('.nav-pages a[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [hash]);
 
   const updateThemePref = useCallback((next: ThemePref) => {
@@ -179,7 +170,7 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', theme === 'dream' ? '#070b15' : '#eef3f9');
+      meta.setAttribute('content', theme === 'dream' ? '#0b141e' : '#f4f7f8');
     }
   }, [theme]);
 
@@ -367,38 +358,33 @@ export default function App() {
 
   return (
     <div className={`shell room-${room}`}>
-      <header className="topbar">
-        <div className="topbar-inner">
+      <header className="console-nav">
+        <div className="console-inner">
           <a className="brand" href="#/core" aria-label="Vita 首页">
             <Mark />
-            <span className="brand-word">Vita</span>
-            <span className="brand-sub">孑遗千星 · pavo</span>
+            <span className="brand-word">VitaCore</span>
+
           </a>
-          <nav className="rooms" aria-label="房间">
-            {ROOMS.map((r) => (
-              <a key={r.id} href={`#/${r.id}`} className={room === r.id ? 'on' : ''} aria-current={room === r.id ? 'page' : undefined}>
-                <span className="rn">{r.n}</span>
-                <span className="rz">{r.zh}</span>
+          <button className="nav-search" title="搜索档案与页面 (Cmd/Ctrl+K)" onClick={() => setPaletteOpen(true)}>
+            <Search size={17} /><span>搜索档案与页面</span><kbd>⌘K</kbd>
+          </button>
+          <nav className="nav-pages" aria-label="管理页面">
+            {ROOMS.map(({ id, icon: Icon, zh }) => (
+              <a key={id} href={`#/${id}`} aria-current={room === id ? 'page' : undefined} title={zh}>
+                <Icon size={18} /><span>{zh}</span>
               </a>
             ))}
-            <a href="/vault/"><span className="rn">08</span><span className="rz">密匣</span></a>
+            <a href="/vault/" title="密匣"><Vault size={18} /><span>密匣</span></a>
           </nav>
           <div className="top-right">
-            <button
-              type="button"
-              className="cmd-btn"
-              title="全局指令与档案检索 (Cmd/Ctrl+K)"
-              onClick={() => setPaletteOpen(true)}
-            >
-              ⌘K
-            </button>
-            <button title="系统连接与记忆抽取" className={`src-pill ${connected ? 'live' : 'offline'}`} onClick={() => setDrawerOpen(true)}>
+            <button title="系统连接与记忆抽取" aria-label="系统连接与记忆抽取" className={`src-pill ${connected ? 'live' : 'offline'}`} onClick={() => setDrawerOpen(true)}>
               <i className={health?.ok ? 'dot ok' : 'dot'} />
               {bootstrapping
                 ? '同步中…'
                 : connected
                   ? `pavo${tenantOverride ? ` (${tenantOverride})` : ''} · ${health?.latencyMs ?? '—'}ms`
                   : '未连接 pavo'}
+              <Settings2 size={16} />
             </button>
             <div className="theme-seg" role="radiogroup" aria-label="主题切换">
               {(
