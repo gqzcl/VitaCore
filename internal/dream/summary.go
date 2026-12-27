@@ -103,6 +103,11 @@ func checkSummaries(ctx context.Context, tx pgx.Tx, tenant string, m modelChange
 	if len(entries) != len(ids) {
 		return errors.New("summary no longer available")
 	}
+	// Legacy drafts grouped unrelated same-day episodes without a timeline.
+	// Recheck the cited set even when there is no timeline to compare.
+	if len(summaryGroups(entries)) != 1 {
+		return errors.New("summary grouping changed since review")
+	}
 	current := summaryDraft(entries)
 	if len(m.Timeline) > 0 && !reflect.DeepEqual(m.Timeline, current.Timeline) {
 		return errors.New("timeline changed since review")

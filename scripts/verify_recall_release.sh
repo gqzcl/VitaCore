@@ -37,6 +37,7 @@ run "1500/720/210 replay" go test -count=1 -race ./internal/dream ./internal/mem
     -run '^Test(REMResumeContract|ResumeContract|ResumeWireContract)$'
 run "frontend" npm --prefix web test
 run "Hook" python3 integrations/hooks/test_hooks.py
+run "Linux AGY capture" python3 -m unittest discover -s integrations/antigravity -p test_capture.py
 
 if [[ $# == 0 ]]; then
     echo "SKIP  PG18 migrations and integration tests (offline mode)"
@@ -51,6 +52,12 @@ trap 'rm -f "$log"; echo "FAIL  $step" >&2' EXIT
 PAVO_MEMORY_TEST_DATABASE_URL="$dsn" go test -race -count=1 -v ./internal/memory \
     -run '^TestMemoryDB(WriteCandidates|ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit)$' | tee "$log"
 [[ $(grep -c '^--- PASS: TestMemoryDB' "$log") == 6 ]]
+echo "PASS  $step"
+step="PG18 legacy summary grouping"
+PAVO_DREAM_TEST_DATABASE_URL="$dsn" go test -race -count=1 -v ./internal/dream \
+    -run '^TestDreamDBSummaryLegacyGrouping$' | tee "$log"
+grep -q '^--- PASS: TestDreamDBSummaryLegacyGrouping ' "$log"
+[[ $(grep -c '^[[:space:]]*--- PASS: TestDreamDBSummaryLegacyGrouping/' "$log") == 2 ]]
 rm -f "$log"
 trap - EXIT
 echo "PASS  $step"
