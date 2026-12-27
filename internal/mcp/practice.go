@@ -37,7 +37,7 @@ func (s *Server) registerPractice() {
 
 func (s *Server) setPractice(ctx context.Context, _ *mcp.CallToolRequest, in practiceInput) (*mcp.CallToolResult, core.Practice, error) {
 	svc, ok := s.deps.Memory.(*memory.Service)
-	if !ok || s.effectivePolicyMode(s.resolveMode(ctx, "")) == core.ModeIncognito {
+	if !ok {
 		return nil, core.Practice{}, errors.New("practice settings unavailable")
 	}
 	p, err := svc.SetPractice(ctx, in.Habit, in.Intensity, in.Expected)
@@ -52,8 +52,7 @@ func (s *Server) practiceTrial(ctx context.Context, _ *mcp.CallToolRequest, in m
 	if !ok {
 		return nil, core.Trial{}, errors.New("trials unavailable")
 	}
-	mode := s.resolveMode(ctx, "")
-	scopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	scopes := core.ResolveEffectiveScopes(nil)
 	t, err := svc.Trial(ctx, scopes, in)
 	if err != nil {
 		return nil, core.Trial{}, err

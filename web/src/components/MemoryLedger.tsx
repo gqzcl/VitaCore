@@ -9,9 +9,8 @@ import {
   type MemoryRoutingKind,
   type MemoryRoutingMethod,
   type MemoryRoutingRecord,
-  type PersonaOverview,
 } from '../api/types';
-import { modesFromOverview, SCOPES } from '../data/model';
+import { SCOPES } from '../data/model';
 import { ConfirmDialog } from './ConfirmDialog';
 import './memoryRouting.css';
 
@@ -84,39 +83,26 @@ export function routingMethodLabel(method: string): string {
 }
 
 export interface RoutingPrivacyPolicy {
-  isolation: 'full' | 'incognito';
   blockedDomains: Set<string>;
 }
 
 export function resolveRoutingPrivacy(
-  mode: string,
   persona?: { blocked_domains?: string[] | null } | null,
-  personaOverview?: PersonaOverview | null
 ): RoutingPrivacyPolicy {
-  const face = modesFromOverview(personaOverview).find((f) => f.id === mode);
   const blockedDomains = new Set<string>(
-    [...(persona?.blocked_domains ?? []), ...(face?.blocked ?? [])]
+    [...(persona?.blocked_domains ?? [])]
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean)
   );
-  const lowerMode = (mode || '').trim().toLowerCase();
-  if (
-    face?.isolation === 'incognito' ||
-    lowerMode === 'incognito' ||
-    lowerMode.startsWith('incognito_') ||
-    blockedDomains.has('*')
-  ) {
-    return { isolation: 'incognito', blockedDomains };
-  }
   blockedDomains.add('diary');
-  return { isolation: 'full', blockedDomains };
+  return { blockedDomains };
 }
 
 export function isPersonalRoutingScope(
   scopeDomain: string,
   privacy: RoutingPrivacyPolicy
 ): boolean {
-  if (privacy.isolation === 'incognito' || privacy.blockedDomains.has('*')) {
+  if (privacy.blockedDomains.has('*')) {
     return true;
   }
   const s = (scopeDomain || '').trim().toLowerCase();
@@ -130,7 +116,7 @@ export function routingPreviewText(
   item: MemoryRoutingRecord,
   privacy: RoutingPrivacyPolicy
 ): string {
-  if (privacy.isolation === 'incognito' || isPersonalRoutingScope(item.scope_domain, privacy)) {
+  if (isPersonalRoutingScope(item.scope_domain, privacy)) {
     return '';
   }
   return typeof item.preview === 'string' ? item.preview.trim() : '';
@@ -154,9 +140,6 @@ export function filterRoutingForDisplay(
     blocked: 0,
   };
   const list: readonly MemoryRoutingRecord[] = items ?? [];
-  if (privacy.isolation === 'incognito') {
-    return { visible: [], hiddenPersonalCount: list.length, countsByKind };
-  }
   const normalizedScopeFilter = scopeFilter.trim().toLowerCase();
   const visible: MemoryRoutingRecord[] = [];
   let hiddenPersonalCount = 0;
@@ -444,7 +427,7 @@ export function MemoryLedger({
   const candFacts = snap?.candidate_facts ?? [];
   const candEps = snap?.candidate_episodes ?? [];
   const proposals = snap?.edit_proposals ?? [];
-  const routingPrivacy = resolveRoutingPrivacy(ctx.mode, ctx.persona, ctx.personaOverview);
+  const routingPrivacy = resolveRoutingPrivacy(ctx.persona);
 
   return (
     <div className="ledger-wrap">
@@ -1016,7 +999,6 @@ export function RoutingSection({
   const filtered =
     kindFilter === 'all' ? visible : visible.filter((item) => item.kind === kindFilter);
   const nonZeroKinds = ROUTING_KIND_ORDER.filter((k) => countsByKind[k] > 0);
-  const isIncognito = privacy.isolation === 'incognito';
 
   return (
     <details className="panel ledger-sec routing-panel">
@@ -1024,12 +1006,11 @@ export function RoutingSection({
         <span className="routing-summary-main">
           <span className="routing-caret" aria-hidden="true">▸</span>
           <span>
-            自动分流{isIncognito ? '' : `（${visible.length} 条）`}
+            自动分流{`（${visible.length} 条）`}
           </span>
-          {isIncognito && <span className="badge">无痕已隐藏</span>}
         </span>
         <span className="routing-summary-side">
-          {!isIncognito && nonZeroKinds.length > 0 && (
+          {nonZeroKinds.length > 0 && (
             <span className="routing-mini-counts">
               {nonZeroKinds.map((k) => `${routingKindInfo(k).label} ${countsByKind[k]}`).join(' · ')}
             </span>
@@ -1052,15 +1033,11 @@ export function RoutingSection({
           </p>
         </div>
 
-        {isIncognito ? (
-          <p className="routing-privacy-note">
-            当前处于无痕模式，自动分流列表不显示个人信息与用户素材预览。
-          </p>
-        ) : (
+        {(
           <>
             {hiddenPersonalCount > 0 ? (
               <p className="routing-privacy-note">
-                当前情境已隐藏 {hiddenPersonalCount} 条受限域分流记录。
+                已隐藏 {hiddenPersonalCount} 条受限域分流记录。
               </p>
             ) : null}
 
@@ -1136,7 +1113,7 @@ export function RoutingSection({
                       )}
                       {preview && (
                         <details
-                          key={`${privacy.isolation}-${rowKey}`}
+                          key={rowKey}
                           className="routing-preview"
                         >
                           <summary className="routing-preview-summary">

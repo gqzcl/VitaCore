@@ -12,7 +12,7 @@ func TestAgentArchiveWorkflow(t *testing.T) {
 	srv := httptest.NewServer(application.HTTPHandler())
 	t.Cleanup(srv.Close)
 	ctx := t.Context()
-	agent := connectKBMCP(t, ctx, srv.URL+"/mcp?mode=work_engineering", "")
+	agent := connectKBMCP(t, ctx, srv.URL+"/mcp", "")
 	action := func(name string, params map[string]any) map[string]any {
 		return map[string]any{"action": name, "params": params}
 	}

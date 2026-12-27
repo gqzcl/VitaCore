@@ -17,9 +17,6 @@ import (
 )
 
 func (s *Service) AppendEntry(ctx context.Context, in core.KBAppendEntryInput) (core.KBAppendEntryResult, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBAppendEntryResult{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBAppendEntryResult{}, errDBUnavailable
 	}
@@ -173,9 +170,6 @@ func sanitizeProposedUpdate(payload *core.KBUpdateRecordInput, fields mergedFiel
 }
 
 func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsRequest) (core.KBListProposalsResult, error) {
-	if req.ActiveMode == core.ModeIncognito {
-		return core.KBListProposalsResult{TenantID: s.tenant(req.TenantID), Proposals: []core.KBWriteProposal{}}, nil
-	}
 	if s.pool == nil {
 		return core.KBListProposalsResult{}, errDBUnavailable
 	}

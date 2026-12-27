@@ -124,16 +124,6 @@ func clean(text string) string {
 	return strings.TrimSpace(text)
 }
 
-func isPrivate(text string) bool {
-	text = strings.ToLower(text)
-	for _, phrase := range []string{"不要记录", "不要记住", "不要写入记忆", "别记住", "别记录", "这段不要记", "不要保存", "别保存", "不入库", "无痕模式", "/incognito", "don't remember", "do not remember", "do not save this", "don't save this", "do not record", "don't record", "qq-cat-sandbox"} {
-		if strings.Contains(text, phrase) {
-			return true
-		}
-	}
-	return false
-}
-
 func validID(id string) bool {
 	if len(id) < 1 || len(id) > 100 {
 		return false
@@ -197,7 +187,7 @@ func isDeniedPath(resolved string) bool {
 }
 
 func isNoise(text string) bool {
-	return strings.HasPrefix(text, "# Overview") &&
+	return strings.Contains(strings.ToLower(text), "qq-cat-sandbox") || strings.HasPrefix(text, "# Overview") &&
 		strings.Contains(text, "Generate 0 to 3 hyperpersonalized suggestions for what this user can do with Codex")
 }
 
@@ -260,7 +250,7 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 		if isNoise(text) {
 			return Output{}
 		}
-		if text == "" || strings.HasPrefix(text, "#不记录") || strings.HasPrefix(text, "#private") || isPrivate(text) {
+		if text == "" {
 			return signal("本轮不记录。禁止提交这轮对话或提炼记忆。")
 		}
 		ok, err := s.Allow()

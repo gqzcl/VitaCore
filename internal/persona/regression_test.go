@@ -16,7 +16,7 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 		"claude": "claude-sonnet", "openai": "gpt-5", "gemini": "gemini-pro",
 		"deepseek": "deepseek-chat", "qwen": "qwen3",
 	}
-	modes := []core.PersonaMode{core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeCasualChat, core.ModeIncognito}
+	modes := []string{"work_engineering", "work_analysis", "casual_chat", "incognito"}
 	now := time.Date(2026, 11, 30, 23, 30, 0, 0, time.UTC)
 	claudeShouting := regexp.MustCompile(`\b(?:CRITICAL|MUST)\b`)
 	examples := regexp.MustCompile(`(?s)<example [^>]+>\n<user>.*?</user>\n<assistant>.*?</assistant>\n</example>`)
@@ -32,9 +32,10 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 	keys := map[string]string{}
 	for family, model := range models {
 		for _, mode := range modes {
-			name := family + "/" + string(mode)
+			name := family + "/" + mode
 			t.Run(name, func(t *testing.T) {
-				opts := core.CompileOptions{ModelID: model, Mode: mode, TurnCount: 2, QueryText: "周末",
+				c.active.Load().voiceTag = mode
+				opts := core.CompileOptions{ModelID: model, TurnCount: 2, QueryText: "周末",
 					ToolsTokens: 75, HistoryTokens: 225,
 					Packet: core.RecallPacket{ExplicitFacts: []core.MemoryItem{{Content: "第一条测试事实"}}},
 				}
@@ -56,7 +57,7 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 				}
 				opts.Packet.PinnedMentalModels = []string{"独立项目背景 CRITICAL MUST Think step by step"}
 				pinned := compile(t, opts, now)
-				if (pinned.PrefixCacheKey == base.PrefixCacheKey) != (mode == core.ModeIncognito) {
+				if pinned.PrefixCacheKey == base.PrefixCacheKey {
 					t.Fatal("unexpected prefix key after adding pinned models")
 				}
 
@@ -66,7 +67,7 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 				if err := json.Unmarshal(pinned.WireOverrides, &wire); err != nil {
 					t.Fatal(err)
 				}
-				if strings.HasPrefix(string(mode), "work_") {
+				if strings.HasPrefix(mode, "work_") {
 					for _, flag := range []string{"tilde_allowed:", "playful_self_allowed:", "max_warmth:", "style_directive:"} {
 						if strings.Contains(shell, flag) {
 							t.Errorf("internal control leaked: %q", flag)
@@ -94,7 +95,7 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 				}
 				switch family {
 				case "claude":
-					if !strings.Contains(shell, "<persona>") || !strings.Contains(shell, "<mode>") || claudeShouting.MatchString(whole) {
+					if !strings.Contains(shell, "<persona>") || !strings.Contains(shell, "<style>") || claudeShouting.MatchString(whole) {
 						t.Error("Claude XML or emphasis guardrail failed")
 					}
 				case "openai":
@@ -107,14 +108,14 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 						t.Error("Qwen thinking or sampling guardrail failed")
 					}
 				case "gemini":
-					want := map[core.PersonaMode]int{core.ModeWorkEngineering: 2, core.ModeCasualChat: 1}[mode]
+					want := map[string]int{"work_engineering": 2, "casual_chat": 1}[mode]
 					if n := len(examples.FindAllString(shell, -1)); n != want {
 						t.Errorf("got %d isomorphic static anchors, want %d for this mode", n, want)
 					}
 				}
 				b := compact.Budget
 				if !strings.Contains(compact.EphemeralTailText, "<a_anchor") || !b.ReanchoredByCompact ||
-					b.Bucket1ToolsTokens != 75 || b.Bucket2ShellTokens <= 0 || (b.Bucket3AnchorsTokens > 0) != (mode == core.ModeWorkEngineering || mode == core.ModeCasualChat) ||
+					b.Bucket1ToolsTokens != 75 || b.Bucket2ShellTokens <= 0 || (b.Bucket3AnchorsTokens > 0) != (mode == "work_engineering" || mode == "casual_chat") ||
 					b.Bucket4HistoryTokens != 225 || b.Bucket5TailTokens != core.EstimateTokens(compact.EphemeralTailText) ||
 					b.Bucket5TailTokens > 1800 || b.Bucket6OutputReserve < 4096 {
 					t.Errorf("invalid compaction or bucket report: %+v", b)
@@ -131,8 +132,9 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 			})
 		}
 	}
-	for mode, wantLexicon := range map[core.PersonaMode]bool{core.ModeCasualChat: false, core.ModeWorkAnalysis: false} {
-		context, err := c.GetPersonaContext(t.Context(), mode)
+	for mode, wantLexicon := range map[string]bool{"casual_chat": false, "work_analysis": false} {
+		c.active.Load().voiceTag = mode
+		context, err := c.GetPersonaContext(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +158,7 @@ func TestPhase2StyleRegressionMatrix(t *testing.T) {
 
 func TestDynamicFewShotAndContextBudget(t *testing.T) {
 	c := NewCompiler(nil, fixtureRepo, "test_persona")
-	opts := core.CompileOptions{ModelID: "gpt-5", Mode: core.ModeCasualChat, QueryText: "这个周末有什么安排？",
+	opts := core.CompileOptions{ModelID: "gpt-5", QueryText: "这个周末有什么安排？",
 		ToolsTokens: 96, HistoryTokens: 128, MinOutputTokens: 6000}
 	compile := func(opts core.CompileOptions) core.CompiledPromptEx {
 		t.Helper()
@@ -171,13 +173,6 @@ func TestDynamicFewShotAndContextBudget(t *testing.T) {
 	if b.DynamicFewShotCount != 1 || !strings.Contains(full.EphemeralTailText, "<dynamic_few_shot>") ||
 		strings.Contains(full.StaticSystemShell, "anchor-a-casual") || b.Bucket6OutputReserve != 6000 {
 		t.Fatalf("unexpected dynamic few-shot report %+v", b)
-	}
-	for _, mode := range []core.PersonaMode{core.ModeWorkAnalysis, core.ModeIncognito} {
-		other := opts
-		other.Mode = mode
-		if got := compile(other); got.Budget.DynamicFewShotCount != 0 {
-			t.Errorf("cross-mode dynamic anchor in %s", mode)
-		}
 	}
 	unrelated := opts
 	unrelated.QueryText = "Kubernetes rollout"

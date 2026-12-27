@@ -2,13 +2,11 @@ package persona
 
 import (
 	"encoding/json"
-
-	"github.com/vitacore/vitacore/internal/core"
 )
 
-func wireOverrides(family string, mode core.PersonaMode, config modeConfig, patch modelPatch) json.RawMessage {
-	perMode, _ := patch.Thinking[string(mode)].(map[string]any)
-	level := defaultReasoningLevel(mode, config)
+func wireOverrides(family string, mode string, config voiceConfig, patch modelPatch) json.RawMessage {
+	perMode, _ := patch.Thinking[mode].(map[string]any)
+	level := defaultReasoningLevel(config)
 
 	switch family {
 	case "openai":
@@ -24,14 +22,14 @@ func wireOverrides(family string, mode core.PersonaMode, config modeConfig, patc
 			"thinking_level": effort(perMode, "thinking_level", level),
 		})
 	case "deepseek":
-		enabled := thinkingEnabled(perMode, mode, config)
+		enabled := thinkingEnabled(perMode, config)
 		out := document{"enable_thinking": enabled}
 		if enabled {
 			out["reasoning_effort"] = effort(perMode, "reasoning_effort", level)
 		}
 		return snapshotJSON(out)
 	case "qwen":
-		enabled := thinkingEnabled(perMode, mode, config)
+		enabled := thinkingEnabled(perMode, config)
 		profile, temperature, topP := "non_thinking_mode", 0.7, 0.8
 		if enabled {
 			profile, temperature, topP = "thinking_mode", 0.6, 0.95
@@ -48,7 +46,7 @@ func wireOverrides(family string, mode core.PersonaMode, config modeConfig, patc
 	}
 }
 
-func defaultReasoningLevel(mode core.PersonaMode, config modeConfig) string {
+func defaultReasoningLevel(config voiceConfig) string {
 	switch config.ReasoningProfile {
 	case "high":
 		return "high"
@@ -56,17 +54,6 @@ func defaultReasoningLevel(mode core.PersonaMode, config modeConfig) string {
 		return "medium"
 	case "low":
 		return "low"
-	}
-	if level, ok := map[core.PersonaMode]string{
-		core.ModeWorkEngineering: "high",
-		core.ModeWorkAnalysis:    "medium",
-		core.ModeCasualChat:      "low",
-		core.ModeIncognito:       "medium",
-	}[mode]; ok {
-		return level
-	}
-	if config.IsolationPolicy == IsolationWorkIsolated {
-		return "high"
 	}
 	return "medium"
 }
@@ -78,11 +65,11 @@ func effort(config document, key, fallback string) string {
 	return fallback
 }
 
-func thinkingEnabled(config document, mode core.PersonaMode, modeCfg modeConfig) bool {
+func thinkingEnabled(config document, voice voiceConfig) bool {
 	if enabled, ok := config["enable_thinking"].(bool); ok {
 		return enabled
 	}
-	return modeCfg.IsolationPolicy == IsolationWorkIsolated || mode == core.ModeWorkEngineering || mode == core.ModeWorkAnalysis
+	return voice.ReasoningProfile == "high" || voice.ReasoningProfile == "medium_high"
 }
 
 func positiveNumber(config document, key string, fallback float64) float64 {

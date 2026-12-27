@@ -13,29 +13,27 @@ const DefaultTenantID = "default"
 
 // PersonaContext exposes read-only L0 persona metadata and compiled mode directive for MCP and CLI.
 type PersonaContext struct {
-	PersonaID        string      `json:"persona_id"`
-	DisplayName      string      `json:"display_name"`
-	PlayfulShortName string      `json:"playful_short_name"`
-	GitCommitSHA     string      `json:"git_commit_sha"`
-	CanonicalHash    string      `json:"canonical_hash"`
-	ActiveMode       PersonaMode `json:"active_mode"`
-	ModeLabel        string      `json:"mode_label"`
-	StyleDirective   string      `json:"style_directive"`
-	AllowedDomains   []string    `json:"allowed_domains"`
-	BlockedDomains   []string    `json:"blocked_domains"`
-	TildeAllowed     bool        `json:"tilde_allowed"`
-	PlayfulAllowed   bool        `json:"playful_self_allowed"`
-	StaticShell      string      `json:"static_shell"`
-	ModelText        string      `json:"-"` // Markdown for MCP content; the wire schema retains StaticShell.
-	CompactModelText string      `json:"-"`
-	ImmutableRuleIDs []string    `json:"immutable_rule_ids"`
-	ReadOnlyL0       bool        `json:"read_only_l0"`
+	PersonaID        string   `json:"persona_id"`
+	DisplayName      string   `json:"display_name"`
+	PlayfulShortName string   `json:"playful_short_name"`
+	GitCommitSHA     string   `json:"git_commit_sha"`
+	CanonicalHash    string   `json:"canonical_hash"`
+	StyleDirective   string   `json:"style_directive"`
+	AllowedDomains   []string `json:"allowed_domains"`
+	BlockedDomains   []string `json:"blocked_domains"`
+	TildeAllowed     bool     `json:"tilde_allowed"`
+	PlayfulAllowed   bool     `json:"playful_self_allowed"`
+	StaticShell      string   `json:"static_shell"`
+	ModelText        string   `json:"-"` // Markdown for MCP content; the wire schema retains StaticShell.
+	CompactModelText string   `json:"-"`
+	ImmutableRuleIDs []string `json:"immutable_rule_ids"`
+	ReadOnlyL0       bool     `json:"read_only_l0"`
 }
 
 // PersonaInspector extends PersonaCompiler for read-only persona inspection by MCP and the admin console.
 type PersonaInspector interface {
 	PersonaCompiler
-	GetPersonaContext(ctx context.Context, mode PersonaMode) (PersonaContext, error)
+	GetPersonaContext(ctx context.Context) (PersonaContext, error)
 }
 
 // TurnIngestRecord represents a single turn queued for atomic storage and async extraction.
@@ -198,12 +196,8 @@ func DetectModelFamily(modelID string) string {
 	}
 }
 
-// ResolveEffectiveScopes selects context tags before ranking. The legacy work
-// hint is retained for callers but never narrows the owner's memory.
-func ResolveEffectiveScopes(requested []string, mode PersonaMode, _ bool) []string {
-	if mode == ModeIncognito {
-		return nil
-	}
+// ResolveEffectiveScopes selects context tags before ranking.
+func ResolveEffectiveScopes(requested []string) []string {
 	base := requested
 	if len(base) == 0 {
 		base = []string{"general", "personal_life", "knowledge", "work", "project"}

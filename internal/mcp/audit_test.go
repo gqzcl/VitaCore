@@ -161,32 +161,6 @@ func TestMCPAuditRespectsIncognitoNoAuditAndVault(t *testing.T) {
 	srv := NewServer(deps)
 	handler := srv.HTTPHandler()
 
-	// 1. Tool argument mode=incognito.
-	incogArg := `{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"recall_memory","arguments":{"query":"hidden-arg","mode":"incognito"}}}`
-	requestMCP(t, handler, http.MethodPost, "/mcp", "synthetic-key", "", incogArg, http.StatusOK)
-	_ = received(t, mem.recalls)
-
-	// 2. HTTP header X-Pavo-Mode: incognito.
-	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(recallBody))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("X-Memory-Api-Key", "synthetic-key")
-	req.Header.Set("X-Pavo-Mode", "incognito")
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	if resp.Code != http.StatusOK {
-		t.Fatalf("incognito header status = %d", resp.Code)
-	}
-	_ = received(t, mem.recalls)
-
-	// 3. Query param ?mode=incognito.
-	requestMCP(t, handler, http.MethodPost, "/mcp?mode=incognito", "synthetic-key", "", recallBody, http.StatusOK)
-	_ = received(t, mem.recalls)
-	// A client-supplied mode cannot re-enable audit on a private connection.
-	mixed := strings.Replace(incogArg, "incognito", "casual_chat", 1)
-	requestMCP(t, handler, http.MethodPost, "/mcp?mode=incognito", "synthetic-key", "", mixed, http.StatusOK)
-	_ = received(t, mem.recalls)
-
 	// 4. Opt-out header X-Pavo-No-Audit: true.
 	reqOptOut := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(recallBody))
 	reqOptOut.Header.Set("Content-Type", "application/json")
@@ -206,33 +180,6 @@ func TestMCPAuditRespectsIncognitoNoAuditAndVault(t *testing.T) {
 	vaultGrouped := `{"jsonrpc":"2.0","id":"v2","method":"tools/call","params":{"name":"vitacore_write","arguments":{"action":"vault_request","params":{"operation":"status","ticket":"synthetic-ticket-1"}}}}`
 	requestMCP(t, handler, http.MethodPost, "/mcp", "synthetic-key", "", vaultGrouped, http.StatusOK)
 
-	// 6. Server RuntimeDefaultMode = incognito.
-	if err := srv.SetRuntimeDefaultMode(t.Context(), core.ModeIncognito); err != nil {
-		t.Fatal(err)
-	}
-	requestMCP(t, handler, http.MethodPost, "/mcp", "synthetic-key", "", recallBody, http.StatusOK)
-	_ = received(t, mem.recalls)
-
-	// 7. Tool argument active_mode=incognito (deprecated KB alias).
-	incogActiveArg := `{"jsonrpc":"2.0","id":"incog-active","method":"tools/call","params":{"name":"kb_list_proposals","arguments":{"status":"pending","active_mode":"incognito"}}}`
-	requestMCP(t, handler, http.MethodPost, "/mcp", "synthetic-key", "", incogActiveArg, http.StatusOK)
-
-	// 8. DefaultMode=incognito from server config skips audit entirely.
-	depsCfgIncog, memCfgIncog, _ := testDependencies(core.TrustAssistantDerived)
-	depsCfgIncog.Config.MemoryAPIKey = "synthetic-key"
-	depsCfgIncog.Config.DefaultMode = string(core.ModeIncognito)
-	depsCfgIncog.Config.MCPAuditPath = auditFile
-	srvCfgIncog := NewServer(depsCfgIncog)
-	requestMCP(t, srvCfgIncog.HTTPHandler(), http.MethodPost, "/mcp", "synthetic-key", "", recallBody, http.StatusOK)
-	_ = received(t, memCfgIncog.recalls)
-	if err := srvCfgIncog.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Reset runtime mode and send one normal request to confirm logging is active otherwise.
-	if err := srv.SetRuntimeDefaultMode(t.Context(), ""); err != nil {
-		t.Fatal(err)
-	}
 	normalBody := `{"jsonrpc":"2.0","id":"ok-1","method":"tools/call","params":{"name":"recall_memory","arguments":{"query":"public-work-query","scopes":["work"]}}}`
 	requestMCP(t, handler, http.MethodPost, "/mcp", "synthetic-key", "", normalBody, http.StatusOK)
 	_ = received(t, mem.recalls)

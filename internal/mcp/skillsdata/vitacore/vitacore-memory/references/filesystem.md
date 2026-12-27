@@ -19,7 +19,7 @@
 ## Operations
 
 - **Explore** with `memory_fs({"op":"ls","path":"/"})` or read `/INDEX.md` for a map. Use directory paths for ls. Page at most 200 entries with `offset`.
-- **Read a known file** with `memory_fs({"op":"read","path":"/kb/TECH-0001.md","start_line":1,"limit":20})`. Lines start at 1 and pages hold up to 400 lines. When `has_more` is true, use `end_line + 1` as the next `start_line`. Keep the original path (including aliases), mode, scopes, work flag and page size. Never use `offset` for read.
+- **Read a known file** with `memory_fs({"op":"read","path":"/kb/TECH-0001.md","start_line":1,"limit":20})`. Lines start at 1 and pages hold up to 400 lines. When `has_more` is true, use `end_line + 1` as the next `start_line`. Keep the original path (including aliases), scopes and page size. Never use `offset` for read.
 - **Find evidence** with `memory_fs({"op":"grep","pattern":"PG18","path":"/kb"})`. For a quote use a rare substring in `/sessions`. Default matching is case-insensitive literal. Use `regex: true` only for alternatives or patterns (RE2, 256 bytes). Copy the returned path. Read with `start_line: max(1, line_hint - 3)` and `limit: 7` to verify context. A hint refers to the rendered file and can shift after updates. If absent, inspect the file by pages.
 - **Check coverage** before drawing conclusions. Use `offset` for more hits (up to 100 per page). A session contributes up to three matching turns and the scan is bounded per source. `truncated` means pagination alone may miss evidence. Refine the phrase or read the file. Session files cover at most 500 turns.
 
@@ -29,7 +29,6 @@ Read `vitacore://fs/{+path}` directly when the client supports resources. A long
 
 ## Boundaries
 
-- Pass `"has_work_tools":true` on every call in coding or operations sessions as a context hint. Omit `scopes` for all ordinary tags.
-- `incognito` returns empty listings and search hits, and treats direct reads as not found.
+- Omit `scopes` for all ordinary tags.
 - Hidden records never appear: `subconscious`, `implicit_only`, `do_not_mention`, `never_cross_domain`, `candidate`, `quarantined`, `rejected`, `forgotten`, erased or forgotten sessions, untrusted `tool` turns, `cron`/`heartbeat`/`subagent` runs, Vault, `DREAMS.md` and L0 `persona-repo/`.
 - `memory_fs` never modifies data. Write or correct only through `record_insight`, `update_memory`, `memory_forget` or the `kb_*` tools.

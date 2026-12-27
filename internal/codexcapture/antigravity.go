@@ -240,10 +240,8 @@ func ExtractAgyExchanges(r io.Reader, since float64, cursor, expected int) ([]Ag
 			}
 			req := strings.TrimSpace(strings.TrimPrefix(body, "<USER_REQUEST>"))
 			lower := strings.ToLower(req)
-			if req == "" || isPrivate(req) || isNoise(req) ||
-				strings.HasPrefix(lower, "<!--") ||
-				strings.HasPrefix(lower, "#private") ||
-				strings.HasPrefix(lower, "#不记录") {
+			if req == "" || isNoise(req) ||
+				strings.HasPrefix(lower, "<!--") {
 				continue
 			}
 			pending = &pendingReq{index: step.StepIndex, text: req}

@@ -202,9 +202,7 @@ func (a *App) maskRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := maskDigest(a.Cfg.TenantID, "qq", input.Peer)
 	space := "mask:" + maskDigest(owner, mask.ID)
-	mode := a.Persona.ActiveDefaultMode()
-	private := !a.Cfg.ForceWorkMode && !strings.EqualFold(r.Header.Get("X-Pavo-Force-Work-Mode"), "true") && a.Cfg.DefaultMode != "incognito" && mode == core.ModeCasualChat && a.Persona.ModeIsolation(mode) == "full"
-	capture := private && mask.Capture
+	capture := mask.Capture
 	if r.URL.Path == "/internal/masks/ingest" {
 		if !capture || input.MaskID != mask.ID || input.Revision != cfg.Revision {
 			writeAdminError(w, 409, "采集未启用或绑定已变更")
@@ -213,18 +211,18 @@ func (a *App) maskRequest(w http.ResponseWriter, r *http.Request) {
 		a.ingestMask(w, r, input, client, mask.ID, owner, space)
 		return
 	}
-	persona, err := a.Persona.GetPersonaContext(ctx, core.ModeCasualChat)
+	persona, err := a.Persona.GetPersonaContext(ctx)
 	if err != nil {
 		writeAdminError(w, 503, "核心人格不可用")
 		return
 	}
 	prompt := persona.CompactModelText + "\n## 本次 QQ 私聊假面\n你始终是薇塔（小薇）。所有假面共用同一份人生，亲历的往事可以用第一人称回忆，保留当时的身份与场景，转述和推测不能当作亲历。对外身份和自称使用「" + mask.Name + "」，不主动介绍其他身份。假面只改变表达，不修改核心、权限或事实。\n" + mask.Style
 	var recall string
-	if private && strings.TrimSpace(input.Query) != "" {
+	if strings.TrimSpace(input.Query) != "" {
 		limited, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		defer cancel()
 		packet, err := a.Memory.Recall(limited, core.RecallRequest{
-			TenantID: a.Cfg.TenantID, QueryText: input.Query, AllowedScopes: []string{"personal_life"}, ActiveMode: core.ModeCasualChat,
+			TenantID: a.Cfg.TenantID, QueryText: input.Query, AllowedScopes: []string{"personal_life"},
 			BudgetTokens: 900, Automatic: true, AccessTrack: "mcp", RequestID: uuid.NewString(),
 		})
 		if err == nil && !packet.Degraded {
@@ -235,15 +233,9 @@ func (a *App) maskRequest(w http.ResponseWriter, r *http.Request) {
 	writeAdminJSON(w, 200, map[string]any{"mask_id": mask.ID, "name": mask.Name, "revision": cfg.Revision, "capture": capture, "persona": prompt, "memory": recall})
 }
 
-var noCapture = regexp.MustCompile("(?i)#private|#不记录|不要记录|不要记住|别记录|别记住|不要写入记忆|只告诉你|只跟你说|别告诉其他|不要共享|不要分享|无痕模式|do not (record|remember|save)|don't (record|remember|save)")
-
 func (a *App) ingestMask(w http.ResponseWriter, r *http.Request, in maskInput, client, mask, owner, space string) {
 	if strings.TrimSpace(in.EventID) == "" || len(in.EventID) > 256 || strings.TrimSpace(in.User) == "" || strings.TrimSpace(in.Answer) == "" {
 		writeAdminError(w, 400, "需要消息编号与完整对话")
-		return
-	}
-	if noCapture.MatchString(in.User) {
-		writeAdminJSON(w, 200, map[string]int{"turns_ingested": 0})
 		return
 	}
 	_, err := a.Pool.Exec(r.Context(), `INSERT INTO mask_spaces(tenant_id,mask_id,owner_hash,space)

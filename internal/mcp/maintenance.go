@@ -29,9 +29,6 @@ type maintenanceInput struct {
 
 func (s *Server) maintenance(ctx context.Context, _ *mcp.CallToolRequest, in maintenanceInput) (*mcp.CallToolResult, maintenanceStatus, error) {
 	var out maintenanceStatus
-	if s.incognito(ctx) {
-		return nil, out, errors.New("maintenance disabled in incognito")
-	}
 	if s.deps.Pool == nil {
 		return nil, out, errGovernanceUnavailable
 	}

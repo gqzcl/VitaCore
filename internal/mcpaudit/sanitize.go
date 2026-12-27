@@ -33,8 +33,6 @@ type Event struct {
 	ClientName        string
 	ClientVersion     string
 	TenantID          string
-	EffectiveMode     string
-	ForceWorkMode     bool
 	EntryTool         string
 	Action            string
 	Grouped           bool
@@ -69,8 +67,6 @@ type AuditRecord struct {
 	ClientName        string          `json:"client_name,omitempty"`
 	ClientVersion     string          `json:"client_version,omitempty"`
 	TenantID          string          `json:"tenant_id,omitempty"`
-	EffectiveMode     string          `json:"effective_mode,omitempty"`
-	ForceWorkMode     bool            `json:"force_work_mode,omitempty"`
 	EntryTool         string          `json:"entry_tool"`
 	Action            string          `json:"action,omitempty"`
 	Grouped           bool            `json:"grouped"`
@@ -162,8 +158,6 @@ func buildAuditRecord(ev Event, pid int, maxFieldBytes int) AuditRecord {
 		ClientName:    s.sanitizeText(ev.ClientName),
 		ClientVersion: s.sanitizeText(ev.ClientVersion),
 		TenantID:      s.sanitizeText(ev.TenantID),
-		EffectiveMode: s.sanitizeText(ev.EffectiveMode),
-		ForceWorkMode: ev.ForceWorkMode,
 		EntryTool:     s.sanitizeText(ev.EntryTool),
 		Action:        s.sanitizeText(ev.Action),
 		Grouped:       ev.Grouped,

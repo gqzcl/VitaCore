@@ -943,7 +943,7 @@ func TestDailyTaskContextTagsPG18(t *testing.T) {
 func TestPersonalTaskPG18(t *testing.T) {
 	db := openDreamDB(t)
 	tenant, ctx := db.tenant, db.ctx
-	e := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true, PersonalDreamTasks: true, ForceWorkMode: true})
+	e := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true, PersonalDreamTasks: true})
 	disabled := NewEngine(db.pool, config.Config{TenantID: tenant, DailyDreamTasks: true})
 	const quote = "周末有空时我喜欢去公园散步，看看新开的花。"
 	turn := db.turn(t, "personal", "interactive", "user_explicit", quote)

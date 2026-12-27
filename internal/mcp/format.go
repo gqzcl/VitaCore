@@ -45,21 +45,6 @@ func writeCodeBlock(b *strings.Builder, language, text string) {
 	b.WriteString(fence)
 }
 
-func formatModeHeading(prefix, modeLabel, activeMode string) string {
-	label := strings.TrimSpace(modeLabel)
-	mode := strings.TrimSpace(activeMode)
-	switch {
-	case label != "" && mode != "":
-		return fmt.Sprintf("# %s（%s · %s）", prefix, label, mode)
-	case label != "":
-		return fmt.Sprintf("# %s（%s）", prefix, label)
-	case mode != "":
-		return fmt.Sprintf("# %s（%s）", prefix, mode)
-	default:
-		return "# " + prefix
-	}
-}
-
 func writeBriefingSections(b *strings.Builder, models []core.MentalModelPage, facts []core.MemoryItem, deadEnds []core.GraveyardEntry) bool {
 	wroteAny := false
 	if len(models) > 0 {
@@ -129,7 +114,7 @@ func writeCompactIdentity(b *strings.Builder, p core.PersonaContext) {
 
 func formatBootstrapText(result core.BootstrapSessionResult, includeMemory bool, kbCategories []core.KBCategory) string {
 	var b strings.Builder
-	b.WriteString(formatModeHeading("会话上下文", result.Persona.ModeLabel, string(result.Persona.ActiveMode)))
+	b.WriteString("# 会话上下文")
 
 	if result.CompiledShell != "" {
 		b.WriteString("\n\n")

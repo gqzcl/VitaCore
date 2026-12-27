@@ -58,7 +58,7 @@ func newTestKB() *testKB {
 	}
 }
 
-func (k *testKB) ListTaxonomy(_ context.Context, tenantID string, _ int, _ bool) (core.KBTaxonomyResult, error) {
+func (k *testKB) ListTaxonomy(_ context.Context, tenantID string, _ int) (core.KBTaxonomyResult, error) {
 	k.taxonomies <- tenantID
 	return core.KBTaxonomyResult{
 		TenantID: tenantID,
@@ -330,12 +330,11 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 	}
 
 	searched := callTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{
-		"query": "PG18", "category_slug": "tech", "tags": []string{"pg18"}, "mode": "work_engineering", "has_work_tools": true,
+		"query": "PG18", "category_slug": "tech", "tags": []string{"pg18"},
 		"include_body": true, "metadata_filters": map[string]string{"tier": "1"}, "deleted_mode": core.KBDeletedModeAll,
 	})
 	checkForwarded(t, kb.searches, core.KBSearchRequest{
 		TenantID: tenant, Query: "PG18", CategorySlug: "tech", Tags: []string{"pg18"},
-		ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 		IncludeBody: true, MetadataFilters: map[string]string{"tier": "1"}, DeletedMode: core.KBDeletedModeAll,
 	})
 	if searched.TotalCount != 1 || len(searched.Items) != 1 ||
@@ -478,22 +477,19 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 
 	graph := callTool[core.KBGraphResult](t, ctx, session, "kb_link_graph", map[string]any{
 		"center_code": "TECH-0001", "category_slug": "tech", "max_nodes": 3,
-		"active_mode": core.ModeWorkEngineering, "has_work_tools": true,
 	})
 	checkForwarded(t, kb.graphs, core.KBGraphRequest{
 		TenantID: tenant, CenterCode: "TECH-0001", CategorySlug: "tech", MaxNodes: 3,
-		ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 	})
 	if len(graph.Nodes) != 2 || len(graph.Edges) != 1 || graph.Edges[0].SrcCode != "TECH-0001" {
 		t.Errorf("kb_link_graph returned %+v", graph)
 	}
 
 	callTool[core.KBGraphResult](t, ctx, session, "kb_link_graph", map[string]any{
-		"center_code": "TECH-0001", "mode": core.ModeWorkAnalysis,
+		"center_code": "TECH-0001",
 	})
 	checkForwarded(t, kb.graphs, core.KBGraphRequest{
 		TenantID: tenant, CenterCode: "TECH-0001",
-		ActiveMode: core.ModeWorkAnalysis, HasWorkTools: true,
 	})
 
 	exported := callTool[core.KBExportBundle](t, ctx, session, "kb_export_bundle", map[string]any{

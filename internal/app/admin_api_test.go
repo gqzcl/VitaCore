@@ -124,7 +124,7 @@ func TestAdminAPIAuthAndPersonaHotReload(t *testing.T) {
 		t.Fatalf("valid persona PUT status = %d (%s)", recPut.Code, recPut.Body.String())
 	}
 
-	ctxAfter, err := application.Persona.GetPersonaContext(t.Context(), core.ModeCasualChat)
+	ctxAfter, err := application.Persona.GetPersonaContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestAdminRuntimeModeAndPersonaOverview(t *testing.T) {
 	defer application.Close()
 	h := application.HTTPHandler()
 
-	// Memory key can read /admin/api/persona/overview, but cannot PUT /admin/api/runtime-mode.
+	// Memory key can read /admin/api/persona/overview, but cannot PUT /admin/api/runtime-status.
 	ovReq := httptest.NewRequest(http.MethodGet, "/admin/api/persona/overview", nil)
 	ovReq.Header.Set("X-Memory-Api-Key", "agent-secret")
 	ovRec := httptest.NewRecorder()
@@ -229,47 +229,6 @@ func TestAdminRuntimeModeAndPersonaOverview(t *testing.T) {
 		t.Fatalf("GET /admin/api/persona/overview = %d (%s)", ovRec.Code, ovRec.Body.String())
 	}
 
-	denyPut := httptest.NewRequest(http.MethodPut, "/admin/api/runtime-mode", strings.NewReader(`{"mode":"work_engineering"}`))
-	denyPut.Header.Set("Content-Type", "application/json")
-	denyPut.Header.Set("X-Memory-Api-Key", "agent-secret")
-	denyRec := httptest.NewRecorder()
-	h.ServeHTTP(denyRec, denyPut)
-	if denyRec.Code != http.StatusForbidden {
-		t.Fatalf("agent key PUT /admin/api/runtime-mode = %d, want 403", denyRec.Code)
-	}
-
-	// Admin sets server default mode -> work_engineering.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/runtime-mode", strings.NewReader(`{"mode":"work_engineering"}`))
-	putReq.Header.Set("Content-Type", "application/json")
-	putReq.Header.Set("X-Admin-Api-Key", "admin-secret")
-	putRec := httptest.NewRecorder()
-	h.ServeHTTP(putRec, putReq)
-	if putRec.Code != http.StatusOK || !strings.Contains(putRec.Body.String(), `"effective_mode":"work_engineering"`) {
-		t.Fatalf("admin PUT /admin/api/runtime-mode = %d (%s)", putRec.Code, putRec.Body.String())
-	}
-
-	// Model calls bootstrap_session with NO mode -> receives server default work_engineering.
-	callReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bootstrap_session","arguments":{"include_memory":false}}}`))
-	callReq.Header.Set("Content-Type", "application/json")
-	callReq.Header.Set("Accept", "application/json, text/event-stream")
-	callReq.Header.Set("X-Memory-Api-Key", "agent-secret")
-	callRec := httptest.NewRecorder()
-	h.ServeHTTP(callRec, callReq)
-	if callRec.Code != http.StatusOK || !strings.Contains(callRec.Body.String(), `"active_mode":"work_engineering"`) {
-		t.Fatalf("bootstrap_session without mode = %d (%s)", callRec.Code, callRec.Body.String())
-	}
-
-	// Client explicitly pins mode via X-Pavo-Mode header -> overrides server default for that connection.
-	pinReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap_session","arguments":{"include_memory":false}}}`))
-	pinReq.Header.Set("Content-Type", "application/json")
-	pinReq.Header.Set("Accept", "application/json, text/event-stream")
-	pinReq.Header.Set("X-Memory-Api-Key", "agent-secret")
-	pinReq.Header.Set("X-Pavo-Mode", "work_analysis")
-	pinRec := httptest.NewRecorder()
-	h.ServeHTTP(pinRec, pinReq)
-	if pinRec.Code != http.StatusOK || !strings.Contains(pinRec.Body.String(), `"active_mode":"work_analysis"`) {
-		t.Fatalf("bootstrap_session with X-Pavo-Mode = %d (%s)", pinRec.Code, pinRec.Body.String())
-	}
 }
 
 func TestAdminAPIPersonaDiskReloadAndHotSync(t *testing.T) {
@@ -337,7 +296,7 @@ func TestAdminAPIPersonaDiskReloadAndHotSync(t *testing.T) {
 		t.Fatalf("unexpected sync result: synced=%v out_of_sync=%v changed=%v", syncRes.Synced, syncRes.State.DiskOutOfSync, syncRes.State.DiskChangedFiles)
 	}
 
-	ctxAfter, err := application.Persona.GetPersonaContext(t.Context(), core.ModeCasualChat)
+	ctxAfter, err := application.Persona.GetPersonaContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,16 +404,16 @@ func TestRuntimeModeReportsRecallFuseTelemetry(t *testing.T) {
 
 	readFuse := func(apiKey, query string) *core.RecallTelemetry {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/admin/api/runtime-mode"+query, nil)
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/runtime-status"+query, nil)
 		req.Header.Set("X-Admin-Api-Key", apiKey)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("GET /admin/api/runtime-mode%s = %d (%s)", query, rec.Code, rec.Body.String())
+			t.Fatalf("GET /admin/api/runtime-status%s = %d (%s)", query, rec.Code, rec.Body.String())
 		}
-		var out runtimeModeResponse
+		var out runtimeStatusResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode runtime-mode: %v", err)
+			t.Fatalf("decode runtime-status: %v", err)
 		}
 		return out.RecallFuse
 	}
@@ -569,21 +528,7 @@ func TestAdminTimelineAuthValidationAndIsolation(t *testing.T) {
 		t.Fatalf("SkipDB status = %d (%s), want 503", rec503.Code, rec503.Body.String())
 	}
 
-	// Scope isolation checks
-	plainReq := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
-	if got := application.resolveAdminTimelineScopes(plainReq, "incognito"); len(got) != 0 {
-		t.Fatalf("incognito scopes = %v, want empty", got)
-	}
-	if got := application.resolveAdminTimelineScopes(plainReq, "work_engineering"); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
-		t.Fatalf("timeline tags %v", got)
-	}
-	forceReq := httptest.NewRequest(http.MethodGet, "/admin/api/timeline", nil)
-	forceReq.Header.Set("X-Pavo-Force-Work-Mode", "true")
-	if got := application.resolveAdminTimelineScopes(forceReq, "casual_chat"); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
-		t.Fatalf("timeline tags %v", got)
-	}
-	application.Cfg.ForceWorkMode = true
-	if got := application.resolveAdminTimelineScopes(plainReq, "casual_chat"); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
+	if got := core.ResolveEffectiveScopes(nil); !slices.Contains(got, "personal_life") || slices.Contains(got, "diary") {
 		t.Fatalf("timeline tags %v", got)
 	}
 }

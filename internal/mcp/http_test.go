@@ -132,7 +132,7 @@ func TestKnowledgeWritingGuidanceInToolList(t *testing.T) {
 }
 
 func TestLegacySessionPrincipalAndRequestWorkMode(t *testing.T) {
-	deps, memory, _ := testDependencies(core.TrustUserExplicit)
+	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	deps.Config.MemoryAPIKey, deps.Config.AdminAPIKey = "agent-key", "admin-key"
 	_, dream := addPhase23Services(&deps)
 	handler := NewServer(deps).HTTPHandler()
@@ -157,26 +157,15 @@ func TestLegacySessionPrincipalAndRequestWorkMode(t *testing.T) {
 		t.Errorf("admin decision = %+v", got)
 	}
 
-	for _, tc := range []struct {
-		header string
-		want   bool
-	}{{"", false}, {" TrUe ", true}, {"1", true}, {"false", false}, {"", false}} {
-		req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(recallBody))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		req.Header.Set("Authorization", "Bearer agent-key")
-		req.Header.Set("Mcp-Session-Id", agentID)
-		if tc.header != "" {
-			req.Header.Set("X-Pavo-Force-Work-Mode", tc.header)
-		}
-		resp := httptest.NewRecorder()
-		handler.ServeHTTP(resp, req)
-		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "项目事实") {
-			t.Fatalf("legacy recall status = %d, body = %s", resp.Code, resp.Body.String())
-		}
-		if got := received(t, memory.recalls).HasWorkTools; got != tc.want {
-			t.Errorf("work-mode header %q yielded HasWorkTools=%t, want %t", tc.header, got, tc.want)
-		}
+	req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(recallBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer agent-key")
+	req.Header.Set("Mcp-Session-Id", agentID)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "项目事实") {
+		t.Fatalf("legacy recall status = %d, body = %s", resp.Code, resp.Body.String())
 	}
 }
 
@@ -268,7 +257,7 @@ func TestCORSPreflight(t *testing.T) {
 					"Vary":                          "Origin",
 					"Access-Control-Allow-Origin":   allowed,
 					"Access-Control-Allow-Methods":  "GET, POST, DELETE, OPTIONS",
-					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, X-Pavo-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
+					"Access-Control-Allow-Headers":  "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
 					"Access-Control-Expose-Headers": "Mcp-Session-Id",
 					"Access-Control-Max-Age":        "600",
 				} {
@@ -388,19 +377,17 @@ func TestHTTPAdminVsAgentAuth(t *testing.T) {
 	}
 }
 
-func TestHTTPForceWorkModeAndTenantLock(t *testing.T) {
+func TestHTTPGraphFullAccessAndTenantLock(t *testing.T) {
 	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
 	deps.Config.MemoryAPIKey, deps.Config.AdminAPIKey = "agent-key", "admin-key"
-	deps.Config.ForceWorkMode = true
 	handler := NewServer(deps).HTTPHandler()
-	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"recall_memory","arguments":{"query":"work","tenant_id":"other-tenant","has_work_tools":false}}}`
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"recall_memory","arguments":{"query":"work","tenant_id":"other-tenant"}}}`
 	call := func(keyHeader, key string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set(keyHeader, key)
-		req.Header.Set("X-Pavo-Force-Work-Mode", "false")
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, req)
 		if resp.Code != http.StatusOK {
@@ -409,27 +396,15 @@ func TestHTTPForceWorkModeAndTenantLock(t *testing.T) {
 	}
 	call("X-Memory-Api-Key", "agent-key")
 	agent := received(t, memory.recalls)
-	if agent.TenantID != deps.Config.TenantID || !agent.HasWorkTools {
+	if agent.TenantID != deps.Config.TenantID {
 		t.Errorf("agent request = %+v; tenant must be locked and work mode forced", agent)
 	}
 	call("X-Admin-Api-Key", "admin-key")
 	admin := received(t, memory.recalls)
-	if admin.TenantID != "other-tenant" || !admin.HasWorkTools {
+	if admin.TenantID != "other-tenant" {
 		t.Errorf("admin request = %+v; admin override and forced work mode expected", admin)
 	}
 
-	deps.Config.ForceWorkMode = false
-	forcedHandler := NewServer(deps).HTTPHandler()
-	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("X-Memory-Api-Key", "agent-key")
-	req.Header.Set("X-Pavo-Force-Work-Mode", "TrUe")
-	resp := httptest.NewRecorder()
-	forcedHandler.ServeHTTP(resp, req)
-	if resp.Code != http.StatusOK || !received(t, memory.recalls).HasWorkTools {
-		t.Fatalf("force work mode header was not honored: status=%d body=%s", resp.Code, resp.Body.String())
-	}
 }
 
 func TestOAuthChallengeOnlyForStatelessMCP(t *testing.T) {

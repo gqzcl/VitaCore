@@ -196,10 +196,6 @@ func TestRecallCircuitBreaker(t *testing.T) {
 			}
 		})
 	}
-	packet, err := NewPGTRetriever(nil, nil, time.Nanosecond).Recall(t.Context(), core.RecallRequest{ActiveMode: core.ModeIncognito})
-	if err != nil || packet.Degraded || packet.LatencyMS != 0 {
-		t.Fatalf("incognito did not bypass recall: %+v, %v", packet, err)
-	}
 }
 
 func TestRecallWaitsOnlyForDeadline(t *testing.T) {
@@ -298,7 +294,7 @@ func TestMemoryDBExplicitTagsAndTrust(t *testing.T) {
 		state != "quarantined" || untrusted.TrustState != "quarantined" {
 		t.Fatalf("unexpected trust state %q, result %+v, error %v", state, untrusted, err)
 	}
-	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "发布计划", AllowedScopes: []string{"work"}, ActiveMode: core.ModeWorkEngineering})
+	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "发布计划", AllowedScopes: []string{"work"}})
 	if err != nil || packet.Degraded {
 		t.Fatalf("recall failed: %+v, %v", packet, err)
 	}

@@ -97,16 +97,16 @@ func TestIntegrations_ExportPersonaCLIAndMarkers(t *testing.T) {
 		want string
 	}{
 		{
-			args: []string{"export-persona", "--target", "gemini", "--mode", "work_engineering"},
+			args: []string{"export-persona", "--target", "gemini"},
 			want: "bootstrap_session",
 		},
 		{
-			args: []string{"export-persona", "--target", "gemini-skill", "--skill-name", "vitacore-test", "--mode", "casual_chat"},
+			args: []string{"export-persona", "--target", "gemini-skill", "--skill-name", "vitacore-test"},
 			want: "name: vitacore-test",
 		},
 		{
-			args: []string{"export-persona", "--target", "compact", "--mode", "work_analysis"},
-			want: "work_analysis",
+			args: []string{"export-persona", "--target", "compact"},
+			want: "bootstrap_session",
 		},
 	} {
 		cmd := exec.Command(binPath, tc.args...)
@@ -139,7 +139,7 @@ func TestIntegrations_ExportPersonaCLIAndMarkers(t *testing.T) {
 
 	// 3. --replace-markers inserts block cleanly while preserving surrounding rules, then updates idempotently.
 	for _, mode := range []string{"work_engineering", "casual_chat"} {
-		mergeCmd := exec.Command(binPath, "export-persona", "--target", "claude", "--mode", mode, "--out", rulePath, "--replace-markers")
+		mergeCmd := exec.Command(binPath, "export-persona", "--target", "claude", "--out", rulePath, "--replace-markers")
 		mergeCmd.Env = baseEnv
 		if out, err := mergeCmd.CombinedOutput(); err != nil {
 			t.Fatalf("export-persona --replace-markers (%s) failed: %v\n%s", mode, err, string(out))
@@ -156,7 +156,7 @@ func TestIntegrations_ExportPersonaCLIAndMarkers(t *testing.T) {
 	if strings.Count(merged, "<!-- VITACORE:BEGIN -->") != 1 || strings.Count(merged, "<!-- VITACORE:END -->") != 1 {
 		t.Fatalf("expected single marked block, got:\n%s", merged)
 	}
-	if !strings.Contains(merged, "本导出的情境为 `casual_chat`") || strings.Contains(merged, "本导出的情境为 `work_engineering`") {
+	if strings.Count(merged, "bootstrap_session") != 1 {
 		t.Fatalf("expected second marker update to replace mode content cleanly:\n%s", merged)
 	}
 }
@@ -228,7 +228,7 @@ func TestIntegrations_CLI_IngestAndEphemeralRecall(t *testing.T) {
 	}
 
 	// 3. Ephemeral recall combines context tags and preserves do_not_mention filtering.
-	recallCmd := exec.Command(binPath, "recall", "--format", "ephemeral", "--timeout-ms", "200", "--mode", "work_engineering", "--work-tools=true", "VitacoreToken")
+	recallCmd := exec.Command(binPath, "recall", "--format", "ephemeral", "--timeout-ms", "200", "VitacoreToken")
 	recallCmd.Env = cliEnv
 	recallOut, err := recallCmd.CombinedOutput()
 	if err != nil {
@@ -359,8 +359,6 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 	// 3. Authenticated POST /internal/recall enforces isolation + compact persona.
 	recallResp, err := authedClient.Post(srv.URL+"/internal/recall", "application/json", strings.NewReader(`{
 		"query": "VitacoreToken",
-		"mode": "work_engineering",
-		"has_work_tools": true,
 		"include_compact_persona": true
 	}`))
 	if err != nil {
@@ -412,7 +410,7 @@ func TestIntegrations_HTTPInternalAndMCPBootstrap(t *testing.T) {
 
 	bootRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "bootstrap_session",
-		Arguments: map[string]any{"mode": "work_engineering", "compact": true},
+		Arguments: map[string]any{"compact": true},
 	})
 	if err != nil || bootRes.IsError {
 		t.Fatalf("bootstrap_session failed: err=%v res=%+v", err, bootRes)
@@ -516,8 +514,8 @@ func TestIntegrations_StdioAgentIsolationAndDoctor(t *testing.T) {
 		t.Fatalf("expected postgres & persona_repo ok, got %+v", checkMap)
 	}
 
-	// 2. Connect to `pavo mcp-stdio --mode work_engineering --force-work-mode` (default agent trust).
-	stdioCmd := exec.Command(binPath, "mcp-stdio", "--mode", "work_engineering", "--force-work-mode")
+	// 2. Connect to `pavo mcp-stdio` (default agent trust).
+	stdioCmd := exec.Command(binPath, "mcp-stdio")
 	stdioCmd.Dir = extDir
 	stdioCmd.Env = env
 	client := mcp.NewClient(&mcp.Implementation{Name: "e2e-dx-client", Version: "1.0"}, nil)

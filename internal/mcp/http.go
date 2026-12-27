@@ -106,7 +106,7 @@ func (s *Server) HTTPHandler() http.Handler {
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origins[0])
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode, X-Pavo-Mode, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
 			w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
@@ -118,7 +118,7 @@ func (s *Server) HTTPHandler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_, _, principal, ok := s.resolveHTTPAuth(req.Header)
+		_, principal, ok := s.resolveHTTPAuth(req.Header)
 		if !ok {
 			if issuer := s.deps.Config.OAuthIssuer; issuer != "" && !isLegacy {
 				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+`/.well-known/oauth-protected-resource/mcp", scope="mcp"`)
@@ -141,12 +141,6 @@ func (s *Server) HTTPHandler() http.Handler {
 		}
 		if profile == "full" || (isLegacy && profile == "") {
 			req = req.WithContext(context.WithValue(req.Context(), fullCatalogKey{}, true))
-		}
-		if qMode := strings.TrimSpace(req.URL.Query().Get("mode")); qMode != "" {
-			req = req.WithContext(context.WithValue(req.Context(), clientModeContextKey{}, core.PersonaMode(qMode)))
-			if s.audit != nil && s.effectivePolicyMode(core.PersonaMode(qMode)) == core.ModeIncognito {
-				req = req.WithContext(context.WithValue(req.Context(), auditPrivateContextKey{}, true))
-			}
 		}
 		response := &privateResponseWriter{ResponseWriter: w}
 		if !isLegacy {
@@ -172,25 +166,23 @@ func (s *Server) HTTPHandler() http.Handler {
 	})
 }
 
-func (s *Server) resolveHTTPAuth(header http.Header) (tier core.TrustTier, forceWorkMode bool, principal string, ok bool) {
+func (s *Server) resolveHTTPAuth(header http.Header) (tier core.TrustTier, principal string, ok bool) {
 	credentials := httpauth.RequestCredentials(header)
 	cfg := s.deps.Config
-	force := strings.TrimSpace(header.Get("X-Pavo-Force-Work-Mode"))
-	forceWorkMode = cfg.ForceWorkMode || strings.EqualFold(force, "true") || force == "1"
 	switch {
 	case cfg.AdminAPIKey != "" && httpauth.CredentialsMatch(credentials, cfg.AdminAPIKey):
-		return core.TrustUserExplicit, forceWorkMode, "admin", true
+		return core.TrustUserExplicit, "admin", true
 	case cfg.MemoryAPIKey != "" && httpauth.CredentialsMatch(credentials, cfg.MemoryAPIKey):
-		return core.TrustAssistantDerived, forceWorkMode, "memory", true
+		return core.TrustAssistantDerived, "memory", true
 	case cfg.AdminAPIKey != "" || cfg.MemoryAPIKey != "":
-		return "", forceWorkMode, "", false
+		return "", "", false
 	}
 	tier = s.deps.DefaultTrustTier
 	if tier == core.TrustUserExplicit {
 		// HTTP development mode never grants human approval authority implicitly.
 		tier = core.TrustAssistantDerived
 	}
-	return tier, forceWorkMode, "anon", true
+	return tier, "anon", true
 }
 
 type routingEnvelope struct {

@@ -1,19 +1,18 @@
 import { useState } from 'react';
 import type { VitaSource } from '../../api/source';
-import type { KBCategory, KBExportBundle, KBImportResult, PersonaMode } from '../../api/types';
+import type { KBCategory, KBExportBundle, KBImportResult } from '../../api/types';
 import { makeKBMarkdownBundle, readKBJsonBundle, readKBMarkdownBundle } from '../../lib/kbBundle';
 import { ConfirmDialog } from '../ConfirmDialog';
 
 interface BundleModalProps {
   open: boolean;
   source: VitaSource;
-  mode: PersonaMode;
   categories: KBCategory[];
   onImported: (msg: string) => void;
   onClose: () => void;
 }
 
-export function BundleModal({ open, source, mode, categories, onImported, onClose }: BundleModalProps) {
+export function BundleModal({ open, source, categories, onImported, onClose }: BundleModalProps) {
   const [tab, setTab] = useState<'export' | 'import'>('export');
   const [expFormat, setExpFormat] = useState<'json' | 'markdown'>('json');
   const [expCat, setExpCat] = useState('');
@@ -43,7 +42,6 @@ export function BundleModal({ open, source, mode, categories, onImported, onClos
         status: expStatus || undefined,
         format: expFormat,
         include_deleted: expIncludeDeleted,
-        mode,
       });
       setExpBundle(b);
       setExpOutput(expFormat === 'markdown' ? makeKBMarkdownBundle(b) : JSON.stringify(b, null, 2));

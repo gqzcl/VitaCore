@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { GraphEdgeDetail, GraphNode, GraphQueryResult } from '../api/types';
 import { GovernancePanel } from '../components/GovernancePanel';
-import { modesFromOverview, SCOPES } from '../data/model';
+import { SCOPES } from '../data/model';
 
 function localMinute(ms: number) {
   return new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -29,9 +29,6 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
   const [err, setErr] = useState('');
   const reqSeqRef = useRef(0);
 
-  const faces = modesFromOverview(ctx.personaOverview);
-  const face = faces.find((f) => f.id === ctx.mode) ?? faces[0];
-  const blocked = ctx.persona?.blocked_domains ?? face?.blocked ?? [];
   const asOfMs = cutoff ?? anchorNow;
   const asOfIso = cutoff === null ? undefined : new Date(cutoff).toISOString();
 
@@ -40,7 +37,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
     setBusy(true);
     setErr('');
     ctx.source
-      .graph(submitted || '我', ctx.mode, asOfIso)
+      .graph(submitted || '我', asOfIso)
       .then((res) => {
         if (seq !== reqSeqRef.current) return;
         setGraph(res);
@@ -57,13 +54,13 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
       .finally(() => {
         if (seq === reqSeqRef.current) setBusy(false);
       });
-  }, [ctx.source, ctx.mode, submitted, asOfIso]);
+  }, [ctx.source, submitted, asOfIso]);
 
   useEffect(() => {
     setGraph({ seed_entities: [], edges: [] });
     setSelected(null);
     return () => { reqSeqRef.current++; };
-  }, [ctx.source, ctx.mode]);
+  }, [ctx.source]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -96,7 +93,7 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
 
   return (
     <div className="time-room">
-      <ExperienceTimeline key={ctx.mode} ctx={ctx} />
+      <ExperienceTimeline ctx={ctx} />
       <header className="room-head">
         <div>
           <div className="eyebrow">L1 · 双时态图谱</div>
@@ -164,9 +161,6 @@ export function TimeRoom({ ctx }: { ctx: VitaCtx }) {
             </button>
           ))}
         </div>
-        <span className="mode-pill-inline">
-          {face.short} · {blocked.includes('*') ? '无痕模式' : '按情境标签检索'}
-        </span>
       </form>
 
       {err && <div className="err-box">{err}</div>}

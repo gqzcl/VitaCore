@@ -22,7 +22,7 @@ function Content({ entry }: { entry: ModelRevision }) {
 
 export function ModelsRoom({ ctx }: { ctx: VitaCtx }) {
   const run = new URLSearchParams(window.location.hash.split('?')[1]).get('run') || undefined;
-  const { client, mode, tenantOverride } = ctx;
+  const { client, tenantOverride } = ctx;
   const [items, setItems] = useState<ManagedModel[]>([]);
   const [selected, select] = useState('');
   const [query, search] = useState('');
@@ -37,12 +37,12 @@ export function ModelsRoom({ ctx }: { ctx: VitaCtx }) {
     let active = true;
     setLoading(true);
     setError('');
-    client.getModels(mode, tenantOverride || undefined, run)
+    client.getModels(tenantOverride || undefined, run)
       .then(result => { if (active) setItems(result.items ?? []); })
       .catch(e => { if (active) { setError(e.message); setItems([]); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [client, mode, tenantOverride, run, refresh]);
+  }, [client, tenantOverride, run, refresh]);
 
   const visible = items.filter(m => (!pinned || m.is_pinned_briefing) &&
     [m.title, m.markdown_content, modelScope(m.scope_domain), ...m.masks.map(maskLabel)]
@@ -54,7 +54,7 @@ export function ModelsRoom({ ctx }: { ctx: VitaCtx }) {
     setBusy(true);
     setError('');
     try {
-      await client.editModel(edit, mode, tenantOverride || undefined);
+      await client.editModel(edit, tenantOverride || undefined);
       select(edit.model_page_id);
       setNotice(editing ? '已保存修正，原文可在历史版本中查看。' : edit.is_pinned_briefing ? '已置顶到记忆简报。' : '已取消置顶，心智模型仍会保留。');
       setEdit(undefined);
@@ -75,7 +75,7 @@ export function ModelsRoom({ ctx }: { ctx: VitaCtx }) {
         <h1>心智模型</h1>
         <div className="dream-meta">
           {run ? <><span>本轮梦境写入的页面 · 显示当前版本</span><a className="link" href="#/models">查看全部</a></>
-            : <span>包含未置顶的页面。置顶后可进入当前情境的记忆简报。</span>}
+            : <span>包含未置顶的页面。置顶后可进入记忆简报。</span>}
         </div>
       </div>
       <button className="btn-ghost" disabled={!!edit || loading} onClick={() => reload(n => n + 1)}>刷新</button>
@@ -83,7 +83,7 @@ export function ModelsRoom({ ctx }: { ctx: VitaCtx }) {
     {notice && <p role="status">{notice}</p>}
     {error && !edit && <p role="alert">{error}</p>}
     {loading ? <p role="status">读取中…</p> : !items.length ? !error &&
-      <p>{run ? '当前情境下没有可查看的写入结果。请检查情境与回滚状态。' : '当前情境下没有可见的心智模型。'}</p> :
+      <p>{run ? '没有可查看的写入结果，请检查回滚状态。' : '没有可见的心智模型。'}</p> :
       <div className="model-columns">
         <aside className="model-index panel">
           <input type="search" aria-label="搜索心智模型" placeholder="搜标题、正文或对话来源" value={query} disabled={!!edit} onChange={e => search(e.target.value)} />

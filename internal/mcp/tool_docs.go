@@ -1,6 +1,6 @@
 package mcp
 
-const serverInstructionsGuideZH = "全局指令通过 initialize 和 server/discover 下发。自定义指令会替换精简和完整目录的默认指令。建议保留服务端决定 mode、L0 只读、记忆与档案分工，并提示精简目录客户端使用 vitacore_guide。"
+const serverInstructionsGuideZH = "全局指令通过 initialize 和 server/discover 下发。自定义指令会替换精简和完整目录的默认指令。建议保留L0 只读、记忆与档案分工，并提示精简目录客户端使用 vitacore_guide。"
 
 // ToolDocMeta holds human-readable Chinese guidance explaining a tool's actual role, scope, and key arguments.
 type ToolDocMeta struct {
@@ -14,7 +14,7 @@ type ToolDocMeta struct {
 
 var toolDocsRegistry = map[string]ToolDocMeta{
 	"maintenance_status": {TitleZH: "查看待审概况", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "一次查看当前租户的待审梦境批次、假面课业、记忆和档案数量", WhenToUseZH: "整理前按 next_reads 核对待审详情，处理后复查。档案提案和记忆候选仍需管理员确认。", ParamsSummaryZH: "默认无需参数，管理员可指定 tenant_id"},
-	"vault_request":      {TitleZH: "密匣安全请求", Group: "session", AccessMode: "write", FunctionSummaryZH: "仅返回安全入口、已共享别名或请求状态", WhenToUseZH: "只将链接私下交给本人操作。隐身模式停用，工作会话仅可 add。pending 或 claimed 仍未完成。", ParamsSummaryZH: "operation、alias、ticket、has_work_tools"},
+	"vault_request":      {TitleZH: "密匣安全请求", Group: "session", AccessMode: "write", FunctionSummaryZH: "仅返回安全入口、已共享别名或请求状态", WhenToUseZH: "只将链接私下交给本人操作。pending 或 claimed 仍未完成。", ParamsSummaryZH: "operation、alias、ticket"},
 	"practice_trial":     {TitleZH: "试用新习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "组合触发情境与方法，限期试用并复核实际效果", WhenToUseZH: "先读不带日期的 memory_briefing。observe 用本轮同域、已确认且可主动提及的 memory 或 lesson 的 episode_id。到期后用 memory_timeline 复核，有可见的正向结果才可 keep。", ParamsSummaryZH: "operation、scope_domain、expected_revision、trial_id、occasion、method、days、result、evidence_id"},
 	"set_practice":       {TitleZH: "调整日常习惯", Group: "memory_write", AccessMode: "write", FunctionSummaryZH: "选择启动简报里的方法提示，不能写入自由文本", WhenToUseZH: "先读 memory_briefing 核对租户设置，首次设置用 0。版本冲突先重读。单域试用另选 practice_trial。", ParamsSummaryZH: "habit、intensity、expected_revision"},
 	"memory_timeline":    {TitleZH: "经历时间线", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "按发生时间查看经历及两跳链条", WhenToUseZH: "按主题或时间段查经过，用返回的节点 ID 作 anchor_id 追溯。events_only 只列经历，不展开关联。", ParamsSummaryZH: "query、anchor_id、time_window、events_only、limit"},
@@ -28,9 +28,9 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		TitleZH:           "加载会话人格与记忆",
 		Group:             "session",
 		AccessMode:        "read",
-		FunctionSummaryZH: "读取只读 L0 人格、当前情境的表达指令及按模型选用的示例，并按有效范围返回记忆简报和档案索引。",
-		WhenToUseZH:       "新会话首次回复前调用一次。默认用 {}，有代码或运维工具时带 has_work_tools: true。各情境共享普通记忆，scopes 只筛选标签。仅查看人格时传 include_memory: false。",
-		ParamsSummaryZH:   "mode（默认由服务端决定）、include_shell（默认 true）、include_memory（默认 true）、model_id（可选目标模型）、compact（精简人格文本，不带示例）、topic（焦点主题）",
+		FunctionSummaryZH: "读取只读 L0 人格、表达风格及按模型选用的示例，并按有效范围返回记忆简报和档案索引。",
+		WhenToUseZH:       "新会话首次回复前调用一次。默认用 {}。各情境共享普通记忆，scopes 只筛选标签。仅查看人格时传 include_memory: false。",
+		ParamsSummaryZH:   "include_shell（默认 true）、include_memory（默认 true）、model_id（可选目标模型）、compact（精简人格文本，不带示例）、topic（焦点主题）",
 	},
 	"recall_memory": {
 		TitleZH:           "混合记忆召回与时间回溯",
@@ -46,7 +46,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "在 PostgreSQL 18 之上的只读虚拟 Markdown 视图，提供 ls / read（按行切片）/ grep（字面或 RE2 正则）探索 /INDEX.md、/kb、/models、/memories 与脱敏交互 /sessions。",
 		WhenToUseZH:       "查原话 grep /sessions，查档案原文、标签和日志 grep /kb，按返回路径和 line_hint 读上下文。已知文件直接 read，漫游才看 /INDEX.md。省略 scopes 跨标签搜索。详见 vitacore-memory 的 references/filesystem.md。",
-		ParamsSummaryZH:   "op（ls / read / grep）、path（默认 /）、pattern（grep 必填）、regex、start_line、limit、offset、scopes、mode、has_work_tools",
+		ParamsSummaryZH:   "op（ls / read / grep）、path（默认 /）、pattern（grep 必填）、regex、start_line、limit、offset、scopes",
 	},
 	"memory_briefing": {
 		TitleZH:           "主题记忆简报",
@@ -54,7 +54,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "围绕主题一次性汇总高权重 L1 心智模型、已确认核心事实与相关活跃死胡同。",
 		WhenToUseZH:       "接续主题时读概况，具体细节用 recall_memory。调整习惯或试用前不带日期读取当前版本。",
-		ParamsSummaryZH:   "topic（主题关键词）、scopes（可选情境标签）、mode（可选）",
+		ParamsSummaryZH:   "topic（主题关键词）、scopes（可选情境标签）",
 	},
 	"code_search":     {TitleZH: "源码搜索", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "在项目主干只读快照执行受限 rg。", WhenToUseZH: "未知入口先查文件，再读关键行。", ParamsSummaryZH: "project、commit、argv 或 pattern、paths、glob、output、context、limit、cursor"},
 	"code_read":       {TitleZH: "分段读取源码", Group: "memory_read", AccessMode: "read", FunctionSummaryZH: "批量返回带行号的源码和可复核的锚点。", WhenToUseZH: "核对实现，保存决策时可把 anchor 放进项目记忆。", ParamsSummaryZH: "project、commit、ranges（path、start、end）"},
@@ -62,7 +62,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 	"code_graph": {
 		TitleZH: "代码图谱查询", Group: "memory_read", AccessMode: "read",
 		FunctionSummaryZH: "按代码关键词寻找入口，查询指定提交的调用链与影响范围。",
-		WhenToUseZH:       "简单定位用本地搜索。网页端没有源码或要查跨文件影响时用工作服务图谱。未知入口用 explore 加标识符关键词，调用链用 callers/callees 加 depth。续页传原 commit 和 next_offset 对应的 offset。",
+		WhenToUseZH:       "简单定位用本地搜索。网页端没有源码或要查跨文件影响时用已授权的图谱。未知入口用 explore 加标识符关键词，调用链用 callers/callees 加 depth。续页传原 commit 和 next_offset 对应的 offset。",
 		ParamsSummaryZH:   "project、ref、commit、line、op（status/resolve/search/explore/callers/callees/impact）、symbol、file、dirs、depth、go_direct、exclude_tests、limit、offset、budget_bytes、no_context、text_only",
 	},
 	"query_graph": {
@@ -102,8 +102,8 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		Group:             "memory_write",
 		AccessMode:        "write",
 		FunctionSummaryZH: "将一轮或多轮原始对话/会话总结写入 conversation_turns，并在同事务投递异步抽取任务，避免阻塞当前响应；支持按 session_id 幂等去重。",
-		WhenToUseZH:       "无宿主采集时，在答复前主动提交值得接续的讨论，未定案也可保留。已暂存、无痕或要求不记录时跳过。排队仅证明已提交，抽取结果另用 recall_memory 核实。",
-		ParamsSummaryZH:   "session_id（优先宿主提供，否则沿用启动时的 fallback_session_id）、turns（按原角色保留必要片段）或用户材料 summary、scope_domain、has_work_tools",
+		WhenToUseZH:       "无宿主采集时，在答复前主动提交值得接续的讨论，未定案也可保留。已暂存时跳过。排队仅证明已提交，抽取结果另用 recall_memory 核实。",
+		ParamsSummaryZH:   "session_id（优先宿主提供，否则沿用启动时的 fallback_session_id）、turns（按原角色保留必要片段）或用户材料 summary、scope_domain",
 	},
 	"propose_memory_edit": {
 		TitleZH:           "提议修正已有记忆（暂存提案）",
@@ -127,7 +127,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "write",
 		FunctionSummaryZH: "多轮检索主题、关联事件和历史反证；分开标注时间顺序、因果陈述、跨会话观察与矛盾。存在分歧不写提案。",
 		WhenToUseZH:       "只做复盘时显式传 read_only=true。省略可能生成提案。用 memory_timeline 核对证据，不能仅凭先后推断因果。",
-		ParamsSummaryZH:   "topic（主题短语）、scopes、mode、time_window（可选）、read_only（为 true 时只分析，不暂存）",
+		ParamsSummaryZH:   "topic（主题短语）、scopes、time_window（可选）、read_only（为 true 时只分析，不暂存）",
 	},
 	"mask_list_lessons":  {TitleZH: "列出假面待审课业", Group: "dream", AccessMode: "read", FunctionSummaryZH: "列出本租户已应用梦境关联的待审假面课业。", WhenToUseZH: "审核假面课业前读取摘要，处理后重新列出。", ParamsSummaryZH: "无参数，每次最多 100 条"},
 	"mask_review_lesson": {TitleZH: "审核假面课业", Group: "dream", AccessMode: "destructive", FunctionSummaryZH: "将待审素材提炼为可供主人私聊召回的通用经验，或驳回。", WhenToUseZH: "受托后核对候选，去除私密细节，避免照抄原文。", ParamsSummaryZH: "id、status（approved 或 rejected），采纳时填写 lesson（10–500 字）"},
@@ -244,7 +244,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "围绕指定档案编号或在整个分类内展开关联节点与关系边。",
 		WhenToUseZH:       "从全局视角梳理文档间引用依赖网络时使用；查看单篇详情自带的直接链接只需 kb_get_record。",
-		ParamsSummaryZH:   "center_code（中心节点编号）、category_slug（可选分类筛选）、mode",
+		ParamsSummaryZH:   "center_code（中心节点编号）、category_slug（可选分类筛选）",
 	},
 	"kb_delete_record": {
 		TitleZH:           "移入回收站或彻底删除档案",
@@ -268,7 +268,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "按状态（pending / approved / rejected）查询 Agent 针对受保护分类提交的档案变更提案。",
 		WhenToUseZH:       "按回执中的 staged_proposal_id 核对状态。pending 时停止依赖该变更的写入，由管理员审批。通过后重读核验。",
-		ParamsSummaryZH:   "status（pending / approved / rejected）、limit、mode",
+		ParamsSummaryZH:   "status（pending / approved / rejected）、limit",
 	},
 	"kb_review_proposal": {
 		TitleZH:           "审批知识档案写入提案",
@@ -292,7 +292,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "按分类和状态导出包含分类定义、档案正文、时间线日志与链接关系的完整 JSON 或 Markdown 迁移包。",
 		WhenToUseZH:       "备份知识库、跨环境迁移或外部归档时使用；读取单篇档案只需 kb_get_record。",
-		ParamsSummaryZH:   "category_slug、status、format（json / markdown）、include_deleted、mode",
+		ParamsSummaryZH:   "category_slug、status、format（json / markdown）、include_deleted",
 	},
 	"kb_import_bundle": {
 		TitleZH:           "批量导入知识档案包",

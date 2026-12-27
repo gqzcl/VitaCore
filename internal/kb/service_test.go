@@ -36,25 +36,23 @@ func TestKBWriteScope(t *testing.T) {
 	lockPublic := testSelect("GetKBRecordByIDForUpdate", public)
 	tests := []struct {
 		name    string
-		invoke  func(*Service, core.PersonaMode, bool) error
+		invoke  func(*Service) error
 		queries []testKBQuery
 	}{
 		{
 			name: "create private scope",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.CreateRecord(t.Context(), core.KBCreateRecordInput{
 					Title: "Test", BodyMarkdown: "Body", ScopeDomain: " Diary ",
-					ActiveMode: mode, HasWorkTools: tools,
 				})
 				return err
 			},
 		},
 		{
 			name: "create related to private scope",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.CreateRecord(t.Context(), core.KBCreateRecordInput{
 					Title: "Test", BodyMarkdown: "Body", RelatedCodes: []string{"TECH-01"},
-					ActiveMode: mode, HasWorkTools: tools,
 				})
 				return err
 			},
@@ -62,12 +60,11 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "update from private scope",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				scope := "knowledge"
 				expected := int32(1)
 				_, err := s.UpdateRecord(t.Context(), core.KBUpdateRecordInput{
 					RecordID: testRecordID, ScopeDomain: &scope, ExpectedVersion: &expected,
-					ActiveMode: mode, HasWorkTools: tools,
 				})
 				return err
 			},
@@ -78,10 +75,10 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "update into private scope",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				scope := "diary"
 				_, err := s.UpdateRecord(t.Context(), core.KBUpdateRecordInput{
-					RecordID: testPeerID, ScopeDomain: &scope, ActiveMode: mode, HasWorkTools: tools,
+					RecordID: testPeerID, ScopeDomain: &scope,
 				})
 				return err
 			},
@@ -89,9 +86,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "append",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.AppendEntry(t.Context(), core.KBAppendEntryInput{
-					RecordID: testRecordID, EntryText: "New note", ActiveMode: mode, HasWorkTools: tools,
+					RecordID: testRecordID, EntryText: "New note",
 				})
 				return err
 			},
@@ -99,9 +96,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "rollback private current record",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.RollbackRecord(t.Context(), core.KBRollbackInput{
-					RecordID: testRecordID, TargetVersion: 1, ActiveMode: mode, HasWorkTools: tools,
+					RecordID: testRecordID, TargetVersion: 1,
 				})
 				return err
 			},
@@ -109,9 +106,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "rollback to private version",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.RollbackRecord(t.Context(), core.KBRollbackInput{
-					RecordID: testPeerID, TargetVersion: 1, ActiveMode: mode, HasWorkTools: tools,
+					RecordID: testPeerID, TargetVersion: 1,
 				})
 				return err
 			},
@@ -122,9 +119,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "link from private scope",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.ManageLink(t.Context(), core.KBLinkInput{
-					Action: "add", SrcCode: "TECH-01", DstCode: "TECH-02", ActiveMode: mode, HasWorkTools: tools,
+					Action: "add", SrcCode: "TECH-01", DstCode: "TECH-02",
 				})
 				return err
 			},
@@ -132,9 +129,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "unlink from private destination",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.ManageLink(t.Context(), core.KBLinkInput{
-					Action: "remove", SrcCode: "TECH-02", DstCode: "TECH-01", ActiveMode: mode, HasWorkTools: tools,
+					Action: "remove", SrcCode: "TECH-02", DstCode: "TECH-01",
 				})
 				return err
 			},
@@ -142,9 +139,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "delete",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.DeleteRecord(t.Context(), core.KBDeleteRecordInput{
-					RecordID: testRecordID, ActiveMode: mode, HasWorkTools: tools,
+					RecordID: testRecordID,
 				})
 				return err
 			},
@@ -152,10 +149,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "hard delete by admin",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.DeleteRecord(t.Context(), core.KBDeleteRecordInput{
 					RecordID: testRecordID, HardDelete: true, TrustTier: core.TrustUserExplicit,
-					ActiveMode: mode, HasWorkTools: tools,
 				})
 				return err
 			},
@@ -163,9 +159,9 @@ func TestKBWriteScope(t *testing.T) {
 		},
 		{
 			name: "restore",
-			invoke: func(s *Service, mode core.PersonaMode, tools bool) error {
+			invoke: func(s *Service) error {
 				_, err := s.RestoreRecord(t.Context(), core.KBRestoreRecordInput{
-					RecordID: testRecordID, ActiveMode: mode, HasWorkTools: tools,
+					RecordID: testRecordID,
 				})
 				return err
 			},
@@ -174,19 +170,14 @@ func TestKBWriteScope(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.invoke(NewService(nil, nil, ""), core.ModeIncognito, false); !errors.Is(err, ErrIncognitoBlocked) {
-				t.Fatalf("incognito error = %v", err)
+			queries := tt.queries
+			if len(queries) == 0 || queries[0].match != "GetKBRecordByID" {
+				queries = append([]testKBQuery{testCommand("begin")}, queries...)
 			}
-			for _, mode := range []core.PersonaMode{core.ModeWorkEngineering, core.ModeCasualChat} {
-				queries := tt.queries
-				if len(queries) == 0 || queries[0].match != "GetKBRecordByID" {
-					queries = append([]testKBQuery{testCommand("begin")}, queries...)
-				}
-				queries = append(queries, testCommand("rollback"))
-				s := newScriptedKB(t, queries...)
-				if err := tt.invoke(s, mode, mode == core.ModeCasualChat); !errors.Is(err, ErrScopeRestricted) {
-					t.Fatalf("scope error for %s = %v", mode, err)
-				}
+			queries = append(queries, testCommand("rollback"))
+			s := newScriptedKB(t, queries...)
+			if err := tt.invoke(s); !errors.Is(err, ErrScopeRestricted) {
+				t.Fatalf("scope error = %v", err)
 			}
 		})
 	}
@@ -217,7 +208,7 @@ func TestKBRollbackStagedReceiptAndProposalScope(t *testing.T) {
 	if err != nil || len(all.Proposals) != 1 {
 		t.Fatalf("unrestricted proposals = %+v, %v", all, err)
 	}
-	work, err := s.ListProposals(t.Context(), core.KBListProposalsRequest{ActiveMode: core.ModeWorkEngineering})
+	work, err := s.ListProposals(t.Context(), core.KBListProposalsRequest{})
 	if err != nil || len(work.Proposals) != 1 {
 		t.Fatalf("work proposals missing personal rollback = %+v, %v", work, err)
 	}
@@ -241,7 +232,7 @@ func TestKBListProposalsExcludesCurrentAndProposedScopes(t *testing.T) {
 		testSelect("GetKBRecordByID", public), testSelect("GetKBRecordByCode", public), testSelect("GetKBRecordByCode", private),
 		testSelect("GetKBRecordByID", public), testCommand("commit"),
 	)
-	got, err := s.ListProposals(t.Context(), core.KBListProposalsRequest{HasWorkTools: true})
+	got, err := s.ListProposals(t.Context(), core.KBListProposalsRequest{})
 	if err != nil || len(got.Proposals) != 1 || string(got.Proposals[0].ProposedPayload) != `{"body_markdown":"Public edit"}` {
 		t.Fatalf("work proposals = %+v, %v", got, err)
 	}
@@ -261,13 +252,13 @@ func TestKBHistoryExcludesDiaryVersions(t *testing.T) {
 		testCommand(testSnapshot), read, read, testSelect("ListKBRecordEntries"), testSelect("ListKBCodeAliasesForRecord"), versions, testCommand("commit"),
 	)
 	detail, err := s.GetRecord(t.Context(), core.KBGetRecordRequest{
-		Ref: "TECH-01", IncludeVersions: true, ActiveMode: core.ModeWorkEngineering,
+		Ref: "TECH-01", IncludeVersions: true,
 	})
 	if err != nil || len(detail.Versions) != 2 || detail.Versions[0].VersionNo != 3 || detail.Versions[1].VersionNo != 2 {
 		t.Fatalf("restricted detail versions = %+v, %v", detail.Versions, err)
 	}
 
-	req := core.KBRecordHistoryRequest{RecordCode: "TECH-01", HasWorkTools: true}
+	req := core.KBRecordHistoryRequest{RecordCode: "TECH-01"}
 	got, err := newScriptedKB(t, history...).RecordHistory(t.Context(), req)
 	if err != nil || len(got.Versions) != 2 || got.CompareFrom != 2 || got.CompareTo != 3 ||
 		!strings.Contains(got.UnifiedDiff, "-Public origin") || !strings.Contains(got.UnifiedDiff, "+Public revision") ||
@@ -292,7 +283,7 @@ func TestKBHistoryExcludesDiaryVersions(t *testing.T) {
 			t.Fatalf("comparison %d -> %d = %+v, %v; want %q", tc.from, tc.to, got, err, want)
 		}
 	}
-	req.HasWorkTools, req.CompareFromVersion, req.CompareToVersion = false, 1, 2
+	req.CompareFromVersion, req.CompareToVersion = 1, 2
 	got, err = newScriptedKB(t, history...).RecordHistory(t.Context(), req)
 	if err == nil || len(got.Versions) != 0 {
 		t.Fatalf("reserved history = %+v, %v", got, err)

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { VitaCtx } from '../App';
 import type { EvidenceTime, MemoryItem, Observation, RecallOptions, SearchRange } from '../api/types';
-import { modesFromOverview, SCOPES } from '../data/model';
+import { SCOPES } from '../data/model';
 
 export const defaultRange = { scope: '', period: 'auto', start: '', end: '', anchor: '' };
 type RangeFields = typeof defaultRange;
@@ -29,13 +29,12 @@ export function searchOptions(fields: RangeFields): RecallOptions {
   return options;
 }
 
-export function RangeInputs({ ctx, fields, change, reflection }: {
+export function RangeInputs({ fields, change, reflection }: {
   ctx: VitaCtx;
   fields: RangeFields;
   change: (fields: RangeFields) => void;
   reflection?: boolean;
 }) {
-  const mode = modesFromOverview(ctx.personaOverview).find((face) => face.id === ctx.mode);
   const update = (key: keyof RangeFields, value: string) => change({ ...fields, [key]: value });
   const dateInput = (key: 'start' | 'end' | 'anchor', label: string) => (
     <label>{label}<input type="datetime-local" required value={fields[key]} onChange={(event) => update(key, event.target.value)} /></label>
@@ -44,9 +43,9 @@ export function RangeInputs({ ctx, fields, change, reflection }: {
     <>
       <label>记忆标签
         <select value={fields.scope} onChange={(event) => update('scope', event.target.value)}>
-          <option value="">当前情境全部</option>
+          <option value="">全部标签</option>
           {SCOPES.map(({ id, label }) => (
-            <option key={id} value={id} disabled={mode?.isolation === 'incognito' || mode?.blocked.includes(id)}>{label}</option>
+            <option key={id} value={id}>{label}</option>
           ))}
         </select>
       </label>

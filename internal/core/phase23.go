@@ -49,14 +49,12 @@ type EntityAliasInput struct {
 
 // GraphQueryRequest configures bounded 1-2 hop bitemporal graph exploration.
 type GraphQueryRequest struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	QueryText     string      `json:"query_text"`
-	AllowedScopes []string    `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools  bool        `json:"has_work_tools,omitempty"`
-	AsOfTime      *time.Time  `json:"as_of_time,omitempty"`
-	MaxDepth      int         `json:"max_depth,omitempty"`
-	MaxResults    int         `json:"max_results,omitempty"`
+	TenantID      string     `json:"tenant_id,omitempty"`
+	QueryText     string     `json:"query_text"`
+	AllowedScopes []string   `json:"allowed_scopes,omitempty"`
+	AsOfTime      *time.Time `json:"as_of_time,omitempty"`
+	MaxDepth      int        `json:"max_depth,omitempty"`
+	MaxResults    int        `json:"max_results,omitempty"`
 }
 
 // GraphNode represents a resolved entity in a graph query response.
@@ -130,11 +128,9 @@ type FactReviewResult struct {
 
 // MemoryBriefingRequest queries pinned mental models, key facts, and active graveyard warnings.
 type MemoryBriefingRequest struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	Topic         string      `json:"topic,omitempty"`
-	AllowedScopes []string    `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools  bool        `json:"has_work_tools,omitempty"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	Topic         string   `json:"topic,omitempty"`
+	AllowedScopes []string `json:"allowed_scopes,omitempty"`
 }
 
 // MentalModelPage represents a synthesized L1 Markdown mental model page.
@@ -219,8 +215,6 @@ type ReflectSynthesisRequest struct {
 	TenantID      string        `json:"tenant_id,omitempty"`
 	Topic         string        `json:"topic"`
 	AllowedScopes []string      `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode   `json:"active_mode,omitempty"`
-	HasWorkTools  bool          `json:"has_work_tools,omitempty"`
 }
 
 // ReflectSynthesisResult summarizes synthesized insights and staged candidate proposals.
@@ -316,8 +310,8 @@ type GovernanceService interface {
 
 // CompileOptions extends PersonaCompiler inputs with compaction state, dynamic query, and 6-bucket accounting.
 type CompileOptions struct {
-	ModelID          string
-	Mode             PersonaMode
+	ModelID string
+
 	TurnCount        int
 	SwitchedModel    bool
 	Compacted        bool
@@ -425,24 +419,22 @@ type DreamService interface {
 
 // PersonaExportRequest configures multi-target read-only L0 persona export for external clients.
 type PersonaExportRequest struct {
-	Target             string      `json:"target"` // "gemini" | "claude" | "openai" | "deepseek" | "qwen" | "gemini-skill" | "compact"
-	Mode               PersonaMode `json:"mode,omitempty"`
-	Format             string      `json:"format,omitempty"` // "full" | "compact"
-	IncludeMCPProtocol bool        `json:"include_mcp_protocol"`
-	SkillName          string      `json:"skill_name,omitempty"`
+	Target             string `json:"target"`           // "gemini" | "claude" | "openai" | "deepseek" | "qwen" | "gemini-skill" | "compact"
+	Format             string `json:"format,omitempty"` // "full" | "compact"
+	IncludeMCPProtocol bool   `json:"include_mcp_protocol"`
+	SkillName          string `json:"skill_name,omitempty"`
 }
 
 // PersonaExportResult returns the rendered static or compact persona payload.
 type PersonaExportResult struct {
-	Target        string      `json:"target"`
-	Format        string      `json:"format"`
-	Mode          PersonaMode `json:"mode"`
-	PersonaID     string      `json:"persona_id"`
-	GitCommitSHA  string      `json:"git_commit_sha"`
-	CanonicalHash string      `json:"canonical_hash"`
-	Content       string      `json:"content"`
-	TokenEstimate int         `json:"token_estimate"`
-	ReadOnlyL0    bool        `json:"read_only_l0"`
+	Target        string `json:"target"`
+	Format        string `json:"format"`
+	PersonaID     string `json:"persona_id"`
+	GitCommitSHA  string `json:"git_commit_sha"`
+	CanonicalHash string `json:"canonical_hash"`
+	Content       string `json:"content"`
+	TokenEstimate int    `json:"token_estimate"`
+	ReadOnlyL0    bool   `json:"read_only_l0"`
 }
 
 // PersonaExporter compiles read-only L0 snapshots into target client rule/instruction formats.
@@ -459,7 +451,7 @@ type BootstrapSessionResult struct {
 	CaptureStatus     string            `json:"capture_status,omitempty"`
 	FallbackSessionID string            `json:"fallback_session_id,omitempty"`
 	Persona           PersonaContext    `json:"persona"`
-	CompiledShell     string            `json:"compiled_shell"` // Persona text scoped to the active mode.
+	CompiledShell     string            `json:"compiled_shell"` // Persona text for the configured voice.
 	ActiveScopes      []string          `json:"active_scopes"`
 	MentalModels      []MentalModelPage `json:"mental_models"`
 	KeyFacts          []MemoryItem      `json:"key_facts"`

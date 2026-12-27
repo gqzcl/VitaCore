@@ -18,10 +18,10 @@ func TestShippedVoiceAcrossModels(t *testing.T) {
 	if s.personaID != "vitacore-vita-lone-planetfarer" {
 		t.Skip("custom persona installed")
 	}
-	for _, mode := range s.modeOrder {
+	for _, mode := range []string{s.voiceTag} {
 		for family, model := range map[string]string{"openai": "gpt-5", "claude": "claude-sonnet", "gemini": "gemini-pro", "deepseek": "deepseek-chat", "qwen": "qwen3"} {
-			t.Run(family+"/"+string(mode), func(t *testing.T) {
-				ctx, err := c.GetPersonaContextForModel(t.Context(), mode, model)
+			t.Run(family+"/"+mode, func(t *testing.T) {
+				ctx, err := c.GetPersonaContextForModel(t.Context(), model)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -30,7 +30,7 @@ func TestShippedVoiceAcrossModels(t *testing.T) {
 					t.Fatal("inspector differs from runtime")
 				}
 				for _, format := range []string{"compact", "full"} {
-					out := exportForTest(t, c, core.PersonaExportRequest{Target: family, Format: format, Mode: mode})
+					out := exportForTest(t, c, core.PersonaExportRequest{Target: family, Format: format})
 					want := ctx.ModelText
 					if format == "compact" {
 						want = ctx.CompactModelText
@@ -41,7 +41,7 @@ func TestShippedVoiceAcrossModels(t *testing.T) {
 					if out.TokenEstimate > 1600 {
 						t.Fatalf("unexpected profile expansion: %d estimated tokens", out.TokenEstimate)
 					}
-					for _, part := range []string{s.identity.DisplayName, s.identity.RelationshipStance, s.modes[mode].StyleDirective} {
+					for _, part := range []string{s.identity.DisplayName, s.identity.RelationshipStance, s.voices[mode].StyleDirective} {
 						if !strings.Contains(want, part) {
 							t.Errorf("lost %q", part)
 						}
@@ -51,7 +51,7 @@ func TestShippedVoiceAcrossModels(t *testing.T) {
 							t.Errorf("lost rule %s", r.ID)
 						}
 					}
-					for other, config := range s.modes {
+					for other, config := range s.voices {
 						if mode != other && strings.Contains(want, config.StyleDirective) {
 							t.Fatalf("mixed %s and %s", mode, other)
 						}
@@ -74,11 +74,9 @@ func TestShippedVoiceAcrossModels(t *testing.T) {
 						}
 					}
 				}
-				if mode != core.ModeIncognito {
-					tail := compiled.EphemeralTailText
-					if strings.Count(tail, "<a_anchor") != 1 || strings.Contains(tail, "<assistant>") || strings.Contains(tail, "<user>") {
-						t.Fatalf("expected a single reminder, got %q", tail)
-					}
+				tail := compiled.EphemeralTailText
+				if strings.Count(tail, "<a_anchor") != 1 || strings.Contains(tail, "<assistant>") || strings.Contains(tail, "<user>") {
+					t.Fatalf("expected a single reminder, got %q", tail)
 				}
 			})
 		}
@@ -104,17 +102,17 @@ func TestCalibrationSelection(t *testing.T) {
 }
 
 func TestOnlyOneDynamicExampleFitsTheCurrentMode(t *testing.T) {
-	opts := core.CompileOptions{Mode: core.ModeWorkAnalysis, QueryText: "测试"}
+	opts := core.CompileOptions{QueryText: "测试"}
 	anchors := []styleAnchor{
-		{ID: "work-only", Mode: core.ModeWorkEngineering, AAnchor: true},
-		{ID: "first", Mode: opts.Mode, TopicTags: []string{"测试"}, AssistantExemplar: "first response"},
-		{ID: "second", Mode: opts.Mode, TopicTags: []string{"测试"}, AssistantExemplar: "second response"},
+		{ID: "work-only", Mode: "work_engineering", AAnchor: true},
+		{ID: "first", Mode: "work_analysis", TopicTags: []string{"测试"}, AssistantExemplar: "first response"},
+		{ID: "second", Mode: "work_analysis", TopicTags: []string{"测试"}, AssistantExemplar: "second response"},
 	}
-	if _, ok := selectAAnchor(anchors, opts.Mode); ok {
+	if _, ok := selectAAnchor(anchors, "work_analysis"); ok {
 		t.Fatal("cross-mode reminder")
 	}
 	report := core.BucketBudgetReport{TailCapTokens: 1800}
-	got := renderTail(anchors, "openai", modeConfig{}, opts, &report)
+	got := renderTail(anchors, "openai", voiceConfig{tag: "work_analysis"}, opts, &report)
 	if report.DynamicFewShotCount != 1 || !strings.Contains(got, "first response") || strings.Contains(got, "second response") {
 		t.Fatal(got)
 	}

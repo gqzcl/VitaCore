@@ -37,7 +37,6 @@ server {
     proxy_set_header Mcp-Session-Id $http_mcp_session_id;
     proxy_set_header Mcp-Method $http_mcp_method;
     proxy_set_header Mcp-Name $http_mcp_name;
-    proxy_set_header X-Pavo-Force-Work-Mode $http_x_pavo_force_work_mode;
     proxy_buffering off;
     proxy_hide_header Cache-Control;
     location = / { return 302 /admin/; }
@@ -51,7 +50,7 @@ server {
         sub_filter '</head>' '<meta name="pavo-access" content="owner"></head>';
         proxy_pass http://127.0.0.1:8080;
     }
-    location ~ ^/admin/api/(masks|mask-lessons|persona(/overview)?|runtime-mode|participants(/event)?|extraction(/test)?|mcp-tools|memories(/(episode|edge|proposal))?|mental-models|timeline)$ {
+    location ~ ^/admin/api/(masks|mask-lessons|persona(/overview)?|runtime-status|participants(/event)?|extraction(/test)?|mcp-tools|memories(/(episode|edge|proposal))?|mental-models|timeline)$ {
         proxy_pass http://127.0.0.1:8080;
     }
     location ~ ^/mcp(/legacy)?$ {

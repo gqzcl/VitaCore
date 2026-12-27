@@ -23,16 +23,16 @@ func newExportTestCompiler(t *testing.T) *Compiler {
 		Rules: document{"rules": []immutableRule{
 			{ID: "R-TEST", Title: "核对依据", Statement: "CRITICAL MUST verify the evidence."},
 		}},
-		Modes: document{"modes": map[core.PersonaMode]modeConfig{
-			core.ModeCasualChat:      {Label: "闲聊", StyleDirective: "自然聊天。"},
-			core.ModeWorkEngineering: {Label: "工程", StyleDirective: "按证据说明。"},
-			core.ModeWorkAnalysis:    {Label: "分析", StyleDirective: "给出判断依据。"},
-			core.ModeIncognito:       {Label: "隐身", StyleDirective: "仅基于当前对话。"},
+		Modes: document{"default_mode": "casual_chat", "modes": map[string]voiceConfig{
+			"casual_chat":      {Label: "闲聊", StyleDirective: "自然聊天。"},
+			"work_engineering": {Label: "工程", StyleDirective: "按证据说明。"},
+			"work_analysis":    {Label: "分析", StyleDirective: "自然聊天。"},
+			"incognito":        {Label: "隐身", StyleDirective: "自然聊天。"},
 		}},
 		Anchors: document{"anchors": []styleAnchor{
-			{ID: "casual", Mode: core.ModeCasualChat, Static: true, UserUtterance: "现在有空吗？", AssistantExemplar: "有空，慢慢说。"},
-			{ID: "work", Mode: core.ModeWorkEngineering, Static: true, UserUtterance: "怎么核对？", AssistantExemplar: "ALWAYS check the log.\n" + strings.Repeat("核对", 100)},
-			{ID: "dynamic", Mode: core.ModeCasualChat, AssistantExemplar: "仅在相关话题使用的示例。"},
+			{ID: "casual", Mode: "casual_chat", Static: true, UserUtterance: "现在有空吗？", AssistantExemplar: "有空，慢慢说。"},
+			{ID: "work", Mode: "work_engineering", Static: true, UserUtterance: "怎么核对？", AssistantExemplar: "ALWAYS check the log.\n" + strings.Repeat("核对", 100)},
+			{ID: "dynamic", Mode: "casual_chat", AssistantExemplar: "仅在相关话题使用的示例。"},
 		}},
 		Patches: document{"patches": []modelPatch{
 			{Family: "claude", Pattern: "claude-*", Calibration: []string{"IMPORTANT Keep the tone calm."}},
@@ -71,17 +71,17 @@ func TestExportPersonaFullTargets(t *testing.T) {
 	}{
 		{" \t", "openai", []string{"## L0 人格", "<style_anchors>"}},
 		{" GeMiNi ", "gemini", []string{"## L0 人格", "<style_anchors>"}},
-		{"claude", "claude", []string{"<persona>", "<rules>", "<mode>", "<style_anchors>", "Keep the tone calm."}},
+		{"claude", "claude", []string{"<persona>", "<rules>", "<style>", "<style_anchors>", "Keep the tone calm."}},
 		{"openai", "openai", []string{"## L0 人格", "<style_anchors>"}},
-		{"deepseek", "deepseek", []string{"## L0 人格", "## 当前情境的语气示例"}},
-		{"qwen", "qwen", []string{"## L0 人格", "## 当前情境的语气示例"}},
+		{"deepseek", "deepseek", []string{"## L0 人格", "## 语气示例"}},
+		{"qwen", "qwen", []string{"## L0 人格", "## 语气示例"}},
 		{"gemini-skill", "gemini-skill", []string{"name: vitacore-persona", "<style_anchors>"}},
 	} {
 		t.Run(tt.target, func(t *testing.T) {
 			req := core.PersonaExportRequest{Target: tt.target}
 			got := exportForTest(t, c, req)
-			if got.Target != tt.normalized || got.Format != "full" || got.Mode != core.ModeCasualChat {
-				t.Fatalf("target=%q format=%q mode=%q", got.Target, got.Format, got.Mode)
+			if got.Target != tt.normalized || got.Format != "full" {
+				t.Fatalf("target=%q format=%q", got.Target, got.Format)
 			}
 			for _, want := range append(tt.want, "测试人格", "verify the evidence.", "自然聊天。", "有空，慢慢说。") {
 				if !strings.Contains(got.Content, want) {
@@ -103,15 +103,15 @@ func TestExportPersonaFullTargets(t *testing.T) {
 
 func TestExportPersonaMCPProtocol(t *testing.T) {
 	c := newExportTestCompiler(t)
-	req := core.PersonaExportRequest{Target: "openai", Mode: core.ModeWorkEngineering}
+	req := core.PersonaExportRequest{Target: "openai"}
 	plain := exportForTest(t, c, req)
 	req.IncludeMCPProtocol = true
 	withProtocol := exportForTest(t, c, req)
 	protocol, found := strings.CutPrefix(withProtocol.Content, plain.Content)
-	if !found || withProtocol.Mode != req.Mode {
+	if !found {
 		t.Fatal("protocol did not append to the selected mode's full export")
 	}
-	for _, want := range []string{"## MCP 记忆协议", "首次回复前", "`mode`", "work_engineering", "由服务端决定当前情境", "L0 始终只读", "授权"} {
+	for _, want := range []string{"## MCP 记忆协议", "首次回复前", "L0 始终只读", "授权"} {
 		if !strings.Contains(protocol, want) {
 			t.Errorf("MCP protocol missing %q", want)
 		}
@@ -121,7 +121,7 @@ func TestExportPersonaMCPProtocol(t *testing.T) {
 
 func assertMCPTriggers(t *testing.T, protocol string) {
 	t.Helper()
-	for _, want := range []string{"默认省略 `mode`", "recall_memory", "kb_search", "kb_get_record", "record_insight", "update_memory", "commit_memory", "vitacore_guide", "无痕时不读写记忆或档案", "L0 始终只读"} {
+	for _, want := range []string{"recall_memory", "kb_search", "kb_get_record", "record_insight", "update_memory", "commit_memory", "vitacore_guide", "L0 始终只读"} {
 		if !strings.Contains(protocol, want) {
 			t.Errorf("MCP protocol missing %q", want)
 		}
@@ -163,17 +163,17 @@ func TestExportPersonaCompact(t *testing.T) {
 	c := newExportTestCompiler(t)
 	for _, tc := range []struct {
 		target    string
-		mode      core.PersonaMode
+		mode      string
 		directive string
 	}{
-		{" CoMpAcT ", core.ModeCasualChat, "自然聊天。"},
-		{"qwen", core.ModeWorkAnalysis, "给出判断依据。"},
-		{"gemini-skill", core.ModeCasualChat, "自然聊天。"},
-		{"claude", core.ModeIncognito, "仅基于当前对话。"},
+		{" CoMpAcT ", "casual_chat", "自然聊天。"},
+		{"qwen", "work_analysis", "自然聊天。"},
+		{"gemini-skill", "casual_chat", "自然聊天。"},
+		{"claude", "incognito", "自然聊天。"},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
-			req := core.PersonaExportRequest{Target: tc.target, Mode: tc.mode, Format: " CoMpAcT "}
-			if tc.mode == core.ModeCasualChat && tc.target != "gemini-skill" {
+			req := core.PersonaExportRequest{Target: tc.target, Format: " CoMpAcT "}
+			if tc.mode == "casual_chat" && tc.target != "gemini-skill" {
 				req.Format = "full"
 			}
 			got := exportForTest(t, c, req)
@@ -192,13 +192,7 @@ func TestExportPersonaCompact(t *testing.T) {
 			}
 			req.IncludeMCPProtocol = true
 			protocol := exportForTest(t, c, req).Content
-			if tc.mode == core.ModeIncognito {
-				if strings.Contains(protocol, "bootstrap_session") || strings.Contains(protocol, "recall_memory") {
-					t.Fatal("incognito suggested recall")
-				}
-			} else {
-				assertMCPTriggers(t, protocol)
-			}
+			assertMCPTriggers(t, protocol)
 		})
 	}
 }
@@ -207,14 +201,14 @@ func TestExportPersonaClaudeFiltersShouting(t *testing.T) {
 	c := newExportTestCompiler(t)
 	for _, format := range []string{"full", "compact"} {
 		t.Run(format, func(t *testing.T) {
-			req := core.PersonaExportRequest{Target: "claude", Format: format, Mode: core.ModeWorkEngineering, IncludeMCPProtocol: true}
+			req := core.PersonaExportRequest{Target: "claude", Format: format, IncludeMCPProtocol: true}
 			got := exportForTest(t, c, req)
 			for _, shout := range []string{"CRITICAL", "MUST", "IMPORTANT", "ALWAYS"} {
 				if strings.Contains(got.Content, shout) {
 					t.Errorf("Claude export retained %q", shout)
 				}
 			}
-			if !strings.Contains(got.Content, "verify the evidence.") || format == "full" && !strings.Contains(got.Content, "check the log.") {
+			if !strings.Contains(got.Content, "verify the evidence.") || format == "full" && !strings.Contains(got.Content, "Keep the tone calm.") {
 				t.Error("Claude filter removed surrounding guidance")
 			}
 		})
@@ -230,7 +224,6 @@ func TestExportPersonaInvalidRequest(t *testing.T) {
 		{core.PersonaExportRequest{Target: "unknown"}, `unknown persona export target "unknown"`},
 		{core.PersonaExportRequest{Format: "json"}, `unknown persona export format "json"`},
 		{core.PersonaExportRequest{Target: "compact", Format: "json"}, `unknown persona export format "json"`},
-		{core.PersonaExportRequest{Mode: "unknown"}, `unknown persona mode "unknown"`},
 	} {
 		if got, err := c.ExportPersona(t.Context(), tt.req); err == nil || !strings.Contains(err.Error(), tt.want) || got != (core.PersonaExportResult{}) {
 			t.Errorf("invalid request %+v returned %v, want %q and an empty result", tt.req, err, tt.want)

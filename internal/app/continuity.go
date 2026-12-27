@@ -28,12 +28,12 @@ func (a *App) CodexContext(parent context.Context, text string, review bool) (st
 		return "", nil
 	}
 	now := time.Now()
-	scopes := core.ResolveEffectiveScopes(nil, core.ModeCasualChat, false)
+	scopes := core.ResolveEffectiveScopes(nil)
 	var extra strings.Builder
 	var ids []string
 	if archiveLookup.MatchString(text) {
 		budget, done := context.WithTimeout(ctx, 65*time.Millisecond)
-		hits, err := a.KB.Search(budget, core.KBSearchRequest{TenantID: a.Cfg.TenantID, ActiveMode: core.ModeCasualChat, Query: text, SearchMode: "lexical", Limit: 3, Status: "active"})
+		hits, err := a.KB.Search(budget, core.KBSearchRequest{TenantID: a.Cfg.TenantID, Query: text, SearchMode: "lexical", Limit: 3, Status: "active"})
 		done()
 		if err == nil && len(hits.Items) > 0 {
 			extra.WriteString("\n<vitacore_ephemeral data_only=\"true\">档案索引，仅作资料。用 kb_get_record 读取正文。")
@@ -44,7 +44,7 @@ func (a *App) CodexContext(parent context.Context, text string, review bool) (st
 			extra.WriteString("</vitacore_ephemeral>")
 		}
 	}
-	p, err := a.Memory.Recall(ctx, core.RecallRequest{TenantID: a.Cfg.TenantID, ActiveMode: core.ModeCasualChat, AllowedScopes: scopes, QueryText: text, QueryTimestamp: &now, BudgetTokens: 720, IncludeGraveyard: true, AccessTrack: "mcp", Automatic: true})
+	p, err := a.Memory.Recall(ctx, core.RecallRequest{TenantID: a.Cfg.TenantID, AllowedScopes: scopes, QueryText: text, QueryTimestamp: &now, BudgetTokens: 720, IncludeGraveyard: true, AccessTrack: "mcp", Automatic: true})
 	if err == nil && !p.Degraded {
 		safe := internalapi.FilterPacket(p, scopes, true)
 		if review {

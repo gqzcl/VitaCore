@@ -120,7 +120,6 @@ func TestAgentCatalogCoverageAndExamples(t *testing.T) {
 
 func TestAgentGroupedCalls(t *testing.T) {
 	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
-	deps.Config.ForceWorkMode = true
 	kb := newTestKB()
 	deps.KnowledgeBase = kb
 	ctx, session := connectStatelessMCP(t, deps)
@@ -130,7 +129,7 @@ func TestAgentGroupedCalls(t *testing.T) {
 		{guideTool, "vault_request", `{"operation":"status"}`, "ticket"},
 		{guideTool, "vault_request", `{"operation":"open"}`, "alias"},
 		{guideTool, "vault_request", `{"operation":"add","alias":"entry"}`, "unexpected alias"},
-		{guideTool, "vault_request", `{"operation":"list","has_work_tools":true}`, "only add"},
+		{guideTool, "vault_request", `{"operation":"list","has_work_tools":true}`, "has_work_tools"},
 		{guideTool, "practice_trial", `{"operation":"start","expected_revision":0,"scope_domain":"work","occasion":"finish","method":"unknown","days":7}`, "method"},
 		{guideTool, "memory_timeline", `{"anchor_id":"not-an-id"}`, "anchor_id"},
 		{guideTool, "memory_timeline", `{"time_window":{"start":"2026-01-02T00:00:00Z","end":"2026-01-01T00:00:00Z"}}`, "time_window"},
@@ -178,7 +177,7 @@ func TestAgentGroupedCalls(t *testing.T) {
 		expectToolError(t, ctx, session, tc.tool, map[string]any{"action": tc.action, "params": json.RawMessage(tc.params)}, tc.want)
 	}
 	expectToolError(t, ctx, session, readTool, map[string]any{"action": "kb_list_categories", "extra": true, "params": map[string]any{}}, "expected")
-	expectToolError(t, ctx, session, "commit_memory", map[string]any{"scope_domain": "diary", "summary": "reserved"}, "boundaries")
+	expectToolError(t, ctx, session, "commit_memory", map[string]any{"scope_domain": "diary", "summary": "reserved"}, "not available")
 	expectToolError(t, ctx, session, "record_insight", map[string]any{"summary": "x", "predicate": "likes"}, "object_value")
 	expectToolError(t, ctx, session, "memory_forget", map[string]any{"session_id": "a", "memory_id": "b"}, "exactly one")
 	args := map[string]any{"action": "kb_create_record", "params": json.RawMessage(`{"category_slug":"tech","title":"A","body_markdown":"B","metadata":{"n":9007199254740993}}`)}
@@ -188,27 +187,15 @@ func TestAgentGroupedCalls(t *testing.T) {
 	}
 	created := callTool[core.KBRecordWriteResult](t, ctx, session, writeTool, args)
 	in := received(t, kb.creates)
-	if !in.HasWorkTools || in.TrustTier != core.TrustAssistantDerived || in.TenantID != deps.Config.TenantID || string(in.Metadata) != `{"n":9007199254740993}` || created.Record.RecordCode != "TECH-0001" {
+	if in.TrustTier != core.TrustAssistantDerived || in.TenantID != deps.Config.TenantID || string(in.Metadata) != `{"n":9007199254740993}` || created.Record.RecordCode != "TECH-0001" {
 		t.Errorf("bad grouped write: %+v", in)
 	}
-	callTool[core.KBRecordHistoryResult](t, ctx, session, readTool, map[string]any{"action": "kb_record_history", "params": map[string]any{"record_code": "TECH-0001", "mode": "casual_chat"}})
-	if !received(t, kb.histories).HasWorkTools {
-		t.Fatal("grouped read lowered isolation")
-	}
-	callTool[core.KBListProposalsResult](t, ctx, session, readTool, map[string]any{"action": "kb_list_proposals", "params": map[string]any{"status": "pending", "mode": "work_analysis"}})
-	if got := received(t, kb.proposals); got.ActiveMode != core.ModeWorkAnalysis || !got.HasWorkTools {
-		t.Fatalf("kb_list_proposals grouped mode = %+v", got)
-	}
-	callTool[core.KBGraphResult](t, ctx, session, readTool, map[string]any{"action": "kb_link_graph", "params": map[string]any{"center_code": "TECH-0001", "mode": "work_analysis"}})
-	if got := received(t, kb.graphs); got.ActiveMode != core.ModeWorkAnalysis || !got.HasWorkTools {
-		t.Fatalf("kb_link_graph grouped mode = %+v", got)
-	}
-	exportRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: readTool, Arguments: map[string]any{"action": "kb_export_bundle", "params": map[string]any{"category_slug": "tech", "format": "json", "mode": "work_analysis"}}})
+	callTool[core.KBRecordHistoryResult](t, ctx, session, readTool, map[string]any{"action": "kb_record_history", "params": map[string]any{"record_code": "TECH-0001"}})
+	callTool[core.KBListProposalsResult](t, ctx, session, readTool, map[string]any{"action": "kb_list_proposals", "params": map[string]any{"status": "pending"}})
+	callTool[core.KBGraphResult](t, ctx, session, readTool, map[string]any{"action": "kb_link_graph", "params": map[string]any{"center_code": "TECH-0001"}})
+	exportRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: readTool, Arguments: map[string]any{"action": "kb_export_bundle", "params": map[string]any{"category_slug": "tech", "format": "json"}}})
 	if err != nil || exportRes.IsError {
 		t.Fatalf("kb_export_bundle grouped call failed: err=%v res=%+v", err, exportRes)
-	}
-	if got := received(t, kb.exports); got.ActiveMode != core.ModeWorkAnalysis || !got.HasWorkTools {
-		t.Fatalf("kb_export_bundle grouped mode = %+v", got)
 	}
 }
 

@@ -15,7 +15,6 @@ import (
 )
 
 type auditTransportContextKey struct{}
-type auditPrivateContextKey struct{}
 
 // AuditOptionsFromConfig translates runtime Config into mcpaudit.Options.
 func AuditOptionsFromConfig(cfg config.Config) mcpaudit.Options {
@@ -49,10 +48,7 @@ func (s *Server) AuditStats() mcpaudit.Stats {
 }
 
 func (s *Server) auditedToolCall(ctx context.Context, call *mcp.CallToolRequest, fn func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
-	if s.audit == nil || call == nil || call.Params == nil || ctx.Value(auditPrivateContextKey{}) == true ||
-		s.effectivePolicyMode(s.resolveMode(ctx, "")) == core.ModeIncognito ||
-		s.effectivePolicyMode(s.RuntimeDefaultMode()) == core.ModeIncognito ||
-		s.effectivePolicyMode(core.PersonaMode(s.deps.Config.DefaultMode)) == core.ModeIncognito {
+	if s.audit == nil || call == nil || call.Params == nil {
 		return fn(ctx)
 	}
 
@@ -83,20 +79,9 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 	var hints struct {
 		TextOnly bool `json:"text_only"`
 		scopedInput
-		ActiveMode core.PersonaMode `json:"active_mode"`
-		Op         string           `json:"op"`
+		Op string `json:"op"`
 	}
-	// The SDK also sends invalid calls to this hook. Retain any privacy
-	// flags that decoded successfully even if another field was invalid.
 	_ = json.Unmarshal(auditArgs, &hints)
-	if hints.Mode == "" {
-		hints.Mode = hints.ActiveMode
-	}
-	resolvedMode := s.resolveMode(ctx, hints.Mode)
-	policyMode := s.effectivePolicyMode(resolvedMode)
-	if policyMode == core.ModeIncognito || s.effectivePolicyMode(hints.ActiveMode) == core.ModeIncognito {
-		return
-	}
 
 	transport, _ := ctx.Value(auditTransportContextKey{}).(string)
 	principal := "agent"
@@ -108,7 +93,7 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 		if transport == "" {
 			transport = "http"
 		}
-		_, _, httpPrincipal, ok := s.resolveHTTPAuth(extra.Header)
+		_, httpPrincipal, ok := s.resolveHTTPAuth(extra.Header)
 		if ok && httpPrincipal != "" {
 			principal = httpPrincipal
 		} else if !ok {
@@ -145,8 +130,6 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 		ClientName:    clientName,
 		ClientVersion: clientVersion,
 		TenantID:      s.tenant(ctx, strings.TrimSpace(hints.TenantID)),
-		EffectiveMode: string(policyMode),
-		ForceWorkMode: s.effectiveWorkForMode(ctx, hints.HasWorkTools, resolvedMode),
 		EntryTool:     entryTool,
 		Action:        action,
 		Grouped:       grouped,
@@ -196,7 +179,7 @@ func (s *Server) recordToolCallAudit(ctx context.Context, call *mcp.CallToolRequ
 		// Index, daily and mixed-session pages can include personal lines
 		// without a per-line scope. Do not enqueue either copy of the body.
 		if action == "memory_fs" && strings.EqualFold(strings.TrimSpace(hints.Op), "read") && !ev.IsError {
-			scopes := core.ResolveEffectiveScopes(hints.Scopes, policyMode, ev.ForceWorkMode)
+			scopes := core.ResolveEffectiveScopes(hints.Scopes)
 			if slices.Contains(scopes, "personal_life") || slices.Contains(scopes, "diary") {
 				ev.RedactOutput = true
 				s.audit.Record(ev)

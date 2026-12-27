@@ -12,7 +12,7 @@ import {
 } from './api/localCredential';
 import { VitaCoreMcpClient } from './api/mcpClient';
 import { LiveSource, type CoreSnapshot, type VitaSource } from './api/source';
-import type { PersonaContext, PersonaMode, PersonaOverview, RecallFuseTelemetry, RecallPacket } from './api/types';
+import type { PersonaContext, PersonaOverview, RecallFuseTelemetry, RecallPacket } from './api/types';
 import { CommandPalette } from './components/CommandPalette';
 import { Mark } from './components/Mark';
 import { SystemDrawer, type McpCapabilities } from './components/SystemDrawer';
@@ -55,11 +55,8 @@ export interface ArchiveIntent {
 export interface VitaCtx {
   source: VitaSource;
   client: VitaCoreMcpClient;
-  mode: PersonaMode;
-  setMode: (m: PersonaMode) => void;
   persona: PersonaContext | null;
   personaOverview: PersonaOverview | null;
-  setServerDefaultMode: (modeId: string) => Promise<void>;
   core: CoreSnapshot | null;
   health: { ok: boolean; latencyMs: number } | null;
   recallFuse: RecallFuseTelemetry | null;
@@ -117,7 +114,6 @@ export default function App() {
 
   const [hash, setHash] = useState(window.location.hash);
   const [room, setRoom] = useState<RoomId>(roomFromHash);
-  const [mode, setMode] = useState<PersonaMode>('casual_chat');
   const [persona, setPersona] = useState<PersonaContext | null>(null);
   const [personaOverview, setPersonaOverview] = useState<PersonaOverview | null>(null);
   const [core, setCore] = useState<CoreSnapshot | null>(null);
@@ -195,9 +191,6 @@ export default function App() {
       .then((ov) => {
         if (!alive) return;
         setPersonaOverview(ov);
-        if (ov.modes.length > 0 && !ov.modes.some((m) => m.id === mode)) {
-          setMode(ov.active_default_mode || ov.default_mode || ov.modes[0].id);
-        }
       })
       .catch(() => {
         if (alive) setPersonaOverview(null);
@@ -205,28 +198,18 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [source, coreTick, bootstrapping, connected, mode]);
+  }, [source, coreTick, bootstrapping, connected]);
 
   useEffect(() => {
     if (bootstrapping || !connected) return;
     let alive = true;
-    source.persona(mode).then((p) => alive && setPersona(p)).catch(() => alive && setPersona(null));
-    source.core(mode).then((c) => alive && setCore(c)).catch(() => alive && setCore(null));
+    source.persona().then((p) => alive && setPersona(p)).catch(() => alive && setPersona(null));
+    source.core().then((c) => alive && setCore(c)).catch(() => alive && setCore(null));
     return () => {
       alive = false;
     };
-  }, [source, mode, coreTick, bootstrapping, connected]);
+  }, [source, coreTick, bootstrapping, connected]);
 
-  const setServerDefaultMode = useCallback(
-    async (modeId: string) => {
-      const res = await source.setRuntimeMode(modeId);
-      setPersonaOverview(res.overview);
-      setMode(res.effective_mode || modeId);
-      if (res.recall_fuse) setRecallFuse(res.recall_fuse);
-      setCoreTick((x) => x + 1);
-    },
-    [source]
-  );
 
   const reportRecallTelemetry = useCallback((packet: RecallPacket) => {
     setRecallFuse((prev) => ({
@@ -242,7 +225,7 @@ export default function App() {
     source.health().then(setHealth).catch(() => setHealth({ ok: false, latencyMs: 0 }));
     if (connected) {
       source
-        .getRuntimeMode()
+        .getRuntimeStatus()
         .then((rt) => setRecallFuse(rt.recall_fuse ?? null))
         .catch(() => {});
     }
@@ -259,7 +242,7 @@ export default function App() {
       source.health().then((h) => alive && setHealth(h)).catch(() => alive && setHealth({ ok: false, latencyMs: 0 }));
       if (connected) {
         source
-          .getRuntimeMode()
+          .getRuntimeStatus()
           .then((rt) => alive && setRecallFuse(rt.recall_fuse ?? null))
           .catch(() => {});
       }
@@ -357,11 +340,8 @@ export default function App() {
   const ctx: VitaCtx = {
     source,
     client,
-    mode,
-    setMode,
     persona,
     personaOverview,
-    setServerDefaultMode,
     core,
     health,
     recallFuse,
@@ -482,7 +462,7 @@ export default function App() {
             {room === 'recall' && <RecallRoom key={tenantOverride} ctx={ctx} />}
             {room === 'time' && <TimeRoom ctx={ctx} />}
             {room === 'dream' && <DreamRoom key={hash} ctx={ctx} />}
-            {room === 'models' && <ModelsRoom key={hash + ctx.mode} ctx={ctx} />}
+            {room === 'models' && <ModelsRoom key={hash} ctx={ctx} />}
             {room === 'graveyard' && <GraveyardRoom ctx={ctx} />}
             {room === 'canon' && <CanonRoom ctx={ctx} />}
             {room === 'archive' && <ArchiveRoom ctx={ctx} />}
@@ -495,7 +475,6 @@ export default function App() {
         client={client}
         source={source}
         connected={connected}
-        mode={mode}
         health={health}
         tenantOverride={tenantOverride}
         capabilities={capabilities}

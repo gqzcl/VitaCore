@@ -16,7 +16,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 ## 不可违背的工程铁律
 1. **记忆归属模型与 L0 人格边界（Agent-Owned Memory / Human-Owned L0）**：
    - L1/L2 记忆归属于模型自主维护：无排他冲突的记忆写入默认直接生效（`verified`），模型可通过 `update_memory` 在对话中自纠更新既有记忆（不写阻塞墓碑）；仅排他事实冲突进入 `candidate`、不可信外部工具/运行时来源隔离为 `quarantined`；Web `/admin/` 记忆流水与待审队列供人类事后查看、修改或裁决。
-   - 严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/`、覆盖 MCP 工具描述或切换全局激活情境的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0、默认情境与工具描述。
+   - 严禁编写任何允许 Agent、MCP 工具或异步 Worker 修改/删除 `persona-repo/`、覆盖 MCP 工具描述的代码；仅人类管理员可通过独立受 `PAVO_ADMIN_API_KEY` 保护的 `/admin/api/persona` 与 `/admin/api/mcp-tools` 端点（或直接 Git Commit/PR）编辑并热同步 L0与工具描述。
 2. **PG18 与双时态语法约束**：
    - 全文 `tsvector` 生成列必须显式写 `STORED`（PG18 默认 `VIRTUAL` 不可建索引）。
    - 主键统一使用 PG18 原生 `uuidv7()`。
@@ -29,7 +29,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 5. **Split-Prefix KV Cache 与 记忆标签**：
    - 静态前缀（Tools → 编译 L0 壳 → 静态基底锚点）锁死在缓存断点前，严禁混入动态时间戳或召回记忆。
    - 瞬态记忆与动态 Few-shot 统一附着在最新 user 消息尾部，下轮入库与历史归一化时必须剥离（防回环再摄入与缓存击穿）。
-   - 工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。旧的 `work_isolated` 和工作工具标志只提示协作场景。无痕、提及策略、受众权限和人工日记仍单独校验。
+   - 工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。提及策略、受众权限和人工日记仍单独校验。
    - HTTP MCP 与 `/internal/*` 按 `PAVO_ADMIN_API_KEY`（`user_explicit` 人类管理员）与 `PAVO_MEMORY_API_KEY`（`assistant_derived` Agent）严格分权，非回环监听无 `PAVO_MEMORY_API_KEY` 拒绝启动。
 6. **数据访问层规范**：任何表结构变更必须新增 Goose SQL 迁移并运行 `sqlc generate`，禁止手改 `internal/store/sqlcgen/`。
 
@@ -40,10 +40,10 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/httpauth/`：HTTP `Origin` 白名单与 API Key 常量时间鉴权公共辅助（供 `mcp` 与 `internalapi` 复用）
 - `internal/internalapi/`：受鉴权与严格白名单 CORS 保护的 `/internal/recall` 与 `/internal/ingest` 轻量端点
 - `internal/store/`：Goose 迁移、sqlc 查询与生成代码
-- `internal/persona/`：Git IR 同步、数据驱动自定义章节与 1..N 情境、跨模型编译器、多目标导出与 marker 合并、滞回切档、压缩重锚定与 A-Anchor
+- `internal/persona/`：Git IR 同步、数据驱动自定义章节与 统一表达风格、跨模型编译器、多目标导出与 marker 合并、压缩重锚定与 A-Anchor
 - `internal/vault/`：浏览器端加密密匣独立网页与同源 API
 - `internal/oauth/`：无状态 `/mcp` 的单所有者 OAuth 2.1 授权端点
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口（普通 Agent 44 项操作，管理员 48 项，含 `memory_fs`、`update_memory`、18 个 `kb_*` 工具及中文文档目录）、8 只读资源/模板（含 `kb://categories`、`kb://records/{code}`、`skill://{+path}` 与 `vitacore://fs/{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、服务端默认情境/`X-Pavo-Mode` 解析与 `stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口（普通 Agent 44 项操作，管理员 48 项，含 `memory_fs`、`update_memory`、18 个 `kb_*` 工具及中文文档目录）、8 只读资源/模板（含 `kb://categories`、`kb://records/{code}`、`skill://{+path}` 与 `vitacore://fs/{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、`stdio`
 - `internal/vfs/`：基于 PG18 的只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories` 与脱敏交互 `/sessions`，与 200ms 热路径解耦并复用租户、标签筛选与披露边界
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚

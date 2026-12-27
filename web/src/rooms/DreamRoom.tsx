@@ -5,7 +5,6 @@ import type { DreamInspectResult, DreamProposalView, DreamRunSummary, Observatio
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Observations } from '../components/MemoryEvidence';
 import { modelLines, planDecision, previewProposal } from '../lib/dreamReview';
-import { modesFromOverview } from '../data/model';
 import {
   DEFAULT_POLL_MAX_ATTEMPTS,
   decisionBadgeTone,
@@ -91,11 +90,6 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
   const pollAbortRef = useRef<AbortController | null>(null);
   const latestSeenRunRef = useRef<DreamRunSummary | null>(null);
 
-  const activeModeFace = useMemo(
-    () => modesFromOverview(ctx.personaOverview).find((face) => face.id === ctx.mode),
-    [ctx.personaOverview, ctx.mode]
-  );
-  const isIncognito = activeModeFace?.isolation === 'incognito' || ctx.mode === 'incognito';
 
   const cancelPolling = useCallback(() => {
     if (pollAbortRef.current) {
@@ -114,11 +108,6 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       let pendingIndex: PendingDream[] = [];
       setQueueError(false);
       setQueue(null);
-      if (isIncognito) {
-        setDream(null);
-        setLoading(false);
-        return;
-      }
       setLoading(true);
       setErr('');
       if (!opts?.preserveNotice) {
@@ -163,7 +152,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         if (reqId === reqIdRef.current) setLoading(false);
       }
     },
-    [cancelPolling, ctx.source, runIdQuery, ctx.capabilities.isAdmin, isIncognito]
+    [cancelPolling, ctx.source, runIdQuery, ctx.capabilities.isAdmin]
   );
 
   useEffect(() => {
@@ -181,7 +170,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
       diaryReqIdRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.source, ctx.mode, ctx.capabilities.isAdmin, isIncognito]);
+  }, [ctx.source, ctx.capabilities.isAdmin]);
 
   const proposals = useMemo(() => dream?.proposals ?? [], [dream]);
   const overview = useMemo(() => (dream ? summarizeDreamRun(dream) : null), [dream]);
@@ -421,7 +410,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           <button type="button" className="btn-ghost" onClick={() => void load()} disabled={loading || busy}>
             刷新
           </button>
-          {ctx.capabilities.isAdmin && !isIncognito && <button
+          {ctx.capabilities.isAdmin && <button
             type="button"
             className="btn-ghost"
             onClick={async () => {
@@ -448,15 +437,15 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
             type="button"
             className="btn-ink"
             onClick={() => setConfirm('trigger')}
-            disabled={busy || isIncognito}
+            disabled={busy}
           >
             发起做梦
           </button>
         </div>
       </header>
 
-      {!isIncognito && queueError && <p role="alert" className="err-box">未能读取完整待审列表，刷新后再核对数量。</p>}
-      {!isIncognito && queue && (
+      {queueError && <p role="alert" className="err-box">未能读取完整待审列表，刷新后再核对数量。</p>}
+      {queue && (
         <div className="dream-lookup">
           <label htmlFor="pending-dream">待审梦境 · {queue.length} 批</label>
           {queue.length > 0 && <select id="pending-dream" value={queue.some(r => r.dream_run_id === dream?.run.dream_run_id) ? dream?.run.dream_run_id : ''}
@@ -472,7 +461,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
           </select>}
         </div>
       )}
-      {!isIncognito && <details className="dream-history">
+      {<details className="dream-history">
         <summary>查看运行编号与历史梦境</summary>
         {dream && <p>本轮编号 <code>{dream.run.dream_run_id}</code>　整理范围 {formatDreamWindow(dream.run.watermark_from, dream.run.watermark_to)}</p>}
         <form
@@ -507,7 +496,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         </form>
       </details>}
 
-      {ctx.capabilities.isAdmin && !isIncognito && rawDiary !== null && <pre className="res-inline">{rawDiary}</pre>}
+      {ctx.capabilities.isAdmin && rawDiary !== null && <pre className="res-inline">{rawDiary}</pre>}
 
       {confirm === 'trigger' && (
         <div className="confirm-strip">
@@ -555,11 +544,9 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="dream-empty">正在读取梦境档案…</div>
       ) : !dream || !overview ? (
         <div className="dream-empty">
-          <h3>{isIncognito ? '无痕模式' : err ? '读取失败' : '暂无梦境详情'}</h3>
+          <h3>{err ? '读取失败' : '暂无梦境详情'}</h3>
           <p>
-            {isIncognito
-              ? '无痕模式下不读取梦境与个人日记。'
-              : err ? '请检查连接后刷新。' : '可选择待审批次或查询运行编号。'}
+              {err ? '请检查连接后刷新。' : '可选择待审批次或查询运行编号。'}
           </p>
         </div>
       ) : (
@@ -734,7 +721,7 @@ export function DreamRoom({ ctx }: { ctx: VitaCtx }) {
                 </div>
                 <span className="human-only-badge">仅供你阅读</span>
               </header>
-              {ctx.capabilities.isAdmin && !isIncognito && dream.narrative_diary ? (
+              {ctx.capabilities.isAdmin && dream.narrative_diary ? (
                 <DiaryBlocks text={dream.narrative_diary} />
               ) : (
                 <p className="small">{ctx.capabilities.isAdmin ? '本次做梦未生成叙事日记。' : '仅管理员可阅读日记，审核提案无需日记。'}</p>

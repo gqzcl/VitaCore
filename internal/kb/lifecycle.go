@@ -15,9 +15,6 @@ import (
 )
 
 func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput) (core.KBDeleteRecordResult, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBDeleteRecordResult{}, ErrIncognitoBlocked
-	}
 	if in.HardDelete {
 		if err := requireHumanAdmin(in.TrustTier); err != nil {
 			return core.KBDeleteRecordResult{}, err
@@ -79,9 +76,6 @@ func (s *Service) DeleteRecord(ctx context.Context, in core.KBDeleteRecordInput)
 }
 
 func (s *Service) RestoreRecord(ctx context.Context, in core.KBRestoreRecordInput) (core.KBRecord, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBRecord{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBRecord{}, errDBUnavailable
 	}

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,12 +171,11 @@ func TestToolsEndToEnd(t *testing.T) {
 			checkToolList(t, ctx, session, tier == core.TrustUserExplicit, endpoint == "/mcp")
 
 			recall := callTool[core.RecallPacket](t, ctx, session, "recall_memory", map[string]any{
-				"query": "项目", "scopes": []string{"work"}, "mode": "work_engineering",
-				"has_work_tools": true, "budget_tokens": 256, "include_graveyard": true,
+				"query": "项目", "scopes": []string{"work"},
+				"budget_tokens": 256, "include_graveyard": true,
 			})
 			wantRecall := core.RecallRequest{
-				TenantID: deps.Config.TenantID, QueryText: "项目", AllowedScopes: []string{"work"},
-				ActiveMode: core.ModeWorkEngineering, HasWorkTools: true, BudgetTokens: 256, IncludeGraveyard: true,
+				TenantID: deps.Config.TenantID, QueryText: "项目", AllowedScopes: []string{"work"}, BudgetTokens: 256, IncludeGraveyard: true,
 				AccessTrack: "mcp", IncludeArchives: deps.KnowledgeBase != nil,
 			}
 			in := received(t, memory.recalls)
@@ -257,7 +255,7 @@ func TestToolsEndToEnd(t *testing.T) {
 			}, "read-only")
 			expectToolError(t, ctx, session, "update_memory", map[string]any{
 				"memory_id": "episode-1", "new_content": "secret", "mode": "incognito",
-			}, "incognito")
+			}, "mode")
 			if len(memory.updates) != 0 {
 				t.Fatal("blocked update_memory request reached the memory service")
 			}
@@ -273,9 +271,8 @@ func TestToolsEndToEnd(t *testing.T) {
 			}
 
 			personaContext := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"include_memory": false}).Persona
-			if mode := received(t, persona.modes); !personaContext.ReadOnlyL0 ||
-				personaContext.ActiveMode != core.ModeCasualChat || mode != core.ModeCasualChat {
-				t.Errorf("persona mode = %q, result = %+v", mode, personaContext)
+			if !received(t, persona.calls) || !personaContext.ReadOnlyL0 {
+				t.Errorf("unexpected persona result = %+v", personaContext)
 			}
 			if endpoint == "in-memory" {
 				checkExtendedTools(t, ctx, session, deps, memory, governance, dream, spoofed)
@@ -294,8 +291,8 @@ func TestToolsEndToEnd(t *testing.T) {
 			if got := received(t, explorer.reads); got.Path != "/INDEX.md" || got.StartLine != 2 || got.Limit != 5 || readRes.Read == nil {
 				t.Errorf("memory_fs read mismatch: req=%+v res=%+v", got, readRes)
 			}
-			grepRes := callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "grep", "pattern": "pg18", "has_work_tools": true})
-			if got := received(t, explorer.greps); got.Pattern != "pg18" || !got.HasWorkTools || grepRes.Grep == nil {
+			grepRes := callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "grep", "pattern": "pg18"})
+			if got := received(t, explorer.greps); got.Pattern != "pg18" || grepRes.Grep == nil {
 				t.Errorf("memory_fs grep mismatch: req=%+v res=%+v", got, grepRes)
 			}
 			checkResources(t, ctx, session, tier == core.TrustUserExplicit, deps.Config.TenantID, persona, governance, dream, kbMock)
@@ -303,9 +300,8 @@ func TestToolsEndToEnd(t *testing.T) {
 	}
 }
 
-func TestForcedWorkModeResourcesAndTools(t *testing.T) {
+func TestSharedResourcesAndHumanDiary(t *testing.T) {
 	deps, memory, _ := testDependencies(core.TrustAssistantDerived)
-	deps.Config.ForceWorkMode = true
 	governance, dream := addPhase23Services(&deps)
 	ctx, session := connectStatelessMCP(t, deps)
 	scopes := []string{"general", "personal_life", "knowledge", "work", "project"}
@@ -336,102 +332,6 @@ func TestForcedWorkModeResourcesAndTools(t *testing.T) {
 	}
 	if len(memory.graveyardSearches) != 0 || len(governance.graveyards) != 0 {
 		t.Fatal("diary-only request reached a graveyard service")
-	}
-}
-
-func TestForcedWorkModeKBWrites(t *testing.T) {
-	deps, _, _ := testDependencies(core.TrustAssistantDerived)
-	deps.Config.ForceWorkMode = true
-	kb := newTestKB()
-	deps.KnowledgeBase = kb
-	ctx, session := connectStatelessMCP(t, deps)
-	const code = "TECH-0001"
-	for _, tc := range []struct {
-		tool string
-		args map[string]any
-		work func() bool
-	}{
-		{"kb_create_record", map[string]any{"category_slug": "tech", "title": "Notes", "body_markdown": "Test archive"}, func() bool { return received(t, kb.creates).HasWorkTools }},
-		{"kb_update_record", map[string]any{"record_code": code, "title": "New title"}, func() bool { return received(t, kb.updates).HasWorkTools }},
-		{"kb_append_entry", map[string]any{"record_code": code, "entry_text": "Test note"}, func() bool { return received(t, kb.appends).HasWorkTools }},
-		{"kb_rollback_record", map[string]any{"record_code": code, "target_version": 1}, func() bool { return received(t, kb.rollbacks).HasWorkTools }},
-		{"kb_manage_links", map[string]any{"action": "add", "src_code": code, "dst_code": "TECH-0002"}, func() bool { return received(t, kb.links).HasWorkTools }},
-		{"kb_delete_record", map[string]any{"record_code": code}, func() bool { return received(t, kb.deletes).HasWorkTools }},
-		{"kb_restore_record", map[string]any{"record_code": code}, func() bool { return received(t, kb.restores).HasWorkTools }},
-	} {
-		callTool[json.RawMessage](t, ctx, session, tc.tool, tc.args)
-		if !tc.work() {
-			t.Errorf("%s did not forward forced work mode", tc.tool)
-		}
-	}
-}
-
-func TestDefaultWorkMode(t *testing.T) {
-	deps, memory, persona := testDependencies(core.TrustAssistantDerived)
-	deps.Config.DefaultMode = " work_engineering "
-	governance, _ := addPhase23Services(&deps)
-	kb := newTestKB()
-	deps.KnowledgeBase = kb
-	ctx, session := connectStatelessMCP(t, deps)
-	scopes := []string{"personal_life", "work"}
-
-	for _, tc := range []struct {
-		name string
-		args map[string]any
-		mode core.PersonaMode
-	}{
-		{"omitted", map[string]any{"query": "project", "scopes": scopes}, core.ModeWorkEngineering},
-		{"casual override", map[string]any{"query": "project", "scopes": scopes, "mode": "casual_chat"}, core.ModeCasualChat},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			callTool[core.RecallPacket](t, ctx, session, "recall_memory", tc.args)
-			req := received(t, memory.recalls)
-			allowed := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
-			if req.ActiveMode != tc.mode || !req.HasWorkTools || !slices.Equal(allowed, scopes) {
-				t.Fatalf("recall mode=%q, hasWorkTools=%t, effective scopes=%v", req.ActiveMode, req.HasWorkTools, allowed)
-			}
-		})
-	}
-
-	bootstrap := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"scopes": scopes})
-	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
-	if !slices.Equal(bootstrap.ActiveScopes, scopes) {
-		t.Errorf("bootstrap active scopes = %v", bootstrap.ActiveScopes)
-	}
-	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
-		TenantID: deps.Config.TenantID, AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
-	})
-	if bootstrap.Persona.ActiveMode != core.ModeWorkEngineering {
-		t.Errorf("persona active mode = %s", bootstrap.Persona.ActiveMode)
-	}
-
-	resourceScopes := core.ResolveEffectiveScopes(nil, core.ModeWorkEngineering, true)
-	readResource(t, ctx, session, mentalModelResourcePrefix+"project", "text/markdown")
-	checkForwarded(t, governance.models, mentalModelRequest{Tenant: deps.Config.TenantID, Scopes: resourceScopes, Slug: "project"})
-	readResource(t, ctx, session, activeGraveyardResourceURI, "application/json")
-	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: resourceScopes})
-	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: latestDiaryResourceURI}); err == nil ||
-		!strings.Contains(err.Error(), "administrator authorization required") {
-		t.Errorf("dream diary resource returned %v", err)
-	}
-	callTool[core.DreamInspectResult](t, ctx, session, "dream_inspect", nil)
-	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"scopes": []string{"personal_life"}})
-	checkForwarded(t, governance.graveyards, graveyardRequest{Tenant: deps.Config.TenantID, Scopes: []string{"personal_life"}})
-
-	callTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{"query": "dossier"})
-	if req := received(t, kb.searches); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
-		t.Errorf("KB search did not forward default work mode: %+v", req)
-	}
-	callTool[core.KBRecordWriteResult](t, ctx, session, "kb_create_record", map[string]any{
-		"category_slug": "tech", "title": "Dossier", "body_markdown": "Project notes",
-	})
-	if req := received(t, kb.creates); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
-		t.Errorf("KB create did not forward default work mode: %+v", req)
-	}
-	explorer := deps.Explorer.(*testExplorer)
-	callTool[memoryFSResult](t, ctx, session, "memory_fs", map[string]any{"op": "grep", "pattern": "dossier"})
-	if req := received(t, explorer.greps); req.ActiveMode != core.ModeWorkEngineering || !req.HasWorkTools {
-		t.Errorf("memory_fs grep did not forward default work mode: %+v", req)
 	}
 }
 
@@ -507,19 +407,11 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	t.Helper()
 	want := map[string][]string{}
-	modeFields := map[string]bool{}
 	switch tool.Name {
 	case "code_graph":
 		want["op"] = []string{"status", "resolve", "search", "explore", "callers", "callees", "impact"}
 	case "memory_fs":
-		modeFields["mode"] = true
 		want["op"] = []string{"ls", "read", "grep"}
-	case "memory_timeline", "recall_memory", "bootstrap_session", "memory_briefing",
-		"query_graph", "reflect_synthesis", "update_memory", "kb_search", "kb_get_record", "kb_record_history":
-		modeFields["mode"] = true
-	case "kb_link_graph", "kb_list_proposals", "kb_export_bundle":
-		modeFields["mode"] = true
-		modeFields["active_mode"] = true
 	case "record_insight":
 		want["kind"] = []string{"memory", "fact", "event", "lesson", "impression"}
 		want["mention_policy"] = []string{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}
@@ -565,9 +457,6 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 		want["status"] = []string{"draft", "active", "archived", "deprecated"}
 		want["sort_by"] = []string{"relevance", "updated_desc", "created_desc", "code_asc"}
 	}
-	if len(want) == 0 && len(modeFields) == 0 {
-		return
-	}
 	data, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		t.Fatal(err)
@@ -581,10 +470,9 @@ func checkToolEnums(t *testing.T, tool *mcp.Tool) {
 	if err := json.Unmarshal(data, &schema); err != nil {
 		t.Fatal(err)
 	}
-	for name := range modeFields {
-		property := schema.Properties[name]
-		if len(property.Enum) != 0 || property.Description == "" {
-			t.Errorf("%s.%s schema = %+v, want freeform optional mode (no enum) and description", tool.Name, name, property)
+	for _, name := range []string{"mode", "active_mode", "has_work_tools"} {
+		if _, ok := schema.Properties[name]; ok {
+			t.Errorf("%s still accepts %s", tool.Name, name)
 		}
 	}
 	for name, values := range want {
@@ -660,14 +548,14 @@ func TestBootstrapIsOnlyPersonaTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkForwarded(t, persona.modes, core.ModeCasualChat)
+	checkForwarded(t, persona.calls, true)
 	text := modelText(t, "bootstrap_session", result)
-	if !strings.Contains(text, "人格正文 casual_chat") ||
+	if !strings.Contains(text, "人格正文") ||
 		strings.Contains(text, "记忆简报") || strings.Contains(text, "档案索引") {
 		t.Errorf("unexpected persona-only output: %s", text)
 	}
 	data := result.StructuredContent.(map[string]any)
-	if data["compiled_shell"] != "人格正文 casual_chat" {
+	if data["compiled_shell"] != "人格正文" {
 		t.Fatal("structured result did not carry the same focused persona text")
 	}
 	if len(governance.briefings) != 0 || len(kb.taxonomies) != 0 {
@@ -737,7 +625,7 @@ func testDependencies(tier core.TrustTier) (Dependencies, *testMemory, *testPers
 		updates: make(chan core.MemoryUpdateInput, 8),
 		forgets: make(chan core.ForgetRequest, 8), graveyardSearches: make(chan graveyardRequest, 8),
 	}
-	persona := &testPersona{modes: make(chan core.PersonaMode, 8)}
+	persona := &testPersona{calls: make(chan bool, 8)}
 	explorer := &testExplorer{
 		lists: make(chan core.VFSListRequest, 8),
 		reads: make(chan core.VFSReadRequest, 8),
@@ -768,7 +656,7 @@ func (e *testExplorer) List(_ context.Context, req core.VFSListRequest) (core.VF
 	}
 	return core.VFSListResult{
 		Path:         p,
-		ActiveScopes: core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools),
+		ActiveScopes: core.ResolveEffectiveScopes(req.AllowedScopes),
 		Entries: []core.VFSEntry{
 			{Path: "/INDEX.md", Name: "INDEX.md", Kind: "file", Summary: "Index"},
 			{Path: "/kb", Name: "kb", Kind: "dir", ItemCount: 1, Summary: "KB"},
@@ -792,7 +680,7 @@ func (e *testExplorer) Grep(_ context.Context, req core.VFSGrepRequest) (core.VF
 	return core.VFSGrepResult{
 		Path:         "/",
 		Pattern:      req.Pattern,
-		ActiveScopes: core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools),
+		ActiveScopes: core.ResolveEffectiveScopes(req.AllowedScopes),
 		Matches:      []core.VFSGrepMatch{{Path: "/kb/tech/TECH-0001.md", Kind: "kb", ScopeDomain: "work", Snippet: "pg18 match", LineHint: 1}},
 		TotalMatches: 1,
 	}, nil
@@ -829,26 +717,14 @@ func (m *testMemory) Forget(_ context.Context, in core.ForgetRequest) (core.Forg
 
 type testPersona struct {
 	core.PersonaInspector
-	modes chan core.PersonaMode
+	calls chan bool
 }
 
-func (p *testPersona) GetPersonaContext(_ context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
-	p.modes <- mode
-	return core.PersonaContext{
-		ActiveMode: mode, DisplayName: "Test persona", StaticShell: "Static shell for " + string(mode),
-		ModelText: "人格正文 " + string(mode), CompactModelText: "简要人格 " + string(mode),
+func (p *testPersona) GetPersonaContext(_ context.Context) (core.PersonaContext, error) {
+	p.calls <- true
+	return core.PersonaContext{DisplayName: "Test persona", StaticShell: "Static shell",
+		ModelText: "人格正文", CompactModelText: "简要人格",
 	}, nil
-}
-
-type policyTestPersona struct {
-	*testPersona
-	def       core.PersonaMode
-	isolation map[core.PersonaMode]string
-}
-
-func (p *policyTestPersona) ResolveDefaultMode() core.PersonaMode { return p.def }
-func (p *policyTestPersona) ModeIsolation(mode core.PersonaMode) string {
-	return p.isolation[mode]
 }
 
 func TestAllToolsHaveRichDocs(t *testing.T) {
@@ -866,52 +742,6 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 			tool.FunctionSummaryZH == "" || tool.WhenToUseZH == "" || tool.ParamsSummaryZH == "" {
 			t.Errorf("tool %q has incomplete Chinese doc meta: %+v", tool.Name, tool)
 		}
-	}
-}
-
-func TestServerModeBindingAndCustomIsolation(t *testing.T) {
-	deps, mem, basePersona := testDependencies(core.TrustAssistantDerived)
-	deps.Persona = &policyTestPersona{
-		testPersona: basePersona,
-		def:         "assistant",
-		isolation: map[core.PersonaMode]string{
-			"assistant": "full",
-			"focus":     "work_isolated",
-			"vault":     "incognito",
-		},
-	}
-	srv := NewServer(deps)
-
-	// 1. Default mode from persona policy ("assistant") when model passes no mode.
-	ctx := t.Context()
-	if _, _, err := srv.recallMemory(ctx, nil, recallInput{Query: "deploy"}); err != nil {
-		t.Fatal(err)
-	}
-	req := <-mem.recalls
-	if req.ActiveMode != "assistant" || req.HasWorkTools {
-		t.Fatalf("default recall req = %+v, want mode assistant & HasWorkTools=false", req)
-	}
-
-	// 2. Server runtime default switched to "focus" -> work_isolated applies automatically.
-	if err := srv.SetRuntimeDefaultMode(ctx, "focus"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := srv.recallMemory(ctx, nil, recallInput{Query: "deploy"}); err != nil {
-		t.Fatal(err)
-	}
-	req = <-mem.recalls
-	if req.ActiveMode != "focus" || !req.HasWorkTools {
-		t.Fatalf("runtime-mode focus recall = %+v, want ActiveMode=focus & HasWorkTools=true", req)
-	}
-
-	// 3. Client connection binding via query/header ("vault") overrides server default & maps to incognito.
-	boundCtx := context.WithValue(ctx, clientModeContextKey{}, core.PersonaMode("vault"))
-	if _, _, err := srv.recallMemory(boundCtx, nil, recallInput{Query: "secret"}); err != nil {
-		t.Fatal(err)
-	}
-	req = <-mem.recalls
-	if req.ActiveMode != core.ModeIncognito {
-		t.Fatalf("bound vault recall = %+v, want ActiveMode=incognito", req)
 	}
 }
 
@@ -941,8 +771,6 @@ func TestCleanMarkdownFormatting(t *testing.T) {
 	bootText := formatBootstrapText(core.BootstrapSessionResult{
 		Persona: core.PersonaContext{
 			DisplayName: "薇塔",
-			ActiveMode:  core.ModeCasualChat,
-			ModeLabel:   "日常闲聊",
 		},
 		CompiledShell: "## L0 人格\n你好。",
 	}, true, []core.KBCategory{
@@ -961,7 +789,6 @@ func TestCleanMarkdownFormatting(t *testing.T) {
 			DisplayName:      "薇塔",
 			PlayfulShortName: "小薇",
 			PlayfulAllowed:   true,
-			ActiveMode:       core.ModeCasualChat,
 			StyleDirective:   "轻盈游走",
 		},
 	}, true, []core.KBCategory{{Slug: "empty", Name: "空分类", CodePrefix: "EMP", RecordCount: 0}})

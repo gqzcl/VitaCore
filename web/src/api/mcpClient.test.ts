@@ -105,7 +105,6 @@ describe('VitaCoreMcpClient', () => {
     const res = await client.callTool<RecallPacket>('recall_memory', {
       query: 'pg18',
       scopes: ['work'],
-      mode: 'work_engineering',
     });
 
     expect(res.result.pinned_mental_models).toEqual(['pg18-architecture']);
@@ -347,8 +346,7 @@ describe('VitaCoreMcpClient', () => {
     client.setApiKey('admin-key-xyz');
     await client.getPersonaRepo();
     await client.getPersonaOverview();
-    await client.getRuntimeMode();
-    await client.setRuntimeMode('work_engineering');
+    await client.getRuntimeStatus();
     const extraction = { enabled: true, base_url: 'https://example.org/v1', model: 'test', api_key: 'sample' };
     await client.getExtraction();
     await client.testExtraction(extraction);
@@ -359,8 +357,7 @@ describe('VitaCoreMcpClient', () => {
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'GET /admin/api/persona',
       'GET /admin/api/persona/overview',
-      'GET /admin/api/runtime-mode',
-      'PUT /admin/api/runtime-mode',
+      'GET /admin/api/runtime-status',
       'GET /admin/api/extraction',
       'PUT /admin/api/extraction/test',
       'PUT /admin/api/extraction',
@@ -543,7 +540,6 @@ describe('VitaCoreMcpClient', () => {
     });
     client.setApiKey('admin-key-tl');
     await client.getAdminTimeline({
-      mode: 'casual_chat',
       q: '蓝月',
       kind: 'event',
       order: 'desc',
@@ -554,7 +550,7 @@ describe('VitaCoreMcpClient', () => {
     expect(seen).toHaveLength(1);
     const parsed = new URL(seen[0], 'http://127.0.0.1:8080');
     expect(parsed.pathname).toBe('/admin/api/timeline');
-    expect(parsed.searchParams.get('mode')).toBe('casual_chat');
+    expect(parsed.searchParams.get('mode')).toBeNull();
     expect(parsed.searchParams.get('q')).toBe('蓝月');
     expect(parsed.searchParams.get('kind')).toBe('event');
     expect(parsed.searchParams.get('order')).toBe('desc');

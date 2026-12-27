@@ -27,10 +27,10 @@ const (
 )
 
 func (s *Server) registerResources() {
-	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
+	s.mcpServer.AddResource(&mcp.Resource{
 		Name:        "L0 persona context",
-		Description: "Read-only compiled L0 persona context for the specified mode.",
-		URITemplate: personaResourcePrefix + "{mode}",
+		Description: "Read-only compiled L0 persona context for the current persona.",
+		URI:         personaResourcePrefix + "current",
 		MIMEType:    "application/json",
 	}, s.personaResource)
 	s.mcpServer.AddResourceTemplate(&mcp.ResourceTemplate{
@@ -58,7 +58,7 @@ func (s *Server) registerResources() {
 	}, s.vfsResource)
 	s.mcpServer.AddResource(&mcp.Resource{
 		Name:        "Latest dream diary",
-		Description: "Latest offline dream narrative diary (administrator/human review only; disabled in incognito).",
+		Description: "Latest offline dream narrative diary (administrator/human review only).",
 		URI:         latestDiaryResourceURI,
 		MIMEType:    "text/markdown",
 		Annotations: &mcp.Annotations{Audience: []mcp.Role{"user"}},
@@ -77,24 +77,24 @@ func (s *Server) registerResources() {
 	}, s.kbCategoriesResource)
 }
 
-func (s *Server) readPersonaContext(ctx context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
-	return s.readModelPersona(ctx, mode, "")
+func (s *Server) readPersonaContext(ctx context.Context) (core.PersonaContext, error) {
+	return s.readModelPersona(ctx, "")
 }
 
 type modelPersonaInspector interface {
-	GetPersonaContextForModel(context.Context, core.PersonaMode, string) (core.PersonaContext, error)
+	GetPersonaContextForModel(context.Context, string) (core.PersonaContext, error)
 }
 
-func (s *Server) readModelPersona(ctx context.Context, mode core.PersonaMode, modelID string) (core.PersonaContext, error) {
+func (s *Server) readModelPersona(ctx context.Context, modelID string) (core.PersonaContext, error) {
 	if s.deps.Persona == nil {
 		return core.PersonaContext{}, errors.New("persona service is unavailable")
 	}
 	var result core.PersonaContext
 	var err error
 	if inspector, ok := s.deps.Persona.(modelPersonaInspector); ok && modelID != "" {
-		result, err = inspector.GetPersonaContextForModel(ctx, mode, modelID)
+		result, err = inspector.GetPersonaContextForModel(ctx, modelID)
 	} else {
-		result, err = s.deps.Persona.GetPersonaContext(ctx, mode)
+		result, err = s.deps.Persona.GetPersonaContext(ctx)
 	}
 	if err != nil {
 		return result, err
@@ -104,12 +104,7 @@ func (s *Server) readModelPersona(ctx context.Context, mode core.PersonaMode, mo
 }
 
 func (s *Server) personaResource(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	uri := req.Params.URI
-	mode, err := url.PathUnescape(strings.TrimPrefix(uri, personaResourcePrefix))
-	if err != nil || mode == "" {
-		return nil, mcp.ResourceNotFoundError(uri)
-	}
-	result, err := s.readPersonaContext(ctx, core.PersonaMode(mode))
+	result, err := s.readPersonaContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -125,8 +120,7 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 	if err != nil || slug == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	mode := s.resolveMode(ctx, "")
-	scopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	scopes := core.ResolveEffectiveScopes(nil)
 	if len(scopes) == 0 {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
@@ -144,9 +138,6 @@ func (s *Server) mentalModelResource(ctx context.Context, req *mcp.ReadResourceR
 }
 
 func (s *Server) latestDiaryResource(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	if s.incognito(ctx) {
-		return nil, errors.New("dream diary is disabled in incognito")
-	}
 	if s.deps.Dream == nil {
 		return nil, errDreamUnavailable
 	}
@@ -164,8 +155,7 @@ func (s *Server) activeGraveyardResource(ctx context.Context, _ *mcp.ReadResourc
 	if s.deps.Governance == nil {
 		return nil, errGovernanceUnavailable
 	}
-	mode := s.resolveMode(ctx, "")
-	scopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	scopes := core.ResolveEffectiveScopes(nil)
 	if len(scopes) == 0 {
 		return jsonResource([]core.GraveyardEntry{})
 	}
@@ -183,10 +173,7 @@ func (s *Server) kbCategoriesResource(ctx context.Context, _ *mcp.ReadResourceRe
 	if s.deps.KnowledgeBase == nil {
 		return nil, errKBUnavailable
 	}
-	if s.incognito(ctx) {
-		return nil, errors.New("archive categories disabled in incognito")
-	}
-	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, ""), 50, s.effectiveHasWorkTools(ctx, false))
+	res, err := s.deps.KnowledgeBase.ListTaxonomy(ctx, s.tenant(ctx, ""), 50)
 	if err != nil {
 		return nil, err
 	}
@@ -202,10 +189,8 @@ func (s *Server) kbRecordResource(ctx context.Context, req *mcp.ReadResourceRequ
 	if err != nil || strings.TrimSpace(code) == "" {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	mode := s.resolveMode(ctx, "")
 	detail, err := s.deps.KnowledgeBase.GetRecord(ctx, core.KBGetRecordRequest{
 		TenantID: s.tenant(ctx, ""), Ref: code, IncludeLinks: true,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, false, mode),
 	})
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
 		return nil, mcp.ResourceNotFoundError(uri)

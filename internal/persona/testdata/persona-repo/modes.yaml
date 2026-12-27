@@ -1,8 +1,5 @@
 schema_version: "1.0"
-hysteresis:
-  auto_switch_confidence_threshold: 0.78
-  consecutive_turns_required: 2
-  explicit_header_immediate: true
+default_mode: casual_chat
 
 modes:
   work_engineering:

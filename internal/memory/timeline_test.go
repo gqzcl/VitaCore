@@ -150,7 +150,7 @@ func TestCrossTagTimeline(t *testing.T) {
 			t.Fatal("link ignored explicit filter", one)
 		}
 	}
-	all := core.ResolveEffectiveScopes(nil, core.ModeWorkEngineering, true)
+	all := core.ResolveEffectiveScopes(nil)
 	if err := svc.LinkMemory(ctx, all, link); err != nil {
 		t.Fatal(err)
 	}

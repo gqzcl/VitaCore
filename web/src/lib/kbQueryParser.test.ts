@@ -29,11 +29,11 @@ describe('parseKBQuery', () => {
     });
   });
 
-  it('supports persona mode independently of search mode', () => {
-    expect(parseKBQuery('mode:work_analysis mode:semantic').filters).toEqual({
-      mode: 'work_analysis', search_mode: 'semantic',
+  it('only accepts search modes', () => {
+    expect(parseKBQuery('mode:semantic').filters).toEqual({
+      search_mode: 'semantic',
     });
-    expect(parseKBQuery('mode:incognito').filters.mode).toBe('incognito');
+    expect(parseKBQuery('mode:incognito').filters).toEqual({});
     expect(parseKBQuery('mode:exact_code').filters.search_mode).toBe('exact_code');
   });
 

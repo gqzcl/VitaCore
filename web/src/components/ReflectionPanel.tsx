@@ -27,7 +27,7 @@ export function ReflectionPanel({ ctx }: { ctx: VitaCtx }) {
     try {
       const options = searchOptions(fields);
       setBusy(true);
-      const response = await ctx.source.reflect(topic.trim(), ctx.mode, { ...options, read_only: !stage });
+      const response = await ctx.source.reflect(topic.trim(), { ...options, read_only: !stage });
       setResult(response);
       setRequestedStage(stage);
       if (response.staged_proposal_id) ctx.reloadCore();
@@ -94,7 +94,7 @@ function ReflectionReport({ result, requestedStage, openPending }: {
     {result.staged_proposal_id ?
       <p>已暂存 <code>{result.staged_proposal_id}</code> <button type="button" className="stage-btn" onClick={openPending}>查看待审队列 →</button></p> :
       <p className="small">{requestedStage ? '未暂存：需要同一标签的事实与事件或跨会话观察，且没有分歧。' : '只读结果 · 未创建提案'}</p>}
-    {!sources.length && <p>{result.synthesized || '当前情境没有可引用的证据。'} 请检查情境标签、时间区间或缩短主题。</p>}
+    {!sources.length && <p>{result.synthesized || '当前范围没有可引用的证据。'} 请检查情境标签、时间区间或缩短主题。</p>}
     {!!result.conflicts?.length && <section className="evidence-section disputes"><h3>需要核对的分歧</h3>{links(result.conflicts)}</section>}
     <Observations items={result.observations} sources={sources} />
     {!!result.relations?.length && <section className="evidence-section">

@@ -3,21 +3,16 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vitacore/vitacore/internal/dream"
 )
 
 type claimInput struct {
-	HasWorkTools bool   `json:"has_work_tools,omitempty"`
-	TaskID       string `json:"task_id"`
+	TaskID string `json:"task_id"`
 }
 
 func (s *Server) taskEngine(ctx context.Context) (*dream.Engine, error) {
-	if s.incognito(ctx) {
-		return nil, errors.New("dream tasks disabled in incognito")
-	}
 	e, ok := s.deps.Dream.(*dream.Engine)
 	if !ok || e == nil || s.deps.Pool == nil {
 		return nil, errDreamUnavailable
@@ -51,7 +46,6 @@ func (s *Server) claimTask(ctx context.Context, _ *mcp.CallToolRequest, in claim
 
 type submitTaskInput struct {
 	dream.TaskResult
-	HasWorkTools bool `json:"has_work_tools,omitempty"`
 }
 
 func (s *Server) submitTask(ctx context.Context, _ *mcp.CallToolRequest, in submitTaskInput) (*mcp.CallToolResult, dream.TaskReceipt, error) {

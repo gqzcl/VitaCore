@@ -10,7 +10,7 @@ interface RoomEntry {
 }
 
 const ROOM_ENTRIES: RoomEntry[] = [
-  { id: 'core', n: '00', zh: '核', desc: 'L0–L3 四层记忆星图、情境切档与 200ms 熔断' },
+  { id: 'core', n: '00', zh: '核', desc: 'L0–L3 四层记忆星图、标签检索与 200ms 熔断' },
   { id: 'recall', n: '01', zh: '回忆', desc: 'Split-Prefix 拓扑、四路召回与遗忘实验台' },
   { id: 'time', n: '02', zh: '时间', desc: '双时态图谱、心智模型与记忆治理动作' },
   { id: 'dream', n: '03', zh: '梦', desc: 'Light → REM → Deep 做梦日记与 Diff 审阅' },

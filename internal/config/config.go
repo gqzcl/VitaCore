@@ -10,50 +10,49 @@ import (
 
 // Config holds runtime configuration loaded from environment variables (and optional .env fallback).
 type Config struct {
-	ConfigPath               string
-	CodexProjectRoot         string
-	PostgresDB               string
-	PostgresUser             string
-	PostgresPassword         string
-	PostgresPort             string
-	DatabaseURL              string
-	TenantID                 string
-	DefaultMode              string
-	StdioTrust               string
-	ListenAddr               string
-	AccessTeam               string
-	AccessAudience           string
-	AccessOrigin             string
-	OAuthIssuer              string
-	OAuthRedirects           string
-	MemoryAPIKey             string
-	AdminAPIKey              string
-	ForceWorkMode            bool
-	PersonaRepoDir           string
-	SkillsDir                string
-	SourceProject            string
-	CodeGraphDir             string
-	GraphOAuthClientID       string
-	GraphOAuthProject        string
-	MCPAuditPath             string
-	MCPAuditMaxSizeMB        int
-	MCPAuditMaxBackups       int
-	MCPAuditNoBackups        bool
-	LexicalBackend           string
-	EmbeddingProvider        string
-	EmbeddingBaseURL         string
-	EmbeddingModel           string
-	EmbeddingDim             int
-	EmbeddingAPIKey          string
-	ExtractionBaseURL        string
-	ExtractionModel          string
-	ExtractionAPIKey         string
-	DreamCron       string
-	DailyDreamTasks bool
+	ConfigPath         string
+	CodexProjectRoot   string
+	PostgresDB         string
+	PostgresUser       string
+	PostgresPassword   string
+	PostgresPort       string
+	DatabaseURL        string
+	TenantID           string
+	StdioTrust         string
+	ListenAddr         string
+	AccessTeam         string
+	AccessAudience     string
+	AccessOrigin       string
+	OAuthIssuer        string
+	OAuthRedirects     string
+	MemoryAPIKey       string
+	AdminAPIKey        string
+	GraphFullAccess    bool
+	PersonaRepoDir     string
+	SkillsDir          string
+	SourceProject      string
+	CodeGraphDir       string
+	GraphOAuthClientID string
+	GraphOAuthProject  string
+	MCPAuditPath       string
+	MCPAuditMaxSizeMB  int
+	MCPAuditMaxBackups int
+	MCPAuditNoBackups  bool
+	LexicalBackend     string
+	EmbeddingProvider  string
+	EmbeddingBaseURL   string
+	EmbeddingModel     string
+	EmbeddingDim       int
+	EmbeddingAPIKey    string
+	ExtractionBaseURL  string
+	ExtractionModel    string
+	ExtractionAPIKey   string
+	DreamCron          string
+	DailyDreamTasks    bool
 	PersonalDreamTasks bool
-	RecallTimeoutMS int
-	MinOutputTokens          int
-	AllowedOrigins           []string
+	RecallTimeoutMS    int
+	MinOutputTokens    int
+	AllowedOrigins     []string
 }
 
 // Load reads Config from environment variables, falling back to $PAVO_CONFIG, ./.env, or ~/.config/pavo/env.
@@ -108,7 +107,7 @@ func Load() Config {
 	if minOutTokens < 4096 {
 		minOutTokens = 4096
 	}
-	forceWorkMode := strings.EqualFold(get("PAVO_FORCE_WORK_MODE", "false"), "true")
+	graphFullAccess := strings.EqualFold(get("PAVO_GRAPH_FULL_ACCESS", "false"), "true")
 
 	personaDir := get("PAVO_PERSONA_REPO_DIR", "./persona-repo")
 	if envPersona, ok := os.LookupEnv("PAVO_PERSONA_REPO_DIR"); (!ok || strings.TrimSpace(envPersona) == "") &&
@@ -164,50 +163,49 @@ func Load() Config {
 	}
 
 	return Config{
-		ConfigPath:               configPath,
-		CodexProjectRoot:         get("PAVO_CODEX_PROJECT_ROOT", ""),
-		PostgresDB:               pgDB,
-		PostgresUser:             pgUser,
-		PostgresPassword:         pgPass,
-		PostgresPort:             pgPort,
-		DatabaseURL:              dbURL,
-		TenantID:                 get("PAVO_TENANT_ID", "default"),
-		DefaultMode:              strings.ToLower(strings.TrimSpace(get("PAVO_DEFAULT_MODE", ""))),
-		StdioTrust:               stdioTrust,
-		ListenAddr:               get("PAVO_LISTEN_ADDR", "127.0.0.1:8080"),
-		AccessTeam:               getOptional("PAVO_ACCESS_TEAM", ""),
-		AccessAudience:           getOptional("PAVO_ACCESS_AUDIENCE", ""),
-		AccessOrigin:             getOptional("PAVO_ACCESS_ORIGIN", ""),
-		OAuthIssuer:              strings.TrimSuffix(getOptional("PAVO_OAUTH_ISSUER", ""), "/"),
-		OAuthRedirects:           getOptional("PAVO_OAUTH_REDIRECT_URIS", ""),
-		MemoryAPIKey:             getOptional("PAVO_MEMORY_API_KEY", ""),
-		AdminAPIKey:              getOptional("PAVO_ADMIN_API_KEY", ""),
-		ForceWorkMode:            forceWorkMode,
-		PersonaRepoDir:           personaDir,
-		SkillsDir:                skillsDir,
-		SourceProject:            getOptional("PAVO_SOURCE_PROJECT", ""),
-		CodeGraphDir:             getOptional("PAVO_CODEGRAPH_DIR", ""),
-		GraphOAuthClientID:       getOptional("PAVO_CODEGRAPH_OAUTH_CLIENT_ID", ""),
-		GraphOAuthProject:        getOptional("PAVO_CODEGRAPH_OAUTH_PROJECT", ""),
-		MCPAuditPath:             mcpAuditPath,
-		MCPAuditMaxSizeMB:        mcpAuditMaxSizeMB,
-		MCPAuditMaxBackups:       mcpAuditMaxBackups,
-		MCPAuditNoBackups:        mcpAuditNoBackups,
-		LexicalBackend:           get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
-		EmbeddingProvider:        embeddingProvider,
-		EmbeddingBaseURL:         getOptional("PAVO_EMBEDDING_BASE_URL", embeddingBaseURL),
-		EmbeddingModel:           get("PAVO_EMBEDDING_MODEL", embeddingModel),
-		EmbeddingDim:             embedDim,
-		EmbeddingAPIKey:          getOptional("PAVO_EMBEDDING_API_KEY", ""),
-		ExtractionBaseURL:        get("PAVO_EXTRACTION_BASE_URL", ""),
-		ExtractionModel:          get("PAVO_EXTRACTION_MODEL", "deepseek-flash"),
-		ExtractionAPIKey:         getOptional("PAVO_EXTRACTION_API_KEY", ""),
-		DreamCron:       get("PAVO_DREAM_CRON", "0 3 * * *"),
+		ConfigPath:         configPath,
+		CodexProjectRoot:   get("PAVO_CODEX_PROJECT_ROOT", ""),
+		PostgresDB:         pgDB,
+		PostgresUser:       pgUser,
+		PostgresPassword:   pgPass,
+		PostgresPort:       pgPort,
+		DatabaseURL:        dbURL,
+		TenantID:           get("PAVO_TENANT_ID", "default"),
+		StdioTrust:         stdioTrust,
+		ListenAddr:         get("PAVO_LISTEN_ADDR", "127.0.0.1:8080"),
+		AccessTeam:         getOptional("PAVO_ACCESS_TEAM", ""),
+		AccessAudience:     getOptional("PAVO_ACCESS_AUDIENCE", ""),
+		AccessOrigin:       getOptional("PAVO_ACCESS_ORIGIN", ""),
+		OAuthIssuer:        strings.TrimSuffix(getOptional("PAVO_OAUTH_ISSUER", ""), "/"),
+		OAuthRedirects:     getOptional("PAVO_OAUTH_REDIRECT_URIS", ""),
+		MemoryAPIKey:       getOptional("PAVO_MEMORY_API_KEY", ""),
+		AdminAPIKey:        getOptional("PAVO_ADMIN_API_KEY", ""),
+		GraphFullAccess:    graphFullAccess,
+		PersonaRepoDir:     personaDir,
+		SkillsDir:          skillsDir,
+		SourceProject:      getOptional("PAVO_SOURCE_PROJECT", ""),
+		CodeGraphDir:       getOptional("PAVO_CODEGRAPH_DIR", ""),
+		GraphOAuthClientID: getOptional("PAVO_CODEGRAPH_OAUTH_CLIENT_ID", ""),
+		GraphOAuthProject:  getOptional("PAVO_CODEGRAPH_OAUTH_PROJECT", ""),
+		MCPAuditPath:       mcpAuditPath,
+		MCPAuditMaxSizeMB:  mcpAuditMaxSizeMB,
+		MCPAuditMaxBackups: mcpAuditMaxBackups,
+		MCPAuditNoBackups:  mcpAuditNoBackups,
+		LexicalBackend:     get("PAVO_LEXICAL_BACKEND", "fts_simple_trgm"),
+		EmbeddingProvider:  embeddingProvider,
+		EmbeddingBaseURL:   getOptional("PAVO_EMBEDDING_BASE_URL", embeddingBaseURL),
+		EmbeddingModel:     get("PAVO_EMBEDDING_MODEL", embeddingModel),
+		EmbeddingDim:       embedDim,
+		EmbeddingAPIKey:    getOptional("PAVO_EMBEDDING_API_KEY", ""),
+		ExtractionBaseURL:  get("PAVO_EXTRACTION_BASE_URL", ""),
+		ExtractionModel:    get("PAVO_EXTRACTION_MODEL", "deepseek-flash"),
+		ExtractionAPIKey:   getOptional("PAVO_EXTRACTION_API_KEY", ""),
+		DreamCron:          get("PAVO_DREAM_CRON", "0 3 * * *"),
 		PersonalDreamTasks: strings.EqualFold(get("PAVO_PERSONAL_DREAM_TASKS", "false"), "true"),
-		DailyDreamTasks: strings.EqualFold(get("PAVO_DAILY_DREAM_TASKS", "false"), "true"),
-		RecallTimeoutMS: recallMS,
-		MinOutputTokens:          minOutTokens,
-		AllowedOrigins:           origins,
+		DailyDreamTasks:    strings.EqualFold(get("PAVO_DAILY_DREAM_TASKS", "false"), "true"),
+		RecallTimeoutMS:    recallMS,
+		MinOutputTokens:    minOutTokens,
+		AllowedOrigins:     origins,
 	}
 }
 

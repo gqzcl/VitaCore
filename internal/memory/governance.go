@@ -28,7 +28,7 @@ func governanceLimit(limit, fallback int) int32 {
 
 func (s *Service) QueryGraph(ctx context.Context, req core.GraphQueryRequest) (core.GraphQueryResult, error) {
 	var result core.GraphQueryResult
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	query, _ := s.clean(req.QueryText)
 	query = strings.TrimSpace(query)
 	if len(scopes) == 0 || query == "" {
@@ -221,7 +221,7 @@ func exclusiveOverlaps(ctx context.Context, q *sqlcgen.Queries, tenant, scope st
 }
 
 func (s *Service) ListCandidateFacts(ctx context.Context, tenantID string, scopes []string, includeQuarantined bool, limit int) ([]core.CandidateFact, error) {
-	scopes = core.ResolveEffectiveScopes(scopes, "", false)
+	scopes = core.ResolveEffectiveScopes(scopes)
 	if len(scopes) == 0 {
 		return nil, nil
 	}
@@ -413,7 +413,7 @@ func mentalModelPage(row sqlcgen.MentalModel) core.MentalModelPage {
 }
 
 func (s *Service) GetMentalModel(ctx context.Context, tenantID string, scopes []string, slug string) (core.MentalModelPage, error) {
-	scopes = core.ResolveEffectiveScopes(scopes, "", false)
+	scopes = core.ResolveEffectiveScopes(scopes)
 	if len(scopes) == 0 {
 		return core.MentalModelPage{}, pgx.ErrNoRows
 	}
@@ -430,7 +430,7 @@ func (s *Service) GetMentalModel(ctx context.Context, tenantID string, scopes []
 }
 
 func (s *Service) ListActiveGraveyard(ctx context.Context, tenantID string, scopes []string, limit int) ([]core.GraveyardEntry, error) {
-	scopes = core.ResolveEffectiveScopes(scopes, "", false)
+	scopes = core.ResolveEffectiveScopes(scopes)
 	if len(scopes) == 0 {
 		return nil, nil
 	}
@@ -455,7 +455,7 @@ func (s *Service) ListActiveGraveyard(ctx context.Context, tenantID string, scop
 }
 
 func (s *Service) Briefing(ctx context.Context, req core.MemoryBriefingRequest) (core.MemoryBriefing, error) {
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	result := core.MemoryBriefing{TenantID: s.tenant(req.TenantID), ActiveScopes: scopes}
 	if len(scopes) == 0 {
 		return result, nil

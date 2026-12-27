@@ -30,17 +30,6 @@ func TestParseStdioTrust(t *testing.T) {
 	}
 }
 
-func TestValidateStdioMode(t *testing.T) {
-	for _, mode := range []string{"", "work_engineering", "work_analysis", "casual_chat", "incognito"} {
-		if err := validateStdioMode(mode); err != nil {
-			t.Errorf("validateStdioMode(%q) returned %v", mode, err)
-		}
-	}
-	if err := validateStdioMode("work_custom"); err == nil {
-		t.Error("validateStdioMode accepted an invalid mode")
-	}
-}
-
 func TestDoctorJSONWithUnreachablePostgres(t *testing.T) {
 	repo := t.TempDir()
 	for _, name := range []string{"persona.ir.yaml", "modes.yaml", "immutable_rules.yaml"} {
@@ -53,8 +42,6 @@ func TestDoctorJSONWithUnreachablePostgres(t *testing.T) {
 		PersonaRepoDir: repo,
 		DatabaseURL:    "user=pavo password=doctor-test-password dbname=vitacore host=" + repo,
 		TenantID:       "doctor-test",
-		DefaultMode:    "work_engineering",
-		ForceWorkMode:  true,
 		StdioTrust:     "agent",
 	}
 	for _, tc := range []struct {
@@ -106,7 +93,7 @@ func TestHookInstallClaude(t *testing.T) {
 	var output bytes.Buffer
 	cmd := newHookCmd()
 	cmd.SetOut(&output)
-	cmd.SetArgs([]string{"install", "--agent", "claude", "--dir", dir, "--mode", "work_engineering"})
+	cmd.SetArgs([]string{"install", "--agent", "claude", "--dir", dir})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +121,7 @@ func TestHookInstallClaude(t *testing.T) {
 	}
 	for _, want := range []string{
 		".claude/settings.local.json", "UserPromptSubmit", filepath.Join(dir, "pavo_recall.sh"),
-		"PAVO_URL=http://127.0.0.1:8080", "mcp-stdio --mode work_engineering --force-work-mode",
+		"PAVO_URL=http://127.0.0.1:8080", "mcp-stdio",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("missing %q from installer output:\n%s", want, output.String())

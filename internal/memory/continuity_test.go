@@ -26,7 +26,7 @@ func TestMemoryDBContinuity(t *testing.T) {
 	id := add("暂时的印象", "impression", "general", "proactive_ok", 3)
 	brief := func() core.MemoryBriefing {
 		t.Helper()
-		b, err := s.Briefing(ctx, core.MemoryBriefingRequest{HasWorkTools: true})
+		b, err := s.Briefing(ctx, core.MemoryBriefingRequest{})
 		if err != nil || b.Unavailable {
 			t.Fatal(b, err)
 		}
@@ -65,9 +65,6 @@ func TestMemoryDBContinuity(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM memory_episodes WHERE tenant_id=$1 AND summary_text='冷门归档线索' AND recall_count=0`, tenant).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
-	}
-	if b, err := s.Briefing(ctx, core.MemoryBriefingRequest{ActiveMode: core.ModeIncognito}); err != nil || len(b.Recent) != 0 {
-		t.Fatal(b, err)
 	}
 }
 

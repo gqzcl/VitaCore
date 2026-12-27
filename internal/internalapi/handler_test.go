@@ -119,7 +119,7 @@ func TestCORS(t *testing.T) {
 				for header, want := range map[string]string{
 					"Vary": "Origin", "Access-Control-Allow-Origin": tc.origins[0],
 					"Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Max-Age": "600",
-					"Access-Control-Allow-Headers": "Content-Type, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode",
+					"Access-Control-Allow-Headers": "Content-Type, Authorization, X-Memory-Api-Key, X-Admin-Api-Key",
 				} {
 					if got := w.Header().Get(header); got != want {
 						t.Errorf("%s %s = %q, want %q", endpoint, header, got, want)
@@ -250,14 +250,14 @@ func TestRecallScopeAndRendering(t *testing.T) {
 		},
 	)})
 	w := request(t, h, http.MethodPost, "/internal/recall", `{
-		"query":" database ","mode":"work_engineering","scopes":[" Work ","personal_life","diary","work"],
+		"query":" database ","scopes":[" Work ","personal_life","diary","work"],
 		"include_graveyard":true,"budget_tokens":987,"tenant_id":"request-tenant"
 	}`, nil)
 	out := decodeOK[recallResponse](t, w)
 	select {
 	case req := <-requests:
-		if !slices.Equal(req.AllowedScopes, []string{"work", "personal_life"}) || req.ActiveMode != core.ModeWorkEngineering ||
-			req.TenantID != "local-tenant" || req.QueryText != "database" || req.BudgetTokens != 987 || !req.IncludeGraveyard || req.HasWorkTools {
+		if !slices.Equal(req.AllowedScopes, []string{"work", "personal_life"}) ||
+			req.TenantID != "local-tenant" || req.QueryText != "database" || req.BudgetTokens != 987 || !req.IncludeGraveyard {
 			t.Errorf("unexpected retrieval input: %+v", req)
 		}
 	default:
@@ -317,10 +317,10 @@ func TestRenderEphemeralOptionalAttributesAndHint(t *testing.T) {
 	}
 }
 
-func TestRecallAdminTenantOverrideAndForceWorkMode(t *testing.T) {
+func TestRecallAdminTenantOverrideAndGraphFullAccess(t *testing.T) {
 	requests := make(chan core.RecallRequest, 2)
 	h := NewHandler(Dependencies{
-		Config: config.Config{TenantID: "local-tenant", MemoryAPIKey: "agent-key", AdminAPIKey: "admin-key", ForceWorkMode: true},
+		Config: config.Config{TenantID: "local-tenant", MemoryAPIKey: "agent-key", AdminAPIKey: "admin-key"},
 		Retriever: retrieveFunc(func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
 			requests <- req
 			return core.RecallPacket{}, nil
@@ -329,30 +329,18 @@ func TestRecallAdminTenantOverrideAndForceWorkMode(t *testing.T) {
 	for _, headers := range []http.Header{
 		{"X-Memory-Api-Key": {"agent-key"}}, {"X-Admin-Api-Key": {"admin-key"}},
 	} {
-		w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"work","mode":"work_engineering","tenant_id":"override","has_work_tools":false}`, headers)
+		w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"work","tenant_id":"override"}`, headers)
 		decodeOK[recallResponse](t, w)
 		req := <-requests
 		wantTenant := "local-tenant"
 		if headers.Get("X-Admin-Api-Key") != "" {
 			wantTenant = "override"
 		}
-		if req.TenantID != wantTenant || !req.HasWorkTools {
+		if req.TenantID != wantTenant {
 			t.Errorf("recall request = %+v, want tenant %q and forced work mode", req, wantTenant)
 		}
 	}
 
-	forced := make(chan core.RecallRequest, 1)
-	h2 := NewHandler(Dependencies{Config: config.Config{TenantID: "local-tenant"}, Retriever: retrieveFunc(
-		func(_ context.Context, req core.RecallRequest) (core.RecallPacket, error) {
-			forced <- req
-			return core.RecallPacket{}, nil
-		},
-	)})
-	w := request(t, h2, http.MethodPost, "/internal/recall", `{"query":"work","mode":"work_engineering","has_work_tools":false}`, http.Header{"X-Pavo-Force-Work-Mode": {"1"}})
-	decodeOK[recallResponse](t, w)
-	if req := <-forced; !req.HasWorkTools {
-		t.Errorf("force-work header was ignored: %+v", req)
-	}
 }
 
 func TestIngestSlotsFullReturnsUnavailable(t *testing.T) {
@@ -374,9 +362,7 @@ func TestRecallSkipsEmptyEffectiveScopes(t *testing.T) {
 		return core.RecallPacket{}, errors.New("unexpected retrieval")
 	})})
 	for _, body := range []string{
-		`{"query":"example","mode":"incognito","scopes":["work"]}`,
-		`{"query":"example","mode":"work_engineering","scopes":["diary"]}`,
-		`{"query":"example","mode":"casual_chat","has_work_tools":true,"scopes":["diary"]}`,
+		`{"query":"example","scopes":["diary"]}`,
 	} {
 		out := decodeOK[recallResponse](t, request(t, h, http.MethodPost, "/internal/recall", body, nil))
 		if out.Packet.Degraded || out.EphemeralText != "" || len(out.Packet.ExplicitFacts) != 0 {
@@ -466,14 +452,14 @@ func TestRecallCompactPersonaOnly(t *testing.T) {
 		}},
 	})
 	out := decodeOK[recallResponse](t, request(t, h, http.MethodPost, "/internal/recall", `{
-		"query":" ","include_compact_persona":true,"mode":"work_analysis"
+		"query":" ","include_compact_persona":true
 	}`, nil))
 	if out.CompactPersona != "compact anchor" || out.EphemeralText != "" || out.Packet.Degraded {
 		t.Errorf("unexpected compact-only recall: %+v", out)
 	}
 	select {
 	case req := <-exports:
-		if req.Target != "compact" || req.Format != "compact" || req.Mode != core.ModeWorkAnalysis || !req.IncludeMCPProtocol {
+		if req.Target != "compact" || req.Format != "compact" || !req.IncludeMCPProtocol {
 			t.Errorf("unexpected export request: %+v", req)
 		}
 	default:
@@ -635,7 +621,7 @@ func TestHookTimelineRequiresAllCurrentEvidence(t *testing.T) {
 			return packet, nil
 		},
 	)})
-	w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"进度","automatic":true,"budget_tokens":210,"scopes":["project"],"mode":"work_engineering","include_graveyard":true}`, nil)
+	w := request(t, h, http.MethodPost, "/internal/recall", `{"query":"进度","automatic":true,"budget_tokens":210,"scopes":["project"],"include_graveyard":true}`, nil)
 	out := decodeOK[recallResponse](t, w)
 	if out.EphemeralText != text || len(requests) != 1 {
 		t.Fatal("HTTP and CLI Hook output differ", out)

@@ -55,8 +55,6 @@ VitaCore 提供可选的**本机独立私有 JSONL 审计日志**（默认关闭
   "client_name": "codex",
   "client_version": "1.0.0",
   "tenant_id": "default",
-  "effective_mode": "work_engineering",
-  "force_work_mode": true,
   "entry_tool": "vitacore_read",
   "action": "memory_timeline",
   "grouped": true,
@@ -100,7 +98,7 @@ VitaCore 提供可选的**本机独立私有 JSONL 审计日志**（默认关闭
 为避免通过审计日志额外泄露个人数据或凭据，系统按以下规则强制执行静默与脱敏：
 
 1. **默认关闭**：未设置 `PAVO_MCP_AUDIT_PATH` 时不创建任何文件或目录。
-2. **隐身模式**。当连接或工具参数的有效策略、运行时默认模式或服务配置指定隐身时，跳过当次审计。工具参数改为普通模式也不能重新开启隐身连接的审计。
+2. 审计适用于所有会话，仍遵守独立的审计开关和脱敏规则。
 3. **显式 Opt-Out**：HTTP 请求携带 `X-Pavo-No-Audit: true`（或 `1` / `yes`）时，跳过当次审计写入。
 4. **鉴权头与密钥**
    - 不记录任何 HTTP 请求头原文。
@@ -124,7 +122,7 @@ VitaCore 提供可选的**本机独立私有 JSONL 审计日志**（默认关闭
 
 1. **仅覆盖 MCP `tools/call`**：不记录 `initialize`、`tools/list`、`resources/read`、`skills/list`、`skills/get`、`resources/directory/read`、`/internal/*`、`/admin/api/*` 以及 `pavo hook codex-capture` 的内部直调。
 2. **自由文本中的非模式化个人数据**：若在非 `personal_life` 域（如 `general` 或 `work`）中以自然语言写入未命中固定正则的姓名、住址或自由叙述，审计脱敏无法自动识别此类语义级 PII。
-3. **非协议级的口头“不记录”表达**：若用户在普通工具参数中用自然语言表达“不要记录”但仍发起了非 `incognito` 的工具调用，本次调用仍可能被审计（其中的密钥、PII 与 `personal_life` 域内容仍会按规则脱敏）；真正停录请切换至 `incognito` 模式、携带 `X-Pavo-No-Audit: true` 或关闭 `PAVO_MCP_AUDIT_PATH`。
+3. 审计设置独立于对话内容。口头表达不控制审计或自动采集。
 4. **单字段截断与二进制省略**。单个字符串超过 32 KiB 时按 UTF-8 边界截断并标记 `truncated: true`。图片和音频仅记录大小与类型。轮转以完整 JSON 行为单位，单条超大事件可能独占一份超过阈值的文件。
 5. **尾部丢失**。极端高并发或底层锁阻塞时，有界队列可能丢弃事件。若进程被强制终止，队列中尚未写入的记录可能丢失。
 6. **历史副本**。`memory_forget` 不会改写既有审计文件。若需清除历史副本，先停用日志，在本机单独清理对应的审计文件。

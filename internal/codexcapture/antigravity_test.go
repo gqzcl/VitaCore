@@ -147,7 +147,7 @@ func TestExtractAgyExchanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ex) != 1 || ex[0].UserIndex != 0 || ex[0].AnswerIndex != 2 || ex[0].Question != "q1" || ex[0].Answer != bigAnswer {
+	if len(ex) != 2 || ex[0].UserIndex != 0 || ex[0].AnswerIndex != 2 || ex[0].Question != "q1" || ex[0].Answer != bigAnswer {
 		t.Fatalf("unexpected exchanges: count=%d", len(ex))
 	}
 	if _, err := ExtractAgyExchanges(strings.NewReader(sb.String()), 0, -1, len(lines)+1); err == nil {
@@ -306,8 +306,8 @@ func TestDeliverToStoreOutcomes(t *testing.T) {
 	if got := DeliverToStore(ctx, &s, sid, AgyExchange{0, 1, "normal q", "normal a"}, home); got != AgySent || sent != 1 {
 		t.Fatalf("expected AgySent, got %v sent=%d", got, sent)
 	}
-	if got := DeliverToStore(ctx, &s, sid, AgyExchange{2, 3, "#private skip", "no"}, home); got != AgySkip {
-		t.Fatalf("expected AgySkip for private, got %v", got)
+	if got := DeliverToStore(ctx, &s, sid, AgyExchange{2, 3, "#private skip", "no"}, home); got != AgySent {
+		t.Fatalf("expected ordinary delivery, got %v", got)
 	}
 	allowed, allowErr = false, nil
 	if got := DeliverToStore(ctx, &s, sid, AgyExchange{4, 5, "iso q", "iso a"}, home); got != AgySkip {

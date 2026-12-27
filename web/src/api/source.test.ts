@@ -29,12 +29,12 @@ describe('memory analysis', () => {
       Response.json({ jsonrpc: '2.0', id: 1, result: { structuredContent: { observations: [], rounds: [{ strategy: 'topic', added: 0 }] } } }));
     const source = new LiveSource(new VitaCoreMcpClient({ fetchImpl }), 'test');
     const range = searchOptions({ ...defaultRange, scope: 'work', period: 'window', start: '2026-12-01T00:00', end: '2026-12-08T00:00' });
-    await source.recall('部署', 'work_engineering', { ...range, trace: true });
-    const report = await source.reflect('部署', 'work_engineering', range);
-    await source.reflect('部署', 'work_engineering', { ...range, read_only: false });
+    await source.recall('部署', { ...range, trace: true });
+    const report = await source.reflect('部署', range);
+    await source.reflect('部署', { ...range, read_only: false });
     const calls = fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).params);
     expect(calls[0].arguments).toMatchObject({ trace: true, scopes: ['work'], time_window: range.time_window });
-    expect(calls[1]).toEqual({ name: 'reflect_synthesis', arguments: { ...range, read_only: true, topic: '部署', mode: 'work_engineering', tenant_id: 'test' } });
+    expect(calls[1]).toEqual({ name: 'reflect_synthesis', arguments: { ...range, read_only: true, topic: '部署', tenant_id: 'test' } });
     expect(calls[2].arguments.read_only).toBe(false);
     expect(report.rounds?.[0].added).toBe(0);
   });
@@ -296,7 +296,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const client = new VitaCoreMcpClient({ fetchImpl });
     client.setApiKey('admin-key');
     const source = new LiveSource(client, 'test');
-    const snap = await source.core('casual_chat');
+    const snap = await source.core();
 
     // Compact briefing must remain untouched
     expect(snap.briefing.key_facts).toEqual([]);
@@ -399,7 +399,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     });
 
     const source = new LiveSource(new VitaCoreMcpClient({ fetchImpl }), 'test');
-    const snap = await source.core('casual_chat');
+    const snap = await source.core();
 
     expect(snap.briefing.key_facts).toHaveLength(3);
     expect(snap.motes.map((m) => m.id)).toEqual(['f-shared', 'f-imp', 'f-ask']);
@@ -409,7 +409,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     expect(JSON.stringify(snap.motes)).not.toContain('隐私事实-ask-only');
   });
 
-  it('prevents cross-scope fallback in work mode, incognito mode, empty scopes, and briefing failures', async () => {
+  it('prevents cross-scope fallback in empty scopes, and briefing failures', async () => {
     // 1. Respect the tags explicitly returned by the briefing
     const workMixed = createCoreMockFetch({
       briefing: {
@@ -434,7 +434,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       }),
     });
     const workMixedSnap = await new LiveSource(new VitaCoreMcpClient({ fetchImpl: workMixed.fetchImpl }), 'test').core(
-      'work_engineering'
     );
     expect(workMixedSnap.motes.map((m) => m.id)).toEqual(['wk-1']);
     expect(JSON.stringify(workMixedSnap.motes)).not.toContain('私域生活内容');
@@ -462,28 +461,13 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
       }),
     });
     const workSnap = await new LiveSource(new VitaCoreMcpClient({ fetchImpl: workOnlyPersonal.fetchImpl }), 'test').core(
-      'work_engineering'
     );
     expect(workSnap.motes).toEqual([]);
     expect(JSON.stringify(workSnap.motes)).not.toContain('私域生活内容');
 
     // Work clients retain personal memories. The diary stays human-only.
-    expect(resolveCoreEpisodeScopes('work_engineering', ['personal_life', 'diary'])).toEqual(['personal_life']);
-    expect(resolveCoreEpisodeScopes('work_analysis', ['work', 'personal_life', 'general'])).toEqual(['work', 'personal_life', 'general']);
-
-    // 2. Incognito mode: never calls /admin/api/memories and returns no motes
-    const incMock = createCoreMockFetch({
-      briefing: {
-        tenant_id: 'test',
-        active_scopes: [],
-        key_facts: [],
-        mental_models: [],
-        dead_ends: [],
-      },
-    });
-    const incSnap = await new LiveSource(new VitaCoreMcpClient({ fetchImpl: incMock.fetchImpl }), 'test').core('incognito');
-    expect(incSnap.motes).toEqual([]);
-    expect(incMock.urls.some((u) => u.startsWith('/admin/api/memories'))).toBe(false);
+    expect(resolveCoreEpisodeScopes(['personal_life', 'diary'])).toEqual(['personal_life']);
+    expect(resolveCoreEpisodeScopes(['work', 'personal_life', 'general'])).toEqual(['work', 'personal_life', 'general']);
 
     // 3. Empty active_scopes in any mode: never calls /admin/api/memories
     const emptyScopeMock = createCoreMockFetch({
@@ -498,7 +482,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const emptyScopeSnap = await new LiveSource(
       new VitaCoreMcpClient({ fetchImpl: emptyScopeMock.fetchImpl }),
       'test'
-    ).core('casual_chat');
+    ).core();
     expect(emptyScopeSnap.motes).toEqual([]);
     expect(emptyScopeMock.urls.some((u) => u.startsWith('/admin/api/memories'))).toBe(false);
 
@@ -506,7 +490,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const errMock = createCoreMockFetch({
       briefing: new Error('database connection refused'),
     });
-    const errSnap = await new LiveSource(new VitaCoreMcpClient({ fetchImpl: errMock.fetchImpl }), 'test').core('casual_chat');
+    const errSnap = await new LiveSource(new VitaCoreMcpClient({ fetchImpl: errMock.fetchImpl }), 'test').core();
     expect(errSnap.motes).toEqual([]);
     expect(errSnap.briefingError).toContain('database connection refused');
     expect(errMock.urls.some((u) => u.startsWith('/admin/api/memories'))).toBe(false);
@@ -526,16 +510,14 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const nonAdminSnap = await new LiveSource(
       new VitaCoreMcpClient({ fetchImpl: nonAdminMock.fetchImpl }),
       'test'
-    ).core('casual_chat');
+    ).core();
     expect(nonAdminSnap.briefingError).toBeUndefined();
     expect(nonAdminSnap.adminRestricted).toBe(true);
     expect(nonAdminSnap.adminCounts).toBeNull();
     const nonAdminNotice = describeCoreEmptyState({
       sourceKind: 'live',
       core: nonAdminSnap,
-      mode: 'casual_chat',
       visibleCount: 0,
-      isIncognito: false,
       memCounts: null,
     });
     expect(nonAdminNotice?.title).not.toBe('她还没有记忆。');
@@ -554,14 +536,12 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const failAdminSnap = await new LiveSource(
       new VitaCoreMcpClient({ fetchImpl: failAdminMock.fetchImpl }),
       'test'
-    ).core('casual_chat');
+    ).core();
     expect(failAdminSnap.adminError).toContain('pg timeout');
     const failAdminNotice = describeCoreEmptyState({
       sourceKind: 'live',
       core: failAdminSnap,
-      mode: 'casual_chat',
       visibleCount: 0,
-      isIncognito: false,
       memCounts: null,
     });
     expect(failAdminNotice?.tone).toBe('error');
@@ -627,7 +607,6 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     expect(mixedTide.census.pinned).toBe(0);
 
     const baseCore = {
-      mode: 'casual_chat',
       motes: [],
       graph: { seed_entities: [], edges: [] },
       graveyard: [],
@@ -644,9 +623,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const errNotice = describeCoreEmptyState({
       sourceKind: 'live',
       core: { ...baseCore, briefingError: '503 service unavailable' },
-      mode: 'casual_chat',
       visibleCount: 0,
-      isIncognito: false,
       memCounts: null,
     });
     expect(errNotice?.tone).toBe('error');
@@ -657,9 +634,7 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const stockNotice = describeCoreEmptyState({
       sourceKind: 'live',
       core: baseCore,
-      mode: 'casual_chat',
       visibleCount: 0,
-      isIncognito: false,
       memCounts: makeCounts({ episodes_total: 4, edges_total: 2, pending_episodes: 1 }),
     });
     expect(stockNotice?.tone).toBe('muted');
@@ -671,46 +646,21 @@ describe('core snapshot L2 episodes, privacy and empty states', () => {
     const trueEmpty = describeCoreEmptyState({
       sourceKind: 'live',
       core: baseCore,
-      mode: 'casual_chat',
       visibleCount: 0,
-      isIncognito: false,
       memCounts: makeCounts(),
     });
     expect(trueEmpty?.tone).toBe('empty');
     expect(trueEmpty?.title).toBe('她还没有记忆。');
 
-    // Incognito mode -> privacy notice
-    const incNotice = describeCoreEmptyState({
-      sourceKind: 'live',
-      core: { ...baseCore, mode: 'incognito', briefing: { ...baseCore.briefing, active_scopes: [] } },
-      mode: 'incognito',
-      visibleCount: 0,
-      isIncognito: true,
-      memCounts: null,
-    });
-    expect(incNotice?.title).toBe('无痕隐私模式');
-
     // Work isolated mode with 0 visible motes -> work-scoped notice
     const workNotice = describeCoreEmptyState({
       sourceKind: 'live',
-      core: { ...baseCore, mode: 'work_engineering', briefing: { ...baseCore.briefing, active_scopes: ['work', 'general'] } },
-      mode: 'work_engineering',
+      core: { ...baseCore, briefing: { ...baseCore.briefing, active_scopes: ['work', 'general'] } },
       visibleCount: 0,
-      isIncognito: false,
       memCounts: makeCounts({ episodes_total: 5 }),
     });
     expect(workNotice?.title).toBe('当前视野暂无活跃记忆');
     expect(workNotice?.canOpenStream).toBe(true);
 
-    // Stale mode transition -> returns null instead of flashing stale notice
-    const staleNotice = describeCoreEmptyState({
-      sourceKind: 'live',
-      core: { ...baseCore, mode: 'casual_chat' },
-      mode: 'work_engineering',
-      visibleCount: 0,
-      isIncognito: false,
-      memCounts: null,
-    });
-    expect(staleNotice).toBeNull();
   });
 });

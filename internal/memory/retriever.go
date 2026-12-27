@@ -65,7 +65,7 @@ func (r *PGTRetriever) RecallBackground(ctx context.Context, req core.RecallRequ
 
 func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, observe bool, backgroundExclusions map[string]bool) (core.RecallPacket, error) {
 	start := time.Now()
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	if len(scopes) == 0 {
 		return core.RecallPacket{}, nil
 	}
@@ -900,7 +900,7 @@ func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, pack
 		defer cancel()
 		q := sqlcgen.New(r.pool)
 		_ = q.InsertRetrievalAuditLog(ctx, sqlcgen.InsertRetrievalAuditLogParams{
-			TenantID: req.TenantID, RequestID: req.RequestID, AccessTrack: req.AccessTrack, ActiveMode: optionalText(string(req.ActiveMode)),
+			TenantID: req.TenantID, RequestID: req.RequestID, AccessTrack: req.AccessTrack,
 			TargetModel: optionalText(req.TargetModel), PersonaCommitSha: optionalText(req.PersonaCommitSHA),
 			PrefixCacheKey: optionalText(req.PrefixCacheKey),
 			ScopeDomains:   scopes, IncludedIds: included, OmittedSummary: omitted, LatencyMs: int32(packet.LatencyMS),
@@ -912,7 +912,7 @@ func (r *PGTRetriever) auditRecall(req core.RecallRequest, scopes []string, pack
 }
 
 func (s *Service) SearchGraveyard(ctx context.Context, tenantID string, scopes []string, query string, maxResults int) ([]core.GraveyardEntry, error) {
-	scopes = core.ResolveEffectiveScopes(scopes, "", false)
+	scopes = core.ResolveEffectiveScopes(scopes)
 	if len(scopes) == 0 {
 		return nil, nil
 	}

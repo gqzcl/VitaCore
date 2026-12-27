@@ -6,12 +6,12 @@
 
 | 路径 | 房间 | 对应能力与 MCP 接口 |
 | --- | --- | --- |
-| `#/core` | **00 核** | L0–L3 四层同心核心画布、四大情境切档与标签筛选、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-mode` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
+| `#/core` | **00 核** | L0–L3 四层同心核心画布、标签筛选、五大家族引擎热插拔演示、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-status` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
 | `#/recall` | **01 回忆** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
 | `#/time` | **02 时间** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
 | `#/dream` | **03 梦** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与网页二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 按情境标签归纳心智模型，QQ 假面对话按来源分别整理 |
 | `#/graveyard` | **04 墓园** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
-| `#/canon` | **05 假面** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款、1..N 情境矩阵与服务端默认情境/客户端绑定切换 `/admin/api/runtime-mode`）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、`modes.yaml` 情境表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为48 个原始工具、4 个精简入口与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
+| `#/canon` | **05 假面** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为48 个原始工具、4 个精简入口与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
 | `#/archive` | **06 档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
 | `#/models` | **07 心智模型** | 搜索、查看对话来源与历史版本、修正内容、置顶或取消置顶。按 `#/models?run=<dream_run_id>` 查看本轮写入结果。 |
 | `/vault/` | **08 密匣** | [浏览器加密、独立解锁、备份、受控使用](../docs/VAULT.md) |
@@ -19,7 +19,7 @@
 
 ## 共享记忆和待审入口
 
-在「核」切换工作或日常情境，默认可检索工作、生活、项目、知识和通用记忆。旧的 `work_isolated` 标识仍可使用。无痕情境不展示待审概况。切换情境不会改写历史记录或开启自动采集。
+「核」默认展示工作、生活、项目、知识和通用记忆。可按标签筛选。
 
 首页从 `maintenance_status` 读取统计。梦境按批次，其余按条计数。若读取失败，点击「刷新」重试。
 
@@ -35,7 +35,7 @@
 
 ## 梦境审阅
 
-采纳心智模型后，点「查看写入结果」查看本轮写入的页面。页面按当前状态展示，点击「查看来源梦境」核对原提案。驳回项不会写入，已回滚的版本也不会留在列表。没有结果时请确认是否处于工作或无痕情境。
+采纳心智模型后，点「查看写入结果」查看本轮写入的页面。页面按当前状态展示，点击「查看来源梦境」核对原提案。驳回项不会写入，已回滚的版本也不会留在列表。
 
 「心智模型」列出可见范围内的所有页面，支持按标题、正文和假面名搜索。「时间 → 简报置顶」只显示进入简报的页面。修正或置顶会增加版本号并保留旧内容，再次整轮回滚原梦境时会触发后续修改保护。遇到版本冲突，请复制要保留的修改，取消编辑并刷新后再核对。
 
@@ -89,7 +89,7 @@ npm run build
 ## 安全与凭据边界
 
 - **运行期凭据边界**：默认仅保存于 `VitaCoreMcpClient` 实例内存字段，不写入 `sessionStorage`、Cookie 或 URL 参数；当访问本机回环地址（`localhost` / `127.0.0.1` / `[::1]`）且用户显式勾选「记住凭据」时，才会写入本机 `localStorage`（非回环地址自动禁用持久化）。
-- **L0 物理只读与人工治理通道**：Agent、MCP 工具与夜间做梦引擎对 L0 保持零写权限；`#/canon` 下的 L0 编辑、服务端默认情境切换与 MCP 工具描述覆写通过独立 `/admin/api/persona`、`/admin/api/runtime-mode` 与 `/admin/api/mcp-tools` 路由严格校验 `PAVO_ADMIN_API_KEY`（拒绝 `PAVO_MEMORY_API_KEY`），经编译验证写入 `persona-repo/` 并热同步后立即同步刷新管理页全局展示。
+- **L0 物理只读与人工治理通道**：Agent、MCP 工具与夜间做梦引擎对 L0 保持零写权限；`#/canon` 下的 L0 编辑与 MCP 工具描述覆写通过独立 `/admin/api/persona` 与 `/admin/api/mcp-tools` 路由严格校验 `PAVO_ADMIN_API_KEY`（拒绝 `PAVO_MEMORY_API_KEY`），经编译验证写入 `persona-repo/` 并热同步后立即同步刷新管理页全局展示。
 - **高危写入确认**：`record_insight`（实时/精细写入）、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_decide`、`kb_review_proposal`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_import_bundle(dry_run: false)`、写入 L0 `persona-repo/` 与实盘覆写/恢复 MCP 工具文案均需 `ConfirmDialog` 二次确认后才会发出调用。
 
 ## 记忆抽取

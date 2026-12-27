@@ -438,7 +438,7 @@ func checkAllowedScope(allowed []string, scopes ...string) error {
 	}
 	for _, sc := range scopes {
 		if sc != "" && !slices.Contains(allowed, sc) {
-			return fmt.Errorf("memory scope %q is outside the active mode boundaries", sc)
+			return fmt.Errorf("memory scope %q is not available", sc)
 		}
 	}
 	return nil

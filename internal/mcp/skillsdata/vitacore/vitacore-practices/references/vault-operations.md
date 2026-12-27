@@ -1,17 +1,15 @@
 # Private Vault requests
 
-Use the named `vault_request` tool when available. In the compact catalog, use `vitacore_write` even for `list` and `status`. A request to add an entry from a session with work tools looks like this.
+Use the named `vault_request` tool when available. In the compact catalog, use `vitacore_write` even for `list` and `status`. A request to add an entry looks like this.
 
 ```json
-{"action":"vault_request","params":{"operation":"add","has_work_tools":true}}
+{"action":"vault_request","params":{"operation":"add"}}
 ```
 
 Never send usernames, passwords, API keys, tokens, private keys or recovery material in tool arguments, guide drafts, chat, memory or archives. The user enters credentials in their own browser.
 
 ## Check availability
 
-- In incognito, stop. All Vault operations are unavailable.
-- In a session with work tools, pass `has_work_tools:true`. Work isolation permits only `add`, including when enforced by the server. Stop after delivering the link. Even `status` is unavailable.
 - If initialization is required, direct the user to initialize the Vault privately in the VitaCore admin console. If unavailable, report the limitation without asking for secrets.
 
 ## Choose one operation

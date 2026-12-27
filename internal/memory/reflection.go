@@ -63,7 +63,7 @@ func (s *Service) ReflectSynthesis(ctx context.Context, req core.ReflectSynthesi
 	if !req.TimeWindow.Valid() {
 		return result, errors.New("invalid reflection time window")
 	}
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	if len(scopes) == 0 {
 		return result, nil
 	}

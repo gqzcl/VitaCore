@@ -44,8 +44,7 @@ func (s *Server) registerVFS() {
 		Name:        "memory_fs",
 		Description: "Find exact words in /sessions or /kb with grep, then read from start_line (grep line_hint). Use ls to browse; recall_memory for meaning.",
 		InputSchema: enumSchema[memoryFSInput](map[string]enumProperty{
-			"op":   {description: "ls, read, or grep.", values: []any{"ls", "read", "grep"}},
-			"mode": modeProperty,
+			"op": {description: "ls, read, or grep.", values: []any{"ls", "read", "grep"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.memoryFS)
@@ -108,16 +107,13 @@ func (s *Server) memoryFS(ctx context.Context, _ *mcp.CallToolRequest, in memory
 		return nil, memoryFSResult{}, errExplorerUnavailable
 	}
 	tenant := s.tenant(ctx, in.TenantID)
-	mode := s.resolveMode(ctx, in.Mode)
-	policyMode := s.effectivePolicyMode(mode)
-	work := s.effectiveWorkForMode(ctx, in.HasWorkTools, mode)
 	op := strings.ToLower(strings.TrimSpace(in.Op))
 
 	switch op {
 	case "ls":
 		res, err := s.deps.Explorer.List(ctx, core.VFSListRequest{
 			TenantID: tenant, Path: in.Path, AllowedScopes: in.Scopes,
-			ActiveMode: policyMode, HasWorkTools: work,
+
 			Limit: in.Limit, Offset: in.Offset,
 		})
 		if err != nil {
@@ -128,13 +124,12 @@ func (s *Server) memoryFS(ctx context.Context, _ *mcp.CallToolRequest, in memory
 	case "read":
 		res, err := s.deps.Explorer.Read(ctx, core.VFSReadRequest{
 			TenantID: tenant, Path: in.Path, AllowedScopes: in.Scopes,
-			ActiveMode: policyMode, HasWorkTools: work,
+
 			StartLine: in.StartLine, Limit: in.Limit,
 		})
 		if err != nil {
 			return nil, memoryFSResult{}, err
 		}
-		in.HasWorkTools = work
 		if !s.isAdmin(ctx) {
 			in.TenantID = ""
 		}
@@ -143,8 +138,8 @@ func (s *Server) memoryFS(ctx context.Context, _ *mcp.CallToolRequest, in memory
 	case "grep":
 		res, err := s.deps.Explorer.Grep(ctx, core.VFSGrepRequest{
 			TenantID: tenant, Path: in.Path, Pattern: in.Pattern, Regex: in.Regex,
-			AllowedScopes: in.Scopes, ActiveMode: policyMode, HasWorkTools: work,
-			Limit: in.Limit, Offset: in.Offset,
+			AllowedScopes: in.Scopes,
+			Limit:         in.Limit, Offset: in.Offset,
 		})
 		if err != nil {
 			return nil, memoryFSResult{}, err
@@ -160,7 +155,7 @@ func formatVFSListText(res core.VFSListResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# 目录 `%s`\n", res.Path)
 	if len(res.ActiveScopes) == 0 {
-		b.WriteString("\n当前模态无可读域。")
+		b.WriteString("\n当前筛选范围内没有可读内容。")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "\n生效域：%s · 共 %d 项", strings.Join(res.ActiveScopes, ", "), res.TotalCount)
@@ -235,7 +230,7 @@ func formatVFSGrepText(res core.VFSGrepResult) string {
 	}
 	fmt.Fprintf(&b, "# 搜索 `%s`（%s · 范围 `%s`）\n", res.Pattern, mode, res.Path)
 	if len(res.ActiveScopes) == 0 {
-		b.WriteString("\n当前模态无可读域。")
+		b.WriteString("\n当前筛选范围内没有可读内容。")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "\n共命中 %d 条", res.TotalMatches)
@@ -284,11 +279,9 @@ func (s *Server) vfsResource(ctx context.Context, req *mcp.ReadResourceRequest) 
 	if err != nil {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	mode := s.resolveMode(ctx, "")
-	work := s.effectiveWorkForMode(ctx, false, mode)
 	res, err := s.deps.Explorer.Read(ctx, core.VFSReadRequest{
 		TenantID: s.tenant(ctx, ""), Path: normPath,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: work,
+
 		StartLine: 1, Limit: 400,
 	})
 	if errors.Is(err, core.ErrVFSNotFound) || errors.Is(err, core.ErrVFSIsDir) || errors.Is(err, core.ErrVFSInvalidPath) {
@@ -304,7 +297,7 @@ func (s *Server) vfsResource(ctx context.Context, req *mcp.ReadResourceRequest) 
 		out.Meta = mcp.Meta{"vitacore/vfs": page}
 		if res.HasMore {
 			page["next_start_line"] = res.EndLine + 1
-			in := memoryFSInput{Path: normPath, Limit: 400, scopedInput: scopedInput{HasWorkTools: work}}
+			in := memoryFSInput{Path: normPath, Limit: 400, scopedInput: scopedInput{}}
 			out.Contents[0].Text += fmt.Sprintf("\n\n> 资源仅显示前 %d 行，共 %d 行。", res.EndLine, res.TotalLines) + readContinuation(in, res.EndLine)
 		}
 		if res.Truncated {
@@ -340,10 +333,9 @@ func (s *Server) readVFSDirectory(ctx context.Context, uri, cursor string) (*Rea
 	if err != nil {
 		return nil, err
 	}
-	mode := s.resolveMode(ctx, "")
 	listed, err := s.deps.Explorer.List(ctx, core.VFSListRequest{
 		TenantID: s.tenant(ctx, ""), Path: normPath,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, false, mode),
+
 		Limit: defaultSkillPage, Offset: offset,
 	})
 	if errors.Is(err, core.ErrVFSNotFound) || errors.Is(err, core.ErrVFSNotDir) || errors.Is(err, core.ErrVFSInvalidPath) {

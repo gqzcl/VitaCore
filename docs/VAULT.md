@@ -24,7 +24,7 @@
 | github | alias 指定 GitHub Token，用户再次确认后由浏览器向固定的 https://api.github.com/user 发送令牌验证，禁止跳转。仅回报成败 |
 | status | ticket 查询 pending、claimed、completed、failed、denied 或 expired |
 
-票据 10 分钟有效，链接片段仅用于定位请求，不授予解锁权限。每个请求最多领取一次，中途关闭可能停留在 claimed 直至过期。状态是浏览器报告，不能作为身份凭证。工作情境的密匣请求只允许 add，无痕情境禁用。普通记忆的标签筛选不改变密匣权限。无任意网址自动登录、任意转发、通用密钥注入或模型读取明文的能力。
+票据 10 分钟有效，链接片段仅用于定位请求，不授予解锁权限。每个请求最多领取一次，中途关闭可能停留在 claimed 直至过期。状态是浏览器报告，不能作为身份凭证。所有已授权 MCP 会话均可使用这五项操作。查询示例为 `vitacore_write({"action":"vault_request","params":{"operation":"list"}})`，未共享的条目不可见。无任意网址自动登录、任意转发、通用密钥注入或模型读取明文的能力。
 
 ## 运维与信任边界
 

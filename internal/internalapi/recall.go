@@ -20,9 +20,7 @@ type recallInput struct {
 	TimeWindow            *core.RecallWindow `json:"time_window"`
 	QueryTimestamp        *time.Time         `json:"query_timestamp"`
 	Trace                 bool               `json:"trace"`
-	Mode                  core.PersonaMode   `json:"mode"`
 	Scopes                []string           `json:"scopes"`
-	HasWorkTools          bool               `json:"has_work_tools"`
 	BudgetTokens          int                `json:"budget_tokens"`
 	IncludeGraveyard      bool               `json:"include_graveyard"`
 	IncludeCompactPersona bool               `json:"include_compact_persona"`
@@ -49,9 +47,7 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Query is required", http.StatusBadRequest)
 		return
 	}
-	mode := core.PersonaMode(strings.ToLower(strings.TrimSpace(string(in.Mode))))
-	hasWorkTools := in.HasWorkTools || forceWorkModeFromCtx(r.Context()) || h.deps.Config.ForceWorkMode
-	scopes := core.ResolveEffectiveScopes(in.Scopes, mode, hasWorkTools)
+	scopes := core.ResolveEffectiveScopes(in.Scopes)
 	tenant := strings.TrimSpace(in.TenantID)
 	if !isAdminFromCtx(r.Context()) || tenant == "" {
 		tenant = h.deps.Config.TenantID
@@ -68,7 +64,7 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 	var export <-chan taskResult[core.PersonaExportResult]
 	if exporter, ok := h.deps.Persona.(core.PersonaExporter); ok && in.IncludeCompactPersona {
 		export = startTask(ctx, h.personaSlots, func() (core.PersonaExportResult, error) {
-			return exporter.ExportPersona(ctx, core.PersonaExportRequest{Target: "compact", Format: "compact", Mode: mode, IncludeMCPProtocol: true})
+			return exporter.ExportPersona(ctx, core.PersonaExportRequest{Target: "compact", Format: "compact", IncludeMCPProtocol: true})
 		})
 	}
 	var packet core.RecallPacket
@@ -78,8 +74,8 @@ func (h *Handler) recall(w http.ResponseWriter, r *http.Request) {
 		} else {
 			req := core.RecallRequest{
 				Automatic: in.Automatic, TimeWindow: in.TimeWindow, QueryTimestamp: in.QueryTimestamp, Trace: in.Trace,
-				TenantID: tenant, QueryText: query, AllowedScopes: slices.Clone(scopes), ActiveMode: mode,
-				HasWorkTools: hasWorkTools, BudgetTokens: in.BudgetTokens, IncludeGraveyard: in.IncludeGraveyard,
+				TenantID: tenant, QueryText: query, AllowedScopes: slices.Clone(scopes),
+				BudgetTokens: in.BudgetTokens, IncludeGraveyard: in.IncludeGraveyard,
 			}
 			result := startTask(ctx, h.recallSlots, func() (core.RecallPacket, error) {
 				return h.deps.Retriever.Recall(ctx, req)

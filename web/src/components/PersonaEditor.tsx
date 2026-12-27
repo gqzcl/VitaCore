@@ -102,124 +102,6 @@ function nextRuleId(rules: ImmutableRuleView[]): string {
   return `IR-${String(maxNum + 1).padStart(3, '0')}`;
 }
 
-interface ModeFormItem {
-  id: string;
-  label: string;
-  description: string;
-  isolation_policy: 'full' | 'work_isolated' | 'incognito';
-  allowed_domains: string[];
-  blocked_domains: string[];
-  reasoning_profile: string;
-  max_warmth?: number;
-  tilde_allowed?: boolean;
-  playful_self_allowed?: boolean;
-  style_directive: string;
-}
-
-interface ParsedModesForm {
-  schemaVersion: string;
-  defaultMode: string;
-  modes: ModeFormItem[];
-  extras: Record<string, unknown>;
-}
-
-function normalizeIso(id: string, blocked: string[], raw: unknown): 'full' | 'work_isolated' | 'incognito' {
-  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (s === 'full' || s === 'work_isolated' || s === 'incognito') return s;
-  const lower = id.toLowerCase();
-  if (lower === 'incognito' || blocked.includes('*')) return 'incognito';
-  if (lower === 'work' || lower.startsWith('work_') || blocked.includes('personal_life') || blocked.includes('diary')) {
-    return 'work_isolated';
-  }
-  return 'full';
-}
-
-function parseModesYaml(yamlText: string): ParsedModesForm {
-  const doc = parseYamlDoc(yamlText);
-  const schemaVersion = typeof doc.schema_version === 'string' && doc.schema_version ? doc.schema_version : '1.0';
-  const rawModes = (doc.modes && typeof doc.modes === 'object' ? doc.modes : {}) as Record<string, Record<string, unknown>>;
-  const extras: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(doc)) {
-    if (k !== 'schema_version' && k !== 'default_mode' && k !== 'modes') {
-      extras[k] = v;
-    }
-  }
-  const modes: ModeFormItem[] = Object.entries(rawModes).map(([id, cfg]) => {
-    const allowed = Array.isArray(cfg.allowed_domains) ? cfg.allowed_domains.map(String).filter(Boolean) : [];
-    const blocked = Array.isArray(cfg.blocked_domains) ? cfg.blocked_domains.map(String).filter(Boolean) : [];
-    const item: ModeFormItem = {
-      id,
-      label: typeof cfg.label === 'string' && cfg.label ? cfg.label : id,
-      description: typeof cfg.description === 'string' ? cfg.description : '',
-      isolation_policy: normalizeIso(id, blocked, cfg.isolation_policy),
-      allowed_domains: allowed,
-      blocked_domains: blocked,
-      reasoning_profile: typeof cfg.reasoning_profile === 'string' ? cfg.reasoning_profile : '',
-      max_warmth: typeof cfg.max_warmth === 'number' ? cfg.max_warmth : undefined,
-      style_directive: typeof cfg.style_directive === 'string' ? cfg.style_directive : '',
-    };
-    if ('tilde_allowed' in cfg) item.tilde_allowed = Boolean(cfg.tilde_allowed);
-    if ('playful_self_allowed' in cfg) item.playful_self_allowed = Boolean(cfg.playful_self_allowed);
-    return item;
-  });
-
-  const rawDefault = typeof doc.default_mode === 'string' ? doc.default_mode : '';
-  const defaultMode = modes.some((m) => m.id === rawDefault) ? rawDefault : modes[0]?.id ?? '';
-  return { schemaVersion, defaultMode, modes, extras };
-}
-
-function serializeYamlScalar(v: unknown, indent = ''): string {
-  if (Array.isArray(v)) {
-    return `[${v.map((x) => JSON.stringify(x)).join(', ')}]`;
-  }
-  if (v && typeof v === 'object') {
-    const entries = Object.entries(v as Record<string, unknown>);
-    if (entries.length === 0) return '{}';
-    return (
-      '\n' +
-      entries.map(([k, val]) => `${indent}  ${k}: ${serializeYamlScalar(val, indent + '  ')}`).join('\n')
-    );
-  }
-  return JSON.stringify(v);
-}
-
-function serializeModesYaml(form: ParsedModesForm): string {
-  const lines: string[] = [
-    `schema_version: ${JSON.stringify(form.schemaVersion || '1.0')}`,
-    `default_mode: ${JSON.stringify(form.defaultMode || form.modes[0]?.id || 'default')}`,
-  ];
-  for (const [k, v] of Object.entries(form.extras)) {
-    lines.push(`${k}: ${serializeYamlScalar(v, '')}`);
-  }
-  lines.push('');
-  lines.push('modes:');
-  for (const m of form.modes) {
-    const cleanId = m.id.trim() || 'mode';
-    lines.push(`  ${/^[a-zA-Z0-9_-]+$/.test(cleanId) ? cleanId : JSON.stringify(cleanId)}:`);
-    lines.push(`    label: ${JSON.stringify(m.label || cleanId)}`);
-    if (m.description.trim()) {
-      lines.push(`    description: ${JSON.stringify(m.description.trim())}`);
-    }
-    lines.push(`    isolation_policy: ${JSON.stringify(m.isolation_policy)}`);
-    lines.push(`    allowed_domains: [${m.allowed_domains.map((d) => JSON.stringify(d)).join(', ')}]`);
-    lines.push(`    blocked_domains: [${m.blocked_domains.map((d) => JSON.stringify(d)).join(', ')}]`);
-    if (typeof m.max_warmth === 'number' && !Number.isNaN(m.max_warmth)) {
-      lines.push(`    max_warmth: ${m.max_warmth}`);
-    }
-    if (typeof m.tilde_allowed === 'boolean') {
-      lines.push(`    tilde_allowed: ${m.tilde_allowed}`);
-    }
-    if (typeof m.playful_self_allowed === 'boolean') {
-      lines.push(`    playful_self_allowed: ${m.playful_self_allowed}`);
-    }
-    if (m.reasoning_profile.trim()) {
-      lines.push(`    reasoning_profile: ${JSON.stringify(m.reasoning_profile.trim())}`);
-    }
-    lines.push(`    style_directive: ${JSON.stringify(m.style_directive)}`);
-    lines.push('');
-  }
-  return lines.join('\n');
-}
 
 function splitDomains(raw: string): string[] {
   return raw
@@ -284,10 +166,9 @@ function parseIRBasic(yamlText: string): ParsedIRBasic {
 export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaEditTarget | null }) {
   const [repo, setRepo] = useState<PersonaRepoState | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [activePath, setActivePath] = useState('modes.yaml');
+  const [activePath, setActivePath] = useState('persona.ir.yaml');
   const [irView, setIrView] = useState<'form' | 'yaml'>('form');
   const [rulesView, setRulesView] = useState<'form' | 'yaml'>('form');
-  const [modesView, setModesView] = useState<'form' | 'yaml'>('form');
   const [anchorsView, setAnchorsView] = useState<'form' | 'yaml'>('form');
   const [patchesView, setPatchesView] = useState<'form' | 'yaml'>('form');
   const [newSlopZh, setNewSlopZh] = useState('');
@@ -360,9 +241,6 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
         setPendingYamlJumpKey(target.sectionKey);
         setFocusHint(`已定位到 ${IR_SECTION_TITLE[target.sectionKey] ?? target.sectionKey} (${target.sectionKey})`);
       }
-    } else if (target.path === 'modes.yaml') {
-      setModesView('form');
-      if (target.sectionKey) setFocusHint(`已定位到情境：${target.sectionKey}`);
     } else if (target.path === 'immutable_rules.yaml') {
       setRulesView('form');
     } else if (target.path === 'style_anchors.yaml') {
@@ -398,7 +276,6 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
   const activeContent = activeFile ? (drafts[activeFile.path] ?? activeFile.content) : '';
   const isIRFile = activeFile?.path === 'persona.ir.yaml';
   const isRulesFile = activeFile?.path === 'immutable_rules.yaml';
-  const isModesFile = activeFile?.path === 'modes.yaml';
   const isAnchorsFile = activeFile?.path === 'style_anchors.yaml';
   const isPatchesFile = activeFile?.path === 'patches/model_patches.yaml';
 
@@ -412,10 +289,6 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
     [isRulesFile, activeContent]
   );
 
-  const parsedModes = useMemo(
-    () => (isModesFile ? parseModesYaml(activeContent) : null),
-    [isModesFile, activeContent]
-  );
 
   const parsedAnchors = useMemo(
     () => (isAnchorsFile ? parseAnchorsYaml(activeContent) : null),
@@ -454,9 +327,6 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
     );
   };
 
-  const updateModesForm = (next: ParsedModesForm) => {
-    updateDraft('modes.yaml', serializeModesYaml(next));
-  };
 
   const updateAnchorsForm = (next: ParsedAnchorsForm) => {
     updateDraft('style_anchors.yaml', serializeAnchorsYaml(next));
@@ -469,7 +339,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
   const applyPreset = (preset: PersonaPreset) => {
     setDrafts((prev) => ({ ...prev, ...preset.files }));
     setErr('');
-    setToast(`已将「${preset.label}」载入草稿区——可继续调整情境或章节，确认无误后点「保存并热同步 L0」生效。`);
+    setToast(`已将「${preset.label}」载入草稿区——可继续调整章节，确认无误后点「保存并热同步 L0」生效。`);
   };
 
   const handleDiscardAll = () => {
@@ -577,7 +447,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
         <div className="preset-copy">
           <span className="eyebrow">QUICK PRESETS · 换设定可复用模板</span>
           <span className="muted" style={{ fontSize: 12.5 }}>
-            一键导入通用轻量模板或示例模板到草稿区（不立即覆盖磁盘），也可直接在 YAML 中自由增删自定义章节与任意数量情境。
+            一键导入通用轻量模板或示例模板到草稿区（不立即覆盖磁盘），也可直接在 YAML 中自由增删自定义章节。
           </span>
         </div>
         <div className="preset-btns">
@@ -699,24 +569,6 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                           type="button"
                           className={`seg-btn${rulesView === 'yaml' ? ' active' : ''}`}
                           onClick={() => setRulesView('yaml')}
-                        >
-                          YAML 源码
-                        </button>
-                      </div>
-                    )}
-                    {isModesFile && (
-                      <div className="seg-toggle" role="group" aria-label="情境编辑视图">
-                        <button
-                          type="button"
-                          className={`seg-btn${modesView === 'form' ? ' active' : ''}`}
-                          onClick={() => setModesView('form')}
-                        >
-                          情境表单
-                        </button>
-                        <button
-                          type="button"
-                          className={`seg-btn${modesView === 'yaml' ? ' active' : ''}`}
-                          onClick={() => setModesView('yaml')}
                         >
                           YAML 源码
                         </button>
@@ -1038,274 +890,6 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                       </span>
                     </div>
                   </div>
-                ) : isModesFile && modesView === 'form' && parsedModes ? (
-                  <div className="rules-form-wrap">
-                    <div className="mode-default-row">
-                      <label className="rule-field" style={{ maxWidth: 320 }}>
-                        <span>YAML 默认情境 (default_mode)</span>
-                        <select
-                          value={parsedModes.defaultMode}
-                          onChange={(e) =>
-                            updateModesForm({ ...parsedModes, defaultMode: e.target.value })
-                          }
-                        >
-                          {parsedModes.modes.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.label} ({m.id})
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        支持自由定义 1..N 个情境；工作与日常共享记忆标签，旧工作策略自动兼容。
-                      </span>
-                    </div>
-
-                    <div className="rules-form-list">
-                      {parsedModes.modes.map((m, idx) => (
-                        <div key={`${idx}-${m.id}`} className="mode-form-card">
-                          <div className="mode-form-row">
-                            <label className="rule-field">
-                              <span>情境 ID</span>
-                              <input
-                                type="text"
-                                className="mono"
-                                value={m.id}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  const oldId = m.id;
-                                  const nextId = e.target.value;
-                                  next[idx] = { ...m, id: nextId };
-                                  updateModesForm({
-                                    ...parsedModes,
-                                    defaultMode:
-                                      parsedModes.defaultMode === oldId ? nextId : parsedModes.defaultMode,
-                                    modes: next,
-                                  });
-                                }}
-                                placeholder="例如 focus / default"
-                              />
-                            </label>
-                            <label className="rule-field">
-                              <span>显示名称 (label)</span>
-                              <input
-                                type="text"
-                                value={m.label}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, label: e.target.value };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                                placeholder="如：专注工作模式"
-                              />
-                            </label>
-                            <label className="rule-field">
-                              <span>情境策略 (isolation_policy)</span>
-                              <select
-                                value={m.isolation_policy}
-                                onChange={(e) => {
-                                  const nextIso = e.target.value as ModeFormItem['isolation_policy'];
-                                  const next = [...parsedModes.modes];
-                                  let nextBlocked = m.blocked_domains;
-                                  let nextAllowed = m.allowed_domains;
-                                  if (nextIso === 'incognito') {
-                                    nextBlocked = ['*'];
-                                    nextAllowed = [];
-                                  } else if (nextBlocked.includes('*')) {
-                                    nextBlocked = [];
-                                    nextAllowed = ['general', 'personal_life', 'knowledge', 'work', 'project'];
-                                  }
-                                  next[idx] = {
-                                    ...m,
-                                    isolation_policy: nextIso,
-                                    blocked_domains: nextBlocked,
-                                    allowed_domains: nextAllowed,
-                                  };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                              >
-                                <option value="full">共享记忆 (full)</option>
-                                <option value="work_isolated">工作协作 (work_isolated)</option>
-                                <option value="incognito">无痕隐私 (incognito)</option>
-                              </select>
-                            </label>
-                            <button
-                              type="button"
-                              className="btn-ghost rule-del-btn"
-                              disabled={parsedModes.modes.length <= 1}
-                              onClick={() => {
-                                const next = parsedModes.modes.filter((_, i) => i !== idx);
-                                updateModesForm({
-                                  ...parsedModes,
-                                  defaultMode: next.some((x) => x.id === parsedModes.defaultMode)
-                                    ? parsedModes.defaultMode
-                                    : next[0]?.id ?? '',
-                                  modes: next,
-                                });
-                              }}
-                              title="至少保留 1 个情境"
-                            >
-                              删除
-                            </button>
-                          </div>
-
-                          <div className="mode-form-row-2">
-                            <label className="rule-field">
-                              <span>说明 (description)</span>
-                              <input
-                                type="text"
-                                value={m.description}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, description: e.target.value };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                                placeholder="适用场景说明"
-                              />
-                            </label>
-                            <label className="rule-field">
-                              <span>情境标签 (allowed_domains，逗号分隔)</span>
-                              <input
-                                type="text"
-                                className="mono"
-                                value={m.allowed_domains.join(', ')}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, allowed_domains: splitDomains(e.target.value) };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                                placeholder="general, work, project, knowledge"
-                              />
-                            </label>
-                            <label className="rule-field">
-                              <span>不注入 (blocked_domains，逗号分隔)</span>
-                              <input
-                                type="text"
-                                className="mono"
-                                value={m.blocked_domains.join(', ')}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, blocked_domains: splitDomains(e.target.value) };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                                placeholder="diary 或 *"
-                              />
-                            </label>
-                          </div>
-
-                          <label className="rule-field">
-                            <span>风格与行动指令 (style_directive)</span>
-                            <textarea
-                              rows={2}
-                              value={m.style_directive}
-                              onChange={(e) => {
-                                const next = [...parsedModes.modes];
-                                next[idx] = { ...m, style_directive: e.target.value };
-                                updateModesForm({ ...parsedModes, modes: next });
-                              }}
-                              placeholder="进入该情境后模型应遵循的语气、优先级与输出风格"
-                            />
-                          </label>
-
-                          <div className="mode-form-extra">
-                            <label className="rule-field">
-                              <span>温度上限 (max_warmth: {(m.max_warmth ?? 0.5).toFixed(2)})</span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={1}
-                                step={0.05}
-                                value={m.max_warmth ?? ''}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = {
-                                    ...m,
-                                    max_warmth: raw === '' ? undefined : Math.max(0, Math.min(1, Number(raw))),
-                                  };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                                placeholder="0.00 - 1.00"
-                              />
-                            </label>
-                            <label className="rule-field">
-                              <span>推理强度 (reasoning_profile)</span>
-                              <select
-                                value={m.reasoning_profile}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, reasoning_profile: e.target.value };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                              >
-                                <option value="">默认</option>
-                                <option value="low">low</option>
-                                <option value="medium">medium</option>
-                                <option value="medium_high">medium_high</option>
-                                <option value="high">high</option>
-                              </select>
-                            </label>
-                            <label className="check-label">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(m.tilde_allowed)}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, tilde_allowed: e.target.checked };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                              />
-                              <span>允许波浪号 (tilde_allowed)</span>
-                            </label>
-                            <label className="check-label">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(m.playful_self_allowed)}
-                                onChange={(e) => {
-                                  const next = [...parsedModes.modes];
-                                  next[idx] = { ...m, playful_self_allowed: e.target.checked };
-                                  updateModesForm({ ...parsedModes, modes: next });
-                                }}
-                              />
-                              <span>允许俏皮自称 (playful_self_allowed)</span>
-                            </label>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="rules-form-footer">
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        onClick={() => {
-                          let n = parsedModes.modes.length + 1;
-                          while (parsedModes.modes.some((x) => x.id === `custom_${n}`)) n++;
-                          updateModesForm({
-                            ...parsedModes,
-                            modes: [
-                              ...parsedModes.modes,
-                              {
-                                id: `custom_${n}`,
-                                label: `自定义情境 ${n}`,
-                                description: '按当前场景定制的记忆标签与语感配置',
-                                isolation_policy: 'full',
-                                allowed_domains: ['general', 'work', 'knowledge'],
-                                blocked_domains: [],
-                                reasoning_profile: 'medium',
-                                style_directive: '清晰、准确地配合用户完成当前场景任务。',
-                              },
-                            ],
-                          });
-                        }}
-                      >
-                        + 新增情境
-                      </button>
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        当前共 {parsedModes.modes.length} 个情境 · 编辑会实时同步至 modes.yaml 源码
-                      </span>
-                    </div>
-                  </div>
                 ) : isAnchorsFile && anchorsView === 'form' && parsedAnchors ? (
                   <div className="rules-form-wrap">
                     <div className="rules-form-list">
@@ -1326,7 +910,7 @@ export function PersonaEditor({ ctx, target }: { ctx: VitaCtx; target?: PersonaE
                               />
                             </label>
                             <label className="rule-field">
-                              <span>所属情境 (mode_tag)</span>
+                              <span>语气素材标签 (mode_tag)</span>
                               <input
                                 type="text"
                                 className="mono"

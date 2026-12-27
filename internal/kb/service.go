@@ -32,13 +32,12 @@ const (
 )
 
 var (
-	errDBUnavailable    = errors.New("knowledge base database is unavailable")
-	ErrAdminRequired    = errors.New("human admin privileges (TrustUserExplicit) are required for this operation")
-	ErrIncognitoBlocked = errors.New("knowledge archive access is blocked in incognito mode")
-	ErrScopeRestricted  = errors.New("knowledge archive record uses a reserved scope")
-	slugPattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	prefixPattern       = regexp.MustCompile(`^[A-Z0-9]{2,8}$`)
-	codePattern         = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{1,31}$`)
+	errDBUnavailable   = errors.New("knowledge base database is unavailable")
+	ErrAdminRequired   = errors.New("human admin privileges (TrustUserExplicit) are required for this operation")
+	ErrScopeRestricted = errors.New("knowledge archive record uses a reserved scope")
+	slugPattern        = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	prefixPattern      = regexp.MustCompile(`^[A-Z0-9]{2,8}$`)
+	codePattern        = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{1,31}$`)
 )
 
 func requireHumanAdmin(tier core.TrustTier) error {
@@ -125,7 +124,7 @@ func (s *Service) ensureDefaultCategories(ctx context.Context, tx pgx.Tx, tenant
 	return nil
 }
 
-func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit int, _ bool) (core.KBTaxonomyResult, error) {
+func (s *Service) ListTaxonomy(ctx context.Context, tenantID string, tagLimit int) (core.KBTaxonomyResult, error) {
 	if s.pool == nil {
 		return core.KBTaxonomyResult{}, errDBUnavailable
 	}
@@ -369,9 +368,6 @@ func (s *Service) CreateRecord(ctx context.Context, in core.KBCreateRecordInput)
 }
 
 func (s *Service) createRecord(ctx context.Context, in core.KBCreateRecordInput, deferLinks bool) (core.KBRecordWriteResult, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBRecordWriteResult{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBRecordWriteResult{}, errDBUnavailable
 	}
@@ -509,9 +505,6 @@ func (s *Service) UpdateRecord(ctx context.Context, in core.KBUpdateRecordInput)
 }
 
 func (s *Service) updateRecord(ctx context.Context, in core.KBUpdateRecordInput, relatedCodes []string) (core.KBRecordWriteResult, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBRecordWriteResult{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBRecordWriteResult{}, errDBUnavailable
 	}
@@ -725,9 +718,6 @@ func upsertRelatedLink(ctx context.Context, q *sqlcgen.Queries, tenant string, s
 }
 
 func (s *Service) GetRecord(ctx context.Context, req core.KBGetRecordRequest) (core.KBRecordDetail, error) {
-	if req.ActiveMode == core.ModeIncognito {
-		return core.KBRecordDetail{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBRecordDetail{}, errDBUnavailable
 	}
@@ -825,9 +815,6 @@ func getRecordDetail(ctx context.Context, q *sqlcgen.Queries, tenant, ref string
 }
 
 func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryRequest) (core.KBRecordHistoryResult, error) {
-	if req.ActiveMode == core.ModeIncognito {
-		return core.KBRecordHistoryResult{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBRecordHistoryResult{}, errDBUnavailable
 	}
@@ -909,9 +896,6 @@ func (s *Service) RecordHistory(ctx context.Context, req core.KBRecordHistoryReq
 }
 
 func (s *Service) RollbackRecord(ctx context.Context, in core.KBRollbackInput) (core.KBRecordWriteResult, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBRecordWriteResult{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBRecordWriteResult{}, errDBUnavailable
 	}
@@ -1029,9 +1013,6 @@ func (s *Service) rollbackRecordTx(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 }
 
 func (s *Service) ManageLink(ctx context.Context, in core.KBLinkInput) (core.KBLinkResult, error) {
-	if in.ActiveMode == core.ModeIncognito {
-		return core.KBLinkResult{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBLinkResult{}, errDBUnavailable
 	}

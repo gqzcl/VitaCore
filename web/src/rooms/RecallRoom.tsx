@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecallTab, VitaCtx } from '../App';
-import type { AdminMemoriesSnapshot, AdminMemoryCounts, MemoryItem, PersonaMode, RecallPacket } from '../api/types';
+import type { AdminMemoriesSnapshot, AdminMemoryCounts, MemoryItem, RecallPacket } from '../api/types';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { MemoryLedger } from '../components/MemoryLedger';
 import { Citations, scopeLabel, defaultRange, evidenceDate, Observations, RangeInputs, searchOptions, TraceLine, WindowLabel } from '../components/MemoryEvidence';
 import { ReflectionPanel } from '../components/ReflectionPanel';
-import { modesFromOverview, SCOPES } from '../data/model';
+import { SCOPES } from '../data/model';
 
 const SUGGEST = ['PostgreSQL 存储', '热路径 LLM', '咖啡', '双时态 infinity', '周末徒步'];
 
@@ -83,7 +83,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
     setPacket(null);
     setAsked(text);
     try {
-      const res = await ctx.source.recall(text, ctx.mode, { ...searchOptions(fields), trace, budget_tokens: budget });
+      const res = await ctx.source.recall(text, { ...searchOptions(fields), trace, budget_tokens: budget });
       if (seq !== reqSeqRef.current) return;
       setPacket(res);
       ctx.reportRecallTelemetry(res);
@@ -106,7 +106,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       setErr('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.mode, ctx.source]);
+  }, [ctx.source]);
 
   const tail = packet ? Math.min(budget, packet.included_tokens) : 0;
   const pendingCount = counts ? counts.pending_edges + counts.pending_episodes + counts.pending_proposals : 0;
@@ -148,7 +148,7 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
       </div>
 
       {tab === 'reflect' ? (
-        <ReflectionPanel key={ctx.mode} ctx={ctx} />
+        <ReflectionPanel ctx={ctx} />
       ) : tab !== 'recall' ? (
         <MemoryLedger ctx={ctx} view={tab} onSnapshot={handleLedgerSnapshot} />
       ) : (
@@ -188,20 +188,6 @@ export function RecallRoom({ ctx }: { ctx: VitaCtx }) {
               {s}
             </button>
           ))}
-          <div className="mode-pills" role="radiogroup" aria-label="切换召回情境">
-            {modesFromOverview(ctx.personaOverview).map((f) => (
-              <button
-                type="button"
-                key={f.id}
-                role="radio"
-                aria-checked={ctx.mode === f.id}
-                className={ctx.mode === f.id ? 'mpill on' : 'mpill'}
-                onClick={() => ctx.setMode(f.id as PersonaMode)}
-              >
-                {f.glyph} {f.short}
-              </button>
-            ))}
-          </div>
         </div>
       </form>
 

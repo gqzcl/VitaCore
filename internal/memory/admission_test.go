@@ -85,7 +85,7 @@ func TestMemoryDBRoutingAndErasure(t *testing.T) {
 		t.Fatal("archive draft", n, err)
 	}
 	now := time.Now()
-	p, err := svc.Recall(ctx, core.RecallRequest{QueryText: "昨天晚上我们一起做了什么", QueryTimestamp: &now, ActiveMode: core.ModeCasualChat, BudgetTokens: 1000})
+	p, err := svc.Recall(ctx, core.RecallRequest{QueryText: "昨天晚上我们一起做了什么", QueryTimestamp: &now, BudgetTokens: 1000})
 	if err != nil || len(p.ExplicitFacts) != 1 || !strings.Contains(p.ExplicitFacts[0].Content, "杭州") {
 		t.Fatalf("dated recall=%+v err=%v", p, err)
 	}

@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/vitacore/vitacore/internal/core"
 )
 
 // PersonaFileSpec defines one allowed L0 repository file in deterministic order.
@@ -28,7 +26,7 @@ type PersonaFileSpec struct {
 var AllowedPersonaFiles = []PersonaFileSpec{
 	{Path: "persona.ir.yaml", Label: "核心人格 IR", Description: "身份标识、通用工作/人格章节、语言风格与自定义约束段落"},
 	{Path: "immutable_rules.yaml", Label: "不可变宪法", Description: "系统最高约束条款（owner_only）"},
-	{Path: "modes.yaml", Label: "情境与记忆标签", Description: "1..N 个自定义情境、默认情境与 记忆标签"},
+	{Path: "modes.yaml", Label: "表达风格", Description: "使用默认条目的语气与示例，访问范围由资源权限决定"},
 	{Path: "style_anchors.yaml", Label: "语气示例锚点", Description: "静态前缀示例与重锚定语料（可留空 []）"},
 	{Path: "patches/model_patches.yaml", Label: "跨模型校准补丁", Description: "按模型家族适配的推理与输出策略（可留空 []）"},
 }
@@ -71,26 +69,9 @@ type PersonaSectionView struct {
 	Items []PersonaTraitView `json:"items"`
 }
 
-// PersonaModeView describes one configured mode and its effective memory settings.
-type PersonaModeView struct {
-	ID                 string   `json:"id"`
-	Label              string   `json:"label"`
-	Description        string   `json:"description,omitempty"`
-	IsolationPolicy    string   `json:"isolation_policy"`
-	IsDefault          bool     `json:"is_default"`
-	AllowedDomains     []string `json:"allowed_domains"`
-	BlockedDomains     []string `json:"blocked_domains"`
-	MaxWarmth          float64  `json:"max_warmth,omitempty"`
-	TildeAllowed       *bool    `json:"tilde_allowed,omitempty"`
-	PlayfulSelfAllowed *bool    `json:"playful_self_allowed,omitempty"`
-	StyleDirective     string   `json:"style_directive"`
-}
-
 // PersonaAnchorView summarizes one static/dynamic voice anchor example.
 type PersonaAnchorView struct {
 	ID                string `json:"id"`
-	ModeTag           string `json:"mode_tag"`
-	ModeLabel         string `json:"mode_label"`
 	IsStatic          bool   `json:"is_static_prefix"`
 	IsAAnchor         bool   `json:"is_a_anchor_pair"`
 	UserUtterance     string `json:"user_utterance"`
@@ -118,11 +99,8 @@ type PersonaOverview struct {
 	RelationshipStance string               `json:"relationship_stance,omitempty"`
 	GitCommitSHA       string               `json:"git_commit_sha"`
 	CanonicalHash      string               `json:"canonical_hash"`
-	DefaultMode        string               `json:"default_mode"`
-	ActiveDefaultMode  string               `json:"active_default_mode"`
 	Sections           []PersonaSectionView `json:"sections"`
 	Rules              []ImmutableRuleView  `json:"rules"`
-	Modes              []PersonaModeView    `json:"modes"`
 	Patches            []PersonaPatchView   `json:"patches"`
 	Anchors            []PersonaAnchorView  `json:"anchors"`
 	BannedSlop         []string             `json:"banned_slop"`
@@ -214,7 +192,7 @@ func (c *Compiler) ReadRepoState(_ context.Context, repoDir string) (PersonaRepo
 		for _, r := range snap.rules {
 			state.Rules = append(state.Rules, ImmutableRuleView(r))
 		}
-		state.Overview = buildOverview(snap, c.activeDefaultForSnapshot(snap))
+		state.Overview = buildOverview(snap)
 	}
 	return state, nil
 }
@@ -460,7 +438,7 @@ var traitLabelMap = map[string]string{
 	"opening_interjections":  "起手语气词",
 	"closing_particles_soft": "句尾软语气词",
 	"rhetorical_devices":     "修辞习惯",
-	"situational_shifts":     "情绪切档",
+	"situational_shifts":     "情绪变化",
 	"punctuation_limits":     "标点约束",
 	"schedule":               "作息倾向",
 	"hobbies":                "兴趣偏好",
@@ -531,12 +509,11 @@ var subKeyOrder = []string{
 	"rule",
 }
 
-func buildOverview(s *snapshot, activeDefault core.PersonaMode) PersonaOverview {
+func buildOverview(s *snapshot) PersonaOverview {
 	if s == nil {
 		return PersonaOverview{
 			Sections:   []PersonaSectionView{},
 			Rules:      []ImmutableRuleView{},
-			Modes:      []PersonaModeView{},
 			Patches:    []PersonaPatchView{},
 			Anchors:    []PersonaAnchorView{},
 			BannedSlop: []string{},
@@ -553,44 +530,14 @@ func buildOverview(s *snapshot, activeDefault core.PersonaMode) PersonaOverview 
 		RelationshipStance: strings.TrimSpace(s.identity.RelationshipStance),
 		GitCommitSHA:       s.commitSHA,
 		CanonicalHash:      s.hash,
-		DefaultMode:        string(s.defaultMode),
-		ActiveDefaultMode:  string(activeDefault),
 		Sections:           extractIRSections(s.documents.IR),
 		Rules:              make([]ImmutableRuleView, 0, len(s.rules)),
-		Modes:              make([]PersonaModeView, 0, len(s.modeOrder)),
 		Patches:            make([]PersonaPatchView, 0, len(s.patches)),
 		Anchors:            make([]PersonaAnchorView, 0, len(s.anchors)),
 		BannedSlop:         extractBannedSlop(s.documents.IR),
 	}
 	for _, r := range s.rules {
 		ov.Rules = append(ov.Rules, ImmutableRuleView(r))
-	}
-
-	for _, id := range s.modeOrder {
-		cfg, ok := s.modes[id]
-		if !ok {
-			continue
-		}
-		mv := PersonaModeView{
-			ID:              string(id),
-			Label:           cfg.Label,
-			Description:     strings.TrimSpace(cfg.Description),
-			IsolationPolicy: cfg.IsolationPolicy,
-			IsDefault:       id == activeDefault,
-			AllowedDomains:  nonNilSlice(cfg.AllowedDomains),
-			BlockedDomains:  nonNilSlice(cfg.BlockedDomains),
-			MaxWarmth:       cfg.MaxWarmth,
-			StyleDirective:  cfg.StyleDirective,
-		}
-		if cfg.HasTildeField {
-			v := cfg.TildeAllowed
-			mv.TildeAllowed = &v
-		}
-		if cfg.HasPlayfulField {
-			v := cfg.PlayfulSelfAllowed
-			mv.PlayfulSelfAllowed = &v
-		}
-		ov.Modes = append(ov.Modes, mv)
 	}
 
 	for _, p := range s.patches {
@@ -604,14 +551,8 @@ func buildOverview(s *snapshot, activeDefault core.PersonaMode) PersonaOverview 
 	}
 
 	for _, a := range s.anchors {
-		label := string(a.Mode)
-		if cfg, ok := s.modes[a.Mode]; ok && cfg.Label != "" {
-			label = cfg.Label
-		}
 		ov.Anchors = append(ov.Anchors, PersonaAnchorView{
 			ID:                a.ID,
-			ModeTag:           string(a.Mode),
-			ModeLabel:         label,
 			IsStatic:          a.Static,
 			IsAAnchor:         a.AAnchor,
 			UserUtterance:     a.UserUtterance,

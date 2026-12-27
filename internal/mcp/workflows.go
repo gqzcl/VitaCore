@@ -21,7 +21,7 @@ var workflowsByTask = []workflow{
 	{"vitacore-memory", "项目历史与源码锚点核验用 project_context，代码搜索用 code_search，按行读 code_read，调用图用 code_graph。沿用同一 commit。", []string{"project_context", "code_search", "code_read", "code_graph"}},
 	{"vitacore-memory", "新会话只启动一次。项目和功能名查记忆，查先后用时间线，核对原话才搜 /sessions 并读命中行，关系查图谱。证据足够即可停止。", []string{"bootstrap_session", "recall_memory", "memory_timeline", "memory_fs", "query_graph"}},
 	{"vitacore-memory", "重试前查失败条件。需要复盘时先只读归纳，用时间线中的 ID 跨标签关联证据。", []string{"check_dead_ends", "reflect_synthesis", "link_memory"}},
-	{"vitacore-memory", "未采集时在答复前主动记。单条结论或经历先查重，值得接续的讨论按角色提交一次。已托管不重交，无痕或拒绝记录时跳过。", []string{"record_insight", "commit_memory"}},
+	{"vitacore-memory", "未采集时在答复前主动记。单条结论或经历先查重，值得接续的讨论按角色提交一次。已托管不重交。", []string{"record_insight", "commit_memory"}},
 	{"vitacore-memory", "纠正先召回，修正后再查。高敏变更可提审，只有明确要求抹除时才遗忘。", []string{"recall_memory", "update_memory", "propose_memory_edit", "memory_forget"}},
 	{"vitacore-memory", "受托时用任务编号或 daily 领取一次，idle 即停，按顺序用 ref 或原文逐条举证，回交后停在待审。", []string{"dream_task_claim", "dream_task_submit"}},
 	{"vitacore-memory", "先看各队列数量，沿 next_reads 核对内容，整理后复查。记忆候选与档案提案需管理员处理。", []string{"maintenance_status"}},

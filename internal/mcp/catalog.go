@@ -102,7 +102,7 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 	// compatibility for clients using the original named tools.
 	schema := *t.InputSchema.(*jsonschema.Schema)
 	schema.Properties = maps.Clone(schema.Properties)
-	for _, key := range []string{"tenant_id", "trust_tier", "source_trust_tier", "include_human_diary", "hard_delete", "editor_actor", "author_actor", "active_mode"} {
+	for _, key := range []string{"tenant_id", "trust_tier", "source_trust_tier", "include_human_diary", "hard_delete", "editor_actor", "author_actor"} {
 		delete(schema.Properties, key)
 	}
 	if t.Name == "kb_create_record" || t.Name == "kb_update_record" {
@@ -136,7 +136,7 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 			for name, desc := range map[string]string{
 				"importance_score": "0–1", "arousal_score": "0–1", "thematic_scope": "Auto for typed entries.", "occurred_at": "Past RFC3339 if known.",
 				"disclosure_channel": "explicit or silent subconscious.", "valid_from": "RFC3339", "valid_to": "RFC3339",
-				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.", "mode": "Omit by default.", "has_work_tools": "Code/ops hint.",
+				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.",
 			} {
 				if prop := schema.Properties[name]; prop != nil {
 					brief := *prop

@@ -12,7 +12,6 @@ import type {
   KBSearchMode,
   KBTagCount,
   KBWriteProposal,
-  PersonaMode,
 } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { BundleModal } from '../components/kb/BundleModal';
@@ -73,7 +72,7 @@ function fmtDate(iso?: string) {
 }
 
 export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
-  const { source, mode } = ctx;
+  const { source } = ctx;
 
   const [categories, setCategories] = useState<KBCategory[]>([]);
   const [topTags, setTopTags] = useState<KBTagCount[]>([]);
@@ -182,7 +181,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
         setDetailTab('body');
       }
       try {
-        const res = await source.kbGetRecord(code, mode);
+        const res = await source.kbGetRecord(code);
         if (seq !== detailSeqRef.current) return;
         setDetail(res);
       } catch (e) {
@@ -194,7 +193,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
         }
       }
     },
-    [source, mode]
+    [source]
   );
 
   const runSearch = useCallback(
@@ -209,7 +208,6 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
         if (parsed.code) {
           void openRecord(parsed.code);
         }
-        const effectiveMode: PersonaMode = parsed.filters.mode ?? mode;
         const cleanAttrs = Object.fromEntries(
           Object.entries({ ...attrFilters, ...(parsed.filters.metadata_filters ?? {}) }).filter(([, v]) => v.trim())
         );
@@ -227,7 +225,6 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
           sort_by: sortBy,
           limit: pageSize,
           offset,
-          mode: effectiveMode,
         });
 
         if (seq !== searchSeqRef.current) return;
@@ -252,7 +249,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
         }
       }
     },
-    [submittedQuery, mode, attrFilters, tagFilter, searchMode, catFilter, statusFilter, scopeFilter, sortBy, page, pageSize, source, openRecord]
+    [submittedQuery, attrFilters, tagFilter, searchMode, catFilter, statusFilter, scopeFilter, sortBy, page, pageSize, source, openRecord]
   );
 
   const selectCategory = useCallback(
@@ -313,18 +310,18 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   const loadProposals = useCallback(async () => {
     const seq = ++proposalSeq.current;
     try {
-      const res = await source.kbListProposals(propStatus, mode);
+      const res = await source.kbListProposals(propStatus);
       if (seq !== proposalSeq.current) return;
       setProposals(res.proposals ?? []);
       if (propStatus === 'pending') setPendingCount(res.proposals?.length ?? 0);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [source, propStatus, mode]);
+  }, [source, propStatus]);
 
   const loadTrash = useCallback(async () => {
     try {
-      const res = await source.kbSearch({ deleted_mode: 'only_deleted', sort_by: 'updated_desc', limit: 100, mode });
+      const res = await source.kbSearch({ deleted_mode: 'only_deleted', sort_by: 'updated_desc', limit: 100 });
       setTrashHits(res.items);
       setTrashTotal(res.total_count);
       const validCodes = new Set(res.items.map((h) => h.record.record_code));
@@ -332,7 +329,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [source, mode]);
+  }, [source]);
 
   const loadGraph = useCallback(async () => {
     const seq = ++graphSeq.current;
@@ -341,7 +338,6 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
       const res = await source.kbLinkGraph({
         center_code: graphCenter || undefined,
         category_slug: catFilter || undefined,
-        mode,
       });
       if (seq === graphSeq.current) setGraphData(res);
     } catch (e) {
@@ -349,13 +345,13 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
       setGraphData(null);
       setGraphError(e instanceof Error ? e.message : String(e));
     }
-  }, [source, graphCenter, catFilter, mode]);
+  }, [source, graphCenter, catFilter]);
 
   useEffect(() => {
     closeDetail();
     setPage(1);
     setSelectedTrashCodes([]);
-  }, [source, mode, closeDetail]);
+  }, [source, closeDetail]);
 
   useEffect(() => {
     if (!detail && !detailLoadingCode) return;
@@ -375,7 +371,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   useEffect(() => {
     void runSearch(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, mode, submittedQuery, catFilter, tagFilter, statusFilter, scopeFilter, searchMode, sortBy, attrFilters, page, pageSize]);
+  }, [source, submittedQuery, catFilter, tagFilter, statusFilter, scopeFilter, searchMode, sortBy, attrFilters, page, pageSize]);
 
   useEffect(() => {
     if (view === 'proposals') void loadProposals();
@@ -387,11 +383,11 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
   useEffect(() => {
     let active = true;
     source
-      .kbListProposals('pending', mode)
+      .kbListProposals('pending')
       .then((r) => { if (active) setPendingCount(r.proposals?.length ?? 0); })
       .catch(() => {});
     return () => { active = false; };
-  }, [source, mode]);
+  }, [source]);
 
   // 响应全局 Cmd/Ctrl+K 跳转意图
   useEffect(() => {
@@ -414,7 +410,7 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
     const request = ++historySeqRef.current;
     const detailSeq = detailSeqRef.current;
     try {
-      const res = await source.kbRecordHistory(code, mode, fromV, toV);
+      const res = await source.kbRecordHistory(code, fromV, toV);
       if (request !== historySeqRef.current || detailSeq !== detailSeqRef.current) return;
       setHistory(res);
       setCmpFrom(res.compare_from ?? Math.max(1, res.current_version - 1));
@@ -1537,7 +1533,6 @@ export function ArchiveRoom({ ctx }: { ctx: VitaCtx }) {
       <BundleModal
         open={bundleOpen}
         source={source}
-        mode={mode}
         categories={categories}
         onImported={(m) => {
           setNotice(m);

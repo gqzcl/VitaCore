@@ -15,7 +15,7 @@ func TestReflectionWorkflowMCP(t *testing.T) {
 	srv := httptest.NewServer(application.HTTPHandler())
 	t.Cleanup(srv.Close)
 	ctx := t.Context()
-	agent := connectKBMCP(t, ctx, srv.URL+"/mcp?mode=work_engineering", "")
+	agent := connectKBMCP(t, ctx, srv.URL+"/mcp", "")
 	for session, summary := range map[string]string{"first": "配置错误导致连接失败", "second": "网络中断导致连接失败", "third": "连接失败导致消息积压", "outside": "配置错误导致无关结果"} {
 		entry, err := application.Memory.RecordInsight(ctx, core.InsightInput{SessionID: session, ScopeDomain: "work", Summary: summary, MentionPolicy: "proactive_ok"})
 		if err != nil {

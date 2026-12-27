@@ -32,12 +32,7 @@ type lessonReview struct {
 	Lesson string `json:"lesson,omitempty"`
 }
 
-var errLessonIncognito = errors.New("mask lessons are disabled in incognito")
-
 func (s *Server) listMaskLessons(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, lessonList, error) {
-	if s.incognito(ctx) {
-		return nil, lessonList{}, errLessonIncognito
-	}
 	if s.deps.Pool == nil {
 		return nil, lessonList{}, errGovernanceUnavailable
 	}
@@ -53,9 +48,6 @@ func (in lessonReview) candidate() memory.MaskLesson {
 	return memory.MaskLesson{ID: in.ID, Status: in.Status, Lesson: in.Lesson}
 }
 func (s *Server) reviewMaskLesson(ctx context.Context, _ *mcp.CallToolRequest, in lessonReview) (*mcp.CallToolResult, lessonReview, error) {
-	if s.incognito(ctx) {
-		return nil, lessonReview{}, errLessonIncognito
-	}
 	if s.deps.Pool == nil {
 		return nil, lessonReview{}, errGovernanceUnavailable
 	}

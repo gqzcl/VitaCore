@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { modesFromOverview } from '../data/model';
 import type { VitaCtx } from '../App';
 import type {
   MaskBindings,
@@ -57,8 +56,6 @@ function entriesToConfig(
 
 export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
   const canManageMasks = ctx.capabilities.isAdmin;
-  const isIncognito = ctx.mode === 'incognito' ||
-    modesFromOverview(ctx.personaOverview).some(m => m.id === ctx.mode && m.isolation === 'incognito');
   const lessonsSection = useRef<HTMLElement>(null);
   const lessonRequest = useRef(0);
 
@@ -113,7 +110,6 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
 
   const loadLessons = useCallback(async () => {
     const request = ++lessonRequest.current;
-    if (isIncognito) return;
     setLessonsLoading(true);
     setLessonsErr('');
     try {
@@ -126,7 +122,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
     } finally {
       if (request === lessonRequest.current) setLessonsLoading(false);
     }
-  }, [canManageMasks, ctx.source, isIncognito]);
+  }, [canManageMasks, ctx.source]);
 
   useEffect(() => {
     if (window.location.hash !== '#/canon?lessons=1' || loading || lessonsLoading) return;
@@ -750,7 +746,7 @@ export function MasksEditor({ ctx }: { ctx: VitaCtx }) {
 
         </>
       )}
-      {!isIncognito && (
+      {(
           <section ref={lessonsSection} className="panel masks-lessons-section" aria-label="假面课业审核">
             <div className="masks-lessons-head">
               <div>

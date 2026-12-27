@@ -12,10 +12,9 @@ import (
 )
 
 type Request struct {
-	Operation    string `json:"operation" jsonschema:"list, add, open, github or status. Never include a credential."`
-	Alias        string `json:"alias,omitempty" jsonschema:"Exact opt-in public label from list, for open or github only."`
-	Ticket       string `json:"ticket,omitempty" jsonschema:"Opaque request ID for status only."`
-	HasWorkTools bool   `json:"has_work_tools,omitempty"`
+	Operation string `json:"operation" jsonschema:"list, add, open, github or status. Never include a credential."`
+	Alias     string `json:"alias,omitempty" jsonschema:"Exact opt-in public label from list, for open or github only."`
+	Ticket    string `json:"ticket,omitempty" jsonschema:"Opaque request ID for status only."`
 }
 type Response struct {
 	Status  string   `json:"status"`

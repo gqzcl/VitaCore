@@ -17,7 +17,7 @@ func (s *Service) List(ctx context.Context, req core.VFSListRequest) (core.VFSLi
 	if err != nil {
 		return core.VFSListResult{}, err
 	}
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	res := core.VFSListResult{
 		Path:         p,
 		ActiveScopes: scopes,

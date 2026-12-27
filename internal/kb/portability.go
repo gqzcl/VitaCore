@@ -18,9 +18,6 @@ import (
 )
 
 func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (core.KBExportBundle, error) {
-	if req.ActiveMode == core.ModeIncognito {
-		return core.KBExportBundle{}, ErrIncognitoBlocked
-	}
 	if s.pool == nil {
 		return core.KBExportBundle{}, errDBUnavailable
 	}

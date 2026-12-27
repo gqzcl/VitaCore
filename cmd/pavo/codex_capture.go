@@ -122,12 +122,10 @@ func newCodexCaptureCmd() *cobra.Command {
 							return false, err
 						}
 					}
-					return a.MCPStdio.AllowsCodexScope(ctx, store.Project)
+					return a.MCPStdio.AllowsCodexCapture(ctx)
 				}
-				if !store.Project {
-					store.Recall = func(ctx context.Context, text string, review bool) (string, []string) {
-						return a.CodexContext(ctx, text, review)
-					}
+				store.Recall = func(ctx context.Context, text string, review bool) (string, []string) {
+					return a.CodexContext(ctx, text, review)
 				}
 				store.Send = func(ctx context.Context, p codexcapture.Pair) (int, error) {
 					return a.MCPStdio.CaptureCodexTurn(ctx, p.Session, p.Prompt, p.Answer, store.Project)

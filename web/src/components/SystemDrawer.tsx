@@ -9,7 +9,6 @@ import type {
   McpResourceInfo,
   McpResourceTemplateInfo,
   McpToolInfo,
-  PersonaMode,
 } from '../api/types';
 
 export interface McpCapabilities {
@@ -25,7 +24,6 @@ interface SystemDrawerProps {
   client: VitaCoreMcpClient;
   source: VitaSource;
   connected: boolean;
-  mode: PersonaMode;
   health: { ok: boolean; latencyMs: number } | null;
   tenantOverride: string;
   capabilities: McpCapabilities;
@@ -44,7 +42,6 @@ export function SystemDrawer(props: SystemDrawerProps) {
     client,
     source,
     connected,
-    mode,
     health,
     tenantOverride,
     capabilities,
@@ -129,7 +126,7 @@ export function SystemDrawer(props: SystemDrawerProps) {
   };
 
   const presetUris = [
-    `persona://l0/${mode}`,
+    `persona://l0/current`,
     'memory://dreams/latest-diary',
     'memory://graveyard/active',
     'kb://categories',

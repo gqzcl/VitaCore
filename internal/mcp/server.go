@@ -52,17 +52,9 @@ type Server struct {
 	skillsPageSize      int
 	skills              *skillCatalog
 	overrides           map[string]overrideEntry
-	runtimeDefaultMode  core.PersonaMode
 }
 
 type callerTierContextKey struct{}
-type forceWorkModeContextKey struct{}
-type clientModeContextKey struct{}
-
-type personaModePolicy interface {
-	ResolveDefaultMode() core.PersonaMode
-	ModeIsolation(mode core.PersonaMode) string
-}
 
 const unauthorizedMessage = "unauthorized: supply a valid X-Memory-Api-Key or Authorization Bearer token matching PAVO_MEMORY_API_KEY / PAVO_ADMIN_API_KEY"
 
@@ -87,78 +79,6 @@ func (s *Server) requireAdmin(ctx context.Context) error {
 		return errors.New("administrator authorization required: authenticate with PAVO_ADMIN_API_KEY (or use Web /admin/ / pavo CLI, or start pavo mcp-stdio --trust admin for explicit human sessions)")
 	}
 	return nil
-}
-
-func forceWorkModeFromCtx(ctx context.Context) bool {
-	value, _ := ctx.Value(forceWorkModeContextKey{}).(bool)
-	return value
-}
-
-func clientModeFromCtx(ctx context.Context) core.PersonaMode {
-	if ctx == nil {
-		return ""
-	}
-	value, _ := ctx.Value(clientModeContextKey{}).(core.PersonaMode)
-	return core.PersonaMode(strings.TrimSpace(string(value)))
-}
-
-func (s *Server) modeIsolation(mode core.PersonaMode) string {
-	if policy, ok := s.deps.Persona.(personaModePolicy); ok {
-		if iso := policy.ModeIsolation(mode); iso != "" {
-			return iso
-		}
-	}
-	if mode == core.ModeIncognito {
-		return "incognito"
-	}
-	if strings.HasPrefix(string(mode), "work_") || string(mode) == "work" {
-		return "work_isolated"
-	}
-	return "full"
-}
-
-func (s *Server) effectivePolicyMode(mode core.PersonaMode) core.PersonaMode {
-	if s.modeIsolation(mode) == "incognito" {
-		return core.ModeIncognito
-	}
-	return mode
-}
-
-func (s *Server) incognito(ctx context.Context) bool {
-	return s.effectivePolicyMode(s.resolveMode(ctx, "")) == core.ModeIncognito
-}
-
-func (s *Server) resolveMode(ctx context.Context, requested core.PersonaMode) core.PersonaMode {
-	if trimmed := strings.TrimSpace(string(requested)); trimmed != "" {
-		return core.PersonaMode(trimmed)
-	}
-	if bound := clientModeFromCtx(ctx); bound != "" {
-		return bound
-	}
-	if rt := s.RuntimeDefaultMode(); rt != "" {
-		return rt
-	}
-	if cfgDef := strings.TrimSpace(s.deps.Config.DefaultMode); cfgDef != "" {
-		return core.PersonaMode(cfgDef)
-	}
-	if policy, ok := s.deps.Persona.(personaModePolicy); ok {
-		if def := policy.ResolveDefaultMode(); def != "" {
-			return def
-		}
-	}
-	return ""
-}
-
-func (s *Server) effectiveHasWorkTools(ctx context.Context, requested bool) bool {
-	if requested || s.deps.Config.ForceWorkMode || forceWorkModeFromCtx(ctx) {
-		return true
-	}
-	mode := s.resolveMode(ctx, "")
-	return strings.HasPrefix(string(mode), "work_") || s.modeIsolation(mode) == "work_isolated"
-}
-
-func (s *Server) effectiveWorkForMode(ctx context.Context, requested bool, resolvedMode core.PersonaMode) bool {
-	return s.effectiveHasWorkTools(ctx, requested) || s.modeIsolation(resolvedMode) == "work_isolated"
 }
 
 func NewServer(deps Dependencies) *Server {
@@ -209,7 +129,7 @@ func NewServer(deps Dependencies) *Server {
 	registerTool(s, &mcp.Tool{
 		Name:        "recall_memory",
 		Description: "Recall preferences or shared work by project and feature or date. If only later discussion appears, try the feature alone. Follow codes with kb_get_record. Keep silent hints private.",
-		InputSchema: enumSchema[recallInput](map[string]enumProperty{"mode": modeProperty}),
+		InputSchema: enumSchema[recallInput](map[string]enumProperty{}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.recallMemory)
 	registerTool(s, &mcp.Tool{
@@ -227,7 +147,6 @@ func NewServer(deps Dependencies) *Server {
 		Description: "Recall first. Correct an episode in place or replace an active fact edge, never an event ID. Supply reason and any changed object_value. Recall again and check the replacement edge. Preserve one-off limits.",
 		InputSchema: enumSchema[updateMemoryInput](map[string]enumProperty{
 			"disclosure_channel": {description: "Optional new disclosure channel (explicit or subconscious).", values: []any{"explicit", "subconscious"}},
-			"mode":               modeProperty,
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.updateMemory)
@@ -260,8 +179,6 @@ type recallInput struct {
 	QueryTimestamp   *time.Time         `json:"query_timestamp,omitempty" jsonschema:"RFC3339 reference for relative dates with tz offset."`
 	Trace            bool               `json:"trace,omitempty" jsonschema:"Explain ranks of returned explicit items."`
 	Scopes           []string           `json:"scopes,omitempty" jsonschema:"All by default. Filter by general, work, project, knowledge, personal_life."`
-	Mode             string             `json:"mode,omitempty"`
-	HasWorkTools     bool               `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
 	BudgetTokens     int                `json:"budget_tokens,omitempty" jsonschema:"Default 1500, maximum 1800."`
 	IncludeGraveyard bool               `json:"include_graveyard,omitempty" jsonschema:"Include failed approaches before retrying."`
 	TenantID         string             `json:"tenant_id,omitempty"`
@@ -275,17 +192,15 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 		return nil, core.RecallPacket{}, errors.New("time_window requires start < end (RFC3339)")
 	}
 	tenant := s.tenant(ctx, in.TenantID)
-	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
 	packet, err := s.deps.Memory.Recall(ctx, core.RecallRequest{
-		IncludeArchives:  s.deps.KnowledgeBase != nil && (in.IncludeArchives == nil || *in.IncludeArchives),
-		TenantID:         tenant,
-		QueryText:        in.Query,
-		TimeWindow:       in.TimeWindow,
-		QueryTimestamp:   in.QueryTimestamp,
-		Trace:            in.Trace,
-		AllowedScopes:    in.Scopes,
-		ActiveMode:       s.effectivePolicyMode(mode),
-		HasWorkTools:     s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
+		IncludeArchives: s.deps.KnowledgeBase != nil && (in.IncludeArchives == nil || *in.IncludeArchives),
+		TenantID:        tenant,
+		QueryText:       in.Query,
+		TimeWindow:      in.TimeWindow,
+		QueryTimestamp:  in.QueryTimestamp,
+		Trace:           in.Trace,
+		AllowedScopes:   in.Scopes,
+
 		BudgetTokens:     in.BudgetTokens,
 		IncludeGraveyard: in.IncludeGraveyard,
 		AccessTrack:      "mcp",
@@ -302,7 +217,6 @@ func (s *Server) recallMemory(ctx context.Context, _ *mcp.CallToolRequest, in re
 }
 
 type insightInput struct {
-	HasWorkTools      bool       `json:"has_work_tools,omitempty"`
 	Kind              string     `json:"kind,omitempty" jsonschema:"memory for a standalone conclusion; fact for a grounded triple; event for a shared experience; lesson for a reusable method; impression for a tentative view of the owner. For documents use kb_search and KB tools."`
 	OccurredAt        *time.Time `json:"occurred_at,omitempty" jsonschema:"RFC3339 time of an event or lesson, only when known. Omit for recording time."`
 	Summary           string     `json:"summary" jsonschema:"Self-contained account; use {{owner}}/{{agent}} for current pair. Project + feature + ticket/path, context, attempts, outcome, limits and next."`
@@ -383,9 +297,8 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 	if scope == "" {
 		scope = "general"
 	}
-	mode := s.resolveMode(ctx, "")
-	if len(core.ResolveEffectiveScopes([]string{scope}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))) == 0 {
-		return nil, core.InsightResult{}, errors.New("memory scope is outside the active mode boundaries")
+	if len(core.ResolveEffectiveScopes([]string{scope})) == 0 {
+		return nil, core.InsightResult{}, errors.New("memory scope is unavailable")
 	}
 	result, err := s.deps.Memory.RecordInsight(ctx, core.InsightInput{
 		TenantID: s.deps.Config.TenantID,
@@ -431,7 +344,6 @@ func (s *Server) recordInsight(ctx context.Context, _ *mcp.CallToolRequest, in i
 }
 
 type updateMemoryInput struct {
-	HasWorkTools      bool       `json:"has_work_tools,omitempty"`
 	MemoryID          string     `json:"memory_id" jsonschema:"Episode or active edge ID from recall_memory/query_graph."`
 	NewContent        string     `json:"new_content" jsonschema:"Complete replacement including conditions, corrected result and next."`
 	Reason            string     `json:"reason,omitempty" jsonschema:"Why the memory changed or was corrected."`
@@ -444,7 +356,6 @@ type updateMemoryInput struct {
 	ObjectEntityType  string     `json:"object_entity_type,omitempty"`
 	ValidFrom         *time.Time `json:"valid_from,omitempty" jsonschema:"RFC3339 validity start."`
 	ValidTo           *time.Time `json:"valid_to,omitempty" jsonschema:"RFC3339 validity end."`
-	Mode              string     `json:"mode,omitempty"`
 	TenantID          string     `json:"tenant_id,omitempty"`
 }
 
@@ -467,11 +378,7 @@ func (s *Server) updateMemory(ctx context.Context, _ *mcp.CallToolRequest, in up
 	default:
 		return nil, core.MemoryUpdateResult{}, errors.New("disclosure_channel must be explicit or subconscious")
 	}
-	mode := s.resolveMode(ctx, core.PersonaMode(in.Mode))
-	allowedScopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))
-	if len(allowedScopes) == 0 {
-		return nil, core.MemoryUpdateResult{}, errors.New("memory updates are disabled in incognito mode")
-	}
+	allowedScopes := core.ResolveEffectiveScopes(nil)
 	result, err := s.deps.Memory.UpdateMemory(ctx, core.MemoryUpdateInput{
 		TenantID:          s.tenant(ctx, in.TenantID),
 		MemoryID:          in.MemoryID,

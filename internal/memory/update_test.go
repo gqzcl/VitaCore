@@ -33,7 +33,6 @@ func TestUpdateMemoryEpisodeAndNoTombstone(t *testing.T) {
 	pkt1, err := svc.Recall(ctx, core.RecallRequest{
 		QueryText:     "咖啡",
 		AllowedScopes: []string{"personal_life"},
-		ActiveMode:    core.ModeCasualChat,
 	})
 	if err != nil || !slices.ContainsFunc(pkt1.ExplicitFacts, func(it core.MemoryItem) bool {
 		return it.ID == day1.EpisodeID && strings.Contains(it.Content, "喜欢喝拿铁咖啡")
@@ -62,7 +61,6 @@ func TestUpdateMemoryEpisodeAndNoTombstone(t *testing.T) {
 	pkt2, err := svc.Recall(ctx, core.RecallRequest{
 		QueryText:     "咖啡 乌龙茶",
 		AllowedScopes: []string{"personal_life"},
-		ActiveMode:    core.ModeCasualChat,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -152,11 +150,11 @@ func TestUpdateMemoryEnforcesAllowedScopes(t *testing.T) {
 	})
 	_, err := svc.UpdateMemory(ctx, core.MemoryUpdateInput{
 		MemoryID:      ep.EpisodeID,
-		NewContent:    "试图在工作模式改写个人域记忆",
+		NewContent:    "试图改写筛选范围之外的记忆",
 		AllowedScopes: []string{"work", "general"},
 		TrustTier:     core.TrustAssistantDerived,
 	})
-	if err == nil || !strings.Contains(err.Error(), "outside the active mode boundaries") {
+	if err == nil || !strings.Contains(err.Error(), "is not available") {
 		t.Fatalf("expected explicit scope filter error, got %v", err)
 	}
 }
@@ -325,7 +323,7 @@ func TestAgyCorrectionRecall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "Google agy", ActiveMode: core.ModeCasualChat, AllowedScopes: []string{"personal_life"}})
+	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: "Google agy", AllowedScopes: []string{"personal_life"}})
 	if err != nil || !slices.ContainsFunc(packet.ExplicitFacts, func(it core.MemoryItem) bool {
 		return it.ID == res.MemoryID && strings.Contains(it.Content, "仅限那次")
 	}) || slices.ContainsFunc(packet.ExplicitFacts, func(it core.MemoryItem) bool { return it.ID == old.EdgeID }) {

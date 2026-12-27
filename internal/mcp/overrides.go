@@ -14,8 +14,6 @@ import (
 // ServerInstructionsKey identifies the global MCP InitializeResult.Instructions override.
 const ServerInstructionsKey = "__server_instructions__"
 
-const runtimeDefaultModeSettingKey = "active_default_mode"
-
 type overrideEntry struct {
 	description string
 	updatedAt   time.Time
@@ -90,14 +88,6 @@ func (s *Server) loadOverrides(ctx context.Context) {
 				updatedAt:   ts,
 			}
 		}
-		s.overrideMu.Unlock()
-	}
-	if row, err := q.GetRuntimeSetting(loadCtx, sqlcgen.GetRuntimeSettingParams{
-		TenantID:   s.tenantID(),
-		SettingKey: runtimeDefaultModeSettingKey,
-	}); err == nil {
-		s.overrideMu.Lock()
-		s.runtimeDefaultMode = core.PersonaMode(strings.TrimSpace(row.SettingValue))
 		s.overrideMu.Unlock()
 	}
 }
@@ -270,50 +260,4 @@ func (s *Server) SyncOverrideMemory(targetKey, description string, reset bool) {
 		return
 	}
 	s.overrides[targetKey] = overrideEntry{description: description, updatedAt: time.Now().UTC()}
-}
-
-// RuntimeDefaultMode returns the DB/runtime persisted default mode override, if any.
-func (s *Server) RuntimeDefaultMode() core.PersonaMode {
-	if s == nil {
-		return ""
-	}
-	s.overrideMu.RLock()
-	defer s.overrideMu.RUnlock()
-	return s.runtimeDefaultMode
-}
-
-// SetRuntimeDefaultMode persists (or clears when empty) the server's active default mode in runtime_settings.
-func (s *Server) SetRuntimeDefaultMode(ctx context.Context, mode core.PersonaMode) error {
-	trimmed := strings.TrimSpace(string(mode))
-	if s.deps.Pool != nil {
-		q := sqlcgen.New(s.deps.Pool)
-		if trimmed == "" {
-			if err := q.DeleteRuntimeSetting(ctx, sqlcgen.DeleteRuntimeSettingParams{
-				TenantID:   s.tenantID(),
-				SettingKey: runtimeDefaultModeSettingKey,
-			}); err != nil {
-				return fmt.Errorf("clear active default mode: %w", err)
-			}
-		} else {
-			if _, err := q.UpsertRuntimeSetting(ctx, sqlcgen.UpsertRuntimeSettingParams{
-				TenantID:     s.tenantID(),
-				SettingKey:   runtimeDefaultModeSettingKey,
-				SettingValue: trimmed,
-			}); err != nil {
-				return fmt.Errorf("persist active default mode: %w", err)
-			}
-		}
-	}
-	s.SyncRuntimeDefaultMode(core.PersonaMode(trimmed))
-	return nil
-}
-
-// SyncRuntimeDefaultMode updates only the in-memory runtime default mode (used to keep mcpStdio in sync).
-func (s *Server) SyncRuntimeDefaultMode(mode core.PersonaMode) {
-	if s == nil {
-		return
-	}
-	s.overrideMu.Lock()
-	s.runtimeDefaultMode = core.PersonaMode(strings.TrimSpace(string(mode)))
-	s.overrideMu.Unlock()
 }

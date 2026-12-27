@@ -56,7 +56,6 @@ function groupOfTool(tool: McpToolDescriptor): string {
 
 function buildPresetArgs(
   toolName: string,
-  mode: string,
   inputSchema?: Record<string, unknown>
 ): Record<string, unknown> {
   const presets: Record<string, Record<string, unknown>> = {
@@ -65,16 +64,16 @@ function buildPresetArgs(
     vitacore_write: { action: 'kb_update_record', params: { record_code: '', expected_version: 1, summary: '' } },
     vitacore_manage: { action: 'kb_restore_record', params: { record_code: '' } },
     bootstrap_session: {},
-    recall_memory: { query: 'PostgreSQL 存储', include_graveyard: true, mode },
-    memory_briefing: { topic: 'VitaCore', mode },
-    query_graph: { query_text: '我', max_depth: 2, max_results: 20, mode },
+    recall_memory: { query: 'PostgreSQL 存储', include_graveyard: true },
+    memory_briefing: { topic: 'VitaCore' },
+    query_graph: { query_text: '我', max_depth: 2, max_results: 20 },
     check_dead_ends: { query: '', max_results: 10 },
     record_insight: { summary: '测试记录：偏好清晰、结论先行的技术总结。', disclosure_channel: 'explicit', scope_domain: 'general' },
-    update_memory: { memory_id: '', new_content: '现在更偏好喝无糖乌龙茶（已更新偏好）。', reason: '用户偏好发生变化', mode },
+    update_memory: { memory_id: '', new_content: '现在更偏好喝无糖乌龙茶（已更新偏好）。', reason: '用户偏好发生变化' },
     commit_memory: { session_id: 'mcp-test-session', turns: [{ role: 'user', content: '示例对话记录' }], scope_domain: 'general' },
     propose_memory_edit: { target_table: 'memory_facts', target_id: '', proposed_change: { content: '修正后文本' }, reason: '示例修正说明' },
     memory_forget: { claim: '示例待遗忘声明', reason: '测试遗忘边界' },
-    reflect_synthesis: { topic: 'PostgreSQL 18', mode, read_only: true },
+    reflect_synthesis: { topic: 'PostgreSQL 18', read_only: true },
     maintenance_status: {},
     dream_list_pending: { limit: 20 },
     mask_list_lessons: {},
@@ -86,21 +85,21 @@ function buildPresetArgs(
     dream_decide: { dream_run_id: '', action: 'accept' },
     kb_list_categories: { tag_limit: 20 },
     kb_upsert_category: { slug: 'notes', name: '随手笔记', code_prefix: 'NOTE', agent_write_policy: 'direct' },
-    kb_search: { query: '', limit: 10, mode },
-    kb_get_record: { record_code: 'TECH-0001', include_links: true, mode },
+    kb_search: { query: '', limit: 10 },
+    kb_get_record: { record_code: 'TECH-0001', include_links: true },
     kb_create_record: { category_slug: 'tech', title: '测试档案标题', body_markdown: '# 测试正文\n\n内容示例。', status: 'draft', scope_domain: 'work' },
     kb_update_record: { record_code: 'TECH-0001', change_note: '测试修订' },
     kb_append_entry: { record_code: 'TECH-0001', entry_kind: 'note', entry_text: '补充一条测试笔记' },
-    kb_record_history: { record_code: 'TECH-0001', mode },
+    kb_record_history: { record_code: 'TECH-0001' },
     kb_rollback_record: { record_code: 'TECH-0001', target_version: 1, reason: '回滚测试' },
     kb_manage_links: { action: 'add', src_code: 'TECH-0001', dst_code: 'TECH-0002', relation_type: 'related' },
-    kb_link_graph: { active_mode: mode },
+    kb_link_graph: {  },
     kb_delete_record: { record_code: 'TECH-0001', hard_delete: false },
     kb_restore_record: { record_code: 'TECH-0001' },
-    kb_list_proposals: { status: 'pending', active_mode: mode },
+    kb_list_proposals: { status: 'pending' },
     kb_review_proposal: { proposal_id: '', action: 'approve', review_note: '确认通过' },
     kb_delete_category: { slug: 'old-cat', target_slug: 'tech' },
-    kb_export_bundle: { format: 'json', active_mode: mode },
+    kb_export_bundle: { format: 'json' },
     kb_import_bundle: { items: [], on_conflict: 'skip', dry_run: true },
   };
   if (presets[toolName]) return presets[toolName];
@@ -248,11 +247,11 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
     if (!activeTool) return;
     setArgsByTool((prev) => {
       if (prev[activeTool.name] !== undefined) return prev;
-      const preset = buildPresetArgs(activeTool.name, ctx.mode, inputSchema);
+      const preset = buildPresetArgs(activeTool.name, inputSchema);
       return { ...prev, [activeTool.name]: JSON.stringify(preset, null, 2) };
     });
     setTestErr('');
-  }, [activeTool, ctx.mode, inputSchema]);
+  }, [activeTool, inputSchema]);
 
   const executeAction = async (act: PendingAction) => {
     setBusyKey(act.targetKey);
@@ -697,7 +696,7 @@ export function McpToolsEditor({ ctx }: { ctx: VitaCtx }) {
                       type="button"
                       className="btn-ghost"
                       onClick={() => {
-                        const preset = buildPresetArgs(activeTool.name, ctx.mode, inputSchema);
+                        const preset = buildPresetArgs(activeTool.name, inputSchema);
                         setArgsByTool((p) => ({ ...p, [activeTool.name]: JSON.stringify(preset, null, 2) }));
                       }}
                     >

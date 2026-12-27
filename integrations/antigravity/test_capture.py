@@ -22,7 +22,7 @@ class CaptureTest(unittest.TestCase):
                  event(3, thinking="private"), event(4, "<!-- qq-cat-sandbox -->"), event(5),
                  event(6, "不要记录"), event(7), event(8, source="MODEL"),
                  event(9, "下一条"), event(10, status="RUNNING"), event(11)[:-1]]
-        self.assertEqual(list(capture.exchanges(lines, 0, -1)), [(3, "问题", "答复", "")])
+        self.assertEqual(list(capture.exchanges(lines, 0, -1)), [(3, "问题", "答复", ""), (8, "不要记录", "答复", "")])
         self.assertFalse(list(capture.exchanges(lines, 2e9, -1)))
 
     def test_final_after_activation(self):

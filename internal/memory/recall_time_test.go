@@ -64,7 +64,7 @@ func TestMemoryDBRecallWindow(t *testing.T) {
 		SELECT $1, 'work', 'Atlas', 'test', '{}', $2, '', 'user_explicit', 'verified' FROM generate_series(1, 40)`, tenant, end); err != nil {
 		t.Fatal(err)
 	}
-	req := core.RecallRequest{QueryText: "昨天发生了什么？", QueryTimestamp: &end, HasWorkTools: true,
+	req := core.RecallRequest{QueryText: "昨天发生了什么？", QueryTimestamp: &end,
 		AllowedScopes: []string{"work"}, Trace: true}
 	packet, err := service.Recall(ctx, req)
 	if err != nil || packet.Degraded || packet.TimeWindow == nil || !packet.TimeWindow.Start.Equal(start) ||

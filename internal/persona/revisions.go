@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/vitacore/vitacore/internal/core"
+
 	"github.com/vitacore/vitacore/internal/store"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -142,7 +142,7 @@ func loadRevisionAssets(ctx context.Context, q *sqlcgen.Queries, revision sqlcge
 	for _, row := range rows {
 		if row.GitSourceID.Valid {
 			anchors = append(anchors, styleAnchor{
-				ID: row.GitSourceID.String, Mode: core.PersonaMode(row.ModeTag), TopicTags: row.TopicTags,
+				ID: row.GitSourceID.String, Mode: row.ModeTag, TopicTags: row.TopicTags,
 				Static: row.IsStaticPrefix, AAnchor: row.IsAAnchorPair, UserUtterance: row.UserUtterance,
 				AssistantExemplar: row.AssistantExemplar, Rationale: row.RationaleNote.String, QualityScore: &row.QualityScore,
 			})

@@ -9,7 +9,7 @@
 - 系统与临时目录：`/`、`/tmp`、`/private/tmp`、`/var`、`/private/var`（含 macOS `/private/var/folders/.../T/...` 基准测试沙箱）、`/etc`、`/private/etc`、`/System`、`/Library`、`/Applications`、`/usr`、`/bin`、`/sbin`、`/dev`、`/cores`、`/opt`。
 - 敏感与内部目录：`~/.ssh`、`~/.gnupg`、`~/.aws`、`~/.kube`、`~/.docker`、`~/.password-store`、`~/.config/pavo`、`~/.config/vitacore-mobile`、`~/Library`、`~/.Trash`，以及路径中包含 `.git` 或 `qq-cat-sandbox` 的目录。
 - 自动噪声过滤：`pavo hook codex` 与 `pavo hook antigravity` 静默跳过 Codex 内部 `# Overview` / `Generate 0 to 3 hyperpersonalized suggestions...` 自动建议提示词。
-- 隐私与权限边界：开头加 `#private` / `#不记录` 或包含拒绝记录短语的轮次不采集；计划模式、子代理与敏感凭证会被跳过或脱敏；每次暂存与投递均由服务端 `CaptureMeta` 复核策略。
+- 隐私与权限边界：计划模式、子代理与敏感凭证会被跳过或脱敏；每次暂存与投递均由服务端 `CaptureMeta` 复核策略。
 
 ## 命令与文件说明
 

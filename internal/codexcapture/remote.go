@@ -122,7 +122,7 @@ func (r *Remote) call(ctx context.Context, scope, name string, args any) (*mcp.C
 
 func (r *Remote) Allowed(ctx context.Context, scope string) (bool, error) {
 	res, err := r.call(ctx, scope, "bootstrap_session", map[string]bool{
-		"include_memory": false, "include_shell": false, "has_work_tools": scope == "work",
+		"include_memory": false, "include_shell": false,
 	})
 	if err != nil {
 		return false, err
@@ -142,7 +142,7 @@ func (r *Remote) Bind(ctx context.Context, store *Store) {
 	store.Allow = func() (bool, error) { return r.Allowed(ctx, scope) }
 	store.Send = func(ctx context.Context, p Pair) (int, error) {
 		res, err := r.call(ctx, scope, "commit_memory", map[string]any{
-			"session_id": p.Session, "channel": "codex", "scope_domain": scope, "has_work_tools": store.Project,
+			"session_id": p.Session, "channel": "codex", "scope_domain": scope,
 			"turns": []map[string]string{{"role": "user", "content": p.Prompt}, {"role": "assistant", "content": p.Answer}},
 		})
 		if err != nil {

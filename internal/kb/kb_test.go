@@ -1,7 +1,6 @@
 package kb
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -308,17 +307,6 @@ func TestRequireHumanAdmin(t *testing.T) {
 }
 
 func TestKBModeGuards(t *testing.T) {
-	ctx := context.Background()
-	svc := NewService(nil, nil, "tenant")
-	if _, err := svc.GetRecord(ctx, core.KBGetRecordRequest{Ref: "TECH-0001", ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
-		t.Errorf("GetRecord incognito error = %v", err)
-	}
-	if _, err := svc.ExportBundle(ctx, core.KBExportRequest{ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
-		t.Errorf("ExportBundle incognito error = %v", err)
-	}
-	if _, err := svc.RecordHistory(ctx, core.KBRecordHistoryRequest{RecordCode: "TECH-0001", ActiveMode: core.ModeIncognito}); !errors.Is(err, ErrIncognitoBlocked) {
-		t.Errorf("RecordHistory incognito error = %v", err)
-	}
 	if !slices.Equal(excludedKBScopes(), []string{"diary"}) || !errors.Is(scopeAccessError("diary"), ErrScopeRestricted) {
 		t.Fatal("missing diary restriction")
 	}

@@ -25,7 +25,7 @@ func TestRecallOnlyAfterOptIn(t *testing.T) {
 	e.Prompt = "还记得上次的测试吗？"
 	s.Allow = func() (bool, error) { return false, nil }
 	s.Handle(t.Context(), e)
-	if hits != 1 {
+	if hits != 2 {
 		t.Fatalf("unexpected calls: %d", hits)
 	}
 }

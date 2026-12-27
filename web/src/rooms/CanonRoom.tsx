@@ -6,26 +6,16 @@ import { McpToolsEditor } from '../components/McpToolsEditor';
 import { PersonaPreview } from '../components/PersonaPreview';
 import { PersonaEditor } from '../components/PersonaEditor';
 import {
-  tagLabel,
   enginesFromOverview,
   IMMUTABLE_RULES,
-  modesFromOverview,
 } from '../data/model';
 
-const ISOLATION_LABEL: Record<string, string> = {
-  full: '共享记忆',
-  work_isolated: '工作协作 (共享记忆)',
-  incognito: '无痕隐私',
-};
 
 export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
   const p = ctx.persona;
   const ov = ctx.personaOverview;
   const [tab, setTab] = useState<CanonTab>('masks');
   const [editorTarget, setEditorTarget] = useState<PersonaEditTarget | null>(null);
-  const [modeBusy, setModeBusy] = useState('');
-  const [modeMsg, setModeMsg] = useState('');
-  const [modeErr, setModeErr] = useState('');
   const [l0Res, setL0Res] = useState<string | null>(null);
   const [l0Err, setL0Err] = useState('');
 
@@ -51,28 +41,10 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
 
   const displayedRules = ov?.rules?.length ? ov.rules : IMMUTABLE_RULES;
   const activeIds = new Set(p?.immutable_rule_ids ?? displayedRules.map((r) => r.id));
-  const modes = modesFromOverview(ov);
   const patches = enginesFromOverview(ov);
   const sections = ov?.sections ?? [];
   const anchors = ov?.anchors ?? [];
   const bannedSlop = ov?.banned_slop ?? [];
-  const activeDefault = ov?.active_default_mode ?? ov?.default_mode ?? modes[0]?.id ?? '';
-  const canSwitchRuntime = ctx.capabilities.isAdmin;
-
-  const handleSetServerDefault = async (modeId: string) => {
-    setModeBusy(modeId);
-    setModeErr('');
-    setModeMsg('');
-    try {
-      await ctx.setServerDefaultMode(modeId);
-      const target = modes.find((m) => m.id === modeId);
-      setModeMsg(`已将服务端默认情境切换为「${target?.label ?? modeId}」(${modeId})。外部模型调用时无需再猜测 mode。`);
-    } catch (e) {
-      setModeErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setModeBusy('');
-    }
-  };
 
   return (
     <div className="canon-room">
@@ -182,48 +154,6 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
             </dl>
           </section>
 
-          <section className="panel runtime-mode-bar">
-            <div className="runtime-mode-head">
-              <div>
-                <h3>服务端默认情境与客户端绑定（模型无需自判 mode）</h3>
-                <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-                  当外部模型不传 <code>mode</code> 参数时，后端优先按客户端连接绑定，其次使用下方服务端默认情境。
-                  工作与日常情境共享记忆，按标签和当前话题取用。
-                </p>
-              </div>
-              <span className="pill ok">
-                当前默认：<b>{modes.find((m) => m.id === activeDefault)?.label ?? activeDefault}</b> ({activeDefault})
-              </span>
-            </div>
-
-            <div className="runtime-mode-actions">
-              {modes.map((m) => {
-                const isDef = m.id === activeDefault;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={isDef ? 'btn-ink' : 'btn-ghost'}
-                    disabled={!canSwitchRuntime || modeBusy !== '' || isDef}
-                    onClick={() => void handleSetServerDefault(m.id)}
-                  >
-                    {modeBusy === m.id ? '切换中…' : isDef ? `✓ ${m.label}` : `设为默认：${m.label}`}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="runtime-binding-hints">
-              <span>客户端按连接固定情境示例：</span>
-              <code className="mono">URL: /mcp?mode={ctx.mode}</code>
-              <code className="mono">Header: X-Pavo-Mode: {ctx.mode}</code>
-              {!canSwitchRuntime && (
-                <span className="muted">（实盘切换服务端默认需要 PAVO_ADMIN_API_KEY）</span>
-              )}
-            </div>
-            {modeMsg && <div className="editor-alert ok">{modeMsg}</div>}
-            {modeErr && <div className="editor-alert err">{modeErr}</div>}
-          </section>
 
           {sections.map((sec) => (
             <section key={sec.key} className="canon-sec">
@@ -281,94 +211,6 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
             </ol>
           </section>
 
-          <section className="canon-sec">
-            <div className="sec-head">
-              <h3>情境与记忆标签 ({modes.length} 个情境)</h3>
-              <div className="sec-head-actions">
-                <span>modes.yaml · 点选卡片以预览</span>
-                <button
-                  type="button"
-                  className="btn-link-pill"
-                  onClick={() => jumpToEdit('modes.yaml')}
-                >
-                  编辑情境矩阵 →
-                </button>
-              </div>
-            </div>
-            <div className="mode-matrix">
-              {modes.map((f) => {
-                const on = ctx.mode === f.id;
-                const isDef = f.id === activeDefault;
-                const isoText = ISOLATION_LABEL[f.isolation] ?? f.isolation;
-                return (
-                  <div
-                    key={f.id}
-                    className={`mode-card ${on ? 'on' : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => ctx.setMode(f.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        ctx.setMode(f.id);
-                      }
-                    }}
-                  >
-                    <div className="mc-top">
-                      <span className="mc-glyph">{f.glyph}</span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <b>{f.label}</b>
-                        <code>{f.id}</code>
-                      </div>
-                      <div className="mc-badges">
-                        <span className={`iso-badge iso-${f.isolation === 'work_isolated' ? 'work' : f.isolation === 'incognito' ? 'incognito' : 'full'}`}>
-                          {isoText}
-                        </span>
-                        {isDef && <span className="pill ok">服务端默认</span>}
-                      </div>
-                    </div>
-                    {f.description && <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>{f.description}</p>}
-                    <p className="mc-dir">{f.directive}</p>
-                    <div className="mc-meta">
-                      <span>{on ? '正在预览' : '点击预览'}</span>
-                      <button
-                        type="button"
-                        className="btn-link-pill"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          jumpToEdit('modes.yaml', f.id);
-                        }}
-                      >
-                        编辑情境
-                      </button>
-                      {canSwitchRuntime && !isDef && (
-                        <button
-                          type="button"
-                          className="btn-link-pill"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleSetServerDefault(f.id);
-                          }}
-                        >
-                          设为服务端默认
-                        </button>
-                      )}
-                    </div>
-                    <div className="mc-domains">
-                      <div>
-                        <small>情境标签</small>
-                        {f.allowed.length ? f.allowed.map((d) => <span key={d} className="chip">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
-                      </div>
-                      <div>
-                        <small>不注入</small>
-                        {f.blocked.length ? f.blocked.map((d) => <span key={d} className="chip red">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
 
           <PersonaPreview ctx={ctx} />
 
@@ -410,7 +252,6 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                 {anchors.map((a) => (
                   <article key={a.id} className="anchor-card">
                     <div className="ac-top">
-                      <span className="badge">{a.mode_label || a.mode_tag}</span>
                       <code>{a.id}</code>
                     </div>
                     <div className="ac-user"><span>你</span><p>{a.user_utterance}</p></div>
@@ -448,14 +289,14 @@ export function CanonRoom({ ctx }: { ctx: VitaCtx }) {
                 onClick={async () => {
                   setL0Err('');
                   try {
-                    const r = await ctx.source.readResource(`persona://l0/${ctx.mode}`);
+                    const r = await ctx.source.readResource(`persona://l0/current`);
                     setL0Res(r.text);
                   } catch (e) {
                     setL0Err(e instanceof Error ? e.message : String(e));
                   }
                 }}
               >
-                读取 MCP 资源 persona://l0/{ctx.mode}
+                读取 MCP 资源 persona://l0/current
               </button>
             </div>
             {l0Err && <p className="err">{l0Err}</p>}

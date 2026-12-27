@@ -6,14 +6,13 @@ QQ 假面使用[独立的本机配对凭据](MASKS.md)，禁止复用管理密�
 
 ---
 
-## 1. 严禁 Agent 可调用的全局 `switch_persona_mode` MCP 工具
+## 1. 统一会话与客户端更新
 
-- **问题风险**：如果允许模型通过 MCP 工具自主切换服务端全局状态，编码 Agent和日常闲聊客户端之间会相互覆盖，改变其他会话的表达风格；同时如果强迫模型自己每次靠猜来传 `mode`，同样容易出错。
-- **工程铁律**：
-  - **绝不向 Agent 暴露修改全局情境的工具**；全局默认情境仅限人类管理员在 Web `#/canon` 或受 `PAVO_ADMIN_API_KEY` 保护的 `PUT /admin/api/runtime-mode` 中切换（持久化于 `runtime_settings`）。
-  - **连接级绑定 + 服务端兜底（模型免传 `mode`）**：
-    1. 编码 Agent 推荐通过 `pavo mcp-stdio --mode work_engineering --force-work-mode` 启动，或通过 Streamable HTTP URL/请求头按连接锁定（`/mcp?mode=work_engineering` 或 `X-Pavo-Mode: work_engineering`）；
-    2. 模型调用 `recall_memory`、`bootstrap_session`、`kb_search` 等工具时默认无需传 `mode`，服务端按「显式入参 → 连接绑定 → 管理员默认情境 → `modes.yaml` `default_mode`」确定性解析。工作情境共享全部普通记忆，显式传入 `scopes` 才缩小检索范围。
+HTTP 使用 `/mcp`，stdio 使用 `pavo mcp-stdio`。首次调用 `bootstrap_session({})`。人格资源为 `persona://l0/current`。管理页通过只读 `GET /admin/api/runtime-status` 获取召回遥测。
+
+这是一次不兼容更新。同步更新网关、Worker、管理页、Hook 和其他客户端，重新加载工具目录。移除工具参数 `mode`、`active_mode`、`has_work_tools`，连接参数 `?mode=`、请求头 `X-Pavo-Mode`、`X-Pavo-Force-Work-Mode` 及相关 CLI 选项。旧的隐私标记不再阻止采集。升级前请停用不希望继续采集的目录。自定义工具文案由管理员手动核对。
+
+同一租户默认跨标签召回。可用 `scopes` 或档案的 `scope_domain` 缩小结果范围。人工日记、密匣的共享别名与浏览器授权、项目发布、角色权限和受众限制分别由对应资源校验。原有表与历史数据可继续使用。
 
 ---
 

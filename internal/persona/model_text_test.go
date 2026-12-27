@@ -14,23 +14,20 @@ func TestPersonaContextModelText(t *testing.T) {
 	voice := snapshot.documents.IR["voice_dna"].(document)
 	voice["situational_shifts"] = []any{map[string]any{"name": "跨情境矩阵", "style": "工程专用表达"}}
 	voice["punctuation_limits"] = document{"tilde_policy": "跨情境波浪号说明"}
-	casual := snapshot.modes[core.ModeCasualChat]
-	casual.HasTildeField = true
+	casual := snapshot.voices["casual_chat"]
 	casual.TildeAllowed = true
-	casual.HasPlayfulField = true
 	casual.PlayfulSelfAllowed = true
-	casual.MaxWarmth = 0.75
-	snapshot.modes[core.ModeCasualChat] = casual
+	snapshot.voices["casual_chat"] = casual
 	snapshot.fullProfile = profileText(snapshot, false)
 	snapshot.compactProfile = profileText(snapshot, true)
-	got, err := compiler.GetPersonaContext(t.Context(), core.ModeCasualChat)
+	got, err := compiler.GetPersonaContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		"你是测试人格", "独立的协作者", "简体中文",
 		strings.Repeat("附加说明", 250), "verify the evidence.", "自然聊天。",
-		"## 当前情境的语气示例", "用户：现在有空吗？", "助手：有空，慢慢说。",
+		"## 语气示例", "用户：现在有空吗？", "助手：有空，慢慢说。",
 	} {
 		if !strings.Contains(got.ModelText, want) {
 			t.Errorf("model text is missing content (%d bytes)", len(want))
@@ -51,7 +48,8 @@ func TestPersonaContextModelText(t *testing.T) {
 	if strings.Contains(got.CompactModelText, "有空，慢慢说。") || strings.Contains(got.CompactModelText, "附加说明") {
 		t.Error("compact repeated examples or long-form notes")
 	}
-	work, err := compiler.GetPersonaContext(t.Context(), core.ModeWorkEngineering)
+	snapshot.voiceTag = "work_engineering"
+	work, err := compiler.GetPersonaContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

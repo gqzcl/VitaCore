@@ -52,7 +52,7 @@ func (a *App) adminAPIHandler() http.Handler {
 		}
 
 		isReadOverview := r.Method == http.MethodGet &&
-			(r.URL.Path == "/admin/api/persona/overview" || r.URL.Path == "/admin/api/runtime-mode")
+			(r.URL.Path == "/admin/api/persona/overview" || r.URL.Path == "/admin/api/runtime-status")
 		var status int
 		var msg string
 		if isReadOverview {
@@ -82,8 +82,12 @@ func (a *App) adminAPIHandler() http.Handler {
 			a.handleAdminPersona(w, r)
 		case "/admin/api/persona/overview":
 			a.handleAdminPersonaOverview(w, r)
-		case "/admin/api/runtime-mode":
-			a.handleAdminRuntimeMode(w, r)
+		case "/admin/api/runtime-status":
+			if r.Method != http.MethodGet {
+				writeAdminError(w, 405, "method not allowed")
+				return
+			}
+			writeAdminJSON(w, 200, a.buildRuntimeStatusResponse(r))
 		case "/admin/api/participants/event":
 			if r.Method != "PUT" {
 				writeAdminError(w, 405, "PUT")
@@ -218,19 +222,12 @@ func (a *App) handleAdminPersonaOverview(w http.ResponseWriter, r *http.Request)
 	writeAdminJSON(w, http.StatusOK, a.Persona.Overview())
 }
 
-type runtimeModeResponse struct {
-	ConfiguredMode string                    `json:"configured_mode"`
-	EffectiveMode  string                    `json:"effective_mode"`
-	Modes          []persona.PersonaModeView `json:"modes"`
-	Overview       persona.PersonaOverview   `json:"overview"`
-	RecallFuse     *core.RecallTelemetry     `json:"recall_fuse,omitempty"`
+type runtimeStatusResponse struct {
+	Overview   persona.PersonaOverview `json:"overview"`
+	RecallFuse *core.RecallTelemetry   `json:"recall_fuse,omitempty"`
 }
 
-func (a *App) buildRuntimeModeResponse(r *http.Request) runtimeModeResponse {
-	var configured string
-	if a.MCPHTTP != nil {
-		configured = string(a.MCPHTTP.RuntimeDefaultMode())
-	}
+func (a *App) buildRuntimeStatusResponse(r *http.Request) runtimeStatusResponse {
 	tenant := a.Cfg.TenantID
 	if reqTenant := strings.TrimSpace(r.URL.Query().Get("tenant_id")); reqTenant != "" {
 		if status, _ := a.authorizeAdminAPI(r); status == http.StatusOK {
@@ -245,47 +242,9 @@ func (a *App) buildRuntimeModeResponse(r *http.Request) runtimeModeResponse {
 		}
 		fuse = &t
 	}
-	return runtimeModeResponse{
-		ConfiguredMode: configured,
-		EffectiveMode:  string(a.Persona.ActiveDefaultMode()),
-		Modes:          a.Persona.Overview().Modes,
-		Overview:       a.Persona.Overview(),
-		RecallFuse:     fuse,
-	}
-}
-
-func (a *App) handleAdminRuntimeMode(w http.ResponseWriter, r *http.Request) {
-	if a.Persona == nil || a.MCPHTTP == nil {
-		writeAdminError(w, http.StatusServiceUnavailable, "persona or MCP server is unavailable")
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		writeAdminJSON(w, http.StatusOK, a.buildRuntimeModeResponse(r))
-	case http.MethodPut:
-		var req struct {
-			Mode string `json:"mode"`
-		}
-		if err := decodeAdminJSON(w, r, &req); err != nil {
-			writeAdminError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		mode := core.PersonaMode(strings.TrimSpace(req.Mode))
-		if err := a.Persona.SetActiveDefaultMode(mode); err != nil {
-			writeAdminError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := a.MCPHTTP.SetRuntimeDefaultMode(r.Context(), mode); err != nil {
-			writeAdminError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if a.MCPStdio != nil {
-			a.MCPStdio.SyncRuntimeDefaultMode(mode)
-		}
-		writeAdminJSON(w, http.StatusOK, a.buildRuntimeModeResponse(r))
-	default:
-		w.Header().Set("Allow", "GET, PUT")
-		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
+	return runtimeStatusResponse{
+		Overview:   a.Persona.Overview(),
+		RecallFuse: fuse,
 	}
 }
 
@@ -397,24 +356,6 @@ func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
 	writeAdminJSON(w, http.StatusOK, snap)
 }
 
-func (a *App) resolveAdminTimelineScopes(r *http.Request, requestedMode string) []string {
-	mode := core.PersonaMode(strings.TrimSpace(requestedMode))
-	if mode == "" && a.Persona != nil {
-		mode = a.Persona.ActiveDefaultMode()
-	}
-	if mode == "" {
-		mode = core.PersonaMode(strings.TrimSpace(a.Cfg.DefaultMode))
-	}
-	var isolation string
-	if a.Persona != nil {
-		isolation = a.Persona.ModeIsolation(mode)
-	}
-	if isolation == "incognito" {
-		mode = core.ModeIncognito
-	}
-	return core.ResolveEffectiveScopes(nil, mode, false)
-}
-
 func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
@@ -479,7 +420,7 @@ func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {
 	if !a.ensureAdminMemoryReady(w) {
 		return
 	}
-	scopes := a.resolveAdminTimelineScopes(r, q.Get("mode"))
+	scopes := core.ResolveEffectiveScopes(nil)
 	page, err := a.Memory.ReadAdminTimeline(r.Context(), memory.AdminTimelineFilter{
 		Scopes: scopes,
 		Query:  query,

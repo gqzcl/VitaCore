@@ -31,11 +31,11 @@ func TestCodeGraphAccess(t *testing.T) {
 	expectToolError(t, ctx, client, readTool, args, "disabled")
 	graph := new(graphFixture)
 	deps.Graph = graph
-	deps.Config.ForceWorkMode = false
+	deps.Config.GraphFullAccess = false
 	ctx, client = connectStatelessMCP(t, deps)
-	expectToolError(t, ctx, client, readTool, args, "work-mode")
-	expectToolError(t, ctx, client, "code_graph", params, "work-mode")
-	deps.Config.ForceWorkMode = true
+	expectToolError(t, ctx, client, readTool, args, "full graph access")
+	expectToolError(t, ctx, client, "code_graph", params, "full graph access")
+	deps.Config.GraphFullAccess = true
 	ctx, client = connectStatelessMCP(t, deps)
 	params["project"] = "../other"
 	expectToolError(t, ctx, client, readTool, args, "invalid project")
@@ -69,7 +69,7 @@ func TestGraphOAuthScope(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustAssistantDerived)
 	graph := new(graphFixture)
 	deps.Graph = graph
-	deps.Config.ForceWorkMode = false
+	deps.Config.GraphFullAccess = false
 	deps.Config.MemoryAPIKey = "test"
 	graph.definitions = []codegraph.Definition{{Body: "privateSource"}}
 	deps.Config.GraphOAuthClientID = "registered"
@@ -96,7 +96,7 @@ func TestGraphOAuthScope(t *testing.T) {
 		if strings.Contains(w.Body.String(), "privateSource") {
 			t.Fatal("source exposed on shared gateway")
 		}
-		if (graph.calls > before) != tc.allow || strings.Contains(w.Body.String(), "work-mode") == tc.allow {
+		if (graph.calls > before) != tc.allow || strings.Contains(w.Body.String(), "full graph access") == tc.allow {
 			t.Fatalf("%+v: %s", tc, w.Body.String())
 		}
 	}
@@ -105,7 +105,7 @@ func TestGraphOAuthScope(t *testing.T) {
 func TestGraphSourceAudit(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustAssistantDerived)
 	deps.Config.MemoryAPIKey = "test"
-	deps.Config.ForceWorkMode = true
+	deps.Config.GraphFullAccess = true
 	deps.Config.MCPAuditPath = filepath.Join(t.TempDir(), "audit.jsonl")
 	deps.Graph = &graphFixture{definitions: []codegraph.Definition{{File: "a.go", Line: 3, Signature: "func A()", Body: "{ privateSource() }", Truncated: true}}}
 	s := NewServer(deps)

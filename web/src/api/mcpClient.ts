@@ -25,7 +25,7 @@ import {
   type MemoryUpdateResult,
   PersonaOverview,
   PersonaRepoState,
-  RuntimeModeState,
+  RuntimeStatusState,
   SavePersonaResult,
   type TimelineNodeKind,
   type TimelineOrder,
@@ -359,20 +359,12 @@ export class VitaCoreMcpClient {
     );
   }
 
-  async getRuntimeMode(options?: McpRequestOptions, tenantId?: string): Promise<RuntimeModeState> {
+  async getRuntimeStatus(options?: McpRequestOptions, tenantId?: string): Promise<RuntimeStatusState> {
     const cleanTenant = tenantId?.trim();
     const path = cleanTenant
-      ? `/admin/api/runtime-mode?tenant_id=${encodeURIComponent(cleanTenant)}`
-      : '/admin/api/runtime-mode';
-    return this.adminJson<RuntimeModeState>(path, { method: 'GET' }, options);
-  }
-
-  async setRuntimeMode(mode: string, options?: McpRequestOptions): Promise<RuntimeModeState> {
-    return this.adminJson<RuntimeModeState>(
-      '/admin/api/runtime-mode',
-      { method: 'PUT', body: JSON.stringify({ mode }) },
-      options
-    );
+      ? `/admin/api/runtime-status?tenant_id=${encodeURIComponent(cleanTenant)}`
+      : '/admin/api/runtime-status';
+    return this.adminJson<RuntimeStatusState>(path, { method: 'GET' }, options);
   }
 
   async savePersonaRepo(
@@ -444,15 +436,15 @@ export class VitaCoreMcpClient {
     );
   }
 
-  getModels(mode: string, tenant?: string, run?: string) {
-    const query = new URLSearchParams({ mode });
+  getModels(tenant?: string, run?: string) {
+    const query = new URLSearchParams();
     if (tenant) query.set('tenant_id', tenant);
     if (run) query.set('dream_run_id', run);
     return this.adminJson<{ items: ManagedModel[] }>(`/admin/api/mental-models?${query}`, { method: 'GET' });
   }
 
-  editModel(edit: ModelEdit, mode: string, tenant?: string) {
-    const query = new URLSearchParams({ mode });
+  editModel(edit: ModelEdit, tenant?: string) {
+    const query = new URLSearchParams();
     if (tenant) query.set('tenant_id', tenant);
     return this.adminJson<{ ok: boolean }>(`/admin/api/mental-models?${query}`, {
       method: 'PUT', body: JSON.stringify(edit),
@@ -485,7 +477,6 @@ export class VitaCoreMcpClient {
 
   async getAdminTimeline(
     params: {
-      mode?: string;
       q?: string;
       anchor_id?: string;
       kind?: TimelineNodeKind | '';
@@ -497,7 +488,6 @@ export class VitaCoreMcpClient {
     options?: McpRequestOptions
   ): Promise<AdminTimelinePage> {
     const qs = new URLSearchParams();
-    if (params.mode) qs.set('mode', params.mode);
     if (params.q) qs.set('q', params.q);
     if (params.anchor_id) qs.set('anchor_id', params.anchor_id);
     if (params.kind) qs.set('kind', params.kind);

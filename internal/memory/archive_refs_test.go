@@ -42,7 +42,7 @@ func TestMemoryDBTopicRecall(t *testing.T) {
 	in.Summary = "蓝月开始测试导出。"
 	requireInsight(t, svc, in)
 	scopes := []string{"project", "personal_life"}
-	req := core.RecallRequest{QueryText: "蓝月", HasWorkTools: true, AllowedScopes: scopes, IncludeArchives: true, AccessTrack: "mcp"}
+	req := core.RecallRequest{QueryText: "蓝月", AllowedScopes: scopes, IncludeArchives: true, AccessTrack: "mcp"}
 	got, err := svc.Recall(ctx, req)
 	codes := map[string]bool{}
 	for _, a := range got.Archives {
@@ -92,7 +92,7 @@ func TestMemoryDBTopicRecall(t *testing.T) {
 		}
 		return brief.Reviews
 	}
-	brief, err := svc.Briefing(ctx, core.MemoryBriefingRequest{HasWorkTools: true})
+	brief, err := svc.Briefing(ctx, core.MemoryBriefingRequest{})
 	if err != nil || len(brief.Reviews) != 1 || !brief.Reviews[0].HasLesson || brief.Reviews[0].Sessions != 1 || brief.Reviews[0].SampleID == "" || len(brief.Reviews[0].Sources) != 0 {
 		t.Fatal(brief, err)
 	}

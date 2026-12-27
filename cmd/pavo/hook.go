@@ -11,12 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/vitacore/vitacore/integrations/hooks"
-	"github.com/vitacore/vitacore/internal/core"
 )
 
 func newHookCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "hook", Short: "Manage VitaCore client hooks"}
-	var agent, dir, mode, pavoBin string
+	var agent, dir, pavoBin string
 	var global bool
 	install := &cobra.Command{
 		Use:   "install",
@@ -27,12 +26,6 @@ func newHookCmd() *cobra.Command {
 			case "claude", "codex", "antigravity":
 			default:
 				return fmt.Errorf("invalid --agent %q (expected claude, codex, or antigravity)", agent)
-			}
-			if mode == "" {
-				return fmt.Errorf("--mode requires a persona mode")
-			}
-			if err := validateStdioMode(mode); err != nil {
-				return err
 			}
 			target, err := hookInstallDir(dir, global)
 			if err != nil {
@@ -60,13 +53,12 @@ func newHookCmd() *cobra.Command {
 					return fmt.Errorf("install %s: %w", path, err)
 				}
 			}
-			return printHookConfig(cmd.OutOrStdout(), agent, target, mode, bin, global)
+			return printHookConfig(cmd.OutOrStdout(), agent, target, bin, global)
 		},
 	}
 	install.Flags().StringVar(&agent, "agent", "claude", "Client to configure (claude|codex|antigravity)")
 	install.Flags().BoolVar(&global, "global", false, "Use the user data directory and print global configuration locations")
 	install.Flags().StringVar(&dir, "dir", "", "Override the script installation directory")
-	install.Flags().StringVar(&mode, "mode", string(core.ModeWorkEngineering), "Persona mode for recall hooks and MCP stdio")
 	install.Flags().StringVar(&pavoBin, "pavo-bin", "", "pavo executable path or command name for the generated configuration")
 	cmd.AddCommand(install, newCodexCaptureCmd(), newAntigravityCaptureCmd())
 	return cmd
@@ -124,7 +116,7 @@ type hookGroup struct {
 	Hooks []hookHandler `json:"hooks"`
 }
 
-func printHookConfig(out io.Writer, agent, target, mode, bin string, global bool) error {
+func printHookConfig(out io.Writer, agent, target, bin string, global bool) error {
 	var report bytes.Buffer
 	writeConfig := func(location string, config any) error {
 		fmt.Fprintf(&report, "\nMerge into %s\n", location)
@@ -136,7 +128,7 @@ func printHookConfig(out io.Writer, agent, target, mode, bin string, global bool
 	fmt.Fprintf(&report, "Installed hooks in %s\n", target)
 	fmt.Fprintln(&report, "Start pavo serve and set PAVO_URL=http://127.0.0.1:8080 in the agent environment for fast recall. Set PAVO_MEMORY_API_KEY there if the gateway requires it.")
 
-	env := "env PAVO_MODE=" + shellQuote(mode)
+	env := "env"
 	mcpBin := bin
 	if bin != "pavo" {
 		mcpBin = shellQuote(bin)
@@ -144,7 +136,7 @@ func printHookConfig(out io.Writer, agent, target, mode, bin string, global bool
 	}
 	recall := hookHandler{Type: "command", Command: env + " " + shellQuote(filepath.Join(target, "pavo_recall.sh")), Timeout: 2}
 	adapter := "python3 " + shellQuote(filepath.Join(target, "client_hook.py"))
-	mcpArgs := "mcp-stdio --mode " + mode + " --force-work-mode"
+	mcpArgs := "mcp-stdio"
 
 	switch agent {
 	case "claude", "codex":
@@ -168,12 +160,10 @@ func printHookConfig(out io.Writer, agent, target, mode, bin string, global bool
 				scope = "user"
 			}
 			fmt.Fprintf(&report, "\nRegister MCP with\nclaude mcp add --transport stdio --scope %s vitacore -- %s %s\n", scope, mcpBin, mcpArgs)
-			if mode != string(core.ModeIncognito) {
-				stop := hookHandler{Type: "command", Command: env + " " + adapter + " claude-stop", Timeout: 10, Async: true}
-				fmt.Fprintln(&report, "\nFor optional conversation writeback, add this Stop hook.")
-				if err := writeConfig(location, map[string]any{"hooks": map[string][]hookGroup{"Stop": {{Hooks: []hookHandler{stop}}}}}); err != nil {
-					return err
-				}
+			stop := hookHandler{Type: "command", Command: env + " " + adapter + " claude-stop", Timeout: 10, Async: true}
+			fmt.Fprintln(&report, "\nFor optional conversation writeback, add this Stop hook.")
+			if err := writeConfig(location, map[string]any{"hooks": map[string][]hookGroup{"Stop": {{Hooks: []hookHandler{stop}}}}}); err != nil {
+				return err
 			}
 		} else {
 			fmt.Fprintf(&report, "\nRegister MCP with\ncodex mcp add vitacore -- %s %s\n", mcpBin, mcpArgs)

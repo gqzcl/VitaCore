@@ -19,10 +19,10 @@
 ## 核心特色与设计亮点
 
 - **数据驱动的 L0 人格与情境引擎 & 跨模型 6 桶编译器**
-  - L0 配置（`persona-repo/`）托管于 Git 仓库与 PG 只读投影，支持在 `persona.ir.yaml` 自由定义通用工作原则、表达风格或自定义人格章节，并在 `modes.yaml` 定义 **1..N 个**自定义情境与正交的 `isolation_policy`（`full` / `work_isolated` / `incognito`），无需绑定特定角色设定。
+  - 人类在 `persona-repo/` 维护 L0 身份、表达风格和自定义章节。所有客户端共用同一份人格快照。
   - **人类专属在线治理边界**：任何 Agent、MCP 工具或后台任务对 L0 保持**零写权限**；仅人类管理员可在 Web 管理台 `#/canon` 持 `PAVO_ADMIN_API_KEY` 通过 `/admin/api/persona` 在线编辑（表单/YAML/预设模板切换）并实时热同步至 PG18 与管理台全部页面，或通过 `pavo sync` 同步。
   - **Split-Prefix KV Cache 友好拓扑**：按 `Tools → L0 静态壳与模型补丁 → 静态基底 Anchors` 锁定缓存前缀断点；动态召回记忆、动态 Few-shot 与 A-Anchor 仅附着在最新用户消息尾部（`<vitacore_ephemeral>`），并在下轮自动剥离。
-  - 集成滞回模态切档、模型家族校准补丁、切换模型时自动摘要旧异构回复的**跨模型历史净化器**，以及防长对话漂移的周期 A-Anchor。
+  - 集成模型家族校准补丁、切换模型时自动摘要旧异构回复的**跨模型历史净化器**，以及防长对话漂移的周期 A-Anchor。
 
 - **PostgreSQL 18 单库全栈引擎（零多库同步）**
   - 全面利用 PG18 原生特性：`uuidv7()` 时间递增主键、显式 `STORED` `fts_tsv` 生成列、`halfvec` 按模型空间建部分表达式 HNSW 索引、`SET LOCAL hnsw.iterative_scan = relaxed_order`、`btree_gist` 排他事实防冲突，以及 `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` 原生事务队列。
@@ -46,11 +46,11 @@
 
 - **纵深安全与隐私防护闭环**
   - **双级鉴权与会话绑定**：`PAVO_ADMIN_API_KEY`（人类管理员）与 `PAVO_MEMORY_API_KEY`（Agent）严格分权；非回环地址缺少密钥 `fail-closed` 拒绝启动；`/mcp/legacy` 强制主体绑定与逐包重新鉴权。
-  - **统一记忆**。工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。旧的 `work_isolated` 和工作工具标志只提示协作场景。无痕、提及策略、受众权限和人工日记仍单独校验。
+  - **统一记忆**。工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。提及策略、受众权限和人工日记仍单独校验。
   - **证据来源与血缘级联遗忘**：无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
 - **内嵌个人管理台 Web UI (`/admin/`)**
-  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供独立的 [08 密匣](docs/VAULT.md) 和 8 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 假面` / `06 档案` / `07 心智模型`，昼/夜双主题）、L0 人格/宪法/情境可视化编辑与预设切换、服务端默认情境控制、全部 48 个原始 MCP 工具和 4 个精简入口的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
+  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供独立的 [08 密匣](docs/VAULT.md) 和 8 个交互房间（`00 核` / `01 回忆` / `02 时间` / `03 梦` / `04 墓园` / `05 假面` / `06 档案` / `07 心智模型`，昼/夜双主题）、L0 人格/宪法可视化编辑与预设切换、全部 48 个原始 MCP 工具和 4 个精简入口的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
 
 ---
 
@@ -90,7 +90,7 @@ flowchart TB
 
 | 层级 | 核心内容 | 权威存储 | 写入与审阅机制 | 上下文投喂位置 |
 | :--- | :--- | :--- | :--- | :--- |
-| **L0 不可变人格层** | Persona IR、不可变用户铁律、情境切档、基底锚点 | Git 仓库 (`:ro`) + PG 只读投影 | 仅人类 Git Commit/PR | **静态前缀区**（强 KV 缓存） |
+| **L0 不可变人格层** | Persona IR、不可变用户铁律、基底锚点 | Git 仓库 (`:ro`) + PG 只读投影 | 仅人类 Git Commit/PR | **静态前缀区**（强 KV 缓存） |
 | **L1 图谱与心智模型** | 实体、别名、双时态事实边 (`valid` + `system`)、`mental_models` | PostgreSQL 18 | Agent 无证据落 `candidate`；高信任或做梦审批转 `verified` | 静态模型 + 动态尾部 `<explicit_facts>` |
 | **L2 情景记忆流** | 原始 `conversation_turns` 证据与自包含 `memory_episodes` | PostgreSQL 18 | 网关单事务入队；Worker 经 A-MAC + 墓碑过滤提炼；艾宾浩斯遗忘 | 动态尾部 `<subconscious_context>` |
 | **L3 规则与死胡同墓地** | 可执行经验规则与避坑四元组（方法/失败原因/代价/替代方案） | PostgreSQL 18 | 跨 ≥3 会话做梦提炼 + 人类 Diff 审批或 `/bless` | 动态尾部高优先级置顶 |
@@ -158,14 +158,14 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 收到用户委托后，普通 Agent 可通过 `dream_list_pending`、`dream_inspect` 和 `dream_decide` 审核本租户梦境，另可用 `mask_list_lessons` 和 `mask_review_lesson` 审核假面课业，无需管理员密钥。详见[梦境审批](docs/MCP_AGENT.md#梦境审批)。
 
-- **服务端默认情境与客户端绑定（模型免猜 `mode`）**：`mode` / `active_mode` 参数对模型均为可选项。未传时，服务端自动按「客户端连接绑定（`X-Pavo-Mode` 请求头、`/mcp?mode=<id>` 查询参数或 `pavo mcp-stdio --mode`） → 管理员持久化服务端默认情境（`PUT /admin/api/runtime-mode` / Web `#/canon`） → `modes.yaml` `default_mode`」顺序解析。工作和日常情境共享普通记忆，按需用 `scopes` 筛选。
+- 所有客户端用 `bootstrap_session({})` 启动。升级时请同步更新客户端和钩子，参见[统一会话与客户端更新](docs/INTEGRATION_PITFALLS.md)。自动采集不再识别对话中的停记短语。
 - **在线微调 MCP 文案**：人类管理员可在 Web `#/canon` →「MCP 工具描述」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
 
-- **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`（可按客户端绑定 `?mode=work_engineering` 或请求头 `X-Pavo-Mode`）
+- **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`
 - **有状态兼容端点（MCP 2025-11-25）**：`http://127.0.0.1:8080/mcp/legacy`
 - **本地 Stdio 直连**：工作场景可沿用以下启动方式，普通记忆仍跨标签可见。
   ```bash
-  ./bin/pavo mcp-stdio --mode work_engineering --force-work-mode
+  ./bin/pavo mcp-stdio
   ```
   > `pavo mcp-stdio` 默认以 `--trust agent`（`assistant_derived`）运行；仅本人人工管理会话且确有需要时，才可显式传 `--trust admin` 或设置 `PAVO_STDIO_TRUST=admin`。
 
@@ -174,8 +174,8 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 - **回顾一个主题** · `recall_memory` 会提示相关的当前档案，`memory_timeline` 支持 `events_only` 单看经历。参见[从一次回忆找到共同成果](docs/KNOWLEDGE_BASE.md#从一次回忆找到共同成果)。
 - **按需调用** · `vitacore_guide` 按任务找入口、查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 审批梦境、管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
-- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 44 个完整定义。管理员保留 48 个工具。人工日记仅管理员在非无痕情境读取。
-- **只读资源**：`persona://l0/{mode}`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`、`vitacore://fs/{+path}`
+- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 44 个完整定义。管理员保留 48 个工具。人工日记仅管理员读取。
+- **只读资源**：`persona://l0/current`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`、`vitacore://fs/{+path}`
 - **Skills over MCP（`io.modelcontextprotocol/skills`）**：默认随服务端发布 `vitacore-memory`、`vitacore-kb`、`vitacore-practices` 3 份可校验工作流技能（支持 `skills/list`、`skills/get`、`resources/directory/read` 与 `resources/read`），并可通过 `PAVO_SKILLS_DIR` 挂载人类只读自定义技能目录（增删改自动热更新，无需重启）。只支持工具调用时，可在精简目录用 `vitacore_guide({"skill":"vitacore-kb"})` 按需阅读内置技能。详情见 [Agent 接入与写入指南](docs/MCP_AGENT.md#skills-over-mcpio-modelcontextprotocolskills)。
 
 ### 方式二：使用 `pavo` CLI 与内嵌 Web 管理台
@@ -188,7 +188,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 | :--- | :--- | :--- |
 | `pavo serve` | 启动统一网关（MCP、`/internal/*`、`/admin/` 与 `/vault/`） | `./bin/pavo serve --listen 127.0.0.1:8080` |
 | `pavo worker` | 运行异步记忆抽取、队列回收与夜间做梦调度 | `./bin/pavo worker` |
-| `pavo mcp-stdio` | 以 stdio 运行 MCP Server（默认 `agent` 身份，支持 `--mode`/`--force-work-mode`/`--trust`） | `./bin/pavo mcp-stdio --mode work_engineering --force-work-mode` |
+| `pavo mcp-stdio` | 以 stdio 运行 MCP Server（默认 `agent` 身份，支持 `--trust`） | `./bin/pavo mcp-stdio` |
 | `pavo doctor` | 一键自检配置路径、L0 仓库、PG18 迁移、Embedding、网关与冷启动耗时 | `./bin/pavo doctor`（或 `--json` / `--strict`） |
 | `pavo hook` | 将内嵌 Hook 脚本安装到全局或项目目录并打印合并配置片段 | `./bin/pavo hook install --agent claude --global` |
 | `pavo sync` | 从只读 Git `persona-repo/` 同步编译 L0 | `./bin/pavo sync` |
@@ -219,7 +219,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 1. **双密钥分权**：务必分别配置高权限的 `PAVO_ADMIN_API_KEY`（仅本人持于 CLI / Web 管理台，用于审批知识库提案、硬删除、分类变更与跨租户操作）与常规 Agent 用的 `PAVO_MEMORY_API_KEY`。
 2. **公网/局域网监听保护**：监听非回环地址（如 `0.0.0.0:8080`）时，网关要求必须配置 `PAVO_MEMORY_API_KEY`，未配置会在启动时直接失败退出。
-3. **接入信任范围**。授权 MCP 客户端可检索当前租户的工作和生活记忆，包括原先设置 `PAVO_FORCE_WORK_MODE=true` 的客户端。仅向可信客户端授予记忆密钥或 OAuth 访问权。需要独立数据边界时应使用独立租户和独立凭据。
+3. **接入信任范围**。授权 MCP 客户端可检索当前租户的工作和生活记忆。仅向可信客户端授予记忆密钥或 OAuth 访问权。需要独立数据边界时应使用独立租户和独立凭据。
 4. **L0 只读挂载**：容器或生产部署时请将 `persona-repo/` 以 `:ro` 只读方式挂载给 `pavo serve` 与 `pavo worker`。
 
 ---

@@ -8,7 +8,7 @@ metadata:
 
 # VitaCore memory
 
-Call `bootstrap_session` once before the first reply in a new session. Default to `{}`. With coding or operations tools use `bootstrap_session({"has_work_tools":true})` and pass the flag on every call that accepts it. Keep the selected mode unless the user asks to switch. Check the returned scopes. L0 is human-owned and read-only.
+Call `bootstrap_session` once before the first reply in a new session. Default to `{}`. Check the returned scopes. L0 is human-owned and read-only.
 
 ## Follow the question
 
@@ -36,7 +36,7 @@ For a maintenance pass call `maintenance_status` through `vitacore_read` with em
 
 ## Before each final reply
 
-Proactively preserve new material useful next time. Do not wait for a reminder or an end-of-chat event. Respect opt-outs, incognito mode and host restrictions. Skip secrets, routine chatter and tool dumps. Tag personal context as `personal_life`. Use context relevant to the current audience. Keep private details out of public output.
+Proactively preserve new material useful next time. Do not wait for a reminder or an end-of-chat event. Respect host restrictions. Skip secrets, routine chatter and tool dumps. Tag personal context as `personal_life`. Use context relevant to the current audience. Keep private details out of public output.
 
 Check this turn's host signal first. A staged or managed turn needs no transcript call. Otherwise, including web and mobile sessions with `capture_status=unconfirmed`, choose one write for the same information. Use the host's `session_id` when supplied. If absent, reuse the original bootstrap's `fallback_session_id` for this conversation and its retries.
 

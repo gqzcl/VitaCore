@@ -181,10 +181,6 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		Audit:            mcpAudit,
 		DefaultTrustTier: stdioTier,
 	})
-	if rt := mcpHTTP.RuntimeDefaultMode(); rt != "" {
-		_ = compiler.SetActiveDefaultMode(rt)
-		mcpStdio.SyncRuntimeDefaultMode(rt)
-	}
 	internalHandler := internalapi.NewHandler(internalapi.Dependencies{
 		Config:           cfg,
 		Retriever:        memSvc,

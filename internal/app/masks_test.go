@@ -37,14 +37,11 @@ func TestMaskDelivery(t *testing.T) {
 	}
 	ctx := t.Context()
 	tenant := uuid.NewString()
-	app, err := New(ctx, config.Config{DatabaseURL: url, TenantID: tenant, PersonaRepoDir: copyPersonaFixture(t), AdminAPIKey: "admin", MemoryAPIKey: "agent", DefaultMode: "casual_chat"}, Options{})
+	app, err := New(ctx, config.Config{DatabaseURL: url, TenantID: tenant, PersonaRepoDir: copyPersonaFixture(t), AdminAPIKey: "admin", MemoryAPIKey: "agent"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	if err = app.Persona.SetActiveDefaultMode("casual_chat"); err != nil {
-		t.Fatal(err)
-	}
 	// UserConfigDir uses HOME on macOS and XDG_CONFIG_HOME on Linux.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -214,9 +211,4 @@ func TestMaskDelivery(t *testing.T) {
 	if strings.Contains(do("POST", contextURL, cat, input, 200, nil), candidate.Lesson) {
 		t.Fatal("lesson not withdrawn")
 	}
-	app.Cfg.ForceWorkMode = true
-	if strings.Contains(do("POST", contextURL, cat, input, 200, nil), "月光样本") {
-		t.Fatal("work isolation failed")
-	}
-	do("POST", ingest, fish, input, 409, nil)
 }

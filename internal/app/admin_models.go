@@ -1,8 +1,8 @@
 package app
 
 import (
+	"github.com/vitacore/vitacore/internal/core"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,11 +19,7 @@ func (a *App) handleAdminModels(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	tenant := strings.TrimSpace(q.Get("tenant_id"))
-	scopes := a.resolveAdminTimelineScopes(r, "")
-	if mode := q.Get("mode"); mode != "" {
-		requested := a.resolveAdminTimelineScopes(r, mode)
-		scopes = slices.DeleteFunc(slices.Clone(scopes), func(sc string) bool { return !slices.Contains(requested, sc) })
-	}
+	scopes := core.ResolveEffectiveScopes(nil)
 	if r.Method == "PUT" {
 		var edit memory.ModelEdit
 		if decodeAdminJSON(w, r, &edit) != nil {

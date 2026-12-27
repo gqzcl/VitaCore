@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/vitacore/vitacore/internal/core"
 )
 
 type fullCatalogKey struct{}
@@ -22,16 +20,12 @@ func (s *Server) receive(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if req != nil {
 			if extra := req.GetExtra(); extra != nil && extra.Header != nil {
-				tier, forceWork, principal, ok := s.resolveHTTPAuth(extra.Header)
+				tier, principal, ok := s.resolveHTTPAuth(extra.Header)
 				ctx = context.WithValue(ctx, anonymousHTTP{}, principal == "anon")
 				if !ok {
 					return nil, errors.New(unauthorizedMessage)
 				}
 				ctx = context.WithValue(ctx, callerTierContextKey{}, tier)
-				ctx = context.WithValue(ctx, forceWorkModeContextKey{}, forceWork)
-				if mode := strings.TrimSpace(extra.Header.Get("X-Pavo-Mode")); mode != "" {
-					ctx = context.WithValue(ctx, clientModeContextKey{}, core.PersonaMode(mode))
-				}
 			}
 		}
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {

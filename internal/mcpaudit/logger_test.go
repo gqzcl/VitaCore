@@ -111,8 +111,6 @@ func TestWritePermissionsAndFlushClose(t *testing.T) {
 		Transport:         "http_stateless",
 		Principal:         "memory",
 		TenantID:          "default",
-		EffectiveMode:     "work_engineering",
-		ForceWorkMode:     true,
 		EntryTool:         "vitacore_read",
 		Action:            "memory_timeline",
 		Grouped:           true,
@@ -161,7 +159,7 @@ func TestWritePermissionsAndFlushClose(t *testing.T) {
 	if got.EntryTool != "vitacore_read" || got.Action != "memory_timeline" || !got.Grouped {
 		t.Fatalf("unexpected entry/action/grouped: %+v", got)
 	}
-	if got.Transport != "http_stateless" || got.Principal != "memory" || !got.ForceWorkMode {
+	if got.Transport != "http_stateless" || got.Principal != "memory" {
 		t.Fatalf("unexpected transport/principal/force_work: %+v", got)
 	}
 	if got.DurationMS != 12 || len(got.Content) != 1 || got.Content[0].Text != "timeline output" {

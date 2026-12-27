@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,13 +19,11 @@ const dbStartupTimeout = 100 * time.Millisecond
 
 // Compiler turns a read-only Git persona snapshot into model-specific prompts.
 type Compiler struct {
-	pool               *pgxpool.Pool
-	tenantID           string
-	active             atomic.Pointer[snapshot]
-	syncMu             sync.Mutex
-	runtimeModeMu      sync.RWMutex
-	runtimeDefaultMode core.PersonaMode
-	loadErr            error
+	pool     *pgxpool.Pool
+	tenantID string
+	active   atomic.Pointer[snapshot]
+	syncMu   sync.Mutex
+	loadErr  error
 }
 
 var _ core.PersonaCompilerEx = (*Compiler)(nil)
@@ -74,9 +71,9 @@ func (c *Compiler) SyncFromGit(ctx context.Context, repoDir string) (string, err
 }
 
 // Compile renders the stable prefix and per-turn tail from a single snapshot.
-func (c *Compiler) Compile(ctx context.Context, modelID string, mode core.PersonaMode, turnCount int, switchedModel bool, packet core.RecallPacket) (core.CompiledPrompt, error) {
+func (c *Compiler) Compile(ctx context.Context, modelID string, turnCount int, switchedModel bool, packet core.RecallPacket) (core.CompiledPrompt, error) {
 	out, err := c.CompileWithOptions(ctx, core.CompileOptions{
-		ModelID: modelID, Mode: mode, TurnCount: turnCount, SwitchedModel: switchedModel, Packet: packet,
+		ModelID: modelID, TurnCount: turnCount, SwitchedModel: switchedModel, Packet: packet,
 	})
 	return out.CompiledPrompt, err
 }
@@ -89,17 +86,17 @@ func (c *Compiler) CompileWithOptions(ctx context.Context, opts core.CompileOpti
 }
 
 func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.CompiledPromptEx, error) {
-	s, mode, config, err := c.resolveMode(opts.Mode)
+	s, mode, config, err := c.voice()
 	if err != nil {
 		return core.CompiledPromptEx{}, err
 	}
-	opts.Mode = mode
+	config.tag = mode
 	family := core.DetectModelFamily(opts.ModelID)
 	patch := s.patchForModel(family, opts.ModelID)
 	date := now.UTC().Format(time.DateOnly)
 	l0, anchors := renderPrefix(s, family, mode, config, patch, date, opts.Packet.PinnedMentalModels)
 	shell := l0 + anchors
-	key := strings.Join([]string{family, s.commitSHA, string(mode), date, shell}, "|")
+	key := strings.Join([]string{family, s.commitSHA, date, shell}, "|")
 	budget := core.BucketBudgetReport{
 		Bucket1ToolsTokens: max(0, opts.ToolsTokens), Bucket2ShellTokens: core.EstimateTokens(l0),
 		Bucket3AnchorsTokens: core.EstimateTokens(anchors), Bucket4HistoryTokens: max(0, opts.HistoryTokens),
@@ -117,7 +114,7 @@ func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.Comp
 	budget.Bucket5TailTokens = core.EstimateTokens(tail)
 	return core.CompiledPromptEx{
 		CompiledPrompt: core.CompiledPrompt{
-			TargetModelFamily: family, PersonaCommitSHA: s.commitSHA, ActiveMode: mode,
+			TargetModelFamily: family, PersonaCommitSHA: s.commitSHA,
 			PrefixCacheKey: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), StaticSystemShell: shell,
 			EphemeralTailText: tail, WireOverrides: wireOverrides(family, mode, config, patch),
 		},
@@ -125,17 +122,17 @@ func (c *Compiler) compileAt(opts core.CompileOptions, now time.Time) (core.Comp
 	}, nil
 }
 
-// GetPersonaContext describes the active L0 snapshot and requested mode.
-func (c *Compiler) GetPersonaContext(ctx context.Context, mode core.PersonaMode) (core.PersonaContext, error) {
-	return c.GetPersonaContextForModel(ctx, mode, "")
+// GetPersonaContext describes the active L0 snapshot.
+func (c *Compiler) GetPersonaContext(ctx context.Context) (core.PersonaContext, error) {
+	return c.GetPersonaContextForModel(ctx, "")
 }
 
-// GetPersonaContextForModel lets MCP clients select presentation without changing isolation.
-func (c *Compiler) GetPersonaContextForModel(ctx context.Context, mode core.PersonaMode, modelID string) (core.PersonaContext, error) {
+// GetPersonaContextForModel lets MCP clients select presentation.
+func (c *Compiler) GetPersonaContextForModel(ctx context.Context, modelID string) (core.PersonaContext, error) {
 	if err := ctx.Err(); err != nil {
 		return core.PersonaContext{}, err
 	}
-	s, mode, config, err := c.resolveMode(mode)
+	s, mode, config, err := c.voice()
 	if err != nil {
 		return core.PersonaContext{}, err
 	}
@@ -157,9 +154,9 @@ func (c *Compiler) GetPersonaContextForModel(ctx context.Context, mode core.Pers
 	shell, staticExamples := renderPrefix(s, shellFamily, mode, config, shellPatch, time.Now().UTC().Format(time.DateOnly), nil)
 	return core.PersonaContext{
 		PersonaID: s.personaID, DisplayName: s.identity.DisplayName, PlayfulShortName: s.identity.PlayfulShortName,
-		GitCommitSHA: s.commitSHA, CanonicalHash: s.hash, ActiveMode: mode,
-		ModeLabel: config.Label, StyleDirective: config.StyleDirective,
-		AllowedDomains: slices.Clone(config.AllowedDomains), BlockedDomains: slices.Clone(config.BlockedDomains),
+		GitCommitSHA: s.commitSHA, CanonicalHash: s.hash,
+		StyleDirective: config.StyleDirective,
+		AllowedDomains: core.ResolveEffectiveScopes(nil), BlockedDomains: []string{"diary"},
 		TildeAllowed: config.TildeAllowed, PlayfulAllowed: config.PlayfulSelfAllowed,
 		StaticShell:      shell + staticExamples,
 		ModelText:        strings.TrimSpace(full + examples),
@@ -168,86 +165,22 @@ func (c *Compiler) GetPersonaContextForModel(ctx context.Context, mode core.Pers
 	}, nil
 }
 
-func (c *Compiler) resolveMode(mode core.PersonaMode) (*snapshot, core.PersonaMode, modeConfig, error) {
+func (c *Compiler) voice() (*snapshot, string, voiceConfig, error) {
 	s := c.active.Load()
 	if s == nil {
-		return nil, "", modeConfig{}, fmt.Errorf("load persona snapshot: %w", c.loadErr)
+		return nil, "", voiceConfig{}, fmt.Errorf("load persona snapshot: %w", c.loadErr)
 	}
-	if strings.TrimSpace(string(mode)) == "" {
-		mode = c.activeDefaultForSnapshot(s)
-	}
-	config, ok := s.modes[mode]
+	mode := s.voiceTag
+	config, ok := s.voices[mode]
 	if !ok {
-		return nil, "", modeConfig{}, fmt.Errorf("unknown persona mode %q", mode)
+		return nil, "", voiceConfig{}, fmt.Errorf("unknown persona mode %q", mode)
 	}
 	return s, mode, config, nil
 }
 
-func (c *Compiler) activeDefaultForSnapshot(s *snapshot) core.PersonaMode {
-	if s == nil {
-		return core.ModeCasualChat
-	}
-	c.runtimeModeMu.RLock()
-	rt := c.runtimeDefaultMode
-	c.runtimeModeMu.RUnlock()
-	if rt != "" {
-		if _, ok := s.modes[rt]; ok {
-			return rt
-		}
-	}
-	if s.defaultMode != "" {
-		return s.defaultMode
-	}
-	return core.ModeCasualChat
-}
-
-// ResolveDefaultMode returns the server's active default mode (runtime override -> modes.yaml default -> fallback).
-func (c *Compiler) ResolveDefaultMode() core.PersonaMode {
-	return c.activeDefaultForSnapshot(c.active.Load())
-}
-
-// ActiveDefaultMode returns the configured runtime default mode if valid, else the YAML default.
-func (c *Compiler) ActiveDefaultMode() core.PersonaMode {
-	return c.ResolveDefaultMode()
-}
-
-// SetActiveDefaultMode validates and stores the server's active default mode override (empty clears override).
-func (c *Compiler) SetActiveDefaultMode(mode core.PersonaMode) error {
-	trimmed := core.PersonaMode(strings.TrimSpace(string(mode)))
-	if trimmed != "" {
-		s := c.active.Load()
-		if s == nil {
-			return fmt.Errorf("load persona snapshot: %w", c.loadErr)
-		}
-		if _, ok := s.modes[trimmed]; !ok {
-			return fmt.Errorf("unknown persona mode %q", trimmed)
-		}
-	}
-	c.runtimeModeMu.Lock()
-	c.runtimeDefaultMode = trimmed
-	c.runtimeModeMu.Unlock()
-	return nil
-}
-
-// ModeIsolation returns the effective isolation policy ("full" | "work_isolated" | "incognito") for mode.
-func (c *Compiler) ModeIsolation(mode core.PersonaMode) string {
-	s := c.active.Load()
-	if s == nil {
-		return ""
-	}
-	if strings.TrimSpace(string(mode)) == "" {
-		mode = c.activeDefaultForSnapshot(s)
-	}
-	if cfg, ok := s.modes[mode]; ok {
-		return cfg.IsolationPolicy
-	}
-	return ""
-}
-
-// Overview builds a structured, data-driven view of the active L0 snapshot for UI & inspection.
 func (c *Compiler) Overview() PersonaOverview {
 	s := c.active.Load()
-	return buildOverview(s, c.activeDefaultForSnapshot(s))
+	return buildOverview(s)
 }
 
 func (s *snapshot) patchFor(family string) modelPatch {
@@ -291,20 +224,20 @@ func (s *snapshot) patchForModel(family, id string) modelPatch {
 }
 
 // ReadActiveContext resolves the latest human-owned revision for a separate
-// background process without changing the compiler or the global mode.
-func (c *Compiler) ReadActiveContext(ctx context.Context, mode core.PersonaMode, model string) (core.PersonaContext, string, error) {
+// background process without changing the compiler.
+func (c *Compiler) ReadActiveContext(ctx context.Context, model string) (core.PersonaContext, error) {
 	if c.pool == nil {
-		p, err := c.GetPersonaContextForModel(ctx, mode, model)
-		return p, c.ModeIsolation(p.ActiveMode), err
+		p, err := c.GetPersonaContextForModel(ctx, model)
+		return p, err
 	}
 	s, err := c.loadActiveRevision(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s = c.active.Load()
 	} else if err != nil {
-		return core.PersonaContext{}, "", err
+		return core.PersonaContext{}, err
 	}
 	view := &Compiler{loadErr: c.loadErr}
 	view.active.Store(s)
-	p, err := view.GetPersonaContextForModel(ctx, mode, model)
-	return p, view.ModeIsolation(p.ActiveMode), err
+	p, err := view.GetPersonaContextForModel(ctx, model)
+	return p, err
 }

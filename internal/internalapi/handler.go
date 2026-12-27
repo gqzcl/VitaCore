@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
@@ -37,7 +36,6 @@ type Handler struct {
 }
 
 type adminContextKey struct{}
-type forceWorkModeContextKey struct{}
 
 func NewHandler(deps Dependencies) *Handler {
 	if deps.DefaultTrustTier == "" {
@@ -83,7 +81,7 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Memory-Api-Key, X-Admin-Api-Key, X-Pavo-Force-Work-Mode")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Memory-Api-Key, X-Admin-Api-Key")
 			w.Header().Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -96,9 +94,6 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx := context.WithValue(r.Context(), adminContextKey{}, admin)
-		force := h.deps.Config.ForceWorkMode || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Pavo-Force-Work-Mode")), "true") ||
-			strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Pavo-Force-Work-Mode")), "1")
-		ctx = context.WithValue(ctx, forceWorkModeContextKey{}, force)
 		r = r.WithContext(ctx)
 		next(w, r)
 	}
@@ -107,11 +102,6 @@ func (h *Handler) guard(next http.HandlerFunc) http.HandlerFunc {
 func isAdminFromCtx(ctx context.Context) bool {
 	admin, _ := ctx.Value(adminContextKey{}).(bool)
 	return admin
-}
-
-func forceWorkModeFromCtx(ctx context.Context) bool {
-	force, _ := ctx.Value(forceWorkModeContextKey{}).(bool)
-	return force
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

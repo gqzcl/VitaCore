@@ -23,7 +23,7 @@ func (s *Service) Read(ctx context.Context, req core.VFSReadRequest) (core.VFSRe
 	if err != nil {
 		return core.VFSReadResult{}, err
 	}
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	if len(scopes) == 0 {
 		return core.VFSReadResult{}, core.ErrVFSNotFound
 	}

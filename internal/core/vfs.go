@@ -16,13 +16,11 @@ var (
 
 // VFSListRequest configures a directory listing over the read-only virtual filesystem.
 type VFSListRequest struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	Path          string      `json:"path,omitempty"`
-	AllowedScopes []string    `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools  bool        `json:"has_work_tools,omitempty"`
-	Limit         int         `json:"limit,omitempty"`
-	Offset        int         `json:"offset,omitempty"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	Path          string   `json:"path,omitempty"`
+	AllowedScopes []string `json:"allowed_scopes,omitempty"`
+	Limit         int      `json:"limit,omitempty"`
+	Offset        int      `json:"offset,omitempty"`
 }
 
 // VFSEntry represents a single virtual directory or Markdown document.
@@ -48,13 +46,11 @@ type VFSListResult struct {
 
 // VFSReadRequest configures a line-sliced read of a virtual Markdown document.
 type VFSReadRequest struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	Path          string      `json:"path"`
-	AllowedScopes []string    `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools  bool        `json:"has_work_tools,omitempty"`
-	StartLine     int         `json:"start_line,omitempty"`
-	Limit         int         `json:"limit,omitempty"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	Path          string   `json:"path"`
+	AllowedScopes []string `json:"allowed_scopes,omitempty"`
+	StartLine     int      `json:"start_line,omitempty"`
+	Limit         int      `json:"limit,omitempty"`
 }
 
 // VFSReadResult returns the rendered Markdown slice and line metadata.
@@ -72,15 +68,13 @@ type VFSReadResult struct {
 
 // VFSGrepRequest configures a scoped literal or RE2 regex search across virtual files.
 type VFSGrepRequest struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	Path          string      `json:"path,omitempty"`
-	Pattern       string      `json:"pattern"`
-	Regex         bool        `json:"regex,omitempty"`
-	AllowedScopes []string    `json:"allowed_scopes,omitempty"`
-	ActiveMode    PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools  bool        `json:"has_work_tools,omitempty"`
-	Limit         int         `json:"limit,omitempty"`
-	Offset        int         `json:"offset,omitempty"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	Path          string   `json:"path,omitempty"`
+	Pattern       string   `json:"pattern"`
+	Regex         bool     `json:"regex,omitempty"`
+	AllowedScopes []string `json:"allowed_scopes,omitempty"`
+	Limit         int      `json:"limit,omitempty"`
+	Offset        int      `json:"offset,omitempty"`
 }
 
 // VFSGrepMatch represents one matching excerpt mapped to its virtual Markdown path.

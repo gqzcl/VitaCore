@@ -168,9 +168,7 @@ func TestKBArchiveE2E(t *testing.T) {
 	}
 
 	shared := callKBTool[core.KBSearchResult](t, ctx, session, "kb_search", map[string]any{
-		"query":          "",
-		"has_work_tools": true,
-		"mode":           "work_engineering",
+		"query": "",
 	})
 	foundLife := false
 	for _, hit := range shared.Items {
@@ -597,7 +595,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		"related_codes": []string{peerWork.Record.RecordCode},
 	})
 
-	workTax, err := application.KB.ListTaxonomy(ctx, tenantID, 30, true)
+	workTax, err := application.KB.ListTaxonomy(ctx, tenantID, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -755,24 +753,14 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		t.Fatalf("expected pending link proposal from guarded work to personal_life: err=%v %+v", err, stagedCrossLink)
 	}
 
-	callKBToolError(t, ctx, agentSession, "kb_get_record", map[string]any{
-		"record_code": lifeRec.Record.RecordCode, "mode": "incognito",
-	})
-	callKBToolError(t, ctx, agentSession, "kb_record_history", map[string]any{
-		"record_code": lifeRec.Record.RecordCode, "mode": "incognito",
-	})
-	callKBToolError(t, ctx, agentSession, "kb_export_bundle", map[string]any{
-		"active_mode": "incognito",
-	})
-
 	callKBTool[core.KBRecordDetail](t, ctx, agentSession, "kb_get_record", map[string]any{
-		"record_code": lifeRec.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
+		"record_code": lifeRec.Record.RecordCode,
 	})
 	callKBTool[core.KBRecordHistoryResult](t, ctx, agentSession, "kb_record_history", map[string]any{
-		"record_code": lifeRec.Record.RecordCode, "has_work_tools": true,
+		"record_code": lifeRec.Record.RecordCode,
 	})
 	workDetail := callKBTool[core.KBRecordDetail](t, ctx, agentSession, "kb_get_record", map[string]any{
-		"record_code": peerWork.Record.RecordCode, "mode": "work_engineering", "has_work_tools": true,
+		"record_code": peerWork.Record.RecordCode,
 	})
 	linked := false
 	for _, link := range workDetail.IncomingLinks {
@@ -781,9 +769,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 	if !linked {
 		t.Fatal("missing cross-tag link")
 	}
-	workExport := callKBTool[core.KBExportBundle](t, ctx, agentSession, "kb_export_bundle", map[string]any{
-		"active_mode": "work_engineering", "has_work_tools": true,
-	})
+	workExport := callKBTool[core.KBExportBundle](t, ctx, agentSession, "kb_export_bundle", map[string]any{})
 	exported := false
 	for _, rec := range workExport.Records {
 		exported = exported || rec.Record.RecordCode == lifeRec.Record.RecordCode
@@ -792,7 +778,7 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		t.Fatal("missing personal record in export")
 	}
 	workProposals := callKBTool[core.KBListProposalsResult](t, ctx, agentSession, "kb_list_proposals", map[string]any{
-		"status": "pending", "active_mode": "work_engineering", "has_work_tools": true,
+		"status": "pending",
 	})
 	var life, link bool
 	for _, prop := range workProposals.Proposals {
@@ -809,12 +795,6 @@ func TestKBSecurityHardeningE2E(t *testing.T) {
 		CategorySlug: &moveWorkDirect, TrustTier: core.TrustUserExplicit,
 	}); err != nil {
 		t.Fatalf("restore peerWork category: %v", err)
-	}
-	incognitoProposals := callKBTool[core.KBListProposalsResult](t, ctx, agentSession, "kb_list_proposals", map[string]any{
-		"status": "pending", "active_mode": "incognito",
-	})
-	if len(incognitoProposals.Proposals) != 0 {
-		t.Fatalf("incognito proposals must be empty, got %+v", incognitoProposals.Proposals)
 	}
 
 	// 6. P2 scalar metadata filter consistency, lexical trash search, and bounded graph neighborhood.

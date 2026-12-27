@@ -43,7 +43,6 @@ import {
   type MemoryItem,
   type MemoryUpdateResult,
   type PersonaContext,
-  type PersonaMode,
   type PersonaOverview,
   type PersonaRepoState,
   type RecallOptions,
@@ -51,7 +50,7 @@ import {
   type KBSearchReq,
   type ReflectionOptions,
   type ReflectSynthesisResult,
-  type RuntimeModeState,
+  type RuntimeStatusState,
   type SavePersonaResult,
 } from './types';
 import type { Mote } from '../data/model';
@@ -69,7 +68,6 @@ export interface CoreSnapshot {
   graph: GraphQueryResult;
   graveyard: GraveyardEntry[];
   briefing: MemoryBriefing;
-  mode?: PersonaMode;
   briefingError?: string;
   adminCounts?: AdminMemoryCounts | null;
   adminRestricted?: boolean;
@@ -93,9 +91,7 @@ export interface CoreEmptyNotice {
 export interface CoreEmptyStateInput {
   sourceKind?: 'live';
   core: CoreSnapshot | null;
-  mode: PersonaMode;
   visibleCount: number;
-  isIncognito: boolean;
   memCounts: AdminMemoryCounts | null;
 }
 
@@ -134,10 +130,10 @@ export interface ForgetMemoryInput {
 export interface VitaSource {
   tenantId: string;
   health(): Promise<{ ok: boolean; latencyMs: number }>;
-  persona(mode: PersonaMode): Promise<PersonaContext>;
-  core(mode: PersonaMode): Promise<CoreSnapshot>;
-  recall(query: string, mode: PersonaMode, options?: RecallOptions): Promise<RecallPacket>;
-  graph(query: string, mode: PersonaMode, asOf?: string): Promise<GraphQueryResult>;
+  persona(): Promise<PersonaContext>;
+  core(): Promise<CoreSnapshot>;
+  recall(query: string, options?: RecallOptions): Promise<RecallPacket>;
+  graph(query: string, asOf?: string): Promise<GraphQueryResult>;
   deadEnds(query: string): Promise<GraveyardEntry[]>;
   maintenance(): Promise<MaintenanceStatus>;
   pendingDreams(): Promise<PendingDream[]>;
@@ -147,7 +143,7 @@ export interface VitaSource {
   remember(summary: string, channel: 'explicit' | 'subconscious', scope: string): Promise<InsightResult>;
   rememberFull(input: RecordInsightInput): Promise<InsightResult>;
   proposeEdit(input: ProposeMemoryEditInput): Promise<MemoryEditProposalResult>;
-  reflect(topic: string, mode: PersonaMode, options?: ReflectionOptions): Promise<ReflectSynthesisResult>;
+  reflect(topic: string, options?: ReflectionOptions): Promise<ReflectSynthesisResult>;
   forget(input: ForgetMemoryInput): Promise<ForgetResult>;
   readResource(uri: string): Promise<McpResourceContent>;
 
@@ -163,7 +159,7 @@ export interface VitaSource {
   }): Promise<KBCategory>;
   kbDeleteCategory(input: { slug: string; target_slug?: string; renumber?: boolean }): Promise<KBDeleteCategoryResult>;
   kbSearch(req: KBSearchReq): Promise<KBSearchResult>;
-  kbGetRecord(code: string, mode: PersonaMode, opts?: { include_versions?: boolean }): Promise<KBRecordDetail>;
+  kbGetRecord(code: string, opts?: { include_versions?: boolean }): Promise<KBRecordDetail>;
   kbCreateRecord(input: {
     category_slug?: string;
     record_code?: string;
@@ -193,9 +189,9 @@ export interface VitaSource {
   kbAppendEntry(input: { record_code: string; entry_kind: KBEntryKind; entry_text: string }): Promise<KBAppendEntryResult>;
   kbDeleteRecord(code: string, hardDelete?: boolean): Promise<KBDeleteRecordResult>;
   kbRestoreRecord(code: string): Promise<KBRecord>;
-  kbListProposals(status?: KBProposalStatus | '', mode?: PersonaMode): Promise<KBListProposalsResult>;
+  kbListProposals(status?: KBProposalStatus | ''): Promise<KBListProposalsResult>;
   kbReviewProposal(proposalId: string, action: 'approve' | 'reject', reviewNote?: string): Promise<KBReviewProposalResult>;
-  kbRecordHistory(code: string, mode: PersonaMode, fromVer?: number, toVer?: number): Promise<KBRecordHistoryResult>;
+  kbRecordHistory(code: string, fromVer?: number, toVer?: number): Promise<KBRecordHistoryResult>;
   kbRollbackRecord(code: string, targetVersion: number, reason?: string): Promise<KBRecordWriteResult>;
   kbManageLinks(input: {
     action: 'add' | 'remove';
@@ -204,13 +200,12 @@ export interface VitaSource {
     relation_type?: string;
     note?: string;
   }): Promise<KBLinkResult>;
-  kbLinkGraph(req: { center_code?: string; category_slug?: string; mode?: PersonaMode }): Promise<KBGraphResult>;
+  kbLinkGraph(req: { center_code?: string; category_slug?: string }): Promise<KBGraphResult>;
   kbExportBundle(req: {
     category_slug?: string;
     status?: string;
     format?: 'json' | 'markdown';
     include_deleted?: boolean;
-    mode?: PersonaMode;
   }): Promise<KBExportBundle>;
   kbImportBundle(req: {
     categories?: unknown[];
@@ -221,8 +216,7 @@ export interface VitaSource {
 
   // 人类管理员直连配置 (/admin/api/*，仅 PAVO_ADMIN_API_KEY)
   getPersonaOverview(): Promise<PersonaOverview>;
-  getRuntimeMode(): Promise<RuntimeModeState>;
-  setRuntimeMode(mode: string): Promise<RuntimeModeState>;
+  getRuntimeStatus(): Promise<RuntimeStatusState>;
   getPersonaRepo(): Promise<PersonaRepoState>;
   savePersonaRepo(payload: {
     files: Record<string, string>;
@@ -294,15 +288,15 @@ export class LiveSource implements VitaSource {
     return { ok: h.ok, latencyMs: h.latencyMs };
   }
 
-  async persona(mode: PersonaMode) {
-    const resource = await this.client.readResource(`persona://l0/${encodeURIComponent(mode)}`);
+  async persona() {
+    const resource = await this.client.readResource(`persona://l0/current`);
     return JSON.parse(resource.text) as PersonaContext;
   }
 
-  async core(mode: PersonaMode): Promise<CoreSnapshot> {
+  async core(): Promise<CoreSnapshot> {
     const [b, g, d] = await Promise.allSettled([
-      this.client.callTool<MemoryBriefing>('memory_briefing', { mode, tenant_id: this.t }),
-      this.client.callTool<GraphQueryResult>('query_graph', { query_text: '我', mode, max_results: 40, tenant_id: this.t }),
+      this.client.callTool<MemoryBriefing>('memory_briefing', { tenant_id: this.t }),
+      this.client.callTool<GraphQueryResult>('query_graph', { query_text: '我', max_results: 40, tenant_id: this.t }),
       this.client.callTool<{ entries: GraveyardEntry[] | null }>('check_dead_ends', { query: '', max_results: 12, tenant_id: this.t }),
     ]);
     const graph: GraphQueryResult =
@@ -319,12 +313,12 @@ export class LiveSource implements VitaSource {
       };
       const graveyard = d.status === 'fulfilled' ? arr(d.value.result.entries) : [];
       const briefingError = b.reason instanceof Error ? b.reason.message : String(b.reason || '记忆简报读取失败');
-      return { motes: [], graph, graveyard, briefing, mode, briefingError };
+      return { motes: [], graph, graveyard, briefing, briefingError };
     }
 
     const briefing = b.value.result;
     const graveyard = d.status === 'fulfilled' ? arr(d.value.result.entries) : arr(briefing.dead_ends);
-    const effectiveScopes = resolveCoreEpisodeScopes(mode, briefing.active_scopes);
+    const effectiveScopes = resolveCoreEpisodeScopes(briefing.active_scopes);
     const allowedSet = new Set(effectiveScopes);
     const seenIds = new Set<string>();
     const motes: Mote[] = [];
@@ -369,7 +363,7 @@ export class LiveSource implements VitaSource {
           include_quarantined: false,
         });
         adminCounts = snap.counts;
-        for (const mote of selectVisibleEpisodeMotes(arr(snap.episodes), mode, effectiveScopes)) {
+        for (const mote of selectVisibleEpisodeMotes(arr(snap.episodes), effectiveScopes)) {
           if (seenIds.has(mote.id)) continue;
           seenIds.add(mote.id);
           motes.push(mote);
@@ -389,18 +383,16 @@ export class LiveSource implements VitaSource {
       graph,
       graveyard,
       briefing,
-      mode,
       adminCounts,
       ...(adminRestricted ? { adminRestricted } : {}),
       ...(adminError ? { adminError } : {}),
     };
   }
 
-  async recall(query: string, mode: PersonaMode, options: RecallOptions = {}) {
+  async recall(query: string, options: RecallOptions = {}) {
     const { result } = await this.client.callTool<RecallPacket>('recall_memory', {
       ...options,
       query,
-      mode,
       include_graveyard: true,
       tenant_id: this.t,
     });
@@ -413,10 +405,9 @@ export class LiveSource implements VitaSource {
     };
   }
 
-  async graph(query: string, mode: PersonaMode, asOf?: string) {
+  async graph(query: string, asOf?: string) {
     const { result } = await this.client.callTool<GraphQueryResult>('query_graph', {
       query_text: query,
-      mode,
       as_of: asOf,
       max_depth: 2,
       max_results: 60,
@@ -497,10 +488,9 @@ export class LiveSource implements VitaSource {
     return result;
   }
 
-  async reflect(topic: string, mode: PersonaMode, options: ReflectionOptions = {}) {
+  async reflect(topic: string, options: ReflectionOptions = {}) {
     const { result } = await this.client.callTool<ReflectSynthesisResult>('reflect_synthesis', {
       topic,
-      mode,
       scopes: options.scopes,
       time_window: options.time_window,
       read_only: options.read_only ?? true,
@@ -557,12 +547,11 @@ export class LiveSource implements VitaSource {
     return { ...result, items: arr(result.items) };
   }
 
-  async kbGetRecord(code: string, mode: PersonaMode, opts?: { include_versions?: boolean }) {
+  async kbGetRecord(code: string, opts?: { include_versions?: boolean }) {
     const { result } = await this.client.callTool<KBRecordDetail>('kb_get_record', {
       record_code: code,
       include_links: true,
       include_versions: opts?.include_versions ?? false,
-      mode,
       tenant_id: this.t,
     });
     return {
@@ -640,10 +629,9 @@ export class LiveSource implements VitaSource {
     return result;
   }
 
-  async kbListProposals(status?: KBProposalStatus | '', mode?: PersonaMode) {
+  async kbListProposals(status?: KBProposalStatus | '') {
     const { result } = await this.client.callTool<KBListProposalsResult>('kb_list_proposals', {
       status: status || undefined,
-      active_mode: mode,
       tenant_id: this.t,
     });
     return { ...result, proposals: arr(result.proposals) };
@@ -659,12 +647,11 @@ export class LiveSource implements VitaSource {
     return result;
   }
 
-  async kbRecordHistory(code: string, mode: PersonaMode, fromVer?: number, toVer?: number) {
+  async kbRecordHistory(code: string, fromVer?: number, toVer?: number) {
     const { result } = await this.client.callTool<KBRecordHistoryResult>('kb_record_history', {
       record_code: code,
       compare_from_version: fromVer,
       compare_to_version: toVer,
-      mode,
       tenant_id: this.t,
     });
     return { ...result, versions: arr(result.versions) };
@@ -694,11 +681,10 @@ export class LiveSource implements VitaSource {
     return result;
   }
 
-  async kbLinkGraph(req: { center_code?: string; category_slug?: string; mode?: PersonaMode }) {
+  async kbLinkGraph(req: { center_code?: string; category_slug?: string }) {
     const { result } = await this.client.callTool<KBGraphResult>('kb_link_graph', {
       center_code: req.center_code?.trim() || undefined,
       category_slug: req.category_slug?.trim() || undefined,
-      active_mode: req.mode,
       tenant_id: this.t,
     });
     return { ...result, nodes: arr(result.nodes), edges: arr(result.edges) };
@@ -709,14 +695,12 @@ export class LiveSource implements VitaSource {
     status?: string;
     format?: 'json' | 'markdown';
     include_deleted?: boolean;
-    mode?: PersonaMode;
   }) {
     const { result } = await this.client.callTool<KBExportBundle>('kb_export_bundle', {
       category_slug: req.category_slug || undefined,
       status: req.status || undefined,
       format: req.format ?? 'json',
       include_deleted: req.include_deleted,
-      active_mode: req.mode,
       tenant_id: this.t,
     });
     return result;
@@ -739,13 +723,10 @@ export class LiveSource implements VitaSource {
     return this.client.getPersonaOverview();
   }
 
-  async getRuntimeMode() {
-    return this.client.getRuntimeMode(undefined, this.t);
+  async getRuntimeStatus() {
+    return this.client.getRuntimeStatus(undefined, this.t);
   }
 
-  async setRuntimeMode(mode: string) {
-    return this.client.setRuntimeMode(mode);
-  }
 
   async getPersonaRepo() {
     return this.client.getPersonaRepo();
@@ -856,16 +837,11 @@ function normalizeScopes(scopes: readonly string[] | null | undefined): string[]
   return out;
 }
 
-function isIncognitoMode(mode: PersonaMode): boolean {
-  return mode.trim().toLowerCase() === 'incognito';
-}
 
 
 export function resolveCoreEpisodeScopes(
-  mode: PersonaMode,
   activeScopes: readonly string[] | null | undefined
 ): string[] {
-  if (isIncognitoMode(mode)) return [];
   return normalizeScopes(activeScopes).filter((tag) => tag !== 'diary');
 }
 
@@ -919,11 +895,10 @@ export function episodeToMote(ep: MemoryEpisodeRecord, nowMs = Date.now()): Mote
 
 export function selectVisibleEpisodeMotes(
   episodes: readonly MemoryEpisodeRecord[],
-  mode: PersonaMode,
   activeScopes: readonly string[] | null | undefined,
   nowMs = Date.now()
 ): Mote[] {
-  const allowed = new Set(resolveCoreEpisodeScopes(mode, activeScopes));
+  const allowed = new Set(resolveCoreEpisodeScopes(activeScopes));
   if (allowed.size === 0) return [];
   const out: Mote[] = [];
   const seen = new Set<string>();
@@ -961,21 +936,14 @@ export function summarizeCoreTide(motes: readonly Mote[], blocked: readonly stri
 }
 
 export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNotice | null {
-  const { core, mode, visibleCount, isIncognito, memCounts } = input;
-  if (!core || (core.mode && core.mode !== mode)) return null;
+  const { core, visibleCount, memCounts } = input;
+  if (!core) return null;
   if (core.briefingError) {
     return {
       tone: 'error',
       title: '记忆核心读取失败',
       detail: `${core.briefingError}（未做跨范围兜底，请检查服务连接后重试）`,
       canRetry: true,
-    };
-  }
-  if (isIncognito) {
-    return {
-      tone: 'muted',
-      title: '无痕隐私模式',
-      detail: '零召回、零落盘，当前会话不展示也不记录任何记忆。',
     };
   }
   if (visibleCount > 0) return null;
@@ -997,7 +965,7 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
     return {
       tone: 'muted',
       title: '没有可用的记忆标签',
-      detail: '简报未返回可用标签，请检查当前情境。',
+      detail: '简报未返回可用标签，请检查标签筛选条件。',
     };
   }
   if (core.adminRestricted || totalStored === null) {
@@ -1013,7 +981,7 @@ export function describeCoreEmptyState(input: CoreEmptyStateInput): CoreEmptyNot
       title: '当前视野暂无活跃记忆',
       detail:
         pendingTotal > 0
-          ? `全库共存量 ${totalStored} 条（含 ${pendingTotal} 条待审），当前情境范围内暂无已生效的活跃记忆。`
+          ? `全库共存量 ${totalStored} 条（含 ${pendingTotal} 条待审），当前范围内暂无已生效的活跃记忆。`
           : `全库共存量 ${totalStored} 条，可能已退潮、被隔离或未匹配当前标签，可前往「记忆流水」查看。`,
       canOpenStream: true,
     };

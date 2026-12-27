@@ -20,7 +20,7 @@ func TestDreamDBSummaryWithoutOriginal(t *testing.T) {
 	episode := db.episode(t, "missing", "shared_experience", "assistant_derived", summary, db.now, false, src)
 	db.exec(t, "DELETE FROM conversation_turns WHERE tenant_id=$1 AND turn_id=$2", src)
 	service := memory.NewService(db.pool, nil, db.tenant)
-	packet, err := service.Recall(db.ctx, core.RecallRequest{QueryText: "杭州", ActiveMode: core.ModeCasualChat, AllowedScopes: []string{"work"}, TimeWindow: &core.RecallWindow{Start: db.now.Add(-2 * time.Hour), End: db.now}, BudgetTokens: 1000})
+	packet, err := service.Recall(db.ctx, core.RecallRequest{QueryText: "杭州", AllowedScopes: []string{"work"}, TimeWindow: &core.RecallWindow{Start: db.now.Add(-2 * time.Hour), End: db.now}, BudgetTokens: 1000})
 	if err != nil || len(packet.ExplicitFacts) != 1 || packet.ExplicitFacts[0].Content != summary {
 		t.Fatalf("summary not recalled without original: %v %v", packet, err)
 	}

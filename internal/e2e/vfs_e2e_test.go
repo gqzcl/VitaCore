@@ -54,7 +54,7 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 	}
 
 	// 2. Seed KB categories, work + personal_life records, and an alias redirect.
-	if _, err := application.KB.ListTaxonomy(ctx, tenant, 10, false); err != nil {
+	if _, err := application.KB.ListTaxonomy(ctx, tenant, 10); err != nil {
 		t.Fatalf("ListTaxonomy: %v", err)
 	}
 	workDoc, err := application.KB.CreateRecord(ctx, core.KBCreateRecordInput{
@@ -180,7 +180,7 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	// --- Work-isolated session assertions ---
-	workClient := connectVFSMCP(t, ctx, srv.URL+"/mcp?mode=work_engineering")
+	workClient := connectVFSMCP(t, ctx, srv.URL+"/mcp")
 
 	rootLS := callKBTool[vfsToolOut](t, ctx, workClient, "memory_fs", map[string]any{"op": "ls", "path": "/"})
 	if rootLS.List == nil || len(rootLS.List.Entries) != 5 {
@@ -320,7 +320,7 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 	}
 
 	// --- Casual chat sees personal_life, still blocks subconscious/quarantined/candidate/forgotten/tool/cron ---
-	casualClient := connectVFSMCP(t, ctx, srv.URL+"/mcp?mode=casual_chat")
+	casualClient := connectVFSMCP(t, ctx, srv.URL+"/mcp")
 	casualGrep := callKBTool[vfsToolOut](t, ctx, casualClient, "memory_fs", map[string]any{"op": "grep", "pattern": "SecretPersonal"})
 	if casualGrep.Grep == nil || casualGrep.Grep.TotalMatches < 4 {
 		t.Fatalf("casual_chat grep should see personal_life items, got %+v", casualGrep.Grep)
@@ -332,19 +332,12 @@ func TestVirtualMarkdownFilesystemE2E(t *testing.T) {
 		}
 	}
 
-	// --- Incognito sees nothing ---
-	incogClient := connectVFSMCP(t, ctx, srv.URL+"/mcp?mode=incognito")
-	incogLS := callKBTool[vfsToolOut](t, ctx, incogClient, "memory_fs", map[string]any{"op": "ls", "path": "/"})
-	if incogLS.List == nil || len(incogLS.List.Entries) != 0 {
-		t.Fatalf("incognito ls not empty: %+v", incogLS.List)
-	}
-	callKBToolError(t, ctx, incogClient, "memory_fs", map[string]any{"op": "read", "path": "/INDEX.md"})
 }
 
 func TestVFSNavigation(t *testing.T) {
 	application, tenant := setupIsolatedApp(t)
 	ctx := t.Context()
-	if _, err := application.KB.ListTaxonomy(ctx, tenant, 10, false); err != nil {
+	if _, err := application.KB.ListTaxonomy(ctx, tenant, 10); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/kb/tech/TECH-1002.md"
@@ -377,13 +370,13 @@ func TestVFSNavigation(t *testing.T) {
 		return out
 	}
 	first, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "memory_fs", Arguments: map[string]any{
-		"op": "read", "path": "/INDEX.md", "scopes": []string{"work"}, "limit": 4, "has_work_tools": true, "mode": "casual_chat",
+		"op": "read", "path": "/INDEX.md", "scopes": []string{"work"}, "limit": 4,
 	}})
 	if err != nil || first.IsError {
 		t.Fatalf("read: %v %+v", err, first)
 	}
 	next := continuation(first.Content[0].(*mcp.TextContent).Text)
-	if next["mode"] != "casual_chat" || next["has_work_tools"] != true || next["path"] != "/INDEX.md" || next["limit"] != float64(4) {
+	if next["path"] != "/INDEX.md" || next["limit"] != float64(4) {
 		t.Fatalf("incomplete continuation: %v", next)
 	}
 	page := callKBTool[vfsToolOut](t, ctx, client, "memory_fs", next).Read

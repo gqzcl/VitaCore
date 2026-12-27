@@ -140,7 +140,6 @@ func TestP23_L1FactEmbeddingAndReembedCLI(t *testing.T) {
 		TenantID:      tenantID,
 		QueryText:     "QuantumMesh",
 		AllowedScopes: []string{"work"},
-		ActiveMode:    core.ModeWorkEngineering,
 	})
 	if err != nil || pktBefore.Degraded {
 		t.Fatalf("recall before reembed failed: %+v err=%v", pktBefore, err)
@@ -197,7 +196,6 @@ func TestP23_L1FactEmbeddingAndReembedCLI(t *testing.T) {
 		TenantID:      tenantID,
 		QueryText:     "QuantumMesh",
 		AllowedScopes: []string{"work"},
-		ActiveMode:    core.ModeWorkEngineering,
 	})
 	if err != nil {
 		t.Fatalf("recall after reembed: %v", err)
@@ -208,7 +206,7 @@ func TestP23_L1FactEmbeddingAndReembedCLI(t *testing.T) {
 			foundLegacyAfter = true
 		}
 	}
-	unrelated, err := application.Memory.Recall(ctx, core.RecallRequest{TenantID: tenantID, QueryText: "unrelated ocean", AllowedScopes: []string{"work"}, ActiveMode: core.ModeWorkEngineering})
+	unrelated, err := application.Memory.Recall(ctx, core.RecallRequest{TenantID: tenantID, QueryText: "unrelated ocean", AllowedScopes: []string{"work"}})
 	if err != nil || unrelated.Degraded || len(unrelated.ExplicitFacts)+len(unrelated.SubconsciousHints) != 0 {
 		t.Fatalf("orthogonal query: %+v %v", unrelated, err)
 	}
@@ -372,7 +370,7 @@ func TestP23_MCPFullToolsResourcesAndStatefulLegacy(t *testing.T) {
 
 	// Follow-up notification + tools/call using Mcp-Session-Id on /mcp/legacy
 	briefReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/mcp/legacy",
-		strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_briefing","arguments":{"mode":"work_engineering"}}}`))
+		strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_briefing","arguments":{}}}`))
 	briefReq.Header.Set("Content-Type", "application/json")
 	briefReq.Header.Set("Accept", "application/json, text/event-stream")
 	briefReq.Header.Set("Mcp-Session-Id", sessionID)
@@ -411,9 +409,9 @@ func TestP23_MCPFullToolsResourcesAndStatefulLegacy(t *testing.T) {
 		t.Fatalf("expected 15 non-admin MCP tools on /mcp without admin key, got %d (err=%v)", len(toolsRes.Tools), err)
 	}
 
-	// Read 3 ready resources (persona://l0/work_engineering, memory://mental-models/pg18-architecture, memory://graveyard/active)
+	// Read 3 ready resources (persona://l0/current, memory://mental-models/pg18-architecture, memory://graveyard/active)
 	for _, uri := range []string{
-		"persona://l0/work_engineering",
+		"persona://l0/current",
 		"memory://mental-models/pg18-architecture",
 		"memory://graveyard/active",
 	} {
@@ -550,7 +548,7 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	// Verify MCP `memory://dreams/latest-diary` resource also serves the diary!
 	mcpSrv := httptest.NewServer(application.HTTPHandler())
 	defer mcpSrv.Close()
-	agent := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp?mode=work_engineering", cfg.MemoryAPIKey)
+	agent := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp", cfg.MemoryAPIKey)
 	if _, err := agent.ReadResource(ctx, &mcp.ReadResourceParams{URI: "memory://dreams/latest-diary"}); err == nil || !strings.Contains(err.Error(), "administrator authorization required") {
 		t.Fatalf("expected agent diary denial: %v", err)
 	}
@@ -586,11 +584,6 @@ func TestP23_DreamLifecycleCLIEndToEnd(t *testing.T) {
 	}](t, ctx, session, "maintenance_status", map[string]any{"tenant_id": tenantID + "_empty"})
 	if other.Dreams != 0 || len(other.Reads) != 0 {
 		t.Fatalf("unexpected queues in alternate tenant: %+v", other)
-	}
-	private := connectKBMCP(t, ctx, mcpSrv.URL+"/mcp?mode=incognito", cfg.MemoryAPIKey)
-	callKBToolError(t, ctx, private, "vitacore_read", maintenance)
-	for _, action := range []string{"dream_list_pending", "mask_list_lessons", "dream_inspect"} {
-		callKBToolError(t, ctx, private, "vitacore_read", map[string]any{"action": action, "params": map[string]any{}})
 	}
 	first := list("")
 	if len(first.Runs) != 1 || first.Next != inspected.Run.DreamRunID || first.Runs[0].PendingCount < 1 {

@@ -28,12 +28,11 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	t.Helper()
 	tenant := deps.Config.TenantID
 	scopes := []string{"work", "project"}
-	mode := core.ModeWorkEngineering
 	brief := callTool[core.MemoryBriefing](t, ctx, session, "memory_briefing", map[string]any{
-		"topic": "project", "scopes": scopes, "mode": mode, "has_work_tools": true, "tenant_id": "alternate",
+		"topic": "project", "scopes": scopes, "tenant_id": "alternate",
 	})
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
-		TenantID: "alternate", Topic: "project", AllowedScopes: scopes, ActiveMode: mode, HasWorkTools: true,
+		TenantID: "alternate", Topic: "project", AllowedScopes: scopes,
 	})
 	if brief.TenantID != "alternate" || len(brief.KeyFacts) != 1 {
 		t.Errorf("memory_briefing returned %+v", brief)
@@ -41,11 +40,11 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 
 	from, to := testValidityWindow()
 	graph := callTool[core.GraphQueryResult](t, ctx, session, "query_graph", map[string]any{
-		"query_text": "VitaCore", "scopes": scopes, "mode": mode, "has_work_tools": true,
+		"query_text": "VitaCore", "scopes": scopes,
 		"as_of": from.Format(time.RFC3339), "max_depth": 2, "max_results": 15,
 	})
 	checkForwarded(t, governance.graphs, core.GraphQueryRequest{
-		TenantID: tenant, QueryText: "VitaCore", AllowedScopes: scopes, ActiveMode: mode, HasWorkTools: true,
+		TenantID: tenant, QueryText: "VitaCore", AllowedScopes: scopes,
 		AsOfTime: &from, MaxDepth: 2, MaxResults: 15,
 	})
 	if len(graph.Edges) != 1 || graph.Edges[0].EdgeID != "edge-1" {
@@ -118,7 +117,7 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	}
 	for _, field := range []string{"target_id", "scope_domain"} {
 		expectToolError(t, ctx, session, "propose_memory_edit", map[string]any{
-			"target_table": "memory_episodes", field: "persona://l0/casual_chat", "proposed_change": "replace", "reason": "test",
+			"target_table": "memory_episodes", field: "persona://l0/current", "proposed_change": "replace", "reason": "test",
 		}, "read-only")
 	}
 	expectToolError(t, ctx, session, "propose_memory_edit", map[string]any{
@@ -162,10 +161,10 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 	}
 
 	synthesis := callTool[core.ReflectSynthesisResult](t, ctx, session, "reflect_synthesis", map[string]any{
-		"topic": "postgres", "scopes": scopes, "mode": mode, "has_work_tools": true, "tenant_id": "alternate",
+		"topic": "postgres", "scopes": scopes, "tenant_id": "alternate",
 	})
 	checkForwarded(t, governance.syntheses, core.ReflectSynthesisRequest{
-		TenantID: "alternate", Topic: "postgres", AllowedScopes: scopes, ActiveMode: mode, HasWorkTools: true,
+		TenantID: "alternate", Topic: "postgres", AllowedScopes: scopes,
 	})
 	if synthesis.Topic != "postgres" || synthesis.StagedProposal != "proposal-1" {
 		t.Errorf("reflect_synthesis returned %+v", synthesis)
@@ -175,7 +174,7 @@ func checkExtendedTools(t *testing.T, ctx context.Context, session *mcp.ClientSe
 func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSession, admin bool, tenant string, persona *testPersona, governance *testGovernance, dream *testDream, kb *testKB) {
 	t.Helper()
 	list, err := session.ListResources(ctx, nil)
-	if err != nil || len(list.Resources) != 3 {
+	if err != nil || len(list.Resources) != 4 {
 		t.Fatalf("resources/list = %+v (%v)", list, err)
 	}
 	diaryIndex := slices.IndexFunc(list.Resources, func(resource *mcp.Resource) bool {
@@ -194,15 +193,14 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		}
 	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
-	if err != nil || len(templates.ResourceTemplates) != 5 {
+	if err != nil || len(templates.ResourceTemplates) != 4 {
 		t.Fatalf("resources/templates/list = %+v (%v)", templates, err)
 	}
 	for _, template := range templates.ResourceTemplates {
 		if strings.TrimSpace(template.Description) == "" {
 			t.Errorf("template %s missing description", template.URITemplate)
 		}
-		if template.URITemplate != "persona://l0/{mode}" &&
-			template.URITemplate != "memory://mental-models/{slug}" &&
+		if template.URITemplate != "memory://mental-models/{slug}" &&
 			template.URITemplate != "kb://records/{code}" &&
 			template.URITemplate != "skill://{+path}" &&
 			template.URITemplate != "vitacore://fs/{+path}" {
@@ -210,15 +208,15 @@ func checkResources(t *testing.T, ctx context.Context, session *mcp.ClientSessio
 		}
 	}
 
-	body := readResource(t, ctx, session, "persona://l0/work_engineering", "application/json")
-	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
+	body := readResource(t, ctx, session, "persona://l0/current", "application/json")
+	checkForwarded(t, persona.calls, true)
 	var personaContext core.PersonaContext
 	if err := json.Unmarshal([]byte(body), &personaContext); err != nil || !personaContext.ReadOnlyL0 ||
-		personaContext.DisplayName != "Test persona" || personaContext.ActiveMode != core.ModeWorkEngineering {
+		personaContext.DisplayName != "Test persona" {
 		t.Errorf("persona resource = %s (%v)", body, err)
 	}
 	body = readResource(t, ctx, session, "memory://mental-models/%E6%A3%80%E7%B4%A2", "text/markdown")
-	scopes := core.ResolveEffectiveScopes(nil, "", false)
+	scopes := core.ResolveEffectiveScopes(nil)
 	checkForwarded(t, governance.models, mentalModelRequest{Tenant: tenant, Scopes: scopes, Slug: "检索"})
 	if body != "# Mental model" {
 		t.Errorf("mental model resource = %q", body)
@@ -310,14 +308,14 @@ func TestBootstrapSession(t *testing.T) {
 
 	// Omitting include_shell defaults to true and returns the full compiled shell.
 	full := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{
-		"mode": core.ModeWorkEngineering, "tenant_id": "alternate", "topic": "project", "scopes": scopes,
+		"tenant_id": "alternate", "topic": "project", "scopes": scopes,
 	})
-	checkForwarded(t, persona.modes, core.ModeWorkEngineering)
+	checkForwarded(t, persona.calls, true)
 	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{
-		TenantID: deps.Config.TenantID, Topic: "project", AllowedScopes: scopes, ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
+		TenantID: deps.Config.TenantID, Topic: "project", AllowedScopes: scopes,
 	})
-	if !full.StatelessMode || !full.Persona.ReadOnlyL0 || full.Persona.ActiveMode != core.ModeWorkEngineering ||
-		full.CompiledShell != "人格正文 work_engineering" || full.Persona.StaticShell != "" || full.TokenEstimate != core.EstimateTokens(full.CompiledShell) || full.RecommendedNext == "" ||
+	if !full.StatelessMode || !full.Persona.ReadOnlyL0 ||
+		full.CompiledShell != "人格正文" || full.Persona.StaticShell != "" || full.TokenEstimate != core.EstimateTokens(full.CompiledShell) || full.RecommendedNext == "" ||
 		!slices.Equal(full.ActiveScopes, scopes) || len(full.MentalModels) != 1 || full.MentalModels[0].TopicSlug != "project" ||
 		len(full.KeyFacts) != 1 || full.KeyFacts[0].Content != "Project fact" || len(full.DeadEnds) != 1 || full.DeadEnds[0].RuleID != "briefing-1" {
 		t.Errorf("full bootstrap returned %+v", full)
@@ -325,16 +323,16 @@ func TestBootstrapSession(t *testing.T) {
 
 	// Compact bootstrap retains the effective mode and uses the shorter persona text.
 	compact := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"compact": true})
-	checkForwarded(t, persona.modes, core.ModeCasualChat)
-	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID, ActiveMode: core.ModeCasualChat})
-	if !compact.StatelessMode || compact.Persona.ActiveMode != core.ModeCasualChat || compact.CompiledShell != "简要人格 casual_chat" || compact.Persona.StaticShell != "" {
+	checkForwarded(t, persona.calls, true)
+	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID})
+	if !compact.StatelessMode || compact.CompiledShell != "简要人格" || compact.Persona.StaticShell != "" {
 		t.Errorf("compact bootstrap returned %+v", compact)
 	}
 
 	// Explicit include_shell=false skips the shell and keeps TokenEstimate=0.
 	noShell := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"include_shell": false})
-	checkForwarded(t, persona.modes, core.ModeCasualChat)
-	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID, ActiveMode: core.ModeCasualChat})
+	checkForwarded(t, persona.calls, true)
+	checkForwarded(t, governance.briefings, core.MemoryBriefingRequest{TenantID: deps.Config.TenantID})
 	if noShell.CompiledShell != "" || noShell.TokenEstimate != 0 || noShell.Persona.StaticShell != "" {
 		t.Errorf("include_shell=false returned %+v", noShell)
 	}
@@ -393,7 +391,7 @@ func TestCommitMemory(t *testing.T) {
 
 	for _, field := range []string{"session_id", "scope_domain"} {
 		input := map[string]any{"summary": "Project update"}
-		input[field] = "overwrite persona://l0/casual_chat"
+		input[field] = "overwrite persona://l0/current"
 		expectToolError(t, ctx, session, "commit_memory", input, "read-only")
 	}
 	expectToolError(t, ctx, session, "commit_memory", map[string]any{
@@ -420,20 +418,20 @@ func TestOptionalServicesUnavailable(t *testing.T) {
 	deps.Config.TenantID = ""
 	ctx, session := connectStatelessMCP(t, deps)
 	bootstrap := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", nil)
-	checkForwarded(t, persona.modes, core.ModeCasualChat)
-	if bootstrap.CompiledShell != "人格正文 casual_chat" || bootstrap.TokenEstimate <= 0 || bootstrap.Persona.StaticShell != "" ||
+	checkForwarded(t, persona.calls, true)
+	if bootstrap.CompiledShell != "人格正文" || bootstrap.TokenEstimate <= 0 || bootstrap.Persona.StaticShell != "" ||
 		len(bootstrap.ActiveScopes) != 0 || len(bootstrap.MentalModels) != 0 || len(bootstrap.KeyFacts) != 0 || len(bootstrap.DeadEnds) != 0 {
 		t.Errorf("bootstrap without optional services returned %+v", bootstrap)
 	}
 	noShell := callTool[core.BootstrapSessionResult](t, ctx, session, "bootstrap_session", map[string]any{"include_shell": false})
-	checkForwarded(t, persona.modes, core.ModeCasualChat)
+	checkForwarded(t, persona.calls, true)
 	if noShell.CompiledShell != "" || noShell.TokenEstimate != 0 || noShell.Persona.StaticShell != "" {
 		t.Errorf("bootstrap(include_shell=false) without optional services returned %+v", noShell)
 	}
 
 	callTool[deadEndsResult](t, ctx, session, "check_dead_ends", map[string]any{"query": "database"})
 	checkForwarded(t, memory.graveyardSearches, graveyardRequest{
-		Tenant: core.DefaultTenantID, Query: "database", Scopes: core.ResolveEffectiveScopes(nil, "", false),
+		Tenant: core.DefaultTenantID, Query: "database", Scopes: core.ResolveEffectiveScopes(nil),
 	})
 	for _, test := range []struct {
 		name string
@@ -558,7 +556,7 @@ type testGovernance struct {
 func (g *testGovernance) Briefing(_ context.Context, in core.MemoryBriefingRequest) (core.MemoryBriefing, error) {
 	g.briefings <- in
 	return core.MemoryBriefing{
-		TenantID: in.TenantID, ActiveScopes: core.ResolveEffectiveScopes(in.AllowedScopes, in.ActiveMode, in.HasWorkTools),
+		TenantID: in.TenantID, ActiveScopes: core.ResolveEffectiveScopes(in.AllowedScopes),
 		MentalModels: []core.MentalModelPage{{TopicSlug: "project"}}, KeyFacts: []core.MemoryItem{{Content: "Project fact"}},
 		DeadEnds: []core.GraveyardEntry{{RuleID: "briefing-1"}},
 	}, nil

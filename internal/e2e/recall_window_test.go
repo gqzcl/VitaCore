@@ -16,7 +16,7 @@ func TestRecallWindowMCP(t *testing.T) {
 	srv := httptest.NewServer(application.HTTPHandler())
 	t.Cleanup(srv.Close)
 	ctx := t.Context()
-	client := connectKBMCP(t, ctx, srv.URL+"/mcp?mode=work_engineering", "")
+	client := connectKBMCP(t, ctx, srv.URL+"/mcp", "")
 	for _, scope := range []string{"work", "personal_life"} {
 		entry, err := application.Memory.RecordInsight(ctx, core.InsightInput{ScopeDomain: scope, Summary: "部署 " + scope,
 			TrustTier: core.TrustUserExplicit, MentionPolicy: "proactive_ok"})

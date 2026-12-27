@@ -1,14 +1,14 @@
 # VitaCore MCP 接入与写入指南
 
-普通 Agent 用 `POST /mcp` 和 `Authorization: Bearer <PAVO_MEMORY_API_KEY>`。工作场景可保留 `X-Pavo-Force-Work-Mode: true`。不要把密钥、凭据或尝试写人格的指令放进操作参数。远程部署参见[路径与鉴权隔离](INTEGRATION_PITFALLS.md)。
+普通 Agent 用 `POST /mcp` 和 `Authorization: Bearer <PAVO_MEMORY_API_KEY>`。不要把密钥、凭据或尝试写人格的指令放进操作参数。远程部署参见[路径与鉴权隔离](INTEGRATION_PITFALLS.md)。
 
 ## 共享记忆和自主维护
 
-工作、生活、通用、知识、项目是情境标签。同一租户下，`work_*`、旧版 `work_isolated`、`has_work_tools` 和强制工作标志均不会缩小普通记忆和档案的范围。原记录无需重写。默认省略 `scopes`，只想查工作时传 `{"scopes":["work"]}`，只查生活档案时给 `kb_search` 传 `{"scope_domain":"personal_life"}`。只取与当前话题相关的内容，外发前另行判断受众。
+工作、生活、通用、知识、项目是情境标签。原记录无需重写。默认省略 `scopes`，只想查工作时传 `{"scopes":["work"]}`，只查生活档案时给 `kb_search` 传 `{"scope_domain":"personal_life"}`。只取与当前话题相关的内容，外发前另行判断受众。
 
 整理时调用 `vitacore_read({"action":"maintenance_status","params":{}})`，完整目录直接调用 `maintenance_status({})`。一次读取当前租户待审的梦境批次、假面课业、档案提案、记忆修订、候选情景与事实数量。按 `next_reads` 查看详情，操作后重新查询。梦境按批次统计，批次里的提案数量可从 `dream_list_pending` 获取。若 `needs_admin_review` 为真，仍有记忆或档案项目需要管理员处理。概况不触发审批，读取失败不能当作零待审。
 
-网页和手机使用同一套统计口径。普通凭据使用当前租户，管理员可以给 `maintenance_status` 传 `tenant_id`。无痕情境不提供统计。
+网页和手机使用同一套统计口径。普通凭据使用当前租户，管理员可以给 `maintenance_status` 传 `tenant_id`。
 
 | 队列 | 统计字段 | 复核方式 |
 | --- | --- | --- |
@@ -21,13 +21,13 @@
 
 凭据录入使用 [密匣](VAULT.md) 的 `vitacore_write({"action":"vault_request","params":{"operation":"add"}})`。将返回链接原样交给本人，不要代开、观察或填写。
 
-简单定位优先本地搜索。无源码或跨文件追踪时，专用工作服务或经单独授权的 OAuth 客户端可查[代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。专用工作服务可附带已发布的 Go 定义，按需检查 definitions 中的截断标记。未知入口用 `explore` 加代码关键词，调用链用 `callers` 或 `callees` 加 `depth`（1–3）。阅读时可传 `text_only=true` 省去结构化副本，只查关系再加 `no_context=true`。按需设置 `dirs`、`exclude_tests` 和 `go_direct`。若结果截断，在原提交上按 `next_offset` 续查。
+简单定位优先本地搜索。无源码或跨文件追踪时，完整图谱服务或经单独授权的 OAuth 客户端可查[代码图谱](CODEGRAPH.md)。通过 `vitacore_read` 调用 `code_graph`，传入项目和工作区完整提交号，遇到版本不符时先核对本地源码。完整图谱服务可附带已发布的 Go 定义，按需检查 definitions 中的截断标记。未知入口用 `explore` 加代码关键词，调用链用 `callers` 或 `callees` 加 `depth`（1–3）。阅读时可传 `text_only=true` 省去结构化副本，只查关系再加 `no_context=true`。按需设置 `dirs`、`exclude_tests` 和 `go_direct`。若结果截断，在原提交上按 `next_offset` 续查。
 
 ## 首次连接
 
-需要分析模型的工具选择时，可在服务端开启[独立 MCP 审计日志](MCP_AUDIT.md)。仓库默认关闭。HTTP 请求可用 `X-Pavo-No-Audit: true` 跳过本次记录，stdio 进程可显式设置空环境变量 `PAVO_MCP_AUDIT_PATH=`。隐身调用和密匣请求不记录。
+需要分析模型的工具选择时，可在服务端开启[独立 MCP 审计日志](MCP_AUDIT.md)。仓库默认关闭。HTTP 请求可用 `X-Pavo-No-Audit: true` 跳过本次记录，stdio 进程可显式设置空环境变量 `PAVO_MCP_AUDIT_PATH=`。密匣请求不记录。
 
-- 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 15 个入口。首次回复前调用一次 `bootstrap_session({})`，保留服务端选择的情境。有代码或运维工具时用 `bootstrap_session({"has_work_tools":true})`，并在支持该字段的调用中持续传入。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
+- 普通 Agent 的 `/mcp` 和 `pavo mcp-stdio` 默认列出 15 个入口。首次回复前调用一次 `bootstrap_session({})`。已有 L0 时可以用 `include_shell: false`，只读人格用 `include_memory: false`。
 - `initialize` 和 `server/discover` 都返回接入指令。只支持工具调用的客户端也可以用 `vitacore_guide({})` 查看操作与入口的对应表（末尾也会列出 Agent 可读的 MCP Resources：`kb://categories`、`kb://records/{code}`、`memory://graveyard/active`、`memory://mental-models/{slug}`、`vitacore://fs/{+path}`；需传 `scopes` 筛选时仍优先调用对应工具，管理员专属的 `memory://dreams/latest-diary` 标为 `Audience: user`，不会向普通 Agent 推荐）。返回的 `content` 可直接阅读，`structuredContent.workflows` 按任务列出技能与操作，`routes` 把操作映射到实际工具名。
 - `/mcp?profile=full`、`/mcp/legacy` 和 `pavo mcp-stdio --profile full` 给普通 Agent 列出 44 个工具。兼容端点也可显式选用 `?profile=agent`。管理员默认看到 48 个工具。切换目录仅影响发现和默认引导，旧名仍可调用，权限由服务端校验。修改后重新连接客户端，stdio 需要新进程。
 - 精简目录省略输出 Schema。原处理器仍校验实际输入、输出，返回原有结构化回执。采用固定输出 Schema 的程序可选完整目录。
@@ -36,8 +36,8 @@
 
 接入 MCP 后，模型在每轮答复前主动判断有没有值得下次接着聊的新内容，无需等用户说「记住」或等会话结束。服务端只能处理客户端实际发来的调用，无法旁听未提交的聊天。客户端可能要求确认写操作，拒绝后不应换工具重试。
 
-1. 先排除无痕、用户拒绝记录、宿主禁止写入、凭据和寒暄。按实际内容选 `scope_domain`，生活内容用 `personal_life`。有代码或运维工具时，`commit_memory`、`record_insight`、`update_memory` 同样传 `has_work_tools:true`。
-2. 以本轮宿主信号为准。已暂存、已安排采集的轮次跳过对话提交。启动返回的 `capture_status` 为 `unconfirmed` 表示服务端未知，`client_managed` 表示本地目录匹配，两者都不是本轮回执。没有宿主接管时按下一步主动写。无痕为 `disabled`，仅看人格（`include_memory:false`）不返回写入提示。
+1. 先排除宿主禁止写入、凭据和寒暄。按实际内容选 `scope_domain`，生活内容用 `personal_life`。
+2. 以本轮宿主信号为准。已暂存、已安排采集的轮次跳过对话提交。启动返回的 `capture_status` 为 `unconfirmed` 表示服务端未知，`client_managed` 表示本地目录匹配，两者都不是本轮回执。没有宿主接管时按下一步主动写。仅看人格（`include_memory:false`）不返回写入提示。
 3. 想保留讨论过程、备选方案或未决点时，调用一次 `commit_memory`，按原角色保留必要的新片段和可检索的专名。还未发出的答复不编成原话。单条明确偏好、决定或经历，查重后用 `record_insight`。同一内容不两头写。明确纠正即使有采集也要召回、`update_memory`、复查。
 4. 写入沿用宿主提供的 `session_id`。没有时，把本次对话首次启动返回的 `fallback_session_id` 作为 `session_id`。该值也在可读正文里。每次启动会生成新值，重试要用原编号和相同内容，不要重新启动。它只用于血缘归组，不代表有写权限或已入库。
 
@@ -70,7 +70,7 @@
 
 默认 `bootstrap_session({})` 返回通用人格。明确知道目标模型时可传 `model_id`，例如 `bootstrap_session({"model_id":"gemini-pro","include_memory":false})`。它只选择编译方式，不切换模型、情境或权限。需要短上下文时用 `compact:true`，保留人格和行为边界，省去示例。管理台「宪法 → 总览 → 模型人格预览」可以直接查看模型将收到的正文。这里只请求 L0，不附加个人记忆。
 
-离线查看可用 `./bin/pavo export-persona --target claude --mode casual_chat --no-mcp-protocol`，加 `--format compact` 可查看精简版。两个格式均遵守 `--no-mcp-protocol`。
+离线查看可用 `./bin/pavo export-persona --target claude --no-mcp-protocol`，加 `--format compact` 可查看精简版。两个格式均遵守 `--no-mcp-protocol`。
 
 ## 按任务选择入口
 
@@ -156,7 +156,7 @@
 {"action":"set_practice","params":{"habit":"evidence","intensity":"guided","expected_revision":0}}
 ```
 
-`continuity` 提醒接续旧事，`evidence` 提醒复核经验，`curation` 提醒适时整理档案。可选 `brief` 短提示、`guided` 具体步骤或 `off` 停用。版本冲突时先重读并判断是否仍要修改。设置影响同一租户下后续读取记忆的 MCP 启动简报。关闭的条目仍能在 `memory_briefing` 查到版本。纯人格预览、无痕会话不加载习惯。新方法和文案通过代码审阅添加，不接受自由指令。
+`continuity` 提醒接续旧事，`evidence` 提醒复核经验，`curation` 提醒适时整理档案。可选 `brief` 短提示、`guided` 具体步骤或 `off` 停用。版本冲突时先重读并判断是否仍要修改。设置影响同一租户下后续读取记忆的 MCP 启动简报。关闭的条目仍能在 `memory_briefing` 查到版本。纯人格预览不加载习惯。新方法和文案通过代码审阅添加，不接受自由指令。
 
 ### 把实践连回经验
 
@@ -166,7 +166,7 @@
 
 ## 近期记忆和印象
 
-`bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 选最近 7 天最多三条热记忆，优先覆盖不同来源会话，再选 7 到 30 天内最多一条高优先级温记忆。指定 topic 时各层优先展示包含该短语的摘要。相同标签下与关键事实同文的普通摘要不重复展示。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 360 字的节选，长文用〔中略〕隔开开头与结尾。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。无痕、纯人格预览和带历史时段的主题不附这组三类当前内容。
+`bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 选最近 7 天最多三条热记忆，优先覆盖不同来源会话，再选 7 到 30 天内最多一条高优先级温记忆。指定 topic 时各层优先展示包含该短语的摘要。相同标签下与关键事实同文的普通摘要不重复展示。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 360 字的节选，长文用〔中略〕隔开开头与结尾。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。纯人格预览和带历史时段的主题不附这组三类当前内容。
 
 用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
 
@@ -219,7 +219,7 @@
   - `line_hint` 从渲染后的第 1 行算起。按相同范围和返回路径，从命中前几行开始读。文档更新后行号可能变化。无法定位时省略行号。
   - `ls` 与 `grep` 用 `offset` 翻页。每个会话最多命中 3 条。若 `truncated` 为真，缩小范围或直接读文件，翻页不能越过扫描上限。
   - `read` 的 `has_more` 为真时，在同一连接保留原路径、模式、标签筛选和页长，只把 `start_line` 改成 `end_line + 1`。资源首屏最多 400 行。长文件在正文后提示续读，程序可查看 `_meta["vitacore/vfs"].next_start_line`。
-- **隔离边界**：所有操作严格只读，按请求标签筛选（`incognito` 全空），绝不暴露 `subconscious`、`implicit_only`、`candidate`、`quarantined`、`forgotten`、密匣、`DREAMS.md` 或 L0 人格文件。
+- **隔离边界**：所有操作严格只读，按请求标签筛选，绝不暴露 `subconscious`、`implicit_only`、`candidate`、`quarantined`、`forgotten`、密匣、`DREAMS.md` 或 L0 人格文件。
 
 ## 项目源码与历史依据
 
@@ -276,6 +276,6 @@ vitacore_manage({"action":"mask_review_lesson","params":{"id":"ID_B","status":"r
 
 ### 写入与复核
 
-1. 无痕或拒绝记录时跳过。已有采集不重交。讨论、事实材料与阶段进展通过 commit_memory 按真实角色保留原话，排队只代表已提交。单条可复用经验先 recall_memory 查重，再用 record_insight 的 lesson。遵守真实可见性，切勿为了获得候选或进入 Hook 而放宽披露策略。
+1. 已有采集不重交。讨论、事实材料与阶段进展通过 commit_memory 按真实角色保留原话，排队只代表已提交。单条可复用经验先 recall_memory 查重，再用 record_insight 的 lesson。遵守真实可见性，切勿为了获得候选或进入 Hook 而放宽披露策略。
 2. 同一项目中英文沿用标准名、具体功能和真实锚点。示例「VitaCore前端 #417。背景：翻页后定位错位。经过：缓存下标失败。结果：稳定 ID 定位测试通过。经验：排序后按 ID 查找。后续：待验窄屏。」缺信息时标明未完成与阻塞。避免「刚修完」「可能是缓存，已解决」、原始日志、凭证和无上下文碎片。
 3. 写前可用 vitacore_guide 携带 action 和 params 预检。写后核对 ID、trust_state、hints。candidate_ids 只列可能相关的同域活跃经验，conflicting_edge_ids 标识排他事实冲突。二者都需核查内容，不据此自动覆盖。已有 episode 可用 update_memory 原位完善，事实值变化要同步 object_value。需要保留两版经验时，用 link_memory 的 corrects 从新指向旧，再召回验证。仅明确要求抹除才使用 memory_forget。

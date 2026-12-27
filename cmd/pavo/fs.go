@@ -19,9 +19,7 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 
 	var (
-		lsMode   string
 		lsScopes []string
-		lsWork   bool
 		lsLimit  int
 		lsOffset int
 		lsJSON   bool
@@ -47,8 +45,6 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 				TenantID:      cfg.TenantID,
 				Path:          path,
 				AllowedScopes: lsScopes,
-				ActiveMode:    core.PersonaMode(lsMode),
-				HasWorkTools:  lsWork || cfg.ForceWorkMode,
 				Limit:         lsLimit,
 				Offset:        lsOffset,
 			})
@@ -80,17 +76,13 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 			return nil
 		},
 	}
-	lsCmd.Flags().StringVar(&lsMode, "mode", "", "情境模态（如 casual_chat / work_engineering / incognito）")
 	lsCmd.Flags().StringSliceVar(&lsScopes, "scopes", nil, "限定作用域（可重复或逗号分隔）")
-	lsCmd.Flags().BoolVar(&lsWork, "work", false, "标记工作情境，记忆仍按标签筛选")
 	lsCmd.Flags().IntVar(&lsLimit, "limit", 50, "返回最大条数（上限 200）")
 	lsCmd.Flags().IntVar(&lsOffset, "offset", 0, "分页偏移")
 	lsCmd.Flags().BoolVar(&lsJSON, "json", false, "以 JSON 格式输出")
 
 	var (
-		readMode   string
 		readScopes []string
-		readWork   bool
 		readStart  int
 		readLimit  int
 		readJSON   bool
@@ -112,8 +104,6 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 				TenantID:      cfg.TenantID,
 				Path:          args[0],
 				AllowedScopes: readScopes,
-				ActiveMode:    core.PersonaMode(readMode),
-				HasWorkTools:  readWork || cfg.ForceWorkMode,
 				StartLine:     readStart,
 				Limit:         readLimit,
 			})
@@ -140,17 +130,13 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 	readCmd.Flags().IntVar(&readStart, "start-line", 1, "起始行号（从 1 开始）")
 	readCmd.Flags().IntVar(&readLimit, "limit", 120, "最大读取行数（上限 400）")
-	readCmd.Flags().StringVar(&readMode, "mode", "", "情境模态")
 	readCmd.Flags().StringSliceVar(&readScopes, "scopes", nil, "限定作用域")
-	readCmd.Flags().BoolVar(&readWork, "work", false, "标记工作情境，记忆仍按标签筛选")
 	readCmd.Flags().BoolVar(&readJSON, "json", false, "以 JSON 格式输出")
 
 	var (
 		grepPath   string
 		grepRegex  bool
-		grepMode   string
 		grepScopes []string
-		grepWork   bool
 		grepLimit  int
 		grepOffset int
 		grepJSON   bool
@@ -174,8 +160,6 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 				Pattern:       args[0],
 				Regex:         grepRegex,
 				AllowedScopes: grepScopes,
-				ActiveMode:    core.PersonaMode(grepMode),
-				HasWorkTools:  grepWork || cfg.ForceWorkMode,
 				Limit:         grepLimit,
 				Offset:        grepOffset,
 			})
@@ -200,9 +184,7 @@ func newFSCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 	grepCmd.Flags().StringVar(&grepPath, "path", "/", "限定搜索路径前缀")
 	grepCmd.Flags().BoolVar(&grepRegex, "regex", false, "启用 RE2 正则模式（忽略大小写）")
-	grepCmd.Flags().StringVar(&grepMode, "mode", "", "情境模态")
 	grepCmd.Flags().StringSliceVar(&grepScopes, "scopes", nil, "限定作用域")
-	grepCmd.Flags().BoolVar(&grepWork, "work", false, "标记工作情境，记忆仍按标签筛选")
 	grepCmd.Flags().IntVar(&grepLimit, "limit", 30, "返回最大命中数（上限 100）")
 	grepCmd.Flags().IntVar(&grepOffset, "offset", 0, "分页偏移")
 	grepCmd.Flags().BoolVar(&grepJSON, "json", false, "以 JSON 格式输出")

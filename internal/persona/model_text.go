@@ -6,8 +6,6 @@ import (
 	"maps"
 	"sort"
 	"strings"
-
-	"github.com/vitacore/vitacore/internal/core"
 )
 
 var modelTextLabels = map[string]string{
@@ -97,7 +95,7 @@ func profileText(s *snapshot, compact bool) string {
 	return strings.TrimSpace(out.String())
 }
 
-func (s *snapshot) staticExamples(family string, mode core.PersonaMode) []styleAnchor {
+func (s *snapshot) staticExamples(family string, mode string) []styleAnchor {
 	limit, ok := s.staticLimits[family]
 	if !ok {
 		limit, ok = s.staticLimits["default"]

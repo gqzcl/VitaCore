@@ -8,7 +8,7 @@ import type {
   TimelineNodeKind,
   TimelineOrder,
 } from '../api/types';
-import { modesFromOverview, SCOPES } from '../data/model';
+import { SCOPES } from '../data/model';
 import { correctionChains, mergeTimelineLinks, mergeTimelineNodes, visibleTimelineLinks } from '../lib/timeline';
 import './ExperienceTimeline.css';
 import { EventPerson } from './ParticipantSettings';
@@ -63,10 +63,7 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const face = modesFromOverview(ctx.personaOverview).find((f) => f.id === ctx.mode);
-  const blocked = ctx.persona?.blocked_domains ?? face?.blocked ?? [];
-  const isIncognito = ctx.mode === 'incognito' || face?.isolation === 'incognito' || blocked.includes('*');
-  const hidden = !ctx.capabilities.isAdmin || isIncognito;
+  const hidden = !ctx.capabilities.isAdmin;
 
   useEffect(() => {
     const seq = ++seqRef.current;
@@ -88,7 +85,6 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
     ctx.client
       .getAdminTimeline(
         {
-          mode: ctx.mode,
           order,
           limit: PAGE_SIZE,
           ...(anchorId ? { anchor_id: anchorId } : { q: query || undefined, kind: kind || undefined }),
@@ -118,7 +114,7 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
     return () => {
       controller.abort();
     };
-  }, [version, hidden, ctx.client, ctx.mode, ctx.tenantOverride, query, anchorId, kind, order]);
+  }, [version, hidden, ctx.client, ctx.tenantOverride, query, anchorId, kind, order]);
 
   const loadMore = useCallback(() => {
     if (hidden || ctx.tenantOverride || anchorId || !hasMore || !nextCursor || busy || loadingMore) return;
@@ -133,7 +129,6 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
     ctx.client
       .getAdminTimeline(
         {
-          mode: ctx.mode,
           order,
           limit: PAGE_SIZE,
           q: query || undefined,
@@ -158,7 +153,7 @@ export function ExperienceTimeline({ ctx }: { ctx: VitaCtx }) {
       .finally(() => {
         if (seq === seqRef.current) setLoadingMore(false);
       });
-  }, [hidden, ctx.tenantOverride, ctx.client, ctx.mode, anchorId, hasMore, nextCursor, busy, loadingMore, order, query, kind]);
+  }, [hidden, ctx.tenantOverride, ctx.client, anchorId, hasMore, nextCursor, busy, loadingMore, order, query, kind]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const visibleLinks = useMemo(() => visibleTimelineLinks(links, nodeMap), [links, nodeMap]);

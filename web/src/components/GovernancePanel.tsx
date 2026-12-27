@@ -93,7 +93,7 @@ export function GovernancePanel({ ctx }: { ctx: VitaCtx }) {
   };
 
   const canSubmit =
-    (kind === 'insight' && Boolean(insSummary.trim()) && ctx.mode !== 'incognito') ||
+    (kind === 'insight' && Boolean(insSummary.trim())) ||
     (kind === 'edit' && Boolean(edReason.trim())) ||
     (kind === 'forget' && Boolean(fgSession.trim() || fgMemId.trim() || fgClaim.trim()));
 

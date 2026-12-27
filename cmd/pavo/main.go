@@ -187,8 +187,7 @@ func newWorkerCmd(loadCfg func() config.Config) *cobra.Command {
 }
 
 func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
-	var trust, mode, profile string
-	var forceWorkMode bool
+	var trust, profile string
 	cmd := &cobra.Command{
 		Use:   "mcp-stdio",
 		Short: "以 stdio 模式运行本地 MCP Server（适配 Claude Code / Cursor / Codex CLI）",
@@ -197,19 +196,11 @@ func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
 			if !cmd.Flags().Changed("trust") {
 				trust = cfg.StdioTrust
 			}
-			if !cmd.Flags().Changed("mode") {
-				mode = cfg.DefaultMode
-			}
 			trustTier, err := parseStdioTrust(trust)
 			if err != nil {
 				return err
 			}
-			if err := validateStdioMode(mode); err != nil {
-				return err
-			}
 			cfg.StdioTrust = trust
-			cfg.DefaultMode = mode
-			cfg.ForceWorkMode = cfg.ForceWorkMode || forceWorkMode
 
 			ctx, cancel := signalContext()
 			defer cancel()
@@ -223,8 +214,8 @@ func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
 			if trustTier == core.TrustUserExplicit {
 				fmt.Fprintln(os.Stderr, "WARNING: pavo mcp-stdio running with admin privilege (user_explicit); agents can approve KB proposals and dream runs.")
 			}
-			fmt.Fprintf(os.Stderr, "pavo mcp-stdio ready (config=%s, tenant=%s, trust=%s, default_mode=%q, force_work_mode=%t)\n",
-				configSource(cfg), cfg.TenantID, trust, cfg.DefaultMode, cfg.ForceWorkMode)
+			fmt.Fprintf(os.Stderr, "pavo mcp-stdio ready (config=%s, tenant=%s, trust=%s)\n",
+				configSource(cfg), cfg.TenantID, trust)
 			warnDegradedDB(application)
 			err = application.MCPStdio.RunStdioProfile(ctx, profile)
 			if errors.Is(err, context.Canceled) {
@@ -235,8 +226,6 @@ func newMCPStdioCmd(loadCfg func() config.Config) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "agent", "MCP 工具目录（agent 精简、full 兼容完整目录）")
 	cmd.Flags().StringVar(&trust, "trust", "", "stdio 信任级别（agent|admin，默认读取 PAVO_STDIO_TRUST）")
-	cmd.Flags().StringVar(&mode, "mode", "", "默认人格模态（work_engineering|work_analysis|casual_chat|incognito，默认读取 PAVO_DEFAULT_MODE）")
-	cmd.Flags().BoolVar(&forceWorkMode, "force-work-mode", false, "标记工程协作情境，共享记忆标签（也可通过 PAVO_FORCE_WORK_MODE 启用）")
 	return cmd
 }
 
@@ -248,15 +237,6 @@ func parseStdioTrust(trust string) (core.TrustTier, error) {
 		return core.TrustUserExplicit, nil
 	default:
 		return "", fmt.Errorf("invalid stdio trust %q (use --trust or PAVO_STDIO_TRUST: agent or admin)", trust)
-	}
-}
-
-func validateStdioMode(mode string) error {
-	switch core.PersonaMode(mode) {
-	case "", core.ModeWorkEngineering, core.ModeWorkAnalysis, core.ModeCasualChat, core.ModeIncognito:
-		return nil
-	default:
-		return fmt.Errorf("invalid mode %q (expected work_engineering, work_analysis, casual_chat, incognito, or empty)", mode)
 	}
 }
 
@@ -309,9 +289,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 		fromStr, toStr, referenceStr string
 		reflectOnly                  bool
 		trace                        bool
-		modeStr                      string
 		scopes                       []string
-		workTools                    bool
 		budget                       int
 		graveyard                    bool
 		asJSON                       bool
@@ -338,7 +316,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 
 			var window *core.RecallWindow
 			if reflectOnly && (outFormat == "ephemeral" || trace || graveyard || referenceStr != "" || cmd.Flags().Changed("budget")) {
-				return errors.New("--reflect supports text or json, scopes, mode and an explicit --from/--to window only")
+				return errors.New("--reflect supports text or json, scopes and an explicit --from/--to window only")
 			}
 			if fromStr != "" || toStr != "" {
 				start, startErr := time.Parse(time.RFC3339, fromStr)
@@ -356,9 +334,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				}
 				reference = &stamp
 			}
-			effectiveMode := core.PersonaMode(strings.ToLower(strings.TrimSpace(modeStr)))
-			hasWorkTools := workTools || cfg.ForceWorkMode
-			effectiveScopes := core.ResolveEffectiveScopes(scopes, effectiveMode, hasWorkTools)
+			effectiveScopes := core.ResolveEffectiveScopes(scopes)
 			if outFormat == "ephemeral" && (strings.TrimSpace(args[0]) == "" || len(effectiveScopes) == 0) {
 				return nil
 			}
@@ -396,7 +372,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 			}
 
 			if reflectOnly {
-				result, err := application.Memory.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{Topic: args[0], TenantID: cfg.TenantID, AllowedScopes: scopes, ActiveMode: effectiveMode, HasWorkTools: hasWorkTools, TimeWindow: window, ReadOnly: true})
+				result, err := application.Memory.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{Topic: args[0], TenantID: cfg.TenantID, AllowedScopes: scopes, TimeWindow: window, ReadOnly: true})
 				if err != nil {
 					return err
 				}
@@ -407,15 +383,14 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 				return nil
 			}
 			packet, err := application.Memory.Recall(ctx, core.RecallRequest{
-				Automatic:        outFormat == "ephemeral",
-				TimeWindow:       window,
-				QueryTimestamp:   reference,
-				Trace:            trace,
-				TenantID:         cfg.TenantID,
-				QueryText:        args[0],
-				AllowedScopes:    effectiveScopes,
-				ActiveMode:       effectiveMode,
-				HasWorkTools:     hasWorkTools,
+				Automatic:      outFormat == "ephemeral",
+				TimeWindow:     window,
+				QueryTimestamp: reference,
+				Trace:          trace,
+				TenantID:       cfg.TenantID,
+				QueryText:      args[0],
+				AllowedScopes:  effectiveScopes,
+
 				BudgetTokens:     budget,
 				IncludeGraveyard: graveyard,
 			})
@@ -435,8 +410,8 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 			if outFormat == "json" {
 				return printJSON(packet)
 			}
-			fmt.Printf("Recall (tenant=%s mode=%s degraded=%v latency=%dms tokens=%d)\n",
-				cfg.TenantID, modeStr, packet.Degraded, packet.LatencyMS, packet.IncludedTokens)
+			fmt.Printf("Recall (tenant=%s degraded=%v latency=%dms tokens=%d)\n",
+				cfg.TenantID, packet.Degraded, packet.LatencyMS, packet.IncludedTokens)
 			if window := packet.TimeWindow; window != nil {
 				fmt.Printf("Window: [%s, %s)\n", window.Start.Format(time.RFC3339), window.End.Format(time.RFC3339))
 			}
@@ -463,9 +438,7 @@ func newRecallCmd(loadCfg func() config.Config) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&modeStr, "mode", string(core.ModeCasualChat), "人格模态（work_engineering|work_analysis|casual_chat|incognito）")
 	cmd.Flags().StringSliceVar(&scopes, "scope", nil, "允许检索的域白名单")
-	cmd.Flags().BoolVar(&workTools, "work-tools", false, "标记携带工程或运维工具")
 	cmd.Flags().IntVar(&budget, "budget", 1500, "记忆打包 Token 预算上限")
 	cmd.Flags().BoolVar(&graveyard, "graveyard", false, "同时检索 L3 死胡同墓地")
 	cmd.Flags().StringVar(&fromStr, "from", "", "回溯起点（含，RFC3339，与 --to 配对）")
@@ -688,7 +661,7 @@ func newFactsCmd(loadCfg func() config.Config) *cobra.Command {
 	aliasCmd.Flags().StringVar(&entityType, "entity-type", "entity", "实体类型")
 
 	var graphScopes []string
-	var graphMode, asOfStr string
+	var asOfStr string
 	var graphDepth, graphMax int
 	var graphJSON bool
 	graphCmd := &cobra.Command{
@@ -716,7 +689,6 @@ func newFactsCmd(loadCfg func() config.Config) *cobra.Command {
 				TenantID:      cfg.TenantID,
 				QueryText:     args[0],
 				AllowedScopes: graphScopes,
-				ActiveMode:    core.PersonaMode(graphMode),
 				AsOfTime:      asOf,
 				MaxDepth:      graphDepth,
 				MaxResults:    graphMax,
@@ -736,7 +708,6 @@ func newFactsCmd(loadCfg func() config.Config) *cobra.Command {
 		},
 	}
 	graphCmd.Flags().StringSliceVar(&graphScopes, "scope", nil, "作用域白名单")
-	graphCmd.Flags().StringVar(&graphMode, "mode", string(core.ModeCasualChat), "人格模态")
 	graphCmd.Flags().StringVar(&asOfStr, "as-of", "", "历史时间点（RFC3339）")
 	graphCmd.Flags().IntVar(&graphDepth, "depth", 2, "最大跳数（1-3）")
 	graphCmd.Flags().IntVar(&graphMax, "limit", 20, "最大返回边数")
@@ -1089,7 +1060,6 @@ func newForgetCmd(loadCfg func() config.Config) *cobra.Command {
 func newExportPersonaCmd(loadCfg func() config.Config) *cobra.Command {
 	var (
 		target         string
-		modeStr        string
 		format         string
 		outPath        string
 		replaceMarkers bool
@@ -1114,7 +1084,6 @@ func newExportPersonaCmd(loadCfg func() config.Config) *cobra.Command {
 
 			res, err := application.Persona.ExportPersona(ctx, core.PersonaExportRequest{
 				Target:             target,
-				Mode:               core.PersonaMode(strings.TrimSpace(modeStr)),
 				Format:             format,
 				IncludeMCPProtocol: !noMCPProtocol,
 				SkillName:          skillName,
@@ -1165,12 +1134,11 @@ func newExportPersonaCmd(loadCfg func() config.Config) *cobra.Command {
 			if asJSON {
 				return printJSON(res)
 			}
-			fmt.Printf("persona exported: target=%s mode=%s tokens=%d path=%s\n", res.Target, res.Mode, res.TokenEstimate, dest)
+			fmt.Printf("persona exported: target=%s tokens=%d path=%s\n", res.Target, res.TokenEstimate, dest)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&target, "target", "openai", "导出目标（gemini|claude|openai|deepseek|qwen|gemini-skill|compact）")
-	cmd.Flags().StringVar(&modeStr, "mode", string(core.ModeCasualChat), "编译人格模态（work_engineering|work_analysis|casual_chat|incognito）")
 	cmd.Flags().StringVar(&format, "format", "", "导出格式（full|compact）")
 	cmd.Flags().StringVar(&outPath, "out", "", "输出文件路径（留空或 '-' 输出到标准输出）")
 	cmd.Flags().BoolVar(&replaceMarkers, "replace-markers", false, "仅替换文件中的 <!-- VITACORE:BEGIN/END --> 区块，保留宿主规则其余内容")

@@ -50,7 +50,7 @@ var errSource = errors.New("dream task sources changed or excluded")
 
 // Use the same selection policy for daily discovery, claim and submission.
 func taskTags(personal bool) []string {
-	tags := core.ResolveEffectiveScopes(nil, "", false)
+	tags := core.ResolveEffectiveScopes(nil)
 	if !personal {
 		tags = slices.DeleteFunc(tags, func(tag string) bool { return tag == "personal_life" })
 	}

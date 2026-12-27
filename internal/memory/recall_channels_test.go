@@ -42,7 +42,7 @@ func TestMemoryDBOwnerAndLiteral(t *testing.T) {
 	ctx := t.Context()
 	old := requireInsight(t, s, core.InsightInput{SessionID: "local-graph", ScopeDomain: "personal_life", Summary: "我选择了海蓝色", SubjectEntity: "User", Predicate: "decided_on", ObjectValue: "海蓝色", TrustTier: core.TrustAssistantDerived})
 	for _, query := range []string{"我", "海蓝色"} {
-		g, err := s.QueryGraph(ctx, core.GraphQueryRequest{QueryText: query, ActiveMode: core.ModeCasualChat})
+		g, err := s.QueryGraph(ctx, core.GraphQueryRequest{QueryText: query})
 		if err != nil || len(g.Edges) != 1 || g.Edges[0].EdgeID != old.EdgeID {
 			t.Fatal(query, g, err)
 		}
@@ -69,7 +69,7 @@ func TestMemoryDBMixedLanguageEventRecall(t *testing.T) {
 	} {
 		requireInsight(t, svc, core.InsightInput{Kind: "event", ScopeDomain: v.scope, SessionID: v.scope, Summary: v.body + details.String()})
 	}
-	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: q, ActiveMode: core.ModeWorkEngineering, BudgetTokens: 1600})
+	packet, err := svc.Recall(ctx, core.RecallRequest{QueryText: q, BudgetTokens: 1600})
 	if err != nil || len(packet.ExplicitFacts) != 1 || packet.ExplicitFacts[0].ID != event.EventID {
 		t.Fatal(err, packet.ExplicitFacts)
 	}
@@ -115,7 +115,7 @@ func TestMemoryDBNamedProjectBeforeEventLimit(t *testing.T) {
 		{"还记得 tool sync protocol 吗", nil, recent},
 		{"还记得我们给cloudatlas实现了tool sync protocol吗", window, recent},
 	} {
-		p, err := svc.Recall(t.Context(), core.RecallRequest{QueryText: tc.query, AllowedScopes: []string{"work", "project"}, ActiveMode: core.ModeWorkEngineering, TimeWindow: tc.window, BudgetTokens: 160})
+		p, err := svc.Recall(t.Context(), core.RecallRequest{QueryText: tc.query, AllowedScopes: []string{"work", "project"}, TimeWindow: tc.window, BudgetTokens: 160})
 		if err != nil || len(p.ExplicitFacts) == 0 || p.ExplicitFacts[0].ID != tc.want {
 			t.Errorf("query %q window %v: %v, expected %s, got %+v", tc.query, tc.window, err, tc.want, p.ExplicitFacts)
 		}

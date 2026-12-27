@@ -1,7 +1,6 @@
-import type { KBSearchMode, PersonaMode } from '../api/types';
+import type { KBSearchMode } from '../api/types';
 
 const SEARCH_MODES = ['hybrid', 'lexical', 'semantic', 'exact_code'] as const;
-const PERSONA_MODES = ['work_engineering', 'work_analysis', 'casual_chat', 'incognito'] as const;
 const STATUSES = ['draft', 'active', 'archived', 'deprecated'];
 const FILTER = /^(cat|category|status|tag|scope|mode|attr):/i;
 const ARCHIVE_CODE = /^(?=.{3,32}$)[a-z0-9][a-z0-9_-]*[-_]\d+$/i;
@@ -12,7 +11,6 @@ export interface KBQueryFilters {
   tags?: string[];
   scope_domain?: string;
   search_mode?: KBSearchMode;
-  mode?: PersonaMode;
   metadata_filters?: Record<string, string>;
 }
 
@@ -103,7 +101,6 @@ export function parseKBQuery(input: string): KBParsedQuery {
       case 'mode': {
         const mode = value.toLowerCase();
         if (isOption(SEARCH_MODES, mode)) filters.search_mode = mode;
-        else if (isOption(PERSONA_MODES, mode)) filters.mode = mode;
         else errors.push(`未知检索或人格模式 ${value}。`);
         break;
       }

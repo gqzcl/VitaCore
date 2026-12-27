@@ -29,11 +29,11 @@ func TestRemoteCodexCapture(t *testing.T) {
 	bin := buildPavoBinary(t)
 	app, tenant := setupIsolatedApp(t)
 	cfg := app.Cfg
-	cfg.MemoryAPIKey, cfg.DefaultMode = "test-device-key", "casual_chat"
+	cfg.MemoryAPIKey = "test-device-key"
 	s := mcp.NewServer(mcp.Dependencies{Config: cfg, Pool: app.Pool, Memory: app.Memory, Persona: app.Persona, DefaultTrustTier: core.TrustAssistantDerived})
 	defer s.Close()
 	handler := s.HTTPHandler()
-	var offline, forceWork, oldServer, cancelOnWrite atomic.Bool
+	var offline, oldServer atomic.Bool
 	var requests atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -46,9 +46,6 @@ func TestRemoteCodexCapture(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if forceWork.Load() {
-			r.Header.Set("X-Pavo-Force-Work-Mode", "true")
-		}
 		if oldServer.Load() && r.Header.Get("Mcp-Name") == "bootstrap_session" {
 			// A previous release can return a perfectly valid bootstrap, with
 			// no acknowledgement of the stricter capture policy.
@@ -60,9 +57,6 @@ func TestRemoteCodexCapture(t *testing.T) {
 			data = bytes.ReplaceAll(data, []byte(codexcapture.CaptureMeta), []byte("io.vitacore/unknown"))
 			r.Body = io.NopCloser(bytes.NewReader(data))
 			r.ContentLength = int64(len(data))
-		}
-		if cancelOnWrite.Load() && r.Header.Get("Mcp-Name") == "commit_memory" {
-			s.SyncRuntimeDefaultMode(core.ModeIncognito)
 		}
 		handler.ServeHTTP(w, r)
 	}))
@@ -110,11 +104,6 @@ func TestRemoteCodexCapture(t *testing.T) {
 	if out := hook(codexcapture.Event{Name: "check"}); strings.TrimSpace(out) != `{"personal_life":true,"work":true}` {
 		t.Fatal("unexpected capture policy", out)
 	}
-	forceWork.Store(true)
-	if out := hook(codexcapture.Event{Name: "check"}); strings.TrimSpace(out) != `{"personal_life":false,"work":true}` {
-		t.Fatal("work isolation did not apply", out)
-	}
-	forceWork.Store(false)
 	oldServer.Store(true)
 	event.Prompt = "测试旧服务兼容性"
 	if out := hook(event); !strings.Contains(out, "不可用") {
@@ -146,14 +135,6 @@ func TestRemoteCodexCapture(t *testing.T) {
 	if count("personal_life") != 2 {
 		t.Fatal("chat missing or duplicated")
 	}
-	pair("2", chat, func() { s.SyncRuntimeDefaultMode(core.ModeIncognito) })
-	if out := hook(codexcapture.Event{Name: "check"}); strings.TrimSpace(out) != `{"personal_life":false,"work":false}` {
-		t.Fatal("incognito allowed capture", out)
-	}
-	s.SyncRuntimeDefaultMode(core.ModeCasualChat)
-	pair("late", chat, func() { cancelOnWrite.Store(true) })
-	cancelOnWrite.Store(false)
-	s.SyncRuntimeDefaultMode(core.ModeCasualChat)
 	pair("3", work, func() { offline.Store(true) })
 	if count("work") != 0 {
 		t.Fatal("unexpected offline delivery")

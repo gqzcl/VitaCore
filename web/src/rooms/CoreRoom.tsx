@@ -6,12 +6,12 @@ import {
   EXPLICIT_ASK_ONLY_MOTE_TEXT,
   summarizeCoreTide,
 } from '../api/source';
-import type { AdminMemoryCounts, PersonaMode } from '../api/types';
+import type { AdminMemoryCounts } from '../api/types';
 import { ReviewOverview } from '../components/ReviewOverview';
 import { CoreField } from '../components/CoreField';
 import { ForgettingCurve } from '../components/ForgettingCurve';
 import { FuseGauge } from '../components/FuseGauge';
-import { enginesFromOverview, modesFromOverview, SCOPES, tagLabel, type Mote } from '../data/model';
+import { enginesFromOverview, SCOPES, tagLabel, type Mote } from '../data/model';
 import { LIFE_LABEL, type LifeState } from '../lib/forgetting';
 import { greet, SLOT_TITLE, slotOf } from '../lib/voice';
 import './CoreRoom.css';
@@ -19,25 +19,21 @@ import './CoreRoom.css';
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
 export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
-  const { core, persona, personaOverview, mode, setMode, health, recallFuse, source } = ctx;
+  const { core, persona, personaOverview, health, recallFuse, source } = ctx;
   const [selected, setSelected] = useState<Mote | null>(null);
-  const faces = modesFromOverview(personaOverview);
   const engines = enginesFromOverview(personaOverview);
   const [engine, setEngine] = useState(() => engines[0]?.id ?? 'claude');
   const [swapTick, setSwapTick] = useState(0);
   const [fetchedCounts, setFetchedCounts] = useState<AdminMemoryCounts | null>(null);
   const now = new Date();
-  const face = faces.find((f) => f.id === mode) ?? faces[0];
-  const blocked = persona?.blocked_domains ?? face?.blocked ?? [];
-  const allowed = persona?.allowed_domains ?? face?.allowed ?? [];
-  const isIncognito = mode === 'incognito' || face?.isolation === 'incognito' || blocked.includes('*');
-  const coreReady = Boolean(core && (!core.mode || core.mode === mode));
+  const blocked = persona?.blocked_domains ?? [];
+  const allowed = persona?.allowed_domains ?? [];
+  const coreReady = Boolean(core);
 
   useEffect(() => {
     if (
       !coreReady ||
       core?.briefingError ||
-      isIncognito ||
       core?.adminCounts !== undefined ||
       core?.adminRestricted ||
       !ctx.capabilities.isAdmin
@@ -57,18 +53,18 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
     return () => {
       alive = false;
     };
-  }, [source, core, coreReady, isIncognito, ctx.capabilities.isAdmin]);
+  }, [source, core, coreReady, ctx.capabilities.isAdmin]);
 
-  const memCounts = !coreReady || isIncognito || core?.briefingError ? null : (core?.adminCounts ?? fetchedCounts);
+  const memCounts = !coreReady || core?.briefingError ? null : (core?.adminCounts ?? fetchedCounts);
   const rawMotes = coreReady ? (core?.motes ?? []) : [];
   const fieldMotes = useMemo(() => {
-    if (isIncognito || core?.briefingError) return [];
+    if (core?.briefingError) return [];
     return rawMotes.filter((m) => {
       const scope = String(m.scope).trim().toLowerCase();
       if (blocked.includes('*') || blocked.includes(scope)) return false;
       return true;
     });
-  }, [rawMotes, isIncognito, core?.briefingError, blocked]);
+  }, [rawMotes, core?.briefingError, blocked]);
 
   const activeSelected = useMemo(() => {
     if (!selected) return null;
@@ -80,7 +76,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
 
   useEffect(() => {
     setSelected(null);
-  }, [mode, source]);
+  }, [source]);
 
   const { census, visibleCount, ruleCount } = useMemo(
     () => summarizeCoreTide(fieldMotes, blocked),
@@ -90,12 +86,10 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
     () =>
       describeCoreEmptyState({
         core,
-        mode,
         visibleCount,
-        isIncognito,
         memCounts,
       }),
-    [core, mode, visibleCount, isIncognito, memCounts]
+    [core, visibleCount, memCounts]
   );
   const totalStored = memCounts ? memCounts.episodes_total + memCounts.edges_total : null;
   const fuseLimit = recallFuse?.limit_ms && recallFuse.limit_ms > 0 ? recallFuse.limit_ms : 200;
@@ -110,24 +104,9 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
         <div className="eyebrow">
           {now.getFullYear()}.{String(now.getMonth() + 1).padStart(2, '0')}.{String(now.getDate()).padStart(2, '0')} · 周{WEEK[now.getDay()]} · {SLOT_TITLE[slotOf(now)]}
         </div>
-        <h1 className="greeting">{greet(mode, now, face?.isolation)}</h1>
-        <div className="byline">— {personaOverview?.display_name ?? persona?.display_name ?? 'Vita'} · {face?.short ?? mode}</div>
+        <h1 className="greeting">{greet(now)}</h1>
+        <div className="byline">— {personaOverview?.display_name ?? persona?.display_name ?? 'Vita'}</div>
 
-        <div className="faces" role="radiogroup" aria-label="情境切档">
-          {faces.map((f) => (
-            <button
-              key={f.id}
-              role="radio"
-              aria-checked={mode === f.id}
-              className={mode === f.id ? 'face on' : 'face'}
-              onClick={() => setMode(f.id as PersonaMode)}
-            >
-              <span className="face-glyph">{f.glyph}</span>
-              <span className="face-name">{f.short}</span>
-              <span className="face-warm" style={{ ['--w' as string]: f.warmth }} />
-            </button>
-          ))}
-        </div>
         <div className="domains">
           <div>
             <label>标签</label>
@@ -138,9 +117,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             {blocked.length ? blocked.map((d) => <span key={d} className="chip red">{tagLabel(d)}</span>) : <span className="chip mute">无</span>}
           </div>
           <p className="domains-note">
-            {face?.isolation === 'incognito' || blocked.includes('*')
-                ? '零召回、零落盘。无痕隐私会话。'
-                : '工作和生活记忆一起检索，可按标签筛选。'}
+工作和生活记忆一起检索，可按标签筛选。
           </p>
         </div>
 
@@ -150,8 +127,8 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
       <section className="core-center">
         <CoreField
           motes={fieldMotes}
-          graph={coreReady && !core?.briefingError && !isIncognito ? (core?.graph ?? { seed_entities: [], edges: [] }) : { seed_entities: [], edges: [] }}
-          graveyard={coreReady && !core?.briefingError && !isIncognito ? (core?.graveyard ?? []) : []}
+          graph={coreReady && !core?.briefingError ? (core?.graph ?? { seed_entities: [], edges: [] }) : { seed_entities: [], edges: [] }}
+          graveyard={coreReady && !core?.briefingError ? (core?.graveyard ?? []) : []}
           blocked={blocked}
           sealText={sealText}
           swapTick={swapTick}
@@ -262,7 +239,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
             ))}
           </div>
           <p className="small core-card-note">
-            仅计当前情境画布展示的可见记忆，不等同于全库总存量。
+            仅计画布展示的可见记忆，不等同于全库总存量。
           </p>
         </div>
 
@@ -321,7 +298,7 @@ export function CoreRoom({ ctx }: { ctx: VitaCtx }) {
               记忆流水 →
             </button>
           </div>
-          {!isIncognito && <ReviewOverview ctx={ctx} />}
+          {<ReviewOverview ctx={ctx} />}
         </div>
 
         <button className="card dream-teaser" onClick={() => ctx.go('dream')}>
@@ -342,13 +319,12 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
   const [channel, setChannel] = useState<'explicit' | 'subconscious'>('explicit');
   const [scope, setScope] = useState('general');
   const [state, setState] = useState<{ kind: 'idle' | 'confirm' | 'busy' | 'ok' | 'err'; msg?: string }>({ kind: 'idle' });
-  const disabled = ctx.mode === 'incognito';
   return (
     <form
       className="capture"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!text.trim() || disabled) return;
+        if (!text.trim()) return;
         // 实时写入需要二次确认（与现有管理台的 record_insight 确认约束一致）。
         if (state.kind !== 'confirm') {
           setState({ kind: 'confirm', msg: `将以 ${channel === 'explicit' ? '明示' : '潜意识'} · ${scope} 写入真实记忆库。再点一次「确认写入」。` });
@@ -374,8 +350,7 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
       <textarea
         rows={2}
         value={text}
-        disabled={disabled}
-        placeholder={disabled ? '无痕模式下她不记任何东西' : '告诉她一件值得记住的事…'}
+        placeholder={'告诉她一件值得记住的事…'}
         onChange={(e) => {
           setText(e.target.value);
           if (state.kind === 'confirm') setState({ kind: 'idle' });
@@ -391,7 +366,7 @@ function Capture({ ctx }: { ctx: VitaCtx }) {
             <option key={s.id} value={s.id}>{s.label}</option>
           ))}
         </select>
-        <button type="submit" className="btn-ink" disabled={disabled || state.kind === 'busy' || !text.trim()}>
+        <button type="submit" className="btn-ink" disabled={state.kind === 'busy' || !text.trim()}>
           {state.kind === 'busy' ? '…' : state.kind === 'confirm' ? '确认写入' : '交给她'}
         </button>
       </div>

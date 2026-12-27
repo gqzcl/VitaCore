@@ -156,9 +156,6 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return err
 		}
-		if in.HasWorkTools && in.Operation != "add" {
-			return errors.New("with has_work_tools only add is available")
-		}
 		return in.Validate()
 	case "practice_trial":
 		var in memory.TrialInput

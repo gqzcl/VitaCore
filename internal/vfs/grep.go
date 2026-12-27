@@ -66,7 +66,7 @@ func (s *Service) Grep(ctx context.Context, req core.VFSGrepRequest) (core.VFSGr
 			return core.VFSGrepResult{}, fmt.Errorf("invalid regex: %w", err)
 		}
 	}
-	scopes := core.ResolveEffectiveScopes(req.AllowedScopes, req.ActiveMode, req.HasWorkTools)
+	scopes := core.ResolveEffectiveScopes(req.AllowedScopes)
 	res := core.VFSGrepResult{
 		Path:         p,
 		Pattern:      pattern,

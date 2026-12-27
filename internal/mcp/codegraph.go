@@ -28,7 +28,7 @@ func (s *Server) registerCodeGraph() {
 }
 
 func (s *Server) queryCodeGraph(ctx context.Context, _ *mcp.CallToolRequest, in codeGraphInput) (*mcp.CallToolResult, any, error) {
-	// Do not let an input flag or client-supplied mode grant access to the index.
+	// Do not let a client-supplied flag grant access to the index.
 	q := in.Query
 	if s.deps.Graph == nil {
 		return nil, nil, errors.New("code graph disabled on this server")
@@ -37,13 +37,13 @@ func (s *Server) queryCodeGraph(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if s.published(ctx, q.Project) && (q.Ref == "" || q.Ref == codegraph.DefaultRef) {
 		q.Ref = codegraph.DefaultRef
 		q.NoContext = true
-	} else if !cfg.ForceWorkMode {
+	} else if !cfg.GraphFullAccess {
 		// On a shared gateway the operator may publish exactly one main branch
-		// to one registered OAuth client. This grants no memory or mode changes.
+		// to one registered OAuth client. This grants no extra memory access.
 		if cfg.GraphOAuthClientID == "" || httpauth.OAuthClientID(ctx) != cfg.GraphOAuthClientID ||
 			cfg.GraphOAuthProject == "" || q.Project != cfg.GraphOAuthProject ||
 			(q.Ref != "" && q.Ref != codegraph.DefaultRef) {
-			return nil, nil, errors.New("code graph requires a dedicated work-mode server or an authorized OAuth project")
+			return nil, nil, errors.New("code graph requires a full graph access or an authorized OAuth project")
 		}
 		q.Ref = codegraph.DefaultRef
 		q.NoContext = true

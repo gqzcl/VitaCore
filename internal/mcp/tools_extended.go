@@ -30,24 +30,24 @@ func (s *Server) registerExtendedTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "bootstrap_session",
 		Description: "Call once before the first reply. Use {} for defaults. Apply persona and writeback guidance. Work and personal memory are shared.",
-		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{"mode": modeProperty}),
+		InputSchema: enumSchema[bootstrapInput](map[string]enumProperty{}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.bootstrapSession)
 	registerTool(s, &mcp.Tool{
 		Name:        "commit_memory",
-		Description: "Queue actual turns for facts, attempts and progress, including result or open next step. Skip host capture, incognito and opt-outs. Retry with the same session_id and turns.",
+		Description: "Queue actual turns for facts, attempts and progress, including result or open next step. Skip host capture. Retry with the same session_id and turns.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
 	}, s.commitMemory)
 	registerTool(s, &mcp.Tool{
 		Name:        "memory_briefing",
 		Description: "Resume a topic or inspect habit revisions before set_practice or practice_trial. Omit dates to include current trials. Use recall_memory for a specific detail.",
-		InputSchema: enumSchema[briefingInput](map[string]enumProperty{"mode": modeProperty}),
+		InputSchema: enumSchema[briefingInput](map[string]enumProperty{}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.memoryBriefing)
 	registerTool(s, &mcp.Tool{
 		Name:        "query_graph",
 		Description: "Check relationships or a corrected fact by entity in query_text. Compare edge ID, value and validity. Supply as_of for a historical view. For archive links use kb_link_graph.",
-		InputSchema: enumSchema[graphInput](map[string]enumProperty{"mode": modeProperty}),
+		InputSchema: enumSchema[graphInput](map[string]enumProperty{}),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)},
 	}, s.queryGraph)
 	registerTool(s, &mcp.Tool{
@@ -88,7 +88,7 @@ func (s *Server) registerExtendedTools() {
 	registerTool(s, &mcp.Tool{
 		Name:        "reflect_synthesis",
 		Description: "Compare evidence and counterexamples across sessions when recall alone cannot explain a discrepancy. Set read_only=true for analysis. Otherwise a proposal may be staged. Sequence alone proves no cause.",
-		InputSchema: enumSchema[synthesisInput](map[string]enumProperty{"mode": modeProperty}),
+		InputSchema: enumSchema[synthesisInput](map[string]enumProperty{}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.reflectSynthesis)
 }
@@ -107,10 +107,6 @@ func rawJSONSchema[T any](raw *jsonschema.Schema) *jsonschema.Schema {
 type enumProperty struct {
 	description string
 	values      []any
-}
-
-var modeProperty = enumProperty{
-	description: "Omit for server mode; override only on request.",
 }
 
 func applyEnumProps(schema *jsonschema.Schema, properties map[string]enumProperty) *jsonschema.Schema {
@@ -152,10 +148,8 @@ func (s *Server) tenant(ctx context.Context, override string) string {
 }
 
 type scopedInput struct {
-	Scopes       []string         `json:"scopes,omitempty" jsonschema:"All by default. Filter by general, work, project, knowledge, personal_life."`
-	Mode         core.PersonaMode `json:"mode,omitempty"`
-	HasWorkTools bool             `json:"has_work_tools,omitempty" jsonschema:"Coding/ops context hint."`
-	TenantID     string           `json:"tenant_id,omitempty"`
+	Scopes   []string `json:"scopes,omitempty" jsonschema:"All by default. Filter by general, work, project, knowledge, personal_life."`
+	TenantID string   `json:"tenant_id,omitempty"`
 }
 
 type briefingInput struct {
@@ -165,7 +159,7 @@ type briefingInput struct {
 
 type bootstrapInput struct {
 	briefingInput
-	ModelID       string `json:"model_id,omitempty" jsonschema:"Optional model for tone calibration; does not change mode."`
+	ModelID       string `json:"model_id,omitempty" jsonschema:"Optional model for tone calibration."`
 	Compact       bool   `json:"compact,omitempty"`
 	IncludeShell  *bool  `json:"include_shell,omitempty" jsonschema:"Include L0 persona (default true)."`
 	IncludeMemory *bool  `json:"include_memory,omitempty" jsonschema:"Include memory briefing and archive index (default true)."`
@@ -173,7 +167,7 @@ type bootstrapInput struct {
 
 func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest, in bootstrapInput) (*mcp.CallToolResult, core.BootstrapSessionResult, error) {
 	var result core.BootstrapSessionResult
-	if scope, allowed, err := s.remoteCapturePolicy(ctx, req, in.HasWorkTools); err != nil {
+	if scope, allowed, err := s.remoteCapturePolicy(ctx, req); err != nil {
 		return nil, result, err
 	} else if scope != "" {
 		r := textResult("Codex capture policy only.")
@@ -181,11 +175,7 @@ func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest,
 		result.StatelessMode = true
 		return r, result, nil
 	}
-	in.Mode = s.resolveMode(ctx, in.Mode)
-	if in.Mode == "" {
-		in.Mode = core.ModeCasualChat
-	}
-	persona, err := s.readModelPersona(ctx, in.Mode, in.ModelID)
+	persona, err := s.readModelPersona(ctx, in.ModelID)
 	if err != nil {
 		return nil, result, err
 	}
@@ -204,7 +194,7 @@ func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest,
 		}
 		result.TokenEstimate = core.EstimateTokens(result.CompiledShell)
 	}
-	includeMemory := (in.IncludeMemory == nil || *in.IncludeMemory) && s.effectivePolicyMode(in.Mode) != core.ModeIncognito
+	includeMemory := in.IncludeMemory == nil || *in.IncludeMemory
 	var kbCategories []core.KBCategory
 	if includeMemory {
 		// Share one budget. A failed enrichment must not discard the L0 shell.
@@ -230,22 +220,19 @@ func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest,
 		}
 		result.ArchiveDegraded = true
 		if s.deps.KnowledgeBase != nil && budget.Err() == nil {
-			if tax, err := s.deps.KnowledgeBase.ListTaxonomy(budget, s.tenant(ctx, in.TenantID), 0, s.effectiveWorkForMode(ctx, in.HasWorkTools, in.Mode)); err == nil {
+			if tax, err := s.deps.KnowledgeBase.ListTaxonomy(budget, s.tenant(ctx, in.TenantID), 0); err == nil {
 				kbCategories = tax.Categories
 				result.ArchiveDegraded = false
 			}
 		}
 	}
 	result.StatelessMode = true
-	if s.effectivePolicyMode(in.Mode) == core.ModeIncognito {
-		result.CaptureStatus = "disabled"
-	}
 	if includeMemory {
 		result.RecommendedNext = "回忆用 recall_memory 查项目和功能名，追溯先后用 memory_timeline。核对原话用 memory_fs 搜 /sessions 并读命中行。查手册有编号直接用 kb_get_record，缺编号用 kb_search。证据足够即可停止。静默线索不可引用。"
 		if s.compactCatalog(ctx) {
 			result.RecommendedNext += " 不确定入口时用 vitacore_guide({})，传 skill 读流程，传 action 查调用示例，另加 params 只做预检。"
 		}
-		s.addWritebackGuidance(ctx, in, &result)
+		s.addWritebackGuidance(ctx, &result)
 	}
 	return textResult(formatBootstrapText(result, includeMemory, kbCategories)), result, nil
 }
@@ -256,17 +243,16 @@ type commitTurnInput struct {
 }
 
 type commitMemoryInput struct {
-	SessionID    string            `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id. Reuse on retry."`
-	HasWorkTools bool              `json:"has_work_tools,omitempty"`
-	ScopeDomain  string            `json:"scope_domain,omitempty" jsonschema:"Tag: general (default), work, project, knowledge, personal_life."`
-	Summary      string            `json:"summary,omitempty" jsonschema:"User material only if turns are empty."`
-	Turns        []commitTurnInput `json:"turns,omitempty"`
-	Channel      string            `json:"channel,omitempty"`
+	SessionID   string            `json:"session_id,omitempty" jsonschema:"Host ID or bootstrap fallback_session_id. Reuse on retry."`
+	ScopeDomain string            `json:"scope_domain,omitempty" jsonschema:"Tag: general (default), work, project, knowledge, personal_life."`
+	Summary     string            `json:"summary,omitempty" jsonschema:"User material only if turns are empty."`
+	Turns       []commitTurnInput `json:"turns,omitempty"`
+	Channel     string            `json:"channel,omitempty"`
 }
 
 func (s *Server) commitMemory(ctx context.Context, req *mcp.CallToolRequest, in commitMemoryInput) (*mcp.CallToolResult, core.CommitMemoryResult, error) {
 	var result core.CommitMemoryResult
-	if scope, allowed, err := s.remoteCapturePolicy(ctx, req, in.HasWorkTools); err != nil {
+	if scope, allowed, err := s.remoteCapturePolicy(ctx, req); err != nil {
 		return nil, result, err
 	} else if scope != "" {
 		if !allowed {
@@ -297,9 +283,8 @@ func (s *Server) commitMemory(ctx context.Context, req *mcp.CallToolRequest, in 
 	if template.Channel == "" {
 		template.Channel = "mcp"
 	}
-	mode := s.resolveMode(ctx, "")
-	if len(core.ResolveEffectiveScopes([]string{template.ScopeDomain}, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))) == 0 {
-		return nil, result, errors.New("conversation scope is outside the active mode boundaries")
+	if len(core.ResolveEffectiveScopes([]string{template.ScopeDomain})) == 0 {
+		return nil, result, errors.New("conversation scope is not available")
 	}
 	records := make([]core.TurnIngestRecord, 0, len(in.Turns))
 	for _, turn := range in.Turns {
@@ -364,10 +349,8 @@ func (s *Server) memoryBriefing(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (s *Server) loadBriefing(ctx context.Context, in briefingInput) (core.MemoryBriefing, error) {
-	mode := s.resolveMode(ctx, in.Mode)
 	return s.deps.Governance.Briefing(ctx, core.MemoryBriefingRequest{
 		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 }
 
@@ -386,10 +369,9 @@ func (s *Server) queryGraph(ctx context.Context, _ *mcp.CallToolRequest, in grap
 	if strings.TrimSpace(in.QueryText) == "" {
 		return nil, core.GraphQueryResult{}, errors.New("query_text must not be blank")
 	}
-	mode := s.resolveMode(ctx, in.Mode)
 	result, err := s.deps.Governance.QueryGraph(ctx, core.GraphQueryRequest{
 		TenantID: s.tenant(ctx, in.TenantID), QueryText: in.QueryText, AllowedScopes: in.Scopes,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode), AsOfTime: in.AsOf,
+		AsOfTime: in.AsOf,
 		MaxDepth: in.MaxDepth, MaxResults: in.MaxResults,
 	})
 	if err != nil {
@@ -410,8 +392,7 @@ type deadEndsResult struct {
 }
 
 func (s *Server) checkDeadEnds(ctx context.Context, _ *mcp.CallToolRequest, in deadEndsInput) (*mcp.CallToolResult, deadEndsResult, error) {
-	mode := s.resolveMode(ctx, "")
-	scopes := core.ResolveEffectiveScopes(in.Scopes, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	scopes := core.ResolveEffectiveScopes(in.Scopes)
 	if len(scopes) == 0 {
 		return textResult(formatDeadEndsText(nil)), deadEndsResult{Entries: []core.GraveyardEntry{}}, nil
 	}
@@ -437,9 +418,6 @@ type dreamInspectInput struct {
 }
 
 func (s *Server) dreamInspect(ctx context.Context, _ *mcp.CallToolRequest, in dreamInspectInput) (*mcp.CallToolResult, core.DreamInspectResult, error) {
-	if s.incognito(ctx) {
-		return nil, core.DreamInspectResult{}, errors.New("dream inspection is disabled in incognito")
-	}
 	if s.deps.Dream == nil {
 		return nil, core.DreamInspectResult{}, errDreamUnavailable
 	}
@@ -498,9 +476,6 @@ type dreamTriggerInput struct {
 }
 
 func (s *Server) dreamTrigger(ctx context.Context, _ *mcp.CallToolRequest, in dreamTriggerInput) (*mcp.CallToolResult, core.DreamTriggerResult, error) {
-	if s.incognito(ctx) {
-		return nil, core.DreamTriggerResult{}, errors.New("dream trigger disabled in incognito")
-	}
 	if s.deps.Dream == nil {
 		return nil, core.DreamTriggerResult{}, errDreamUnavailable
 	}
@@ -526,9 +501,6 @@ type dreamDecisionResult struct {
 }
 
 func (s *Server) dreamDecide(ctx context.Context, _ *mcp.CallToolRequest, in dreamDecisionInput) (*mcp.CallToolResult, dreamDecisionResult, error) {
-	if s.incognito(ctx) {
-		return nil, dreamDecisionResult{}, errors.New("dream decision is disabled in incognito")
-	}
 	if s.deps.Dream == nil {
 		return nil, dreamDecisionResult{}, errDreamUnavailable
 	}
@@ -567,11 +539,9 @@ func (s *Server) reflectSynthesis(ctx context.Context, _ *mcp.CallToolRequest, i
 	if !in.TimeWindow.Valid() {
 		return nil, core.ReflectSynthesisResult{}, errors.New("time_window requires start < end (RFC3339)")
 	}
-	mode := s.resolveMode(ctx, in.Mode)
 	result, err := s.deps.Governance.ReflectSynthesis(ctx, core.ReflectSynthesisRequest{
 		ReadOnly: in.ReadOnly, TimeWindow: in.TimeWindow,
 		TenantID: s.tenant(ctx, in.TenantID), Topic: in.Topic, AllowedScopes: in.Scopes,
-		ActiveMode: s.effectivePolicyMode(mode), HasWorkTools: s.effectiveWorkForMode(ctx, in.HasWorkTools, mode),
 	})
 	if err != nil {
 		return nil, result, err
@@ -597,9 +567,6 @@ type dreamListInput struct {
 }
 
 func (s *Server) dreamListPending(ctx context.Context, _ *mcp.CallToolRequest, in dreamListInput) (*mcp.CallToolResult, core.PendingDreams, error) {
-	if s.incognito(ctx) {
-		return nil, core.PendingDreams{}, errors.New("dream inspection is disabled in incognito")
-	}
 	if s.deps.Dream == nil {
 		return nil, core.PendingDreams{}, errDreamUnavailable
 	}

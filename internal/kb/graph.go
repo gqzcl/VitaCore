@@ -15,9 +15,6 @@ import (
 func (s *Service) GetLinkGraph(ctx context.Context, req core.KBGraphRequest) (core.KBGraphResult, error) {
 	tenant := s.tenant(req.TenantID)
 	result := core.KBGraphResult{TenantID: tenant, Nodes: []core.KBGraphNode{}, Edges: []core.KBGraphEdge{}}
-	if req.ActiveMode == core.ModeIncognito {
-		return result, nil
-	}
 	if s.pool == nil {
 		return core.KBGraphResult{}, errDBUnavailable
 	}

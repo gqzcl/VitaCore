@@ -122,9 +122,9 @@ If no matches, try a shorter term, UI text, or an English identifier. Trace call
 		return textResult(b.String()), nil, nil
 	}
 	const noHistory = "no matching project history in recall window"
-	history := "history unavailable or private mode"
-	if s.deps.Memory != nil && s.effectivePolicyMode(s.resolveMode(ctx, "")) != core.ModeIncognito {
-		packet, e := s.deps.Memory.Recall(ctx, core.RecallRequest{TenantID: s.tenantID(), QueryText: src.Project + " " + query, ActiveMode: core.ModeWorkEngineering, AllowedScopes: []string{"project", "work"}, HasWorkTools: true, IncludeGraveyard: true, BudgetTokens: 900, AccessTrack: "mcp"})
+	history := "history unavailable"
+	if s.deps.Memory != nil {
+		packet, e := s.deps.Memory.Recall(ctx, core.RecallRequest{TenantID: s.tenantID(), QueryText: src.Project + " " + query, AllowedScopes: []string{"project", "work"}, IncludeGraveyard: true, BudgetTokens: 900, AccessTrack: "mcp"})
 		if e != nil || packet.Degraded {
 			history = "history degraded; use current source"
 		} else {

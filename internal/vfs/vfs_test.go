@@ -117,17 +117,6 @@ func TestIncognitoAndInvalidRegex(t *testing.T) {
 	svc := NewService(nil, nil, "test")
 	ctx := context.Background()
 
-	listRes, err := svc.List(ctx, core.VFSListRequest{Path: "/", ActiveMode: core.ModeIncognito})
-	if err != nil || len(listRes.Entries) != 0 || len(listRes.ActiveScopes) != 0 {
-		t.Fatalf("incognito list = (%+v, %v)", listRes, err)
-	}
-	if _, err := svc.Read(ctx, core.VFSReadRequest{Path: "/INDEX.md", ActiveMode: core.ModeIncognito}); !errors.Is(err, core.ErrVFSNotFound) {
-		t.Fatalf("incognito read err = %v, want ErrVFSNotFound", err)
-	}
-	grepRes, err := svc.Grep(ctx, core.VFSGrepRequest{Pattern: "hello", ActiveMode: core.ModeIncognito})
-	if err != nil || len(grepRes.Matches) != 0 {
-		t.Fatalf("incognito grep = (%+v, %v)", grepRes, err)
-	}
 	if _, err := svc.Grep(ctx, core.VFSGrepRequest{Pattern: "[unclosed", Regex: true}); err == nil || !strings.Contains(err.Error(), "invalid regex") {
 		t.Fatalf("invalid regex err = %v", err)
 	}

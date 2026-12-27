@@ -30,7 +30,7 @@ func TestOutcomeBoundaries(t *testing.T) {
 		t.Fatal("short approval")
 	}
 	for _, mutate := range []func(*sqlcgen.ConversationTurn, *sqlcgen.ConversationTurn){
-		func(u, a *sqlcgen.ConversationTurn) { u.CleanContent = "#不记录 继续" },
+		func(u, a *sqlcgen.ConversationTurn) { u.CleanContent = "  " },
 		func(u, a *sqlcgen.ConversationTurn) { a.Channel = "other" },
 		func(u, a *sqlcgen.ConversationTurn) { u.ScopeDomain = "personal_life"; a.ScopeDomain = u.ScopeDomain },
 		func(u, a *sqlcgen.ConversationTurn) { a.Role = "tool" },

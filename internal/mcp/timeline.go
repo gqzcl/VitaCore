@@ -23,7 +23,7 @@ type timelineInput struct {
 
 func (s *Server) registerTimeline() {
 	s.registerPractice()
-	registerTool(s, &mcp.Tool{Name: "memory_timeline", Description: "Reconstruct the sequence after recall_memory. Use query or time_window for a period, anchor_id for linked evidence. events_only hides links. Recording time may differ from occurrence.", InputSchema: enumSchema[timelineInput](map[string]enumProperty{"mode": modeProperty}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}}, s.timeline)
+	registerTool(s, &mcp.Tool{Name: "memory_timeline", Description: "Reconstruct the sequence after recall_memory. Use query or time_window for a period, anchor_id for linked evidence. events_only hides links. Recording time may differ from occurrence.", InputSchema: enumSchema[timelineInput](map[string]enumProperty{}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false)}}, s.timeline)
 	registerTool(s, &mcp.Tool{
 		Name:        "link_memory",
 		Description: "Connect distinct live IDs from memory_timeline across context tags. Link later to earlier for continues, observed event to tested lesson for supports/challenges, revised to prior for corrects. Verify direction in the timeline. For documents use kb_manage_links.",
@@ -41,8 +41,7 @@ func (s *Server) timeline(ctx context.Context, _ *mcp.CallToolRequest, in timeli
 	if !ok {
 		return nil, empty, errors.New("timeline unavailable")
 	}
-	mode := s.resolveMode(ctx, in.Mode)
-	scopes := core.ResolveEffectiveScopes(in.Scopes, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, in.HasWorkTools, mode))
+	scopes := core.ResolveEffectiveScopes(in.Scopes)
 	ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	out, err := svc.ReadTimeline(ctx, scopes, in.Query, in.Anchor, in.Limit, s.isAdmin(ctx), in.Window, in.EventsOnly)
@@ -83,8 +82,7 @@ func (s *Server) linkMemory(ctx context.Context, _ *mcp.CallToolRequest, in memo
 	if !ok {
 		return nil, in, errors.New("memory unavailable")
 	}
-	mode := s.resolveMode(ctx, "")
-	scopes := core.ResolveEffectiveScopes(nil, s.effectivePolicyMode(mode), s.effectiveWorkForMode(ctx, false, mode))
+	scopes := core.ResolveEffectiveScopes(nil)
 	if err := svc.LinkMemory(ctx, scopes, in); err != nil {
 		return nil, in, err
 	}

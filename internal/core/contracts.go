@@ -7,16 +7,6 @@ import (
 	"time"
 )
 
-// PersonaMode 定义四大情境切档模态。
-type PersonaMode string
-
-const (
-	ModeWorkEngineering PersonaMode = "work_engineering"
-	ModeWorkAnalysis    PersonaMode = "work_analysis"
-	ModeCasualChat      PersonaMode = "casual_chat"
-	ModeIncognito       PersonaMode = "incognito"
-)
-
 // TrustTier 定义不可伪造的写入来源信任等级。
 type TrustTier string
 
@@ -104,13 +94,12 @@ func (item MemoryItem) DatedContent() string {
 
 // RecallRequest 约束 Scope Before Ranking 检索入参。
 type RecallRequest struct {
-	IncludeArchives  bool
-	Automatic        bool // Conservative relevance cutoff for proactive context.
-	TenantID         string
-	QueryText        string
-	AllowedScopes    []string
-	ActiveMode       PersonaMode
-	HasWorkTools     bool // 客户端工作场景提示，不限制记忆标签
+	IncludeArchives bool
+	Automatic       bool // Conservative relevance cutoff for proactive context.
+	TenantID        string
+	QueryText       string
+	AllowedScopes   []string
+
 	AsOfTime         *time.Time
 	TimeWindow       *RecallWindow
 	QueryTimestamp   *time.Time
@@ -186,7 +175,6 @@ type RecallTelemetry struct {
 type CompiledPrompt struct {
 	TargetModelFamily string          `json:"target_model_family"`
 	PersonaCommitSHA  string          `json:"persona_commit_sha"`
-	ActiveMode        PersonaMode     `json:"active_mode"`
 	PrefixCacheKey    string          `json:"prefix_cache_key"`
 	StaticSystemShell string          `json:"static_system_shell"` // Bucket 2 + 3（锁死在缓存断点前）
 	EphemeralTailText string          `json:"ephemeral_tail_text"` // Bucket 5（附着于最新 user 消息尾部）
@@ -224,7 +212,7 @@ type Retriever interface {
 // PersonaCompiler 负责从 Git Persona IR + 纠偏补丁 + 语料锚点编译异构模型请求。
 type PersonaCompiler interface {
 	SyncFromGit(ctx context.Context, repoDir string) (commitSHA string, err error)
-	Compile(ctx context.Context, modelID string, mode PersonaMode, turnCount int, switchedModel bool, packet RecallPacket) (CompiledPrompt, error)
+	Compile(ctx context.Context, modelID string, turnCount int, switchedModel bool, packet RecallPacket) (CompiledPrompt, error)
 }
 
 // DreamEngine 负责夜间 Light -> REM -> Deep 三阶段只读暂存巩固与审阅应用。

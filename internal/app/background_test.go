@@ -25,7 +25,7 @@ func backgroundFixture(t *testing.T) *App {
 		t.Skip("requires a migrated test database")
 	}
 	tenant := "test_bg_" + uuid.NewString()
-	a, err := New(t.Context(), config.Config{DatabaseURL: url, TenantID: tenant, PersonaRepoDir: copyPersonaFixture(t), AdminAPIKey: "fixture", DefaultMode: "casual_chat"}, Options{})
+	a, err := New(t.Context(), config.Config{DatabaseURL: url, TenantID: tenant, PersonaRepoDir: copyPersonaFixture(t), AdminAPIKey: "fixture"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,27 +132,13 @@ func TestBackgroundWorkerAndREM(t *testing.T) {
 	if _, err := e.read(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	e.cfg.ForceWorkMode = true
-	if _, err := e.read(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.ForceWorkMode = false
 	other := req
 	other.Tenant = "other"
 	if _, err := e.read(ctx, other); err == nil {
 		t.Fatal("cross-tenant read")
 	}
-	if err := a.MCPHTTP.SetRuntimeDefaultMode(ctx, core.ModeWorkEngineering); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.read(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	req.Scope = "work"
-	if err := a.MCPHTTP.SetRuntimeDefaultMode(ctx, core.ModeIncognito); err != nil {
-		t.Fatal(err)
-	}
+	req.Scope = "diary"
 	if _, err := e.read(ctx, req); err == nil {
-		t.Fatal("incognito read")
+		t.Fatal("diary read")
 	}
 }

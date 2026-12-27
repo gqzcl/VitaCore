@@ -68,7 +68,7 @@ func TestMemoryDBParticipantIdentity(t *testing.T) {
 	if err != nil || len(snap.Episodes) != 1 || snap.Episodes[0].EpisodeID != old.EpisodeID || snap.Episodes[0].SummaryText != "主人甲提出月历方案，伙伴乙完成检查。" {
 		t.Fatal(snap.Episodes, err)
 	}
-	rec, err := s.Recall(ctx, core.RecallRequest{QueryText: "月历", ActiveMode: core.ModeCasualChat, BudgetTokens: 1400})
+	rec, err := s.Recall(ctx, core.RecallRequest{QueryText: "月历", BudgetTokens: 1400})
 	if err != nil || len(rec.ExplicitFacts) != 2 || rec.ExplicitFacts[0].Kind != "episode" || rec.ExplicitFacts[1].Kind != "event" || !strings.Contains(rec.ExplicitFacts[1].Content, "林甲（同学）") {
 		t.Fatal(rec, err)
 	}

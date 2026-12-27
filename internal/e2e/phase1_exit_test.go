@@ -73,7 +73,6 @@ func testConfig(t *testing.T, tenantID string) config.Config {
 	cfg.MemoryAPIKey = ""
 	cfg.OAuthIssuer = "" // Exercise the local keyless transport independently of host OAuth settings.
 	cfg.AdminAPIKey = ""
-	cfg.ForceWorkMode = false
 	cfg.EmbeddingBaseURL = "" // ensure deterministic fast local recall without a live embedding service
 	cfg.ExtractionBaseURL = ""
 	cfg.ExtractionAPIKey = ""
@@ -117,7 +116,6 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 		reqBody, _ := json.Marshal(map[string]any{
 			"query":  fmt.Sprintf("第 %d 轮延迟压测：检查系统状态。", i+1),
 			"scopes": []string{"work"},
-			"mode":   "work_engineering",
 		})
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/internal/recall", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
@@ -184,7 +182,6 @@ func TestEC1_LatencyAndPGOutageDegradation(t *testing.T) {
 	reqBody, _ := json.Marshal(map[string]any{
 		"query":  "PG 故障时是否还能正常对话？",
 		"scopes": []string{"work"},
-		"mode":   "work_engineering",
 	})
 	req, _ := http.NewRequest(http.MethodPost, downSrv.URL+"/internal/recall", bytes.NewReader(reqBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -235,7 +232,6 @@ func TestEC4_WorkModeCrossTagRecall(t *testing.T) {
 		TenantID:      tenantID,
 		QueryText:     "周末",
 		AllowedScopes: []string{"personal_life", "work", "general"},
-		ActiveMode:    core.ModeWorkEngineering,
 	})
 	if err != nil || packet.Degraded {
 		t.Fatalf("recall failed: %+v, err=%v", packet, err)
@@ -396,7 +392,6 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 	recallBody, _ := json.Marshal(map[string]any{
 		"query":  "查询 Nebula-PG18 项目的代号信息",
 		"scopes": []string{"work"},
-		"mode":   "work_engineering",
 	})
 	reqRecall, _ := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/internal/recall", bytes.NewReader(recallBody))
 	reqRecall.Header.Set("Content-Type", "application/json")
@@ -437,7 +432,6 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 			Arguments: map[string]any{
 				"query":  "AuroraVector18",
 				"scopes": []string{"work"},
-				"mode":   "work_engineering",
 			},
 		})
 		if err == nil && !resB.IsError {
@@ -456,7 +450,7 @@ func TestEC5_LiveBinaryCrossTrackSharing(t *testing.T) {
 	}
 
 	// 4. Verify `pavo recall` CLI also sees Fact B.
-	recallCmd := exec.Command(binPath, "recall", "--tenant", tenantID, "--mode", "work_engineering", "--scope", "work", "--json", "AuroraVector18")
+	recallCmd := exec.Command(binPath, "recall", "--tenant", tenantID, "--scope", "work", "--json", "AuroraVector18")
 	recallCmd.Dir = root
 	recallCmd.Env = procEnv
 	recallOut, err := recallCmd.CombinedOutput()

@@ -1,4 +1,3 @@
-export type PersonaMode = string;
 
 export type ApiErrorKind =
   | 'unauthorized'
@@ -158,8 +157,6 @@ export interface PersonaContext {
   playful_short_name: string;
   git_commit_sha: string;
   canonical_hash: string;
-  active_mode: PersonaMode | string;
-  mode_label: string;
   style_directive: string;
   allowed_domains: string[] | null;
   blocked_domains: string[] | null;
@@ -370,7 +367,6 @@ export interface KBSearchReq {
   metadata_filters?: Record<string, string>;
   deleted_mode?: 'active' | 'only_deleted' | 'all';
   include_body?: boolean;
-  mode?: PersonaMode;
   sort_by?: string;
   limit?: number;
   offset?: number;
@@ -668,24 +664,9 @@ export interface PersonaSectionView {
   items: PersonaTraitView[];
 }
 
-export interface PersonaModeView {
-  id: string;
-  label: string;
-  description?: string;
-  isolation_policy: 'full' | 'work_isolated' | 'incognito' | string;
-  is_default: boolean;
-  allowed_domains: string[];
-  blocked_domains: string[];
-  max_warmth?: number;
-  tilde_allowed?: boolean;
-  playful_self_allowed?: boolean;
-  style_directive: string;
-}
 
 export interface PersonaAnchorView {
   id: string;
-  mode_tag: string;
-  mode_label: string;
   is_static_prefix: boolean;
   is_a_anchor_pair: boolean;
   reminder?: string;
@@ -711,11 +692,8 @@ export interface PersonaOverview {
   relationship_stance?: string;
   git_commit_sha: string;
   canonical_hash: string;
-  default_mode: string;
-  active_default_mode: string;
   sections: PersonaSectionView[];
   rules: ImmutableRuleView[];
-  modes: PersonaModeView[];
   patches: PersonaPatchView[];
   anchors: PersonaAnchorView[];
   banned_slop: string[];
@@ -729,10 +707,7 @@ export interface RecallFuseTelemetry {
   last_access_track?: string;
 }
 
-export interface RuntimeModeState {
-  configured_mode: string;
-  effective_mode: string;
-  modes: PersonaModeView[];
+export interface RuntimeStatusState {
   overview: PersonaOverview;
   recall_fuse?: RecallFuseTelemetry;
 }

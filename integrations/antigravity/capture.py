@@ -15,7 +15,7 @@ HOME = Path.home()
 ROOT = Path(__file__).resolve().parents[2]
 BRAIN = HOME / ".gemini/antigravity/brain"
 STATE = HOME / ".local/state/vitacore/antigravity.json"
-SKIP = re.compile(r"qq-cat-sandbox|不要(?:记住|记录|保存)|别(?:记住|记录|保存)|不入库|无痕模式|/incognito|do not (?:remember|record|save)|don't (?:remember|record|save)", re.I)
+SKIP = re.compile(r"qq-cat-sandbox", re.I)
 
 
 class TranscriptPending(ValueError):
@@ -47,7 +47,7 @@ def exchanges(lines, since, cursor, expected=None):
             body, end, _ = content.partition("</USER_REQUEST>")
             if end and body.startswith("<USER_REQUEST>"):
                 request = body.removeprefix("<USER_REQUEST>").strip()
-                if request and not SKIP.search(request) and not request.startswith(("<!--", "#private", "#不记录")):
+                if request and not SKIP.search(request) and not request.startswith("<!--"):
                     pending = request
         elif pending and kind == "PLANNER_RESPONSE" and step.get("source") == "MODEL":
             candidate = None

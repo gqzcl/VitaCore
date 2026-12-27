@@ -65,7 +65,7 @@ func TestLoadConfigSearchOrderAndRelativePersonaDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg = Load()
-	if cfg.ConfigPath != globalCfg || cfg.TenantID != "from-global" || cfg.DefaultMode != "work_analysis" || cfg.StdioTrust != "admin" {
+	if cfg.ConfigPath != globalCfg || cfg.TenantID != "from-global" || cfg.StdioTrust != "admin" {
 		t.Fatalf("global config = %+v", cfg)
 	}
 	if cfg.PersonaRepoDir != filepath.Join(xdg, "pavo", "persona-repo") {

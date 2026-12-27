@@ -93,7 +93,7 @@ func checkDoctorConfig(cfg config.Config) doctorCheck {
 	check := doctorCheck{
 		Name:   "config",
 		Status: doctorOK,
-		Detail: fmt.Sprintf("source=%s tenant=%s default_mode=%q force_work_mode=%t stdio_trust=%q", configSource(cfg), cfg.TenantID, cfg.DefaultMode, cfg.ForceWorkMode, cfg.StdioTrust),
+		Detail: fmt.Sprintf("source=%s tenant=%s stdio_trust=%q", configSource(cfg), cfg.TenantID, cfg.StdioTrust),
 	}
 	if cfg.ConfigPath == "" {
 		check.Status = doctorWarn
@@ -102,11 +102,6 @@ func checkDoctorConfig(cfg config.Config) doctorCheck {
 		check.Status = doctorFail
 		check.Detail += " (config file is missing or invalid)"
 		check.Hint = "Set PAVO_CONFIG to a readable env file."
-	}
-	if err := validateStdioMode(cfg.DefaultMode); err != nil {
-		check.Status = doctorFail
-		check.Detail += "; " + err.Error()
-		check.Hint = "Set a valid PAVO_DEFAULT_MODE."
 	}
 	if _, err := parseStdioTrust(cfg.StdioTrust); err != nil {
 		check.Status = doctorFail
@@ -259,7 +254,6 @@ func checkDoctorColdRecall(ctx context.Context, cfg config.Config, dbAvailable b
 	defer application.Close()
 	packet, err := application.Memory.Recall(ctx, core.RecallRequest{
 		TenantID: cfg.TenantID, QueryText: "VitaCore doctor probe",
-		ActiveMode: core.ModeWorkEngineering, HasWorkTools: true,
 	})
 	elapsed := time.Since(start)
 	check := doctorCheck{"cold_recall", doctorOK, fmt.Sprintf("Initialization and recall took %d ms.", elapsed.Milliseconds()), ""}

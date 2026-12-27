@@ -64,7 +64,7 @@ func (s *Service) Search(ctx context.Context, req core.KBSearchRequest) (core.KB
 	}
 
 	excludeScopes := excludedKBScopes()
-	if req.ActiveMode == core.ModeIncognito || slices.Contains(excludeScopes, scopeDomain) {
+	if slices.Contains(excludeScopes, scopeDomain) {
 		return core.KBSearchResult{
 			TenantID:       tenant,
 			Query:          query,

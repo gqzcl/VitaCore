@@ -173,12 +173,10 @@ type KBRecordVersion struct {
 
 // KBGetRecordRequest fetches a full record detail card with mode/scope enforcement.
 type KBGetRecordRequest struct {
-	TenantID        string      `json:"tenant_id,omitempty"`
-	Ref             string      `json:"ref"`
-	IncludeLinks    bool        `json:"include_links,omitempty"`
-	IncludeVersions bool        `json:"include_versions,omitempty"`
-	ActiveMode      PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools    bool        `json:"has_work_tools,omitempty"`
+	TenantID        string `json:"tenant_id,omitempty"`
+	Ref             string `json:"ref"`
+	IncludeLinks    bool   `json:"include_links,omitempty"`
+	IncludeVersions bool   `json:"include_versions,omitempty"`
 }
 
 // KBRecordDetail bundles a KBRecord with its bidirectional links, timeline entries, aliases, and versions.
@@ -204,8 +202,6 @@ type KBSearchRequest struct {
 	MetadataFilters map[string]string `json:"metadata_filters,omitempty"`
 	DeletedMode     string            `json:"deleted_mode,omitempty"` // "active" | "only_deleted" | "all"
 	IncludeBody     bool              `json:"include_body,omitempty"`
-	ActiveMode      PersonaMode       `json:"active_mode,omitempty"`
-	HasWorkTools    bool              `json:"has_work_tools,omitempty"`
 	UpdatedAfter    *time.Time        `json:"updated_after,omitempty"`
 	UpdatedBefore   *time.Time        `json:"updated_before,omitempty"`
 	SortBy          string            `json:"sort_by,omitempty"` // "relevance" | "updated_desc" | "created_desc" | "code_asc"
@@ -250,8 +246,6 @@ type KBCreateRecordInput struct {
 	ChangeNote   string          `json:"change_note,omitempty"`
 	EditorActor  string          `json:"editor_actor,omitempty"`
 	TrustTier    TrustTier       `json:"-"`
-	ActiveMode   PersonaMode     `json:"-"`
-	HasWorkTools bool            `json:"-"`
 }
 
 // KBUpdateRecordInput updates an existing record and appends an immutable version snapshot.
@@ -270,8 +264,6 @@ type KBUpdateRecordInput struct {
 	ChangeNote      string           `json:"change_note,omitempty"`
 	EditorActor     string           `json:"editor_actor,omitempty"`
 	TrustTier       TrustTier        `json:"-"`
-	ActiveMode      PersonaMode      `json:"-"`
-	HasWorkTools    bool             `json:"-"`
 	ExpectedVersion *int32           `json:"expected_version,omitempty"`
 }
 
@@ -287,15 +279,13 @@ type KBRecordWriteResult struct {
 
 // KBAppendEntryInput appends a timestamped timeline entry onto an existing record.
 type KBAppendEntryInput struct {
-	TenantID     string      `json:"tenant_id,omitempty"`
-	RecordID     string      `json:"record_id,omitempty"`
-	RecordCode   string      `json:"record_code,omitempty"`
-	EntryKind    string      `json:"entry_kind,omitempty"`
-	EntryText    string      `json:"entry_text"`
-	AuthorActor  string      `json:"author_actor,omitempty"`
-	TrustTier    TrustTier   `json:"-"`
-	ActiveMode   PersonaMode `json:"-"`
-	HasWorkTools bool        `json:"-"`
+	TenantID    string    `json:"tenant_id,omitempty"`
+	RecordID    string    `json:"record_id,omitempty"`
+	RecordCode  string    `json:"record_code,omitempty"`
+	EntryKind   string    `json:"entry_kind,omitempty"`
+	EntryText   string    `json:"entry_text"`
+	AuthorActor string    `json:"author_actor,omitempty"`
+	TrustTier   TrustTier `json:"-"`
 }
 
 // KBAppendEntryResult reports an appended entry or a staged pending-review proposal.
@@ -309,13 +299,11 @@ type KBAppendEntryResult struct {
 
 // KBDeleteRecordInput soft-deletes or permanently purges a record.
 type KBDeleteRecordInput struct {
-	TenantID     string      `json:"tenant_id,omitempty"`
-	RecordID     string      `json:"record_id,omitempty"`
-	RecordCode   string      `json:"record_code,omitempty"`
-	HardDelete   bool        `json:"hard_delete,omitempty"`
-	TrustTier    TrustTier   `json:"-"`
-	ActiveMode   PersonaMode `json:"-"`
-	HasWorkTools bool        `json:"-"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	RecordID   string    `json:"record_id,omitempty"`
+	RecordCode string    `json:"record_code,omitempty"`
+	HardDelete bool      `json:"hard_delete,omitempty"`
+	TrustTier  TrustTier `json:"-"`
 }
 
 // KBDeleteRecordResult reports soft-delete, staged proposal, or permanent purge status.
@@ -330,12 +318,10 @@ type KBDeleteRecordResult struct {
 
 // KBRestoreRecordInput restores a soft-deleted record from trash.
 type KBRestoreRecordInput struct {
-	TenantID     string      `json:"tenant_id,omitempty"`
-	RecordID     string      `json:"record_id,omitempty"`
-	RecordCode   string      `json:"record_code,omitempty"`
-	TrustTier    TrustTier   `json:"-"`
-	ActiveMode   PersonaMode `json:"-"`
-	HasWorkTools bool        `json:"-"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	RecordID   string    `json:"record_id,omitempty"`
+	RecordCode string    `json:"record_code,omitempty"`
+	TrustTier  TrustTier `json:"-"`
 }
 
 // KBWriteProposal captures a staged create/update/append proposal awaiting human approval.
@@ -358,11 +344,9 @@ type KBWriteProposal struct {
 
 // KBListProposalsRequest filters staged write proposals.
 type KBListProposalsRequest struct {
-	TenantID     string      `json:"tenant_id,omitempty"`
-	Status       string      `json:"status,omitempty"`
-	Limit        int         `json:"limit,omitempty"`
-	ActiveMode   PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools bool        `json:"has_work_tools,omitempty"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
 }
 
 // KBListProposalsResult returns staged write proposals.
@@ -390,13 +374,11 @@ type KBReviewProposalResult struct {
 
 // KBRecordHistoryRequest queries revision history and an optional unified diff between two versions.
 type KBRecordHistoryRequest struct {
-	TenantID           string      `json:"tenant_id,omitempty"`
-	RecordID           string      `json:"record_id,omitempty"`
-	RecordCode         string      `json:"record_code,omitempty"`
-	CompareFromVersion int32       `json:"compare_from_version,omitempty"`
-	CompareToVersion   int32       `json:"compare_to_version,omitempty"`
-	ActiveMode         PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools       bool        `json:"has_work_tools,omitempty"`
+	TenantID           string `json:"tenant_id,omitempty"`
+	RecordID           string `json:"record_id,omitempty"`
+	RecordCode         string `json:"record_code,omitempty"`
+	CompareFromVersion int32  `json:"compare_from_version,omitempty"`
+	CompareToVersion   int32  `json:"compare_to_version,omitempty"`
 }
 
 // KBRecordHistoryResult returns version snapshots and a server-computed unified diff.
@@ -412,28 +394,24 @@ type KBRecordHistoryResult struct {
 
 // KBRollbackInput restores a record to a previous version non-destructively as version N+1.
 type KBRollbackInput struct {
-	TenantID      string      `json:"tenant_id,omitempty"`
-	RecordID      string      `json:"record_id,omitempty"`
-	RecordCode    string      `json:"record_code,omitempty"`
-	TargetVersion int32       `json:"target_version"`
-	Reason        string      `json:"reason,omitempty"`
-	EditorActor   string      `json:"editor_actor,omitempty"`
-	TrustTier     TrustTier   `json:"-"`
-	ActiveMode    PersonaMode `json:"-"`
-	HasWorkTools  bool        `json:"-"`
+	TenantID      string    `json:"tenant_id,omitempty"`
+	RecordID      string    `json:"record_id,omitempty"`
+	RecordCode    string    `json:"record_code,omitempty"`
+	TargetVersion int32     `json:"target_version"`
+	Reason        string    `json:"reason,omitempty"`
+	EditorActor   string    `json:"editor_actor,omitempty"`
+	TrustTier     TrustTier `json:"-"`
 }
 
 // KBLinkInput adds or removes a directed link between two archive records.
 type KBLinkInput struct {
-	TenantID     string      `json:"tenant_id,omitempty"`
-	Action       string      `json:"action"` // "add" | "remove"
-	SrcCode      string      `json:"src_code"`
-	DstCode      string      `json:"dst_code"`
-	RelationType string      `json:"relation_type,omitempty"`
-	Note         string      `json:"note,omitempty"`
-	TrustTier    TrustTier   `json:"-"`
-	ActiveMode   PersonaMode `json:"-"`
-	HasWorkTools bool        `json:"-"`
+	TenantID     string    `json:"tenant_id,omitempty"`
+	Action       string    `json:"action"` // "add" | "remove"
+	SrcCode      string    `json:"src_code"`
+	DstCode      string    `json:"dst_code"`
+	RelationType string    `json:"relation_type,omitempty"`
+	Note         string    `json:"note,omitempty"`
+	TrustTier    TrustTier `json:"-"`
 }
 
 // KBLinkResult reports the outcome of a link management operation or staged proposal.
@@ -449,12 +427,10 @@ type KBLinkResult struct {
 
 // KBGraphRequest queries an archive link network graph.
 type KBGraphRequest struct {
-	TenantID     string      `json:"tenant_id,omitempty"`
-	CenterCode   string      `json:"center_code,omitempty"`
-	CategorySlug string      `json:"category_slug,omitempty"`
-	ActiveMode   PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools bool        `json:"has_work_tools,omitempty"`
-	MaxNodes     int         `json:"max_nodes,omitempty"`
+	TenantID     string `json:"tenant_id,omitempty"`
+	CenterCode   string `json:"center_code,omitempty"`
+	CategorySlug string `json:"category_slug,omitempty"`
+	MaxNodes     int    `json:"max_nodes,omitempty"`
 }
 
 // KBGraphNode represents a record vertex in the archive graph.
@@ -485,13 +461,11 @@ type KBGraphResult struct {
 
 // KBExportRequest configures batch export of archive categories, records, entries, and links.
 type KBExportRequest struct {
-	TenantID       string      `json:"tenant_id,omitempty"`
-	CategorySlug   string      `json:"category_slug,omitempty"`
-	Status         string      `json:"status,omitempty"`
-	Format         string      `json:"format,omitempty"` // "json" | "markdown"
-	IncludeDeleted bool        `json:"include_deleted,omitempty"`
-	ActiveMode     PersonaMode `json:"active_mode,omitempty"`
-	HasWorkTools   bool        `json:"has_work_tools,omitempty"`
+	TenantID       string `json:"tenant_id,omitempty"`
+	CategorySlug   string `json:"category_slug,omitempty"`
+	Status         string `json:"status,omitempty"`
+	Format         string `json:"format,omitempty"` // "json" | "markdown"
+	IncludeDeleted bool   `json:"include_deleted,omitempty"`
 }
 
 // KBExportRecord pairs a KBRecord with its entries, outgoing links, and optional Markdown document.
@@ -560,7 +534,7 @@ type KBImportResult struct {
 
 // KnowledgeBaseService provides dual-use archive operations for Agents and human users.
 type KnowledgeBaseService interface {
-	ListTaxonomy(ctx context.Context, tenantID string, tagLimit int, workIsolated bool) (KBTaxonomyResult, error)
+	ListTaxonomy(ctx context.Context, tenantID string, tagLimit int) (KBTaxonomyResult, error)
 	UpsertCategory(ctx context.Context, in KBCategoryUpsertInput) (KBCategory, error)
 	DeleteCategory(ctx context.Context, in KBDeleteCategoryInput) (KBDeleteCategoryResult, error)
 	Search(ctx context.Context, req KBSearchRequest) (KBSearchResult, error)
