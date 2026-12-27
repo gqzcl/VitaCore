@@ -18,6 +18,10 @@ STATE = HOME / ".local/state/vitacore/antigravity.json"
 SKIP = re.compile(r"qq-cat-sandbox|不要(?:记住|记录|保存)|别(?:记住|记录|保存)|不入库|无痕模式|/incognito|do not (?:remember|record|save)|don't (?:remember|record|save)", re.I)
 
 
+class TranscriptPending(ValueError):
+    """Wait for a complete, synchronized transcript before sending any pair."""
+
+
 def exchanges(lines, since, cursor, expected=None):
     pending = None
     candidate = None
@@ -25,7 +29,7 @@ def exchanges(lines, since, cursor, expected=None):
     for line in lines:
         if not line.endswith(b"\n"):
             if expected is not None:
-                raise ValueError("partial transcript")
+                raise TranscriptPending("partial transcript")
             return
         step = json.loads(line)
         index = step["step_index"]
@@ -54,7 +58,7 @@ def exchanges(lines, since, cursor, expected=None):
         elif kind in ("ERROR_MESSAGE", "SYSTEM_MESSAGE", "GENERIC"):
             candidate = None
     if expected is not None and index + 1 != expected:
-        raise ValueError("transcript not synchronized")
+        raise TranscriptPending(f"transcript not synchronized, last index {index}, expected {expected - 1}")
     if candidate:
         yield candidate
 
@@ -125,6 +129,8 @@ def scan(brain, path, send, ready=idle_steps):
                 save(path, state)
             state["sessions"][session] = {"cursor": cursor, "idle_stamp": stamp}
             save(path, state)
+        except TranscriptPending as error:
+            print(f"antigravity: {session} deferred ({error})", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as error:
             print(f"antigravity: {session} {type(error).__name__}; retry next scan", file=sys.stderr)
             success = False

@@ -61,3 +61,28 @@ class CaptureTest(unittest.TestCase):
             capture.scan(root, state, send, ready)
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args.args[1], "继续")
+
+    def test_defer_incomplete_then_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state.json"
+            log = root / "01234567-abcd-4321-9876-123456789abc/.system_generated/logs/transcript_full.jsonl"
+            log.parent.mkdir(parents=True)
+            ready = Mock(return_value=4)
+            send = Mock()
+            capture.save(state, {"since": 0, "sessions": {}})
+            initial = state.read_bytes()
+            prefix = event(0, "first") + event(1) + event(2, "second")
+            for ending in (b"", event(3)[:-1]):
+                log.write_bytes(prefix + ending)
+                self.assertTrue(capture.scan(root, state, send, ready))
+                send.assert_not_called()
+                self.assertEqual(state.read_bytes(), initial)
+            log.write_bytes(prefix + b"bad-json\n")
+            self.assertFalse(capture.scan(root, state, send, ready))
+            send.assert_not_called()
+            self.assertEqual(state.read_bytes(), initial)
+            log.write_bytes(prefix + event(3))
+            for _ in range(2):
+                self.assertTrue(capture.scan(root, state, send, ready))
+            self.assertEqual([call.args[1] for call in send.call_args_list], ["first", "second"])
