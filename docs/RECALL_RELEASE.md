@@ -38,9 +38,10 @@ python3 integrations/hooks/test_hooks.py
 ## 独立 PG18 验证
 
 - 使用已迁移的独立测试库，确认 pgvector、btree_gist、pg_trgm 和现用中文检索后端可用。设置 PAVO_MEMORY_TEST_DATABASE_URL 与 PAVO_DREAM_TEST_DATABASE_URL，避免连接正式数据。此版本没有新增表或迁移。
+- 在测试库执行 `SELECT show_trgm('咖啡 乌龙茶');`，确认能生成中文三元组。若返回 `{}`，检查数据库的 `LC_CTYPE`。在 macOS 上可用 `en_US.UTF-8` 初始化独立测试库，单用 `C` 会导致中文多词召回测试漏匹配。
 - 运行 `go test -race -count=1 ./internal/memory -run 'TestMemoryDB(WriteCandidates|ResumeCorrectionChain|LessonCorrection|Continuity|PracticeLinks|NamedProjectBeforeEventLimit|ProjectTermsBeforeLimit)'` 和 `go test -race -count=1 ./internal/dream -run 'TestDreamDB|TestREM'`，确认没有因环境变量缺失而跳过。完整 E2E 需要单独确认默认连接也指向测试库后再运行 `make test`。
 - 用项目名加空格和短提交号或中文事项查询，例如 `OrchidCore 2b8cd91`、`OrchidCore 第五轮`。在默认词法后端，同一正文中同时命中两项的记录应在候选截断前优先，向量与图谱混排后仍能保留。加入 30 条以上仅命中项目名的干扰项，核对普通召回与自动召回在 210 token 预算下仍返回目标。项目后缀、过长的提交号、其他标签及静默材料不能冒充精确明示命中。时间窗和历史时点查询维持原排序。
-- 在测试库建立 A 被 B 修正、B 被 C 修正的链。只用 A 的关键词查询，核对普通 MCP、自动召回和启动简报都只提供 C。另测跨域、仅询问可见、遗忘、环和分叉。历史时段不应引入未来版本。
+- 在测试库建立 A 被 B 修正、B 被 C 修正的链。只用 A 的关键词查询，核对普通 MCP、自动召回和启动简报都只提供 C。再让 D 修正 C。仅命中 A 时，修正链查询应省略这条超出两跳的分支。命中 B 时可以返回 D。另测跨域、仅询问可见、遗忘、环和分叉。历史时段不应引入未来版本。
 - 用两次会话跨日记录同一事项及干扰事项。重复同窗口 REM，检查源记录未改、没有额外总结行、证据可回查。核对审批前后、撤销、删除来源、无痕模式及预算耗尽。测量简报子查询和总召回耗时，确认 45ms 子预算和 200ms 降级。
 - 在真实浏览器验证 REM 依据、重复点击、筛选切换、失效引用和窄屏显示。核对 CLI 和 HTTP Hook 对同一问题的明示与静默边界。
 

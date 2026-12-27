@@ -95,7 +95,7 @@ func TestResumeEventAndLesson(t *testing.T) {
 // Run on an isolated migrated PG18 instance. Only the obsolete version
 // contains the query term, so ordinary lexical recall cannot find C.
 func TestMemoryDBResumeCorrectionChain(t *testing.T) {
-	_, s, _ := integrationMemory(t)
+	pool, s, tenant := integrationMemory(t)
 	ctx := t.Context()
 	scopes := []string{"project"}
 	var ids []string
@@ -117,6 +117,32 @@ func TestMemoryDBResumeCorrectionChain(t *testing.T) {
 	b, err := s.Briefing(ctx, core.MemoryBriefingRequest{AllowedScopes: scopes})
 	if err != nil || len(b.Recent) != 1 || b.Recent[0].ID != ids[2] {
 		t.Fatal(b, err)
+	}
+
+	// Only A matched. With A -> B -> C -> D, C is at the depth limit
+	// but still superseded. An independent hit on B can reach D.
+	d := requireInsight(t, s, core.InsightInput{Kind: "lesson", ThematicScope: "lesson", ScopeDomain: "project", SessionID: uuid.NewString(), Summary: "最新方案使用离线工具。", TrustTier: core.TrustAssistantDerived, MentionPolicy: "proactive_ok"})
+	if err := s.LinkMemory(ctx, scopes, Link{From: d.EpisodeID, To: ids[2], Relation: "corrects"}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for i, id := range ids[:2] {
+		root := sqlcgen.HybridRecallRow{ItemID: uuid.MustParse(id), IsLesson: true, HasCorrection: true, DisclosureChannel: "explicit", MentionPolicy: "proactive_ok", ScopeDomain: "project"}
+		resolved := map[string]bool{}
+		rows, err := resolveCorrections(ctx, tx, core.RecallRequest{TenantID: tenant}, []sqlcgen.HybridRecallRow{root}, resolved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && (len(rows) != 0 || len(resolved) != 0) {
+			t.Fatalf("correction beyond two hops: %v %v", rows, resolved)
+		}
+		if i == 1 && (len(rows) != 1 || rows[0].ItemID.String() != d.EpisodeID || !resolved[d.EpisodeID]) {
+			t.Fatalf("missing two-hop terminal: %v %v", rows, resolved)
+		}
 	}
 }
 

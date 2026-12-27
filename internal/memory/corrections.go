@@ -11,7 +11,8 @@ import (
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
 
-// Follow only disclosed lesson-to-lesson edges. UNION on pairs bounds cycles.
+// Follow at most two disclosed lesson-to-lesson edges per search hit.
+// At the boundary check for a successor without fetching its content.
 // History is a snapshot, not a request for today's recommendation.
 func resolveCorrections(ctx context.Context, tx pgx.Tx, req core.RecallRequest, rows []sqlcgen.HybridRecallRow, resolved map[string]bool) ([]sqlcgen.HybridRecallRow, error) {
 	if req.TimeWindow != nil || req.AsOfTime != nil {
@@ -31,13 +32,16 @@ func resolveCorrections(ctx context.Context, tx pgx.Tx, req core.RecallRequest, 
  FROM memory_episodes WHERE tenant_id=$1 AND thematic_scope='lesson' AND lifecycle_state='active'
  AND trust_state IN ('verified','corroborated') AND disclosure_channel='explicit'
  AND (mention_policy='proactive_ok' OR (mention_policy='explicit_ask_only' AND length($3::text)>=2 AND strpos(lower(summary_text),lower($3))>0))
- ), chain(root,id,scope) AS (
- SELECT episode_id,episode_id,scope_domain FROM visible WHERE episode_id=ANY($2::uuid[])
- UNION SELECT c.root,n.episode_id,c.scope FROM chain c JOIN memory_links l ON l.tenant_id=$1 AND l.to_id=c.id AND l.relation='corrects'
- JOIN visible n ON n.episode_id=l.from_id AND n.scope_domain=c.scope)
- SELECT c.root,c.id,n.episode_id,n.summary_text,n.occurred_at,n.source_session_id,n.source_trust_tier,n.mention_policy
- FROM chain c JOIN memory_links l ON l.tenant_id=$1 AND l.to_id=c.id AND l.relation='corrects'
- JOIN visible n ON n.episode_id=l.from_id AND n.scope_domain=c.scope
+ ), successors AS NOT MATERIALIZED (
+ SELECT l.to_id AS prior,n.episode_id,n.scope_domain FROM memory_links l
+ JOIN visible n ON n.episode_id=l.from_id WHERE l.tenant_id=$1 AND l.relation='corrects'
+ ), chain(root,prior,id,scope,depth) AS (
+ SELECT episode_id,episode_id,episode_id,scope_domain,0 FROM visible WHERE episode_id=ANY($2::uuid[])
+ UNION SELECT c.root,c.id,s.episode_id,c.scope,c.depth+1 FROM chain c
+ JOIN successors s ON s.prior=c.id AND s.scope_domain=c.scope WHERE c.depth<2)
+ SELECT c.root,c.prior,n.episode_id,n.summary_text,n.occurred_at,n.source_session_id,n.source_trust_tier,n.mention_policy,
+ c.depth=2 AND EXISTS (SELECT FROM successors s WHERE s.prior=c.id AND s.scope_domain=c.scope)
+ FROM chain c JOIN visible n ON n.episode_id=c.id WHERE c.depth>0
  ORDER BY n.occurred_at DESC,n.episode_id DESC`, req.TenantID, ids, strings.TrimSpace(req.QueryText))
 	if err != nil {
 		return nil, err
@@ -48,7 +52,7 @@ func resolveCorrections(ctx context.Context, tx pgx.Tx, req core.RecallRequest, 
 		var root, prior uuid.UUID
 		var r sqlcgen.HybridRecallRow
 		var tier, policy string
-		if err := result.Scan(&root, &prior, &r.ItemID, &r.Content, &r.TimeStart, &r.SourceSessionID, &tier, &policy); err != nil {
+		if err := result.Scan(&root, &prior, &r.ItemID, &r.Content, &r.TimeStart, &r.SourceSessionID, &tier, &policy, &r.HasCorrection); err != nil {
 			return nil, err
 		}
 		r.SourceTrustTier = sqlcgen.SourceTrustTierEnum(tier)
@@ -66,8 +70,7 @@ type correctionEdge struct {
 	next        sqlcgen.HybridRecallRow
 }
 
-// Rows from the recursive query contain the full visible edge closure for
-// each root. Only leaves survive. A closed cycle has no recommendation.
+// Only visible leaves survive. A cycle or a truncated branch has no recommendation.
 func replaceCorrected(rows []sqlcgen.HybridRecallRow, edges []correctionEdge, resolved map[string]bool) []sqlcgen.HybridRecallRow {
 	superseded := map[uuid.UUID]bool{}
 	for _, edge := range edges {
@@ -75,7 +78,7 @@ func replaceCorrected(rows []sqlcgen.HybridRecallRow, edges []correctionEdge, re
 	}
 	latest := map[uuid.UUID][]sqlcgen.HybridRecallRow{}
 	for _, e := range edges {
-		if !superseded[e.next.ItemID] {
+		if !e.next.HasCorrection && !superseded[e.next.ItemID] {
 			latest[e.root] = append(latest[e.root], e.next)
 			resolved[e.next.ItemID.String()] = true
 		}
@@ -91,7 +94,7 @@ func replaceCorrected(rows []sqlcgen.HybridRecallRow, edges []correctionEdge, re
 			continue
 		}
 		for _, n := range latest[r.ItemID] {
-			if seen[n.ItemID] || n.HasCorrection {
+			if seen[n.ItemID] {
 				continue
 			}
 			seen[n.ItemID] = true
