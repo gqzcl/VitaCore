@@ -125,7 +125,7 @@
 | `kb_append_entry` | 写入（非破坏） | `record_code` / `record_id`, `entry_kind`, `entry_text`, `author_actor` | 向已有档案底部追加时间戳日志；受 `pending_review` 约束 |
 | `kb_delete_record` | 软删受策略 / 硬删仅人类管理员 (`DestructiveHint: true`) | `record_code` / `record_id`, `hard_delete` | 移入回收站（受保护分类入提案）或彻底物理清除（仅限管理员） |
 | `kb_restore_record` | 写入（受保护分类仅管理员） | `record_code` / `record_id` | 从回收站恢复软删除档案 |
-| `kb_list_proposals` | `ReadOnly` | `status`, `limit` | 查询待审或已决的写入提案队列 |
+| `kb_list_proposals` | `ReadOnly` | `status`, `query`, `limit`, `before_id` | 分页查询待审或已决的提案，下一页使用 `next_before_id` |
 | `kb_review_proposal` | 仅人类管理员 (`user_explicit`) | `proposal_id`, `action` (`approve`/`reject`), `review_note` | 批准并执行暂存的 `create`/`update`/`append`/`rollback`/`delete`/`link` 提案，或驳回提案 |
 | `kb_record_history` | `ReadOnly` | `record_code` / `record_id`, `compare_from_version`, `compare_to_version` | 返回版本时间线与任意两版间 `unified_diff` |
 | `kb_rollback_record` | 写入（受安全阀、`DestructiveHint: true`） | `record_code` / `record_id`, `target_version`, `reason`, `editor_actor` | 无损恢复历史版本为 `v(N+1)`；受保护分类自动进入待审提案 |
@@ -171,13 +171,16 @@
 ./bin/pavo reembed --tables kb_records --apply
 ```
 
-### 6.2 Web 管理台「06 档案」工作台 ([ArchiveRoom.tsx](../web/src/rooms/ArchiveRoom.tsx))
+### 6.2 [Web 管理台的知识档案](../web/src/atlas/Archives.tsx)
 
-访问 `http://127.0.0.1:8080/admin/#/archive`，通过顶栏右侧「未连接 pavo / 连接状态」抽屉输入 `PAVO_ADMIN_API_KEY` 以解锁审批、分类管理、硬删除与正式导入；工作台支持：
-- **全局 `Cmd/Ctrl + K` 指令面板 & 昼/夜双主题**：支持切换日间（`day`）/ 午夜梦墨（`dream`）主题与快速检索，支持输入档案编号直达或组合筛选语法（`cat:tech status:active tag:pg18 attr:env=prod 关键词`）。
-- **分类动态表单与策略管理**：选定分类后自动渲染对应结构化属性输入与筛选器；「分类管理」支持编辑 `field_schema`、切换 `direct` / `pending_review` 写入策略，以及带 `ConfirmDialog` 二次确认的分类合并重编号。
-- **四视图工作区**：支持切换「**列表索引**」「**关联网络图谱**（SVG 交互节点直跳）」「**待审提案**（逐条核对载荷并批准/驳回）」与「**回收站**（恢复或二次确认硬删除）」。
-- **档案详情、时间线与导入导出**：详情页支持 `[[TECH-0001]]` 引用直跳、旧编号重定向提示、正文底部快捷追加时间线日志、Unified Diff 版本对比与回滚，以及一键 JSON/Markdown 批量导入导出弹窗（先 `dry-run` 预览后正式写入）。
+访问 `http://127.0.0.1:8080/admin/#/archives`，使用管理员身份连接。可以带 `?q=关键词` 搜索，`?id=TECH-0001` 直达某份档案，`?create=1` 新建档案，`?tab=review` 进入审核队列。
+
+- **全部档案**默认按最近更新排序，每页八份。可按分类、情境、状态、常用标签、更新时间和分类属性组合筛选。支持综合搜索、文字匹配、相近含义或精确编号。翻页保留搜索方式和筛选条件。若相近含义搜索中途不可用，页面会提示并按文字匹配重新从第一页开始。
+- **阅读与修订**默认展示排版后的正文。在「日志」追加进展，「关联」维护双向可查的引用，「历史版本」查看两版的内容与改动项。恢复旧版会新增一次修订。编辑时可以预览，保存带上原版本号，避免覆盖他人的修改。
+- **关联图谱**可按分类、标题或编号定位，点击邻近档案切换中心。一次查询最多 500 份档案，定位中心后最多展开两层，每页显示六条直接关系。没有直接关联的档案也能从列表阅读。
+- **提案审核**可检索提案内容、档案编号、日志和审核意见。审批前核对写入结果和现有档案，版本冲突时无法直接批准。接口 `kb_list_proposals` 按时间和编号倒序返回，省略 `before_id` 读取第一页，续页传入上一页的 `next_before_id`，保持 `status` 和 `query` 不变。没有该值表示读完。只对可见提案分页。
+- **分类管理**可设置自定义属性和助手写入是否需审核。非空分类须先指定合并目标，可以重编档案编号并保留旧编号。**回收站**支持筛选、阅读全文、恢复和永久删除。
+- **导入导出**支持下载整个档案包或单篇 Markdown 文档。导入前先检查冲突，确认后才写入。默认跳过同编号档案并保留已有分类设置。导入恢复正文、属性和关联，不恢复历史修订、日志或删除状态。批量导入部分失败时，已成功的项目会保留。
 
 ## 从一次回忆找到共同成果
 

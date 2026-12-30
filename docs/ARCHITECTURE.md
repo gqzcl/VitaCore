@@ -96,7 +96,7 @@
    - **Light**：扫描交互会话（排除 `cron`/`heartbeat`/`subagent`），近邻去重与更新共现矩阵；
    - **REM**：动态复用管理页「记忆抽取」配置的 LLM（`runtime_settings` `extraction.v1`，不再读 `PAVO_DREAM_*` 环境变量）：事务外按域分批读取当天的干净输入（对话轮次、情景记忆、经历、事实边与已有模型索引）并脱敏后归纳生成精炼心智模型提案（支持审核时校验引用与遗忘级联擦除），同时保留 L3 规则/死胡同与 L1 候选边原文引证核验（未配置 LLM 时回退本地模板）；
    - **Deep**：结构性污点门控硬剔除 `external_untrusted`/`system_runtime`；OpenClaw 六维加权门控（默认 `minScore >= 0.78, minRecall >= 3, minUniqueQueries >= 2`）；心智模型守卫（`maxPriorEntryLossFraction <= 0.25`，失败最多重写 3 次）；执行加权艾宾浩斯遗忘；输出 `DREAMS.md` 人类日记（严禁注入 LLM）与 Unified Diff 停驻 `dream_proposals` 供管理员或受托 Agent 选择 `accept / partial_accept / reject`，回滚另走管理流程。
-   - **管理员预览**由 `web/src/lib/dreamReview.ts` 根据 `dream_inspect` 的结构化结果生成。心智模型展示 `after_state.title` 和 `markdown_content`，引文与旧版分列。已有经验规则验证时保留原文，事实和情景的正文取自 `before_state`。审阅只针对本轮 `pending` 项，`partial_accept` 将排除项标为 `rejected`。服务端仍在事务内重新校验证据与快照，界面预览不写入记忆。
+   - **管理员预览**由 `web/src/atlas/Dreams.tsx` 根据 `dream_inspect` 的结构化结果生成。心智模型展示 `after_state.title` 和 `markdown_content`，引文与旧版分列。已有经验规则验证时保留原文，事实和情景的正文取自 `before_state`。审阅只针对本轮 `pending` 项，`partial_accept` 将排除项标为 `rejected`。服务端仍在事务内重新校验证据与快照，界面预览不写入记忆。
    - **QQ 对话分组**按受信会话格式提取假面、插件与空间，去掉单次事件摘要。每组单独调用 REM，排除其他组和混合来源的已有页面。使用同组唯一的用户原话作为引文，保存对应轮次与上文血缘。新主题以来源摘要区分，同域各组轮流取提案，合计最多 3 条。无 LLM 时的观察、规则分组和独立摘要也区分来源。详见 [假面](MASKS.md)。
    - **心智模型管理**仅通过管理员通道 `/admin/api/mental-models` 访问。GET 支持 `tenant_id`、`mode`、`dream_run_id`，返回 `items`，含当前页面、`masks`、来源梦境和降序 `history`。PUT 接收 `model_page_id`、`expected_version` 以及要修改的 `title`、`markdown_content` 或 `is_pinned_briefing`。读写取当前与请求情境可见域的交集。版本过期或墓碑阻止写入时返回 409。迁移 0020 按仍存在的页面 ID 与实际采纳快照回填来源。审批、手动修改和回滚与版本表在同一事务内完成。来源遗忘删除页面时级联删除历史。
 3. **四大工程坑闭环**：
@@ -124,7 +124,7 @@
 - `before` 表示事件先后，`value_changed` 表示排他事实在不相交有效期内取值不同。`reported_cause` 与 `denied_cause` 是记录中的陈述，并非独立证实。中英文显式句式如「因为…，所以…」「…导致…」「… caused …」可形成按需关系；匹配中间节点得到的两段路径仅标为 `possible_chain`。不从共现推因果，不把推测链写进 L1。规则不覆盖任意改写，未检出冲突不等于证据完整。
 - 只读反思使用可重复读快照，不增加召回计数。可写模式在租户写锁下执行，返回 `staged_proposal_id` 仅表示暂存。更新或遗忘所引用的事件、事实、会话时，同事务撤销并脱敏关联反思草稿。在线观察和因果关系随来源重新计算，不另外维护副本。
 
-- 管理员在「回忆 → 待审队列」采纳复盘时，服务在同一租户写锁和事务内重新检索，核对证据 ID、顺序、分歧与综合原文。通过后仅新增独立的非置顶模型 `reflection-{proposal_id}`，不覆盖已有模型。更正、遗忘或在管理页撤回来源时，关联草稿脱敏，已采纳的对应模型也一并移除。操作入口见[管理页说明](../web/README.md#回忆与复盘)。
+- 管理员在「记忆库 → 待审核」采纳复盘时，服务在同一租户写锁和事务内重新检索，核对证据 ID、顺序、分歧与综合原文。通过后仅新增独立的非置顶模型 `reflection-{proposal_id}`，不覆盖已有模型。更正、遗忘或在管理页撤回来源时，关联草稿脱敏，已采纳的对应模型也一并移除。操作入口见[管理页说明](../web/README.md#回忆与复盘)。
 
 ## 7. 个人与 Agent 共享知识档案库 (`kb`)
 
@@ -156,8 +156,25 @@
 | `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、混合 RRF 召回与时间回溯、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |
 | `internal/kb/` | 个人与 Agent 共享知识档案库：分类动态 Schema、发号器与重定向、渐进式检索、时间线日志、8 路径安全阀、图谱、diff/回滚与导入导出 |
 | `internal/dream/` | Light → REM → Deep 三阶段离线做梦引擎、nil-pool 降级防护、结构性污点/OpenClaw 门控、单事务快照回滚与 `evidence_*` 血缘追踪 |
-| `integrations/` & `web/` | Antigravity / Claude Code / Codex Hooks 与归档冷同步脚本；Vite + React 19 + TypeScript 7 房间个人管理台 |
+| `integrations/` & `web/` | Antigravity / Claude Code / Codex Hooks 与归档冷同步脚本；Vite + React 19 + TypeScript 个人管理台（按页面加载） |
 | `internal/e2e/` | 端到端集成测试与仓库卫生门禁（`hygiene_test.go`） |
+
+#### 管理台数据接口
+
+`web/src/atlas/` 使用同源 `/admin/api/` 与 `/mcp`。以下接口共用网关的管理员鉴权与来源检查，租户由服务端决定。列表支持 `page`（从 1 起）和 `size`（默认 10，最多 50），返回 `items` 与 `has_more`。查询超时为 5 秒。
+
+| 接口（相对 `/admin/api/`） | 用途与限制 |
+| --- | --- |
+| `GET overview` | 按 `minutes` 指定的当地时间相对 UTC 的分钟偏移计算 14 天每日新增量、总量和记忆情境分布。总览聚合不分页。 |
+| `GET sessions` | `scope` 筛选情境，`q` 匹配正文，`id` 读取单个会话的消息。列表、详情、总览共用披露范围，只读可见互动中的用户和助手清理后正文。排除已遗忘、擦除、外部工具和系统运行内容。 |
+| `GET dreams` | `q` 检索日记、提案和引文，`filter` 筛选批次状态。给定 `id` 时查询该轮关系名称和去重保留内容。完整变更通过 `dream_inspect` 获取。 |
+| `PUT dreams` | `rollback` 指定梦境批次。要求已配置管理员密钥，经 `RollbackForTenant` 校验所属租户、状态及快照。冲突返回 409。 |
+| `GET activity` | `kind=jobs` 查后台任务，可按 `filter` 筛选状态。`tasks` 查梦境任务。`forgotten` 查遗忘时间、情境与类别，省略正文与防重标记。 |
+| `GET experience` | 以 `scope`、`filter`、`q` 查询当前经验，按时间倒序返回。 |
+
+`GET memories` 的 `view=episodes|edges|proposals|routing` 支持按视图查询、筛选、`offset` 和 `limit` 分页，未指定视图的调用保留兼容行为。情景记忆的 `last_accessed_at` 取自现有时间列，管理台的 `Retention.tsx` 按 `internal/dream/gates.go` 估算留存变化。读取管理页不会更新访问时间，曲线不触发生命周期变更。时间线支持按情境筛选。假面课业支持分批查询，档案提案通过 `kb_list_proposals` 的 `before_id` 继续翻页。操作入口与审核语义见[管理台指南](../web/README.md)。
+
+「原文检索」调用 `memory_fs` 的 `grep`，按原有可见范围逐字检索并分页，前端按类型打开对应阅读页。截断提示沿用 `truncated`。星图仅使用记忆流水的分页记录，连线表示收录顺序。时间线中的修正轨迹只采用当前页完整、无环且没有分叉的 `corrects` 链。
 
 ### 8.2 PostgreSQL 18 迁移与核心表组
 

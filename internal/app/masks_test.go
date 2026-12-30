@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,24 @@ import (
 	"github.com/vitacore/vitacore/internal/config"
 	"github.com/vitacore/vitacore/internal/core"
 )
+
+func TestLessonFilter(t *testing.T) {
+	page, ok := parseLessonFilter(url.Values{})
+	if !ok || page.Limit != 100 || page.Offset != 0 || page.Status != "" {
+		t.Fatal("default lesson view must retain pending and approved items")
+	}
+	query, _ := url.ParseQuery("status=pending&mask=dafeiyu&limit=10&offset=20&q=%20星海%20")
+	page, ok = parseLessonFilter(query)
+	if !ok || page.Limit != 10 || page.Offset != 20 || page.Status != "pending" || page.Mask != "dafeiyu" || page.Query != "星海" {
+		t.Fatal("wrong lesson filter", page)
+	}
+	for _, raw := range []string{"limit=0", "limit=101", "offset=-1", "offset=x", "status=rejected", "mask=%25", "q=%00", "q=" + strings.Repeat("a", 513)} {
+		query, _ := url.ParseQuery(raw)
+		if _, ok := parseLessonFilter(query); ok {
+			t.Fatal("accepted invalid lesson filter", raw)
+		}
+	}
+}
 
 func TestMaskValidation(t *testing.T) {
 	for _, change := range []func(*maskConfig){
@@ -31,13 +50,13 @@ func TestMaskValidation(t *testing.T) {
 }
 
 func TestMaskDelivery(t *testing.T) {
-	url := os.Getenv("PAVO_MASK_TEST_DB")
-	if url == "" {
+	dbURL := os.Getenv("PAVO_MASK_TEST_DB")
+	if dbURL == "" {
 		t.Skip("requires migrated disposable PAVO_MASK_TEST_DB")
 	}
 	ctx := t.Context()
 	tenant := uuid.NewString()
-	app, err := New(ctx, config.Config{DatabaseURL: url, TenantID: tenant, PersonaRepoDir: copyPersonaFixture(t), AdminAPIKey: "admin", MemoryAPIKey: "agent"}, Options{})
+	app, err := New(ctx, config.Config{DatabaseURL: dbURL, TenantID: tenant, PersonaRepoDir: copyPersonaFixture(t), AdminAPIKey: "admin", MemoryAPIKey: "agent"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +219,11 @@ func TestMaskDelivery(t *testing.T) {
 	call("vitacore_manage", "mask_review_lesson", review, false)
 	if strings.Contains(pending(), candidate.ID) {
 		t.Fatal("reviewed item still pending")
+	}
+	query := lessons + "?status=approved&mask=dafeiyu&limit=1&q=" + url.QueryEscape("稳定编号")
+	if !strings.Contains(do("GET", query, "admin", nil, 200, nil), candidate.ID) ||
+		strings.Contains(do("GET", query+"&offset=1", "admin", nil, 200, nil), candidate.ID) {
+		t.Fatal("expected filtered approved lesson only on the first page")
 	}
 	call("vitacore_manage", "mask_review_lesson", map[string]any{"id": candidate.ID, "status": "rejected"}, true)
 	got := do("POST", contextURL, cat, input, 200, nil)

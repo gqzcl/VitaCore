@@ -1690,22 +1690,41 @@ func (q *Queries) ListKBTopTags(ctx context.Context, arg ListKBTopTagsParams) ([
 }
 
 const listKBWriteProposals = `-- name: ListKBWriteProposals :many
-SELECT proposal_id, tenant_id, action_type, target_record_id, target_record_code, category_slug, proposed_payload, change_note, proposer_actor, source_trust_tier, status, review_note, created_at, decided_at
-FROM kb_write_proposals
-WHERE tenant_id = $1
-  AND ($3::TEXT = '' OR status = $3::TEXT)
-ORDER BY created_at DESC, proposal_id DESC
-LIMIT $2
+SELECT p.proposal_id, p.tenant_id, p.action_type, p.target_record_id, p.target_record_code, p.category_slug, p.proposed_payload, p.change_note, p.proposer_actor, p.source_trust_tier, p.status, p.review_note, p.created_at, p.decided_at
+FROM kb_write_proposals p
+WHERE p.tenant_id = $1::TEXT
+  AND ($2::TEXT = '' OR p.status = $2::TEXT)
+  AND ($3::UUID IS NULL OR (p.created_at, p.proposal_id) < (
+      SELECT prev.created_at, prev.proposal_id FROM kb_write_proposals prev
+      WHERE prev.tenant_id = p.tenant_id AND prev.proposal_id = $3::UUID
+  ))
+  AND ($4::TEXT = '' OR strpos(lower(concat_ws(' ',
+      p.target_record_code, p.change_note, p.review_note, p.proposer_actor,
+      p.proposed_payload->>'title', p.proposed_payload->>'summary',
+      p.proposed_payload->>'body_markdown', p.proposed_payload->>'entry_text',
+      p.proposed_payload->>'record_code', p.proposed_payload->>'src_code',
+      p.proposed_payload->>'dst_code', p.proposed_payload->>'note'
+  )), lower($4::TEXT)) > 0)
+ORDER BY p.created_at DESC, p.proposal_id DESC
+LIMIT $5::INT
 `
 
 type ListKBWriteProposalsParams struct {
-	TenantID string `json:"tenant_id"`
-	Limit    int32  `json:"limit"`
-	Status   string `json:"status"`
+	TenantID  string      `json:"tenant_id"`
+	Status    string      `json:"status"`
+	BeforeID  pgtype.UUID `json:"before_id"`
+	Keyword   string      `json:"keyword"`
+	PageLimit int32       `json:"page_limit"`
 }
 
 func (q *Queries) ListKBWriteProposals(ctx context.Context, arg ListKBWriteProposalsParams) ([]KbWriteProposal, error) {
-	rows, err := q.db.Query(ctx, listKBWriteProposals, arg.TenantID, arg.Limit, arg.Status)
+	rows, err := q.db.Query(ctx, listKBWriteProposals,
+		arg.TenantID,
+		arg.Status,
+		arg.BeforeID,
+		arg.Keyword,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

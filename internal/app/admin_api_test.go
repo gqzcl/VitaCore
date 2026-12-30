@@ -372,7 +372,9 @@ func TestAdminAPIMemoriesAuthAndDegradedDB(t *testing.T) {
 func TestAdminMemoryFilterValidation(t *testing.T) {
 	a := &App{Cfg: config.Config{AdminAPIKey: "human", MemoryAPIKey: "agent"}}
 	h := a.adminAPIHandler()
-	for _, q := range []string{"limit=0", "limit=201", "limit=x", "include_quarantined=maybe", "trust_state=typo"} {
+	for _, q := range []string{"limit=0", "limit=201", "limit=x", "include_quarantined=maybe", "trust_state=typo",
+		"view=episodes&trial=unknown", "view=edges&trial=00000000-0000-0000-0000-000000000001",
+		"view=typo", "view=episodes&offset=-1", "view=edges&offset=x", "view=detail", "view=detail&id=x"} {
 		req := httptest.NewRequest("GET", "/admin/api/memories?"+q, nil)
 		for key, want := range map[string]int{"agent": 403, "human": 400} {
 			req.Header.Set("X-Admin-Api-Key", key)

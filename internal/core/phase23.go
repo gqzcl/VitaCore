@@ -69,6 +69,7 @@ type GraphNode struct {
 
 // GraphEdgeDetail describes a bitemporal L1 edge with source provenance and evidence.
 type GraphEdgeDetail struct {
+	Superseded        bool       `json:"superseded,omitempty"`
 	DisclosureChannel string     `json:"disclosure_channel,omitempty"`
 	MentionPolicy     string     `json:"mention_policy,omitempty"`
 	EdgeID            string     `json:"edge_id"`
@@ -476,6 +477,7 @@ type CommitMemoryResult struct {
 
 // MemoryEpisodeRecord exposes an L2 episode row for the admin memory ledger and review queue.
 type MemoryEpisodeRecord struct {
+	LastAccessedAt    time.Time `json:"last_accessed_at"`
 	EpisodeID         string    `json:"episode_id"`
 	ScopeDomain       string    `json:"scope_domain"`
 	ThematicScope     string    `json:"thematic_scope"`
@@ -521,6 +523,7 @@ type AdminMemoryCounts struct {
 }
 
 type RoutingDecision struct {
+	IsEvent   bool      `json:"is_event,omitempty"`
 	JobID     string    `json:"job_id"`
 	CreatedAt time.Time `json:"created_at"`
 	Scope     string    `json:"scope_domain"`
@@ -533,6 +536,7 @@ type RoutingDecision struct {
 
 // AdminMemoriesSnapshot aggregates recent episodes, edges, and pending review queues for the Web console.
 type AdminMemoriesSnapshot struct {
+	HasMore           bool                       `json:"has_more"`
 	Routing           []RoutingDecision          `json:"routing,omitempty"`
 	TenantID          string                     `json:"tenant_id"`
 	Counts            AdminMemoryCounts          `json:"counts"`
@@ -545,6 +549,13 @@ type AdminMemoriesSnapshot struct {
 
 // AdminMemoriesFilter configures filtering for ListAdminMemories.
 type AdminMemoriesFilter struct {
+	// The empty view preserves the combined snapshot used by existing clients.
+	View               string
+	ID                 string
+	TrialID            string // Restrict episode searches to unused evidence for this trial.
+	Offset             int
+	Kind               string
+	ProposalStatus     string
 	Channel            string
 	TenantID           string
 	Scope              string

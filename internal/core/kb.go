@@ -347,12 +347,15 @@ type KBListProposalsRequest struct {
 	TenantID string `json:"tenant_id,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
+	Query    string `json:"query,omitempty"`
+	BeforeID string `json:"before_id,omitempty" jsonschema:"For the next page use next_before_id from the previous response with the same query and status."`
 }
 
 // KBListProposalsResult returns staged write proposals.
 type KBListProposalsResult struct {
-	TenantID  string            `json:"tenant_id"`
-	Proposals []KBWriteProposal `json:"proposals"`
+	TenantID     string            `json:"tenant_id"`
+	Proposals    []KBWriteProposal `json:"proposals"`
+	NextBeforeID string            `json:"next_before_id,omitempty"`
 }
 
 // KBReviewProposalInput approves or rejects a staged write proposal.

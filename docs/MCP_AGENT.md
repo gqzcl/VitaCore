@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 梦境 | `dream_runs` | `dream_list_pending` 取批次，再按 `dream_run_id` 调用 `dream_inspect` |
 | 假面 | `mask_lessons` | `mask_list_lessons` 只返回待审课业 |
-| 记忆 | `memory_edits` + `candidate_episodes` + `candidate_facts` | 管理台「回忆 → 待审」 |
+| 记忆 | `memory_edits` + `candidate_episodes` + `candidate_facts` | 管理台「记忆库 → 待审核」 |
 | 档案 | `archive_proposals` | `kb_list_proposals` 核对提案，管理员裁决 |
 
 例如某批含三条提案，另有两条假面课业，其他队列为空，角标合计为 3。检查完一页后按[梦境审批](#梦境审批)说明继续翻页。客户端若仍使用旧目录，重新连接以刷新工具和说明。
@@ -68,7 +68,7 @@
 
 ## 人格预览
 
-默认 `bootstrap_session({})` 返回通用人格。明确知道目标模型时可传 `model_id`，例如 `bootstrap_session({"model_id":"gemini-pro","include_memory":false})`。它只选择编译方式，不切换模型、情境或权限。需要短上下文时用 `compact:true`，保留人格和行为边界，省去示例。管理台「宪法 → 总览 → 模型人格预览」可以直接查看模型将收到的正文。这里只请求 L0，不附加个人记忆。
+默认 `bootstrap_session({})` 返回通用人格。明确知道目标模型时可传 `model_id`，例如 `bootstrap_session({"model_id":"gemini-pro","include_memory":false})`。它只选择编译方式，不切换模型、情境或权限。需要短上下文时用 `compact:true`，保留人格和行为边界，省去示例。管理台「人格设定 → 模型预览」可以直接查看模型将收到的正文。这里只请求 L0，不附加个人记忆。
 
 离线查看可用 `./bin/pavo export-persona --target claude --no-mcp-protocol`，加 `--format compact` 可查看精简版。两个格式均遵守 `--no-mcp-protocol`。
 
@@ -146,7 +146,7 @@
 - 人格加载和记忆简报、档案索引分开处理。后两项共享 200 ms 预算，`briefing_degraded` 或 `archive_degraded` 表示该项暂不可用。按需重试对应查询。
 - 普通记忆为空时，仍可按主题查档案。用返回的 `category_slug` 筛选，编号前缀是另一字段。
 - 浏览时不传 `query`。有检索词时保留原条件和实际 `search_mode_used` 翻页。首屏降级后固定 `lexical`，翻页中途降级则从偏移 0 重新查询。结果会随档案和语义排序变化，分页没有快照保证。
-- 管理台的全局指令覆盖同时作用于两种目录。写入和管理动作的单项说明可在指南中查看。人类日记仅管理员可读。
+- 管理台「系统设置 → 工具说明 → 全局指令」保存的自定义指令同时作用于两种目录。写入和管理动作的单项说明可在指南中查看。人类日记仅管理员可读。
 
 ## 逐步养成习惯
 
@@ -171,6 +171,8 @@
 用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
 
 ## 试用新的习惯
+
+管理台「经验与习惯 → 情境试用」支持试用、反馈、调整、保留和停用。记录反馈时按正文选择证据，管理端请求 `GET /admin/api/memories?view=episodes&trial=<试用编号>`，可附加 `q`、`limit` 和 `offset`。筛选在分页前完成，只返回本轮内同一情境、可主动提及、尚未提交过的有效记忆或经验。反馈保存时由服务端再次校验。
 
 先读 `memory_briefing`，查看 `practice_trials`。`vitacore_guide` 预检后通过 `vitacore_write` 提交。下例试用七天。
 

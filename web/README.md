@@ -1,116 +1,77 @@
-# VitaCore (`pavo`) 前端界面 (`web/`)
+# VitaCore 个人管理台
 
-本目录为 VitaCore 的个人记忆、人格与共享知识档案库界面（Vite + React + TypeScript），通过 Go 后端挂载的 `/healthz`、`/mcp`（及 `/mcp/legacy`）与人类管理员专属的 `/admin/api/*` 接入。打开后输入运行期 `PAVO_ADMIN_API_KEY` 或 `PAVO_MEMORY_API_KEY`（或经 Cloudflare Access 自动登录）连接本机 `pavo` 实时数据。
+打开 [本机管理台](http://127.0.0.1:8080/admin/)。在桌面上从左侧切换页面，窄屏点左上角菜单。顶栏可以搜索、切换深浅主题或打开待审核通知。按 `Ctrl + K` 或 `⌘ K` 可直接查记忆、档案、对话和功能入口。
 
-## 八个管理页面、独立密匣与诊断抽屉
+## 从哪里开始
 
-桌面侧栏和窄屏横向导航共用同一组入口。按 Cmd/Ctrl + K 搜索档案或切换页面。在总览点选统计数字进入记忆流水、待审队列或召回测试。手机上点「记一笔」可直接聚焦输入框，修改标签或类型后需要重新确认。
+| 想做的事 | 入口 |
+| --- | --- |
+| 看近期变化、写入新记忆 | **总览** 展示近 14 天每天的新增量、最近五条记忆和各情境的占比。点数字或情境进入对应列表。点「记忆星图」可按情境和时间翻阅记忆。 |
+| 集中处理待审事项 | **待我审核** 汇总记忆与事实、知识档案、梦境和假面课业，梦境按批次计数。 |
+| 找回或纠正一条记录 | **记忆库** 可查记忆、事实、修订记录和自动整理的去向。先打开详情核对来源，再决定修改、提议修订或遗忘。 |
+| 按发生时间追溯经历 | **时间线** 支持按日期、情境和关键词查找，打开事件可看相关记录。 |
+| 阅读当时的对话 | **对话记录** 先按会话查找，再在会话内翻页或搜索消息。仅展示可见的用户和助手对话。遗忘整段对话前请核对影响范围。 |
+| 凭一句原话查出处 | **原文检索** 可以在记忆、经验、档案、心智模型和对话之间查找匹配片段。按来源和情境缩小范围，点结果打开相应内容。 |
+| 维护长期资料 | **知识档案** 可查正文、分类、关联和历史版本，也可处理提案、导入导出、恢复或清理回收站。 |
+| 查看夜间整理结果 | **梦境** 可按状态、日记或变更内容查找批次，也能指定时间段发起一次新的整理。 |
+| 调整对人物或主题的长期理解 | **心智模型** 可查正文和来源、置顶、修改、比较版本及恢复旧版。 |
+| 回看哪些做法有用 | **经验与习惯** 包括记忆简报、经验库、日常习惯和情境试用。失败经验按原因和可行做法阅读。 |
+| 预览不同模型收到的人格正文 | **人格设定** 可分章节阅读和编辑核心人格、规则、表达方式及示例。预览不带动态记忆。 |
+| 管理不同场合的身份 | **假面管理** 可维护假面、审阅课业和查看客户端设置。 |
+| 确认后台工作是否完成 | **运行记录** 可查后台任务、梦境任务和遗忘记录。遗忘记录只保留操作信息。 |
+| 修改配置 | **系统设置** 包括运行概况、称呼与人物、记忆提炼、工具说明和应用授权。密匣保留独立页面。 |
 
-| 路径 | 管理页面 | 对应能力与 MCP 接口 |
-| --- | --- | --- |
-| `#/core` | **00 总览** | 记忆星图、标签与模型适配预览、服务端 200ms 召回熔断仪表（经 `/admin/api/runtime-status` 的 `recall_fuse` 展示服务端真实召回耗时与降级状态，与 `/healthz` 连接往返延迟分开显示，避免外网/代理 RTT 误报熔断）、艾宾浩斯遗忘潮汐、`record_insight` 快捷写入 |
-| `#/recall` | **01 记忆管理** | 混合召回与排名解释、时间线、跨会话观察、主题复盘、记忆流水、待审队列、Split-Prefix 预算与动态尾部预览、遗忘曲线实验台 |
-| `#/time` | **02 时间线** | 「经历与关联时间线」（人类管理员专属 `GET /admin/api/timeline`，默认按时间倒序游标分页加载、支持「最新在前 / 从早到晚」切换、节点类型筛选与点击展开两跳关系）、`query_graph` 与 `memory_briefing` 双时态演化泳道、`as_of` 时间切片游标、1–2 跳关系星座、`source_quotes` 证据抽屉、L1 心智模型（含 `memory://mental-models/{slug}`）及治理动作（完整 `record_insight`、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`） |
-| `#/dream` | **03 梦境** | 自动切入午夜梦墨主题；`dream_inspect`（支持按 `dream_run_id` 查询与 `memory://dreams/latest-diary`）、Light/REM/Deep 提案筛选与 Unified Diff、`dream_trigger` 与网页二次确认的 `dream_decide`。LLM 直接复用「记忆抽取」配置，启用时 REM 按情境标签归纳心智模型，QQ 假面对话按来源分别整理 |
-| `#/graveyard` | **04 失败记录** | `check_dead_ends` 死胡同四元组陈列、关键词预检与 `memory://graveyard/active` 资源查看 |
-| `#/canon` | **05 人格与工具** | 总览（动态展示实时 `PersonaOverview` 自定义章节、宪法条款）、**编辑人格与宪法**（人类管理员专属 `/admin/api/persona`，支持条款表单、通用轻量/示例预设模板切换、YAML 源码编辑与热同步并实时刷新全页面）、**MCP 工具描述**（人类管理员专属 `/admin/api/mcp-tools`，为48 个原始工具、4 个精简入口与全局 `Instructions` 提供中文功能/场景/参数说明并支持在线覆写与一键还原） |
-| `#/archive` | **06 知识档案** | 全部 18 个 `kb_*` 工具与 `kb://categories` / `kb://records/{code}`：分类动态 `field_schema`、安全阀 (`pending_review`) 与合并重编号、组合语法检索、`Cmd/Ctrl+K` 指令面板、关联图谱 SVG、`[[CODE]]` 双链 Markdown、时间线追加日志、Unified Diff 版本回滚、提案审批、回收站与 JSON/Markdown 批量导入导出 |
-| `#/models` | **07 心智模型** | 搜索、查看对话来源与历史版本、修正内容、置顶或取消置顶。按 `#/models?run=<dream_run_id>` 查看本轮写入结果。 |
-| `/vault/` | **08 密匣** | [浏览器加密、独立解锁、备份、受控使用](../docs/VAULT.md) |
-| 导航区 | **系统与连接** | `/healthz` 延迟探测、`/mcp` 握手、精简与完整工具目录权限检查、`/mcp/legacy` 会话探测、管理员 `tenant_id` 覆写、`resources/read` 直读器与本机 CLI 能力边界说明 |
+列表先筛选再翻页。按页查询的内容包括记忆、对话、时间线、梦境、经验和运行记录。心智模型和部分设置使用已有的完整目录接口，在浏览器内筛选和分页。详情会将 Markdown 排成段落、列表和表格，忽略原始 HTML，外部图片仅显示说明文字。
 
-## 共享记忆和待审入口
+## 星图与随手记
 
-「核」默认展示工作、生活、项目、知识和通用记忆。可按标签筛选。
+在总览右上角打开「记忆星图」。每页最多十颗星，颜色代表情境，连线按收录时间从新到旧排列。点星星或用键盘聚焦可以预览内容，点「阅读记忆」查看完整正文。总览的「写入记忆」和「回忆查询」可就地打开，其他业务页的顶栏也提供「随手记」或写入入口。
 
-首页从 `maintenance_status` 读取统计。梦境按批次，其余按条计数。若读取失败，点击「刷新」重试。
+已确认的记忆详情里，留存曲线从上次访问开始估算。右上角标记显示当前生效的状态。置顶可以防止因时间推移归档，仍可能降低优先级。时间线按天分组，同一页有完整且无分叉的修正关系时，可展开「修正轨迹」逐条核对。跨页关联可从各条详情继续阅读。
 
-- 「梦境」打开 `#/dream?pending=1`。分页读取待审批次，按编号加载所选详情。普通记忆凭据即可核对提案并提交整批决定，只有管理员可读取人工日记。
-- 「假面」打开 `#/canon?lessons=1`。普通记忆凭据可提炼或驳回待审课业，管理员可配置假面和撤回已采纳课业。
-- 「记忆」进入回忆的待审队列，「档案」打开 `#/archive?view=proposals`。审批记忆候选、修订和档案提案需要管理员权限。
+## 查找原文
+
+记得原话时，打开「原文检索」或从全局搜索的「查看全部结果」进入。搜索按字面匹配，每页八条。若页面提示只检索了部分内容，可指定来源和情境重查。查不到原句时，可以切换到「按意思回忆」。档案正文和日志里的 `[[档案编号]]` 引用可直接打开对应档案，代码示例中的相同写法保持原样。
 
 ## 回忆与复盘
 
-- **回忆 → 召回实验**：按需选择情境标签，输入「上周 部署」或指定相对日期基准。指定区间时按浏览器本地时间填写起止（含起点、不含终点），仅填关键词，留空则看事件时间线。「解释排名」显示明示结果的分路名次、RRF 与调制系数，不进入动态尾部。跨会话观察旁的编号可定位支持它的事件。
-- **回忆 → 主题复盘**：输入原文短语，日期另选区间。默认只读，查看各轮新增证据、分歧、时间与因果陈述，点击编号核对来源。也可从「时间 → 治理动作」进入。每租户每服务实例每分钟一次，暂存会另做一次复盘，不是保存上次结果。
-- **回忆 → 待审队列**：选择「复盘并尝试暂存提案」并确认后，符合条件的结果才会进入队列。采纳时重新核对证据，若已变更，请驳回过时草稿并重新复盘。采纳后可在提案卡查看独立模型的资源 URI，不会覆盖同名模型或自动置顶。
+从「记忆库 → 回忆查询」选「回忆」查询话题，或用「关系图谱」查已经确认的事实。「失败经验」支持按做法查找。「综合分析」会对照多段记录中的说法和证据。需要保存时勾选「证据充分时提交心智模型修订」，再到「记忆库 → 待审核」核对。采纳时服务会重新校验证据，成功后生成独立且未置顶的心智模型。
 
-## 梦境审阅
+## 审阅梦境
 
-采纳心智模型后，点「查看写入结果」查看本轮写入的页面。页面按当前状态展示，点击「查看来源梦境」核对原提案。驳回项不会写入，已回滚的版本也不会留在列表。
+打开批次，先读日记，再核对每条提案的原文、依据和采纳后的内容。日记供人阅读。默认勾选本批全部待审项，**取消勾选会驳回该项**。搜索和翻页保留选择，确认时显示整批的采纳和驳回数。已生效的批次可尝试撤回，若关联记录已经变化，服务会阻止覆盖。
 
-「心智模型」列出可见范围内的所有页面，支持按标题、正文和假面名搜索。「时间 → 简报置顶」只显示进入简报的页面。修正或置顶会增加版本号并保留旧内容，再次整轮回滚原梦境时会触发后续修改保护。遇到版本冲突，请复制要保留的修改，取消编辑并刷新后再核对。
+## 登录与权限
 
-打开「梦」先读提案卡片。心智模型会将标题与正文保存为后续回答可参考的主题页。核对是否误解原意或遗漏适用条件，更新已有页面时展开「原版本」对照。「查看依据」列出相关引文与跨会话观察，来源轮次编号不同于召回事件编号。日记仅供人阅读。其他提案会说明要验证的事实、适用的规则、要降低优先级或归档的记忆、共同出现次数的变化。
+- 浏览器先尝试当前身份。需要密钥时输入管理员密钥。默认只在页面内存中使用，刷新后需重新输入。
+- 仅在本机回环地址提供「在这台电脑上记住我」。勾选后密钥会存入当前来源的浏览器本地存储。只在可信的个人设备使用，退出时清除。远程管理域名通过 [Access 验证](../docs/INTEGRATION_PITFALLS.md#独立管理域名与-cloudflare-access)，不使用本机保存的密钥。出现远程登录过期提示时刷新页面重新验证。「离开管理台」只退出当前页面，Access 会话由身份服务管理。
+- 核心人格和工具说明沿用人类管理员专用接口。普通记忆凭据不能登录管理台。应用授权的所有者设置仅在本机开放。
+- 密匣独立解锁，详情见[密匣指南](../docs/VAULT.md)。网关接口和分页约定见[架构说明](../docs/ARCHITECTURE.md#管理台数据接口)。
 
-- 默认勾选本轮待审项。点击「已勾选」改为「将驳回」，可再次点击恢复。阶段筛选只改变显示范围。提交前回到全部提案，确认框会逐项列出结果。
-- 提交会结束整轮。全选为 `accept`，部分勾选为 `partial_accept`，未勾选项通过 `exclude_proposal_ids` 传递并被驳回。取消全选后只能提交 `reject`。取消确认不会提交。
-- 「技术详情」与「原始差异」保留原始字段和整轮差异。按运行编号查询可复核历史结果。回滚仍使用 `pavo dream rollback <run-id>`，受目标后续修改检查约束。
+## 本地开发与构建
 
-完整的排名、复盘与审批流程请使用已连接本机服务的管理员凭据。参数及证据边界见 [MCP 指南](../docs/MCP_AGENT.md#复盘和跨会话归纳)。
+在仓库根目录运行 `make build-with-web`，生成包含前端的 `bin/pavo`。网关提供 `/admin/`，字体和插图都随构建产物发布。启动或重启实际使用的网关后刷新页面。
 
-## 本地开发
+前端开发需要 Node.js、npm 和运行中的网关。在 `web/` 执行以下命令。
 
-在仓库根目录启动 PostgreSQL 18 与已构建的后端：
-
-```bash
-./bin/pavo serve
-```
-
-另开终端启动 Vite 开发服务器：
-
-```bash
-cd web
+```sh
 npm ci
-npm run dev
+npm run typecheck
+npm test
+VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev
 ```
 
-访问 `http://127.0.0.1:5173/`（可通过 `VITACORE_BACKEND_URL` 调整代理目标）。页面启用严格 CSP，禁止内联脚本（`hmr: false`），修改源码后手动刷新即可。
+开发地址为 `http://127.0.0.1:5173/`。代理保留浏览器来源，请在网关允许的来源中配置该地址。修改后手动刷新。仅构建前端时运行 `npm run build -- --base=/admin/`。生产环境反代路径参见[管理域名示例](../deploy/admin-relay.nginx.example)。
 
-## Go 同源托管
+## 星空封面
 
-在仓库根目录执行：
+使用内置 `image_gen` 文生图模式生成原创横幅，发布文件为 [sky.webp](src/atlas/sky.webp)。标题、日期、数字和按钮均由页面实时绘制。
 
-```bash
-make build-with-web
-./bin/pavo serve
+<details>
+<summary>生成提示词</summary>
+
+```text
+Original artwork, an ultra-wide panoramic cinematic environment concept illustration 3.8:1 aspect, full bleed wide banner for a premium personal memory app. No text or UI. An awe-inspiring majestic luminous lavender spiral galaxy seen from the shore of a mirror-still indigo alpine lake in a high jagged mountain valley at midnight, stars reflecting in the water, a distant pale lilac horizon. IMPORTANT composition: leave entire LEFT third as extremely dark midnight navy negative space, very subtle tiny stars and shadowy dark mountains, seamless transition. Galaxy is huge, elongated elliptical and slightly tilted, its bright pearly-white hot heart at 70 percent of canvas width and 42 percent height, multiple very distinct intertwined swirling ribbons of lavender, periwinkle, electric violet and lilac cosmic dust and thousands of tiny individual starlight motes are swept outward in beautiful long curves, a few delicate diamond-like flare stars. Curving galaxy fills entire right two thirds of sky. Dark alpine mountain silhouettes with delicate violet rim light frame the lake. One single VERY TINY lone cloaked traveler seen from behind stands on a jutting dark rocky outcrop by the shore in the RIGHT third, gazing up, silhouetted against a glowing purple mist. Beautiful deep contrast, highly detailed fine intentional digital brush painting with luminous fine detail. Wondrous, tranquil. No planets, no text, no graphics, no frame, no logos. Very wide landscape.
 ```
 
-访问 `http://127.0.0.1:8080/admin/`。点击导航区「未连接 pavo」按钮，输入 `PAVO_ADMIN_API_KEY`（解锁管理员全部 48 个工具、知识库提案审批、分类管理、硬删除与正式批量导入）或 `PAVO_MEMORY_API_KEY`。
-
-## 验证前端
-
-```bash
-cd web
-npm run test
-npm run build
-```
-
-构建产物输出至 `web/dist/`。
-
-## 安全与凭据边界
-
-- **运行期凭据边界**：默认仅保存于 `VitaCoreMcpClient` 实例内存字段，不写入 `sessionStorage`、Cookie 或 URL 参数；当访问本机回环地址（`localhost` / `127.0.0.1` / `[::1]`）且用户显式勾选「记住凭据」时，才会写入本机 `localStorage`（非回环地址自动禁用持久化）。
-- **L0 物理只读与人工治理通道**：Agent、MCP 工具与夜间做梦引擎对 L0 保持零写权限；`#/canon` 下的 L0 编辑与 MCP 工具描述覆写通过独立 `/admin/api/persona` 与 `/admin/api/mcp-tools` 路由严格校验 `PAVO_ADMIN_API_KEY`（拒绝 `PAVO_MEMORY_API_KEY`），经编译验证写入 `persona-repo/` 并热同步后立即同步刷新管理页全局展示。
-- **高危写入确认**：`record_insight`（实时/精细写入）、`propose_memory_edit`、`reflect_synthesis`、`memory_forget`、`dream_decide`、`kb_review_proposal`、`kb_rollback_record`、`kb_delete_record(hard_delete)`、`kb_delete_category`、`kb_import_bundle(dry_run: false)`、写入 L0 `persona-repo/` 与实盘覆写/恢复 MCP 工具文案均需 `ConfirmDialog` 二次确认后才会发出调用。
-
-## 记忆抽取
-
-使用管理员凭据登录，在右上角 pavo 状态按钮打开「记忆抽取」，也可直接访问 `/admin/?settings=extraction`。本地规则不调用外部聊天模型。LLM 模式支持 OpenAI 兼容的 Chat Completions 和 JSON Output，可填服务根地址、以 /v1 结尾的地址或完整 /chat/completions URL。DeepSeek Flash 预设使用非思考模式。
-
-- 「测试抽取」只提交一条虚构的读书笔记样例，校验结构化响应，不保存设置、不写记忆。测试会产生一次模型请求。
-- 「保存并启用」后，当前服务租户的 Worker 从下次抽取及夜间做梦（Dream）开始共用该配置（不再读取 `PAVO_DREAM_*` LLM 环境变量）。该接口会收到精简人格、脱敏材料及同标签的相关旧记忆。抽取、成果复核和 REM 各可请求一次补查，可能附带同标签档案摘要并产生额外调用费用。启用前请核对接收方。模型不可用或输出无效时，抽取退回本地规则，Dream 该域不回退为单句切词模板。已处理的历史对话不会自动重跑。
-- 接口地址不变时，密钥留空表示保留。更换地址需重新输入密钥。切回本地规则可选择同时清除已保存的抽取密钥。管理台设置优先于环境配置，不改写 .env。
-- 设置保存在 PostgreSQL 的 runtime_settings，按租户使用 AES-GCM 加密。网关与 Worker 需配置相同的高熵 PAVO_ADMIN_API_KEY。轮换管理员密钥后需在管理台重新填写抽取配置。接口仅返回是否配置密钥，浏览器不持久化抽取密钥。
-
-### OAuth 登录
-
-在本机「假面 → OAuth 登录」设置、重置或关闭远程授权用的独立账号。需要管理员密钥。见 [授权指南](../docs/OAUTH.md)。
-
-远程管理需使用[独立管理域名与 Cloudflare Access](../docs/INTEGRATION_PITFALLS.md#独立管理域名与-cloudflare-access)。GitHub 验证通过后，打开或刷新页面会自动连接 pavo，管理员密钥只在服务器端使用。点击顶栏 pavo 可以查看权限或退出 Access。密匣入口保留在管理域名，可直接创建、解锁和恢复。
-
-召回实验以明示结果为主列，关联内的编号可定位证据。相关档案显示编号和版本，排名依据按需展开。切换标签、时段、预算或排名解释会清空旧结果并忽略迟到响应。尾部示意只演示当前结果的组织方式，实际 Hook 另有自动筛选和预算。降级时请重试，不能据此判定没有记忆。
-
-REM 提案的“查看依据”可展示跨会话时间线。召回实验中的时间线只引用本次可展示的记录。点击编号会再次核对当前结果和页面目标，重复点击时重新定位，筛选变化时旧目标失效。若有引用缺失，页面显示提示，不跳到其他记录。
-
-时间线默认收起，优先显示有来源的结果和后续。展开可按步骤核对证据与归组依据，分数仅反映归组信号强度。经历页仅对当前可见的无分叉、无环修正链给出线性顺序。离线渲染测试与 Go 共用 testdata/resume.json，更新方式见 docs/RECALL_RELEASE.md。
+</details>

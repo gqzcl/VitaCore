@@ -192,6 +192,9 @@ func TestAdminMemoriesSnapshotAndActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(snap.Episodes) == 0 || snap.Episodes[0].LastAccessedAt.IsZero() {
+		t.Fatal("ledger must include last access for retention estimates")
+	}
 	if snap.Counts.EpisodesTotal != 4 || snap.Counts.EdgesTotal != 2 || snap.Counts.PendingEdges != 1 || snap.Counts.PendingEpisodes != 1 || snap.Counts.PendingProposals != 1 || snap.Counts.QuarantinedTotal != 1 {
 		t.Fatalf("unexpected counts: %+v", snap.Counts)
 	}
@@ -204,6 +207,36 @@ func TestAdminMemoriesSnapshotAndActions(t *testing.T) {
 		return e.EpisodeID == qEp.EpisodeID && e.TrustState == "quarantined"
 	}) {
 		t.Fatalf("quarantined episode missing: %+v", snap.CandidateEpisodes)
+	}
+
+	readPage := func(filter core.AdminMemoriesFilter) core.AdminMemoriesSnapshot {
+		t.Helper()
+		page, err := svc.ListAdminMemories(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	for i := range 2 {
+		page := readPage(core.AdminMemoriesFilter{View: "episodes", Scope: "work", Query: "主力编辑器", Offset: i, Limit: 1})
+		if len(page.Episodes) != 1 || page.HasMore != (i == 0) || len(page.Edges)+len(page.CandidateFacts)+len(page.EditProposals) != 0 || page.Episodes[0].EpisodeID != snap.Episodes[i].EpisodeID {
+			t.Fatalf("episode page %d = %+v", i, page)
+		}
+		edges := readPage(core.AdminMemoriesFilter{View: "edges", Kind: "prefers_editor", Offset: i, Limit: 1})
+		if len(edges.Edges) != 1 || edges.HasMore != (i == 0) || edges.Edges[0].EdgeID != snap.Edges[i].EdgeID {
+			t.Fatalf("edge page %d = %+v", i, edges)
+		}
+	}
+	detail := readPage(core.AdminMemoriesFilter{View: "detail", ID: candEdge.EdgeID})
+	if len(detail.Edges) != 1 || len(detail.Episodes) != 0 || len(detail.CandidateFacts) != 1 || len(detail.CandidateFacts[0].ConflictingEdges) != 1 {
+		t.Fatalf("missing conflict evidence: %+v", detail)
+	}
+	if other := readPage(core.AdminMemoriesFilter{View: "detail", ID: ep.EpisodeID, TenantID: tenant + "-other"}); len(other.Episodes) != 0 {
+		t.Fatal("cross-tenant detail")
+	}
+	pending := readPage(core.AdminMemoriesFilter{View: "proposals", ProposalStatus: "pending", Query: "postgresql"})
+	if len(pending.EditProposals) != 1 || pending.EditProposals[0].ProposalID != prop.ProposalID {
+		t.Fatal(pending)
 	}
 
 	// 2. Approve proposal applies the edit to the target episode.

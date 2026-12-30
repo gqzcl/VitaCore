@@ -60,6 +60,10 @@ func TestMemoryDBRoutingAndErasure(t *testing.T) {
 	if err != nil || len(snap.Routing) != 7 || snap.Counts.EpisodesTotal != 3 || snap.Counts.EdgesTotal != 2 {
 		t.Fatalf("counts=%v routes=%v err=%v", snap.Counts, snap.Routing, err)
 	}
+	paged, err := svc.ListAdminMemories(ctx, core.AdminMemoriesFilter{View: "routing", Kind: "fact", Limit: 1, Offset: 1})
+	if err != nil || len(paged.Routing) != 1 || paged.Routing[0].JobID != snap.Routing[1].JobID || paged.HasMore {
+		t.Fatal(paged, err)
+	}
 	scopes := []string{"personal_life"}
 	tl, err := svc.Timeline(ctx, scopes, "", "", 30, true, nil)
 	if err != nil || len(tl.Nodes) != 6 || len(tl.Links) != 3 {

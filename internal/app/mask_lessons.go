@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/memory"
@@ -10,14 +13,41 @@ import (
 
 type maskLesson = memory.MaskLesson
 
+func parseLessonFilter(q url.Values) (memory.MaskLessonFilter, bool) {
+	filter := memory.MaskLessonFilter{Status: q.Get("status"), Mask: q.Get("mask"), Query: strings.TrimSpace(q.Get("q")), Limit: 100}
+	if filter.Status != "" && filter.Status != "approved" && filter.Status != "pending" ||
+		filter.Mask != "" && !maskID.MatchString(filter.Mask) || len(filter.Query) > 512 || strings.ContainsRune(filter.Query, 0) {
+		return filter, false
+	}
+	var err error
+	if q.Has("limit") {
+		filter.Limit, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || filter.Limit < 1 || filter.Limit > 100 {
+			return filter, false
+		}
+	}
+	if q.Has("offset") {
+		filter.Offset, err = strconv.Atoi(q.Get("offset"))
+		if err != nil || filter.Offset < 0 {
+			return filter, false
+		}
+	}
+	return filter, true
+}
+
 func (a *App) adminMaskLessons(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		items, err := memory.ListMaskLessons(r.Context(), a.Pool, a.Cfg.TenantID, false)
+		filter, ok := parseLessonFilter(r.URL.Query())
+		if !ok {
+			writeAdminError(w, 400, "请检查课业筛选条件与页码")
+			return
+		}
+		items, more, err := memory.ReadMaskLessons(r.Context(), a.Pool, a.Cfg.TenantID, filter)
 		if err != nil {
 			writeAdminError(w, 503, "候选读取失败")
 			return
 		}
-		writeAdminJSON(w, 200, map[string]any{"items": items})
+		writeAdminJSON(w, 200, map[string]any{"items": items, "has_next": more})
 		return
 	}
 	if r.Method != http.MethodPut {

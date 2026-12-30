@@ -15,7 +15,7 @@ func TestResumeWireContract(t *testing.T) {
 		Full, Tight, Hook core.RecallPacket
 		Brief             core.Continuity
 	}
-	raw, err := os.ReadFile("../../web/testdata/resume.json")
+	raw, err := os.ReadFile("../testdata/resume.json")
 	if err != nil {
 		t.Fatal(err)
 	}

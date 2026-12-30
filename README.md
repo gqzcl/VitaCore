@@ -20,7 +20,7 @@
 
 - **数据驱动的 L0 人格与情境引擎 & 跨模型 6 桶编译器**
   - 人类在 `persona-repo/` 维护 L0 身份、表达风格和自定义章节。所有客户端共用同一份人格快照。
-  - **人类专属在线治理边界**：任何 Agent、MCP 工具或后台任务对 L0 保持**零写权限**；仅人类管理员可在 Web 管理台 `#/canon` 持 `PAVO_ADMIN_API_KEY` 通过 `/admin/api/persona` 在线编辑（表单/YAML/预设模板切换）并实时热同步至 PG18 与管理台全部页面，或通过 `pavo sync` 同步。
+  - **人类专属在线治理边界**：任何 Agent、MCP 工具或后台任务对 L0 保持**零写权限**；仅人类管理员可在 Web 管理台「人格设定」持 `PAVO_ADMIN_API_KEY` 通过 `/admin/api/persona` 分章节在线编辑并实时热同步至 PG18 与管理台全部页面，或通过 `pavo sync` 同步。
   - **Split-Prefix KV Cache 友好拓扑**：按 `Tools → L0 静态壳与模型补丁 → 静态基底 Anchors` 锁定缓存前缀断点；动态召回记忆、动态 Few-shot 与 A-Anchor 仅附着在最新用户消息尾部（`<vitacore_ephemeral>`），并在下轮自动剥离。
   - 集成模型家族校准补丁、切换模型时自动摘要旧异构回复的**跨模型历史净化器**，以及防长对话漂移的周期 A-Anchor。
 
@@ -49,10 +49,10 @@
   - **统一记忆**。工作和生活共享同一租户的普通记忆与档案。保留来源和情境标签，默认跨标签检索，显式筛选先于排序。提及策略、受众权限和人工日记仍单独校验。
   - **证据来源与血缘级联遗忘**：无源证据的 Agent `record_insight` 降级 `candidate`；`memory_forget` 会话遗忘同步级联删除心智模型并脱敏清理相关 Dream 提案、Diff 与日记；Memory Defense 入库前自动剥离密钥凭证。
 
-- **内嵌个人管理台 Web UI (`/admin/`)**
-  - 编译时一键内嵌至二进制（`make build-with-web`），默认运行期凭据仅驻留浏览器内存（本机回环地址可选记住），提供独立的 [密匣](docs/VAULT.md) 和八个管理页面。桌面使用侧栏，窄屏可横滑导航，支持昼夜主题。
-  - **总览**：在星图旁快速记录，写入前需确认。点击记忆总量、事实关联可进入记忆流水，点击记忆待审可打开队列，点击召回耗时可测试检索。星图只统计当前可见内容，未取得全库计数时显示「—」。
-  - **导航**：记忆管理、时间线、知识档案、心智模型、梦境、失败记录、人格与工具。支持L0 人格/宪法可视化编辑与预设切换、全部 48 个原始 MCP 工具和 4 个精简入口的中文功能说明与描述实时覆写，以及知识档案库工作台（`Cmd/Ctrl + K` 指令面板、关联图谱与版本 Diff/回滚）。
+- **内嵌个人管理台 [Web UI](web/README.md)（`/admin/`）**
+  - 总览展示近 14 天的变化、最近记忆和情境分布。点「记忆星图」按时间翻阅，或用「原文检索」跨来源查找原话。按 `Ctrl / Cmd + K` 搜索记忆、档案、对话和功能入口。支持手机布局、深浅主题和独立的[密匣](docs/VAULT.md)。
+  - 「待我审核」汇总记忆与事实、知识档案、梦境和假面课业。打开详情可核对原文、依据与采纳后的实际变化。列表分批读取，长文以排版后的正文展示。
+  - 从「心智与人格」维护心智模型、经验与习惯、人格和假面。从「系统设置」管理称呼、提炼方式、工具说明与应用授权。
 
 ---
 
@@ -161,7 +161,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 收到用户委托后，普通 Agent 可通过 `dream_list_pending`、`dream_inspect` 和 `dream_decide` 审核本租户梦境，另可用 `mask_list_lessons` 和 `mask_review_lesson` 审核假面课业，无需管理员密钥。详见[梦境审批](docs/MCP_AGENT.md#梦境审批)。
 
 - 所有客户端用 `bootstrap_session({})` 启动。升级时请同步更新客户端和钩子，参见[统一会话与客户端更新](docs/INTEGRATION_PITFALLS.md)。自动采集不再识别对话中的停记短语。
-- **在线微调 MCP 文案**：人类管理员可在 Web `#/canon` →「MCP 工具描述」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
+- **在线微调 MCP 文案**：人类管理员可在 Web「系统设置 → 工具说明」查看每个工具的中文功能、适用场景与权限标注，并实时覆写/还原全局 `Instructions` 与工具描述（持久化于 PG18 `mcp_tool_overrides`，无需重启）。
 
 - **无状态 Streamable HTTP（MCP 2026-07-28）**：`POST http://127.0.0.1:8080/mcp`
 - **有状态兼容端点（MCP 2025-11-25）**：`http://127.0.0.1:8080/mcp/legacy`
@@ -182,7 +182,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 ### 方式二：使用 `pavo` CLI 与内嵌 Web 管理台
 
-访问 `http://127.0.0.1:8080/admin/` 打开个人管理台（或开发态在 `web/` 下 `VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev`），填写管理凭据即可在浏览器内存会话内审阅做梦 `Unified Diff`、管理双时态图谱与操作知识档案库。
+访问 `http://127.0.0.1:8080/admin/` 打开个人管理台（或开发态在 `web/` 下 `VITACORE_BACKEND_URL=http://127.0.0.1:8080 npm run dev`），登录后即可查询记忆、审阅梦境并维护知识档案。管理员密钥默认只在当前页面内存中使用，本机回环地址可主动选择记住。
 
 `pavo` 完整子命令速查：
 
@@ -247,7 +247,7 @@ VitaCore/
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 总体系统架构、L0–L3 状态模型、PG18 引擎、双轨网关与安全演化（Schema `0001–0010`） |
 | [KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | 个人与 Agent 共享分类知识档案库 (`kb`) 详细设计、18 工具契约与 CLI/Web 使用手册 |
 | [INTEGRATION_PITFALLS.md](docs/INTEGRATION_PITFALLS.md) | 跨平台接入（Hooks / Remote MCP / `export-persona`）与历史归档同步的工程避坑清单 |
-| [web/README.md](web/README.md) | 管理台前端房间布局、运行期凭据边界与本地开发/构建说明 |
+| [web/README.md](web/README.md) | 管理台操作指南、登录方式与本地开发和构建说明 |
 | [integrations/hooks/README.md](integrations/hooks/README.md) | Antigravity、Claude Code 与 Codex CLI 的 Hook 与 MCP 接入指南 |
 | [integrations/remote-capture/README.md](integrations/remote-capture/README.md) | macOS 纯 Go 远程自动采集部署说明、安装脚本与 LaunchAgent 模板 |
 | [integrations/cold-sync/README.md](integrations/cold-sync/README.md) | ChatGPT / Claude 离线归档冷同步导入与快捷指令脚本说明 |

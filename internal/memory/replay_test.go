@@ -87,7 +87,7 @@ func TestResumeContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	actual = append(actual, '\n')
-	const path = "../../web/testdata/resume.json"
+	const path = "../testdata/resume.json"
 	if os.Getenv("VITACORE_UPDATE_REPLAY") == "1" {
 		if err := os.WriteFile(path, actual, 0644); err != nil {
 			t.Fatal(err)

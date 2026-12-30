@@ -36,9 +36,10 @@ func routeJob(ctx context.Context, tx pgx.Tx, job uuid.UUID, tenant string, b Ex
 	return err
 }
 
-func listRouting(ctx context.Context, tx pgx.Tx, tenant, scope string, limit int) ([]core.RoutingDecision, error) {
+func listRouting(ctx context.Context, tx pgx.Tx, tenant, scope, kind string, limit, offset int) ([]core.RoutingDecision, error) {
 	rows, err := tx.Query(ctx, `
  SELECT j.job_id::text,j.created_at,j.payload->>'scope_domain',j.payload#>>'{routing,kind}',j.payload#>>'{routing,reason}',j.payload#>>'{routing,method}',coalesce(j.payload#>>'{routing,episode_id}',''),
+ EXISTS(SELECT 1 FROM experience_events ev WHERE ev.tenant_id=j.tenant_id AND ev.event_id=(j.payload#>>'{routing,episode_id}')::uuid),
  CASE WHEN j.payload#>>'{routing,kind}'='archive' AND NOT EXISTS (
   SELECT 1 FROM memory_tombstones x WHERE x.tenant_id=j.tenant_id AND x.scope_domain=j.payload->>'scope_domain' AND x.created_at>=j.created_at
  ) THEN coalesce((SELECT left(t.clean_content,180) FROM conversation_turns t
@@ -46,10 +47,11 @@ func listRouting(ctx context.Context, tx pgx.Tx, tenant, scope string, limit int
  AND t.erased_at IS NULL AND t.role='user' AND j.payload->'turn_ids' ? t.turn_id::text ORDER BY t.created_at,t.turn_id LIMIT 1),'') ELSE '' END
  FROM memory_jobs j WHERE j.tenant_id=$1 AND j.payload ? 'routing' AND j.status='completed'
  AND ($2='' OR j.payload->>'scope_domain'=$2)
+ AND ($5='' OR j.payload#>>'{routing,kind}'=$5)
  AND NOT EXISTS(SELECT 1 FROM forgotten_sessions f WHERE f.tenant_id=j.tenant_id AND f.session_id=j.payload->>'session_id')
  AND (NOT (j.payload->'routing' ? 'episode_id') OR EXISTS (
   SELECT 1 FROM memory_episodes ep WHERE ep.tenant_id=j.tenant_id AND ep.episode_id=(j.payload#>>'{routing,episode_id}')::uuid AND ep.lifecycle_state<>'forgotten') OR EXISTS(SELECT 1 FROM experience_events ev WHERE ev.tenant_id=j.tenant_id AND ev.event_id=(j.payload#>>'{routing,episode_id}')::uuid))
- ORDER BY j.created_at DESC,j.job_id DESC LIMIT $3`, tenant, scope, min(limit, 40))
+ ORDER BY j.created_at DESC,j.job_id DESC LIMIT $3 OFFSET $4`, tenant, scope, limit, offset, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +59,7 @@ func listRouting(ctx context.Context, tx pgx.Tx, tenant, scope string, limit int
 	var out []core.RoutingDecision
 	for rows.Next() {
 		var d core.RoutingDecision
-		if err := rows.Scan(&d.JobID, &d.CreatedAt, &d.Scope, &d.Kind, &d.Reason, &d.Method, &d.EpisodeID, &d.Preview); err != nil {
+		if err := rows.Scan(&d.JobID, &d.CreatedAt, &d.Scope, &d.Kind, &d.Reason, &d.Method, &d.EpisodeID, &d.IsEvent, &d.Preview); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

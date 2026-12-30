@@ -559,6 +559,8 @@ type kbListProposalsInput struct {
 	TenantID string `json:"tenant_id,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
+	Query    string `json:"query,omitempty"`
+	BeforeID string `json:"before_id,omitempty" jsonschema:"For the next page use next_before_id from the previous response with the same query and status."`
 }
 
 func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in kbListProposalsInput) (*mcp.CallToolResult, core.KBListProposalsResult, error) {
@@ -567,6 +569,8 @@ func (s *Server) kbListProposals(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	res, err := s.deps.KnowledgeBase.ListProposals(ctx, core.KBListProposalsRequest{
 		TenantID: s.tenant(ctx, in.TenantID),
+		Query:    in.Query,
+		BeforeID: in.BeforeID,
 		Status:   in.Status,
 		Limit:    in.Limit,
 	})

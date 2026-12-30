@@ -93,7 +93,21 @@ func TestMemoryDBTrialLifecycle(t *testing.T) {
 	obs := TrialInput{ID: id, Operation: "observe", Revision: 1, Result: "helpful", Evidence: feedback("仅供明确询问的结果", "explicit_ask_only")}
 	run(obs, false)
 	obs.Evidence = feedback("复核条件发现环境已经改变，有帮助。", "proactive_ok")
+	evidence := func() []core.MemoryEpisodeRecord {
+		t.Helper()
+		res, err := s.ListAdminMemories(ctx, core.AdminMemoriesFilter{View: "episodes", TrialID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Episodes
+	}
+	if got := evidence(); len(got) != 1 || got[0].EpisodeID != obs.Evidence {
+		t.Fatal("expected only the proactive outcome", got)
+	}
 	r := run(obs, true)
+	if len(evidence()) != 0 {
+		t.Fatal("already submitted outcome was selectable again")
+	}
 	if r.Helpful != 1 || len(r.Evidence) != 1 {
 		t.Fatal(r)
 	}

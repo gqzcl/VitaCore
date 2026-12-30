@@ -1,0 +1,107 @@
+.archive-filter,
+.archive-summary,
+.archive-details {
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+.archive-filter .grow {
+  width: auto;
+}
+.archive-summary {
+  border-left: 3px solid var(--accent);
+  line-height: 1.8;
+}
+.archive-contents {
+  overflow-wrap: anywhere;
+}
+.archive-contents h2 {
+  font-size: 1.38rem;
+  line-height: 1.5;
+}
+.archive-attributes {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.archive-attributes > div {
+  display: grid;
+  grid-template-columns: minmax(84px, 24%) 1fr;
+  gap: 14px;
+}
+.archive-attributes dt {
+  color: var(--muted);
+}
+.archive-attributes dd {
+  min-width: 0;
+  margin: 0;
+}
+.archive-entry {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.archive-details summary {
+  cursor: pointer;
+}
+.archive-details[open] summary {
+  margin-bottom: 16px;
+}
+.archive-sky {
+  position: relative;
+  height: clamp(300px, 32vw, 390px);
+  background:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    var(--soft);
+  border-radius: 16px;
+}
+.archive-sky svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.archive-sky line {
+  stroke: var(--accent);
+  stroke-width: 0.22;
+  opacity: 0.72;
+}
+.archive-sky button {
+  display: grid;
+  gap: 4px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  width: min(29%, 180px);
+  padding: 10px 5px;
+  border-radius: 14px;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.archive-sky button:hover {
+  border-color: var(--accent);
+}
+.archive-sky .archive-sun {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.archive-sky button span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}
+.archive-sky button small {
+  color: var(--muted);
+}
+@media (max-width: 580px) {
+  .archive-sky button {
+    font-size: 12px;
+  }
+}

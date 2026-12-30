@@ -32,24 +32,48 @@ var (
 )
 
 func ListMaskLessons(ctx context.Context, pool *pgxpool.Pool, tenant string, pendingOnly bool) ([]MaskLesson, error) {
+	filter := MaskLessonFilter{Limit: 100}
+	if pendingOnly {
+		filter.Status = "pending"
+	}
+	items, _, err := ReadMaskLessons(ctx, pool, tenant, filter)
+	return items, err
+}
+
+type MaskLessonFilter struct {
+	Status, Mask, Query string
+	Limit, Offset       int
+}
+
+// ReadMaskLessons filters before paging. Neither view includes withdrawn lessons
+// or evidence that is no longer available to the current tenant.
+func ReadMaskLessons(ctx context.Context, pool *pgxpool.Pool, tenant string, filter MaskLessonFilter) ([]MaskLesson, bool, error) {
+	if filter.Limit < 1 || filter.Limit > 100 || filter.Offset < 0 {
+		return nil, false, errors.New("invalid mask lesson page")
+	}
 	if pool == nil {
-		return nil, errors.New("mask lessons unavailable")
+		return nil, false, errors.New("mask lessons unavailable")
 	}
 	rows, err := pool.Query(ctx, `SELECT l.id::text,s.mask_id,n.kind,n.summary,l.status,l.lesson`+MaskLessonSource+
-		" AND (l.status='pending' OR (NOT $2::boolean AND l.status='approved')) ORDER BY (l.status='pending') DESC,l.id DESC LIMIT 100", tenant, pendingOnly)
+		` AND l.status IN ('pending','approved')
+		  AND ($2::text='' OR l.status=$2)
+		  AND ($3::text='' OR s.mask_id=$3)
+		  AND ($4::text='' OR strpos(lower(n.summary),lower($4))>0 OR strpos(lower(l.lesson),lower($4))>0)
+		  ORDER BY (l.status='pending') DESC,l.id DESC LIMIT $5 OFFSET $6`,
+		tenant, filter.Status, filter.Mask, filter.Query, filter.Limit+1, filter.Offset)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	items := []MaskLesson{}
 	for rows.Next() {
 		var item MaskLesson
 		if err := rows.Scan(&item.ID, &item.MaskID, &item.Kind, &item.Summary, &item.Status, &item.Lesson); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	return items[:min(len(items), filter.Limit)], len(items) > filter.Limit, rows.Err()
 }
 
 func (input MaskLesson) ValidateReview() error {

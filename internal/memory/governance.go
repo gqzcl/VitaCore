@@ -267,23 +267,31 @@ func listCandidateFacts(ctx context.Context, q *sqlcgen.Queries, tenant string, 
 			Confidence: row.Confidence, ConflictFlag: row.ConflictFlag, StanceDelta: row.StanceDelta.String,
 		}
 		attachQuotes(&detail, row.SourceTurnIds, quotes)
-		candidate := core.CandidateFact{GraphEdgeDetail: detail}
-		if row.IsExclusive {
-			overlaps, err := exclusiveOverlaps(ctx, q, tenant, row.ScopeDomain, row.SrcEntityID, row.Predicate, row.ValidFrom, row.ValidTo)
-			if err != nil {
-				return nil, err
-			}
-			for _, overlap := range overlaps {
-				conflict, err := conflictDetail(ctx, q, tenant, row.SrcName, overlap.EdgeID)
-				if err != nil {
-					return nil, err
-				}
-				candidate.ConflictingEdges = append(candidate.ConflictingEdges, conflict)
-			}
+		candidate, err := candidateDetails(ctx, q, tenant, detail, row.SrcEntityID, row.ValidFrom, row.ValidTo)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, candidate)
 	}
 	return out, nil
+}
+
+func candidateDetails(ctx context.Context, q *sqlcgen.Queries, tenant string, detail core.GraphEdgeDetail, src uuid.UUID, from, to pgtype.Timestamptz) (core.CandidateFact, error) {
+	candidate := core.CandidateFact{GraphEdgeDetail: detail}
+	if detail.IsExclusive {
+		overlaps, err := exclusiveOverlaps(ctx, q, tenant, detail.ScopeDomain, src, detail.Predicate, from, to)
+		if err != nil {
+			return candidate, err
+		}
+		for _, overlap := range overlaps {
+			conflict, err := conflictDetail(ctx, q, tenant, detail.SrcName, overlap.EdgeID)
+			if err != nil {
+				return candidate, err
+			}
+			candidate.ConflictingEdges = append(candidate.ConflictingEdges, conflict)
+		}
+	}
+	return candidate, nil
 }
 
 func conflictDetail(ctx context.Context, q *sqlcgen.Queries, tenant, srcName string, id uuid.UUID) (core.GraphEdgeDetail, error) {

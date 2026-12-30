@@ -39,6 +39,20 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 	if limit > 200 {
 		limit = 200
 	}
+	// Paged views fetch one more record to discover a next page without a
+	// second full text scan. Detail reads never include unrelated records.
+	pageSize := limit
+	snapshot := filter.View == ""
+	if snapshot {
+		filter.Kind, filter.ID, filter.ProposalStatus, filter.Offset = "", "", "", 0
+	} else if filter.View == "detail" {
+		if _, err := uuid.Parse(filter.ID); err != nil {
+			return out, err
+		}
+		limit = 1
+	} else {
+		limit++
+	}
 	scopeFilter := strings.ToLower(strings.TrimSpace(filter.Scope))
 	trustFilter := strings.ToLower(strings.TrimSpace(filter.TrustState))
 	queryFilter := strings.TrimSpace(filter.Query)
@@ -73,40 +87,56 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 		return core.AdminMemoriesSnapshot{}, err
 	}
 
-	if limit > 1 && queryFilter == "" && trustFilter == "" {
-		out.Routing, err = listRouting(ctx, tx, tenant, scopeFilter, limit)
+	if filter.View == "routing" || (snapshot && limit > 1 && queryFilter == "" && trustFilter == "") {
+		routeLimit := limit
+		if snapshot {
+			routeLimit = min(limit, 40)
+		}
+		out.Routing, err = listRouting(ctx, tx, tenant, scopeFilter, filter.Kind, routeLimit, filter.Offset)
 		if err != nil {
 			return out, err
 		}
 	}
-	// 1. Recent episodes (filtered)
-	epRows, err := tx.Query(ctx, `SELECT episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
+	if snapshot || filter.View == "episodes" || filter.View == "detail" {
+		epRows, err := tx.Query(ctx, `SELECT episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
 			occurred_at, source_trust_tier::text, trust_state::text, lifecycle_state::text,
 			disclosure_channel::text, mention_policy::text, importance_score, arousal_score,
-			recall_count, contradiction_cnt, is_pinned, created_at
+			recall_count, contradiction_cnt, is_pinned, created_at, last_accessed_at
 		FROM memory_episodes
 		WHERE tenant_id = $1
 			AND lifecycle_state <> 'forgotten'
-            AND ($7='' OR disclosure_channel::text=$7)
+			AND ($11='' OR EXISTS (
+				SELECT FROM practice_trials t
+				WHERE t.trial_id = NULLIF($11,'')::uuid AND t.tenant_id = memory_episodes.tenant_id
+					AND t.scope_domain = memory_episodes.scope_domain AND t.status='trying' AND t.ends_at > now()
+					AND memory_episodes.occurred_at BETWEEN t.started_at AND now() AND memory_episodes.created_at >= t.started_at
+					AND lifecycle_state='active' AND trust_state IN ('verified','corroborated')
+					AND disclosure_channel='explicit' AND mention_policy='proactive_ok' AND thematic_scope IN ('memory','lesson')
+					AND NOT EXISTS (SELECT FROM practice_feedback f WHERE f.trial_id=t.trial_id AND f.episode_id=memory_episodes.episode_id)
+			))
+			AND ($7='' OR disclosure_channel::text=$7)
+			AND ($8='' OR episode_id = NULLIF($8,'')::uuid)
+			AND ($9='' OR thematic_scope=$9 OR ($9='pinned' AND is_pinned))
 			AND ($2 = '' OR scope_domain = $2)
 			AND ($3 = '' OR trust_state::text = $3)
 			AND ($4 = '' OR strpos(lower(summary_text), lower($4)) > 0 OR strpos(lower(summary_text),lower($6))>0 OR strpos(lower(thematic_scope), lower($4)) > 0)
 		ORDER BY created_at DESC, episode_id DESC
-		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, []string{scopeFilter}), filter.Channel)
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
-	out.Episodes, err = scanEpisodeRecords(epRows)
-	epRows.Close()
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
+		LIMIT $5 OFFSET $10`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, []string{scopeFilter}), filter.Channel, filter.ID, filter.Kind, filter.Offset, filter.TrialID)
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
+		out.Episodes, err = scanEpisodeRecords(epRows)
+		epRows.Close()
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
 
-	// 2. Recent active edges (filtered)
-	edgeRows, err := tx.Query(ctx, `SELECT g.edge_id, g.scope_domain, g.src_entity_id, src.canonical_name,
+	}
+	if snapshot || filter.View == "edges" || filter.View == "detail" {
+		edgeRows, err := tx.Query(ctx, `SELECT g.edge_id, g.scope_domain, g.src_entity_id, src.canonical_name,
 			g.predicate, g.dst_entity_id, COALESCE(dst.canonical_name, ''), COALESCE(g.literal_value, ''),
 			g.fact_sentence, g.is_exclusive, lower(g.valid_period), upper(g.valid_period), upper_inf(g.valid_period),
-			lower(g.system_period), g.source_session_id, g.source_turn_ids, g.source_trust_tier::text,
+			lower(g.system_period), g.superseded_by_edge_id IS NOT NULL, g.source_session_id, g.source_turn_ids, g.source_trust_tier::text,
 			g.trust_state::text, g.confidence, g.conflict_flag, COALESCE(g.stance_delta, ''),g.disclosure_channel::text,g.mention_policy::text
 		FROM kg_edges g
 		JOIN kg_entities src ON src.entity_id = g.src_entity_id AND src.tenant_id = g.tenant_id
@@ -114,62 +144,80 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 		WHERE g.tenant_id = $1
 			AND upper_inf(g.system_period)
 			AND g.trust_state <> 'rejected'
+			AND ($7='' OR g.edge_id=NULLIF($7,'')::uuid)
+			AND ($8='' OR g.predicate=$8)
 			AND ($6='' OR g.disclosure_channel::text=$6) AND ($2 = '' OR g.scope_domain = $2)
 			AND ($3 = '' OR g.trust_state::text = $3)
 			AND ($4 = '' OR strpos(lower(g.fact_sentence), lower($4)) > 0
 				OR strpos(lower(src.canonical_name), lower($4)) > 0
 				OR strpos(lower(COALESCE(dst.canonical_name, g.literal_value, '')), lower($4)) > 0)
 		ORDER BY g.created_at DESC, g.edge_id DESC
-		LIMIT $5`, tenant, scopeFilter, trustFilter, queryFilter, limit, filter.Channel)
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
-	var turnIDs []uuid.UUID
-	var turnLists [][]uuid.UUID
-	for edgeRows.Next() {
-		var detail core.GraphEdgeDetail
-		var eID, srcID uuid.UUID
-		var dstID pgtype.UUID
-		var vFrom, vTo, sFrom pgtype.Timestamptz
-		var srcTurns []uuid.UUID
-		if err := edgeRows.Scan(
-			&eID, &detail.ScopeDomain, &srcID, &detail.SrcName,
-			&detail.Predicate, &dstID, &detail.DstName, &detail.LiteralValue,
-			&detail.FactSentence, &detail.IsExclusive, &vFrom, &vTo, &detail.ValidUpperInf,
-			&sFrom, &detail.SourceSessionID, &srcTurns, &detail.SourceTrustTier,
-			&detail.TrustState, &detail.Confidence, &detail.ConflictFlag, &detail.StanceDelta, &detail.DisclosureChannel, &detail.MentionPolicy,
-		); err != nil {
+		LIMIT $5 OFFSET $9`, tenant, scopeFilter, trustFilter, queryFilter, limit, filter.Channel, filter.ID, filter.Kind, filter.Offset)
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
+		var turnIDs []uuid.UUID
+		var turnLists [][]uuid.UUID
+		for edgeRows.Next() {
+			var detail core.GraphEdgeDetail
+			var eID, srcID uuid.UUID
+			var dstID pgtype.UUID
+			var vFrom, vTo, sFrom pgtype.Timestamptz
+			var srcTurns []uuid.UUID
+			if err := edgeRows.Scan(
+				&eID, &detail.ScopeDomain, &srcID, &detail.SrcName,
+				&detail.Predicate, &dstID, &detail.DstName, &detail.LiteralValue,
+				&detail.FactSentence, &detail.IsExclusive, &vFrom, &vTo, &detail.ValidUpperInf,
+				&sFrom, &detail.Superseded, &detail.SourceSessionID, &srcTurns, &detail.SourceTrustTier,
+				&detail.TrustState, &detail.Confidence, &detail.ConflictFlag, &detail.StanceDelta, &detail.DisclosureChannel, &detail.MentionPolicy,
+			); err != nil {
+				edgeRows.Close()
+				return core.AdminMemoriesSnapshot{}, err
+			}
+			detail.EdgeID = eID.String()
+			detail.SrcEntityID = srcID.String()
+			detail.DstEntityID = nullableUUID(dstID)
+			detail.ValidFrom = vFrom.Time
+			detail.ValidTo = timePointer(vTo)
+			detail.SystemFrom = sFrom.Time
+			out.Edges = append(out.Edges, detail)
+			turnLists = append(turnLists, srcTurns)
+			turnIDs = append(turnIDs, srcTurns...)
+		}
+		if err := edgeRows.Err(); err != nil {
 			edgeRows.Close()
 			return core.AdminMemoriesSnapshot{}, err
 		}
-		detail.EdgeID = eID.String()
-		detail.SrcEntityID = srcID.String()
-		detail.DstEntityID = nullableUUID(dstID)
-		detail.ValidFrom = vFrom.Time
-		detail.ValidTo = timePointer(vTo)
-		detail.SystemFrom = sFrom.Time
-		out.Edges = append(out.Edges, detail)
-		turnLists = append(turnLists, srcTurns)
-		turnIDs = append(turnIDs, srcTurns...)
-	}
-	if err := edgeRows.Err(); err != nil {
 		edgeRows.Close()
-		return core.AdminMemoriesSnapshot{}, err
-	}
-	edgeRows.Close()
-	quotes, err := sourceTurns(ctx, q, tenant, turnIDs)
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
-	for i := range out.Edges {
-		attachQuotes(&out.Edges[i], turnLists[i], quotes)
-	}
+		quotes, err := sourceTurns(ctx, q, tenant, turnIDs)
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
+		for i := range out.Edges {
+			attachQuotes(&out.Edges[i], turnLists[i], quotes)
+		}
 
-	// 3. Pending candidate / quarantined episodes
-	candEpRows, err := tx.Query(ctx, `SELECT episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
+		if filter.View == "detail" && len(out.Edges) == 1 {
+			edge := out.Edges[0]
+			if edge.TrustState == "candidate" || edge.TrustState == "quarantined" {
+				from := pgtype.Timestamptz{Time: edge.ValidFrom, Valid: true}
+				var to pgtype.Timestamptz
+				if edge.ValidTo != nil {
+					to = pgtype.Timestamptz{Time: *edge.ValidTo, Valid: true}
+				}
+				candidate, err := candidateDetails(ctx, q, tenant, edge, uuid.MustParse(edge.SrcEntityID), from, to)
+				if err != nil {
+					return out, err
+				}
+				out.CandidateFacts = append(out.CandidateFacts, candidate)
+			}
+		}
+	}
+	if snapshot {
+		candEpRows, err := tx.Query(ctx, `SELECT episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
 			occurred_at, source_trust_tier::text, trust_state::text, lifecycle_state::text,
 			disclosure_channel::text, mention_policy::text, importance_score, arousal_score,
-			recall_count, contradiction_cnt, is_pinned, created_at
+			recall_count, contradiction_cnt, is_pinned, created_at, last_accessed_at
 		FROM memory_episodes
 		WHERE tenant_id = $1
 			AND lifecycle_state <> 'forgotten'
@@ -177,58 +225,78 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			AND ($3 = '' OR scope_domain = $3)
 		ORDER BY created_at DESC, episode_id DESC
 		LIMIT $4`, tenant, filter.IncludeQuarantined, scopeFilter, limit)
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
-	out.CandidateEpisodes, err = scanEpisodeRecords(candEpRows)
-	candEpRows.Close()
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
+		out.CandidateEpisodes, err = scanEpisodeRecords(candEpRows)
+		candEpRows.Close()
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
 
-	// 4. Edit proposals (pending first)
-	propRows, err := tx.Query(ctx, `SELECT proposal_id, scope_domain, target_table, target_id,
+		scopes := []string{scopeFilter}
+		if scopeFilter == "" {
+			if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT scope_domain FROM kg_edges WHERE tenant_id=$1 AND upper_inf(system_period) AND trust_state IN ('candidate','quarantined'))`, tenant).Scan(&scopes); err != nil {
+				return core.AdminMemoriesSnapshot{}, err
+			}
+		}
+		out.CandidateFacts, err = listCandidateFacts(ctx, q, tenant, scopes, filter.IncludeQuarantined, int32(limit))
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
+	}
+	if snapshot || filter.View == "proposals" {
+		proposalQuery := queryFilter
+		if snapshot {
+			proposalQuery = ""
+		}
+		propRows, err := tx.Query(ctx, `SELECT proposal_id, scope_domain, target_table, target_id,
 			proposed_change, reason, source_trust_tier::text, status, created_at, decided_at
 		FROM memory_edit_proposals
 		WHERE tenant_id = $1
 			AND ($2 = '' OR scope_domain = $2)
+			AND ($4='' OR status=$4)
+			AND ($5='' OR strpos(lower(reason),lower($5))>0 OR strpos(lower(proposed_change::text),lower($5))>0)
 		ORDER BY (status = 'pending') DESC, created_at DESC, proposal_id DESC
-		LIMIT $3`, tenant, scopeFilter, limit)
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
-	}
-	for propRows.Next() {
-		var rec core.MemoryEditProposalRecord
-		var pID uuid.UUID
-		var targetID pgtype.UUID
-		var decidedAt pgtype.Timestamptz
-		if err := propRows.Scan(
-			&pID, &rec.ScopeDomain, &rec.TargetTable, &targetID,
-			&rec.ProposedChange, &rec.Reason, &rec.SourceTrustTier, &rec.Status,
-			&rec.CreatedAt, &decidedAt,
-		); err != nil {
+		LIMIT $3 OFFSET $6`, tenant, scopeFilter, limit, filter.ProposalStatus, proposalQuery, filter.Offset)
+		if err != nil {
+			return core.AdminMemoriesSnapshot{}, err
+		}
+		for propRows.Next() {
+			var rec core.MemoryEditProposalRecord
+			var pID uuid.UUID
+			var targetID pgtype.UUID
+			var decidedAt pgtype.Timestamptz
+			if err := propRows.Scan(
+				&pID, &rec.ScopeDomain, &rec.TargetTable, &targetID,
+				&rec.ProposedChange, &rec.Reason, &rec.SourceTrustTier, &rec.Status,
+				&rec.CreatedAt, &decidedAt,
+			); err != nil {
+				propRows.Close()
+				return core.AdminMemoriesSnapshot{}, err
+			}
+			rec.ProposalID = pID.String()
+			rec.TargetID = nullableUUID(targetID)
+			rec.DecidedAt = timePointer(decidedAt)
+			out.EditProposals = append(out.EditProposals, rec)
+		}
+		if err := propRows.Err(); err != nil {
 			propRows.Close()
 			return core.AdminMemoriesSnapshot{}, err
 		}
-		rec.ProposalID = pID.String()
-		rec.TargetID = nullableUUID(targetID)
-		rec.DecidedAt = timePointer(decidedAt)
-		out.EditProposals = append(out.EditProposals, rec)
-	}
-	if err := propRows.Err(); err != nil {
 		propRows.Close()
-		return core.AdminMemoriesSnapshot{}, err
 	}
-	propRows.Close()
-	scopes := []string{scopeFilter}
-	if scopeFilter == "" {
-		if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT scope_domain FROM kg_edges WHERE tenant_id=$1 AND upper_inf(system_period) AND trust_state IN ('candidate','quarantined'))`, tenant).Scan(&scopes); err != nil {
-			return core.AdminMemoriesSnapshot{}, err
+	if !snapshot {
+		switch {
+		case len(out.Episodes) > pageSize:
+			out.HasMore, out.Episodes = true, out.Episodes[:pageSize]
+		case len(out.Edges) > pageSize:
+			out.HasMore, out.Edges = true, out.Edges[:pageSize]
+		case len(out.EditProposals) > pageSize:
+			out.HasMore, out.EditProposals = true, out.EditProposals[:pageSize]
+		case len(out.Routing) > pageSize:
+			out.HasMore, out.Routing = true, out.Routing[:pageSize]
 		}
-	}
-	out.CandidateFacts, err = listCandidateFacts(ctx, q, tenant, scopes, filter.IncludeQuarantined, int32(limit))
-	if err != nil {
-		return core.AdminMemoriesSnapshot{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return core.AdminMemoriesSnapshot{}, err
@@ -243,6 +311,9 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 	}
 	for i := range out.CandidateFacts {
 		names.edge(&out.CandidateFacts[i].GraphEdgeDetail)
+		for j := range out.CandidateFacts[i].ConflictingEdges {
+			names.edge(&out.CandidateFacts[i].ConflictingEdges[j])
+		}
 	}
 	return out, nil
 }
@@ -256,7 +327,7 @@ func scanEpisodeRecords(rows pgx.Rows) ([]core.MemoryEpisodeRecord, error) {
 			&id, &rec.ScopeDomain, &rec.ThematicScope, &rec.SummaryText, &rec.SourceSessionID,
 			&rec.OccurredAt, &rec.SourceTrustTier, &rec.TrustState, &rec.LifecycleState,
 			&rec.DisclosureChannel, &rec.MentionPolicy, &rec.ImportanceScore, &rec.ArousalScore,
-			&rec.RecallCount, &rec.ContradictionCnt, &rec.IsPinned, &rec.CreatedAt,
+			&rec.RecallCount, &rec.ContradictionCnt, &rec.IsPinned, &rec.CreatedAt, &rec.LastAccessedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -408,7 +479,7 @@ func (s *Service) AdminUpdateEpisode(ctx context.Context, req core.AdminEpisodeU
 				RETURNING episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
 					occurred_at, source_trust_tier::text, trust_state::text, lifecycle_state::text,
 					disclosure_channel::text, mention_policy::text, importance_score, arousal_score,
-					recall_count, contradiction_cnt, is_pinned, created_at`,
+					recall_count, contradiction_cnt, is_pinned, created_at, last_accessed_at`,
 				tenant, id, summary, scope, channel, imp, aro, pinned, model, embeddingDim, vector, version)
 		} else {
 			row = tx.QueryRow(ctx, `UPDATE memory_episodes
@@ -425,14 +496,14 @@ func (s *Service) AdminUpdateEpisode(ctx context.Context, req core.AdminEpisodeU
 				RETURNING episode_id, scope_domain, thematic_scope, summary_text, source_session_id,
 					occurred_at, source_trust_tier::text, trust_state::text, lifecycle_state::text,
 					disclosure_channel::text, mention_policy::text, importance_score, arousal_score,
-					recall_count, contradiction_cnt, is_pinned, created_at`,
+					recall_count, contradiction_cnt, is_pinned, created_at, last_accessed_at`,
 				tenant, id, summary, scope, channel, imp, aro, pinned, version)
 		}
 		if err := row.Scan(
 			&outID, &rec.ScopeDomain, &rec.ThematicScope, &rec.SummaryText, &rec.SourceSessionID,
 			&rec.OccurredAt, &rec.SourceTrustTier, &rec.TrustState, &rec.LifecycleState,
 			&rec.DisclosureChannel, &rec.MentionPolicy, &rec.ImportanceScore, &rec.ArousalScore,
-			&rec.RecallCount, &rec.ContradictionCnt, &rec.IsPinned, &rec.CreatedAt,
+			&rec.RecallCount, &rec.ContradictionCnt, &rec.IsPinned, &rec.CreatedAt, &rec.LastAccessedAt,
 		); err != nil {
 			return err
 		}

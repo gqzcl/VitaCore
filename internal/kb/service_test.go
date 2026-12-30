@@ -214,6 +214,30 @@ func TestKBRollbackStagedReceiptAndProposalScope(t *testing.T) {
 	}
 }
 
+func TestKBProposalPagesIncludeOnlyVisibleChanges(t *testing.T) {
+	first := testProposal("create", "", "NOTE-01", "notes", `{"title":"第一份"}`, "pending")
+	hidden := testProposal("create", "", "NOTE-02", "notes", `{"scope_domain":"diary"}`, "pending")
+	hidden[0] = uuid.MustParse(testPeerID)
+	second := testProposal("create", "", "NOTE-03", "notes", `{"title":"第二份"}`, "pending")
+	second[0] = uuid.MustParse(testRecordID)
+	s := newScriptedKB(t, testCommand(testSnapshot), testSelect("ListKBWriteProposals", first, hidden), testSelect("ListKBWriteProposals", second), testCommand("commit"),
+		testCommand(testSnapshot), testSelect("ListKBWriteProposals", hidden, second), testSelect("ListKBWriteProposals"), testCommand("commit"))
+	req := core.KBListProposalsRequest{Status: "pending", Limit: 1, BeforeID: "invalid"}
+	if _, err := s.ListProposals(t.Context(), req); err == nil {
+		t.Fatal("accepted malformed cursor")
+	}
+	req.BeforeID = ""
+	got, err := s.ListProposals(t.Context(), req)
+	if err != nil || len(got.Proposals) != 1 || got.Proposals[0].ProposalID != testProposalID || got.NextBeforeID != testProposalID {
+		t.Fatalf("first page = %+v, %v", got, err)
+	}
+	req.BeforeID = got.NextBeforeID
+	got, err = s.ListProposals(t.Context(), req)
+	if err != nil || len(got.Proposals) != 1 || got.Proposals[0].ProposalID != testRecordID || got.NextBeforeID != "" {
+		t.Fatalf("last page = %+v, %v", got, err)
+	}
+}
+
 func TestKBListProposalsExcludesCurrentAndProposedScopes(t *testing.T) {
 	private := testRecord(testRecordID, "TECH-01", "tech", "diary")
 	public := testRecord(testPeerID, "TECH-02", "tech", "knowledge")

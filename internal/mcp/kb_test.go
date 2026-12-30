@@ -452,8 +452,8 @@ func checkKBTools(t *testing.T, ctx context.Context, session *mcp.ClientSession,
 		t.Errorf("kb_restore_record returned %+v", restored)
 	}
 
-	proposals := callTool[core.KBListProposalsResult](t, ctx, session, "kb_list_proposals", map[string]any{"status": "pending", "limit": 12})
-	checkForwarded(t, kb.proposals, core.KBListProposalsRequest{TenantID: tenant, Status: "pending", Limit: 12})
+	proposals := callTool[core.KBListProposalsResult](t, ctx, session, "kb_list_proposals", map[string]any{"status": "pending", "limit": 12, "query": "刊物", "before_id": "00000000-0000-4000-8000-000000000001"})
+	checkForwarded(t, kb.proposals, core.KBListProposalsRequest{TenantID: tenant, Status: "pending", Limit: 12, Query: "刊物", BeforeID: "00000000-0000-4000-8000-000000000001"})
 	if len(proposals.Proposals) != 1 || string(proposals.Proposals[0].ProposedPayload) != `{"entry_text":"Test note"}` {
 		t.Errorf("kb_list_proposals returned %+v", proposals)
 	}

@@ -1,0 +1,198 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/memory"
+	"github.com/vitacore/vitacore/internal/store/sqlcgen"
+)
+
+// Keep the session index, its counts and its reader on the same disclosure
+// boundary as /sessions in the virtual filesystem. Never select raw payloads.
+const visibleTurns = `t.tenant_id=@tenant AND t.scope_domain=ANY(@scopes::text[])
+ AND t.erased_at IS NULL AND t.session_kind='interactive' AND t.role IN ('user','assistant')
+ AND t.source_trust_tier NOT IN ('external_tool_untrusted','system_runtime')
+ AND NOT EXISTS (SELECT FROM forgotten_sessions f WHERE f.tenant_id=t.tenant_id AND f.session_id=t.session_id)`
+
+const overviewSQL = `WITH recorded(kind,stamp,scope) AS (
+ SELECT 'memories',created_at,scope_domain FROM memory_episodes
+ WHERE tenant_id=@tenant AND lifecycle_state<>'forgotten'
+ UNION ALL SELECT 'archives',created_at,NULL FROM kb_records WHERE tenant_id=@tenant AND deleted_at IS NULL
+ UNION ALL SELECT 'dreams',started_at,NULL FROM dream_runs WHERE tenant_id=@tenant
+ UNION ALL SELECT 'sessions',min(t.created_at),NULL FROM conversation_turns t WHERE ` + visibleTurns + ` GROUP BY t.session_id
+), daily AS (
+ SELECT kind,greatest(-1,13-((now() AT TIME ZONE 'UTC' + @minutes::int * interval '1 minute')::date -
+ (stamp AT TIME ZONE 'UTC' + @minutes::int * interval '1 minute')::date)) AS slot,count(*) AS n FROM recorded GROUP BY 1,2
+)
+SELECT kind, sum(n)::bigint AS total,jsonb_object_agg(slot,n) FILTER(WHERE slot BETWEEN 0 AND 13) AS days,
+ CASE WHEN kind='memories' THEN (SELECT jsonb_object_agg(scope,n) FROM
+ (SELECT scope,count(*) n FROM recorded WHERE kind='memories' GROUP BY scope) parts) END AS distribution
+ FROM daily GROUP BY kind`
+
+const sessionSQL = `WITH matched AS (
+ SELECT t.session_id, max(t.created_at) AS latest,count(*) AS turns FROM conversation_turns t
+ WHERE ` + visibleTurns + ` AND (@scope='' OR t.scope_domain=@scope)
+ GROUP BY t.session_id HAVING @q='' OR bool_or(strpos(lower(t.clean_content),lower(@q))>0 OR strpos(lower(t.clean_content),lower(@canonical))>0)
+ ORDER BY latest DESC,t.session_id LIMIT @size OFFSET @skip
+) SELECT m.session_id,m.latest,m.turns,s.title,s.scope_domain,s.channel FROM matched m
+ CROSS JOIN LATERAL (SELECT left(t.clean_content,220) AS title,t.scope_domain,t.channel FROM conversation_turns t
+ WHERE ` + visibleTurns + ` AND t.session_id=m.session_id AND (@scope='' OR t.scope_domain=@scope)
+ ORDER BY t.role='user' DESC,t.created_at,t.turn_id LIMIT 1) s ORDER BY m.latest DESC,m.session_id`
+
+const turnSQL = `SELECT t.role,t.channel,t.clean_content AS body,t.created_at,t.scope_domain
+ FROM conversation_turns t WHERE ` + visibleTurns + ` AND t.session_id=@id
+ AND (@q='' OR strpos(lower(t.clean_content),lower(@q))>0 OR strpos(lower(t.clean_content),lower(@canonical))>0)
+ ORDER BY t.created_at DESC,t.turn_id DESC LIMIT @size OFFSET @skip`
+
+const dreamSQL = `SELECT r.dream_run_id::text AS id,r.status,r.started_at,r.decided_at,r.watermark_from,r.watermark_to,
+ (SELECT count(*) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id) AS proposals,
+ (SELECT left(p.after_state->>'title',140) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND p.after_state ? 'title' ORDER BY p.proposal_id LIMIT 1) AS title
+ FROM dream_runs r WHERE r.tenant_id=@tenant AND (@filter='' OR r.status=@filter)
+ AND (@q='' OR strpos(lower(r.narrative_diary),lower(@q))>0 OR EXISTS (
+ SELECT FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND
+ strpos(lower(concat_ws(' ',p.after_state->>'title',p.after_state->>'markdown_content',p.after_state->>'guidance_body',p.before_state->>'summary_text',p.evidence_quotes::text)),lower(@q))>0))
+ ORDER BY r.started_at DESC,r.dream_run_id DESC LIMIT @size OFFSET @skip`
+
+// Provide readable context for relations; identifiers and internal snapshots
+// from dream_inspect are deliberately not used as display text.
+const subjectsSQL = `SELECT p.proposal_id::text AS id,x.canonical_name AS first,y.canonical_name AS second,
+ e.summary_text AS retained,coalesce(x.scope_domain,e.scope_domain) AS scope_domain
+ FROM dream_runs r JOIN dream_proposals p USING(dream_run_id)
+ LEFT JOIN kg_entities x ON x.tenant_id=r.tenant_id AND x.entity_id=nullif(p.after_state->>'entity_id_1','')::uuid
+ LEFT JOIN kg_entities y ON y.tenant_id=r.tenant_id AND y.entity_id=nullif(p.after_state->>'entity_id_2','')::uuid
+ LEFT JOIN memory_episodes e ON e.tenant_id=r.tenant_id AND e.episode_id=nullif(p.after_state->>'canonical_episode_id','')::uuid AND e.lifecycle_state<>'forgotten'
+ WHERE r.tenant_id=@tenant AND r.dream_run_id=@id::uuid AND p.action_type IN ('update_cooccurrence','dedup_episode')`
+
+const experienceSQL = `SELECT rule_kind,title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative,
+ scope_domain,created_at,trust_state::text,recurrence_sessions
+ FROM experience_rules WHERE tenant_id=@tenant AND superseded_by_id IS NULL AND (@scope='' OR scope_domain=@scope)
+ AND (@filter='' OR rule_kind=@filter) AND (@q='' OR strpos(lower(concat_ws(' ',title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative)),lower(@q))>0)
+ ORDER BY created_at DESC,rule_id DESC LIMIT @size OFFSET @skip`
+
+const jobSQL = `SELECT job_type,status::text,created_at,completed_at,run_after,attempt_count
+ FROM memory_jobs WHERE tenant_id=@tenant AND (@filter='' OR status::text=@filter)
+ ORDER BY created_at DESC,job_id DESC LIMIT @size OFFSET @skip`
+
+const taskSQL = `SELECT created_at,submitted_at,expires_at,lease_until,cardinality(turn_ids) AS turns,dream_run_id::text AS dream
+ FROM dream_tasks WHERE tenant_id=@tenant ORDER BY created_at DESC,task_id DESC LIMIT @size OFFSET @skip`
+
+const forgottenSQL = `SELECT target_kind,scope_domain,created_at FROM memory_tombstones
+ WHERE tenant_id=@tenant AND (@scope='' OR scope_domain=@scope) ORDER BY created_at DESC,tombstone_id DESC LIMIT @size OFFSET @skip`
+
+func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if path == "/admin/api/dreams" && r.Method == http.MethodPut {
+		var req struct {
+			Run string `json:"rollback"`
+		}
+		if a.Cfg.AdminAPIKey == "" || a.Dream == nil {
+			writeAdminError(w, 403, "撤回梦境需要管理员权限")
+			return
+		}
+		if decodeAdminJSON(w, r, &req) != nil || uuid.Validate(req.Run) != nil {
+			writeAdminError(w, 400, "请选择要撤回的梦境")
+			return
+		}
+		if err := a.Dream.RollbackForTenant(r.Context(), a.Cfg.TenantID, req.Run); err != nil {
+			writeAdminError(w, 409, "梦境已改变或无法安全撤回")
+			return
+		}
+		writeAdminJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeAdminError(w, 405, "请使用查询操作")
+		return
+	}
+	query := r.URL.Query()
+	readInt := func(key string, defaultVal, min, max int) int {
+		if !query.Has(key) {
+			return defaultVal
+		}
+		v, err := strconv.Atoi(query.Get(key))
+		if err != nil || v < min || v > max {
+			return min - 1
+		}
+		return v
+	}
+	page, size, minutes := readInt("page", 1, 1, 1000000), readInt("size", 10, 1, 50), readInt("minutes", 0, -840, 840)
+	id, keyword := query.Get("id"), strings.TrimSpace(query.Get("q"))
+	if page < 1 || size < 1 || minutes < -840 || len(keyword) > 1024 || len(id) > 4096 {
+		writeAdminError(w, 400, "请检查页码和筛选条件")
+		return
+	}
+	sql := ""
+	switch path {
+	case "/admin/api/overview":
+		sql = overviewSQL
+	case "/admin/api/sessions":
+		sql = sessionSQL
+		if id != "" {
+			sql = turnSQL
+		}
+	case "/admin/api/dreams":
+		sql = dreamSQL
+		if id != "" {
+			if uuid.Validate(id) != nil {
+				writeAdminError(w, 400, "请选择梦境")
+				return
+			}
+			sql = subjectsSQL
+		}
+	case "/admin/api/experience":
+		sql = experienceSQL
+	case "/admin/api/activity":
+		sql = jobSQL
+		switch query.Get("kind") {
+		case "tasks":
+			sql = taskSQL
+		case "forgotten":
+			sql = forgottenSQL
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if !a.ensureAdminMemoryReady(w) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	names, err := memory.ReadParticipants(ctx, sqlcgen.New(a.Pool), a.Cfg.TenantID)
+	if err != nil {
+		writeAdminError(w, 500, "无法读取称呼")
+		return
+	}
+	scopes := core.ResolveEffectiveScopes(nil)
+	args := pgx.NamedArgs{"tenant": a.Cfg.TenantID, "scopes": scopes, "minutes": minutes, "q": keyword, "canonical": names.CanonicalQuery(keyword, scopes), "id": id, "scope": query.Get("scope"), "filter": query.Get("filter"), "size": size + 1, "skip": (page - 1) * size}
+	rows, err := a.Pool.Query(ctx, sql, args)
+	if err != nil {
+		writeAdminError(w, 500, "查询失败")
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToMap)
+	if err != nil {
+		writeAdminError(w, 500, "读取失败")
+		return
+	}
+	more := sql != overviewSQL && sql != subjectsSQL && len(items) > size
+	if more {
+		items = items[:size]
+	}
+	for _, item := range items {
+		scope, _ := item["scope_domain"].(string)
+		for _, field := range []string{"title", "body", "first", "second", "retained", "trigger_condition", "guidance_body", "abandoned_approach", "failure_reason", "working_alternative"} {
+			if val, ok := item[field].(string); ok {
+				item[field] = names.Render(val, scope)
+			}
+		}
+	}
+	writeAdminJSON(w, 200, map[string]any{"items": items, "has_more": more})
+}

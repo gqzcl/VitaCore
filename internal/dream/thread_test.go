@@ -45,7 +45,7 @@ func TestREMStandaloneTimelineReplay(t *testing.T) {
 
 func TestREMResumeContract(t *testing.T) {
 	var replay struct{ Full core.RecallPacket }
-	raw, err := os.ReadFile("../../web/testdata/resume.json")
+	raw, err := os.ReadFile("../testdata/resume.json")
 	if err != nil {
 		t.Fatal(err)
 	}

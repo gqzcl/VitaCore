@@ -66,6 +66,8 @@ func (a *App) adminAPIHandler() http.Handler {
 		}
 
 		switch r.URL.Path {
+		case "/admin/api/overview", "/admin/api/sessions", "/admin/api/dreams", "/admin/api/activity", "/admin/api/experience":
+			a.adminLibrary(w, r)
 		case "/admin/api/oauth-owner":
 			a.oauthOwner(w, r)
 		case "/admin/api/masks", "/admin/api/mask-lessons":
@@ -324,6 +326,36 @@ func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	includeQuarantined := false
+	view := strings.TrimSpace(q.Get("view"))
+	id := strings.TrimSpace(q.Get("id"))
+	trial := strings.TrimSpace(q.Get("trial"))
+	if q.Has("trial") && (view != "episodes" || uuid.Validate(trial) != nil) {
+		writeAdminError(w, 400, "请选择当前试用")
+		return
+	}
+	offset := 0
+	switch view {
+	case "":
+	case "episodes", "edges", "routing", "proposals":
+		if q.Has("offset") {
+			offset, err = strconv.Atoi(q.Get("offset"))
+			if err != nil || offset < 0 {
+				writeAdminError(w, 400, "invalid offset")
+				return
+			}
+		}
+	case "detail":
+		if _, err := uuid.Parse(id); err != nil {
+			writeAdminError(w, 400, "invalid memory id")
+			return
+		}
+	default:
+		writeAdminError(w, 400, "invalid view")
+		return
+	}
+	if view != "detail" {
+		id = ""
+	}
 	if q.Has("include_quarantined") {
 		includeQuarantined, err = strconv.ParseBool(strings.TrimSpace(q.Get("include_quarantined")))
 		if err != nil {
@@ -341,6 +373,12 @@ func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap, err := a.Memory.ListAdminMemories(r.Context(), core.AdminMemoriesFilter{
+		View:               view,
+		ID:                 id,
+		TrialID:            trial,
+		Offset:             offset,
+		Kind:               strings.TrimSpace(q.Get("kind")),
+		ProposalStatus:     strings.TrimSpace(q.Get("proposal_status")),
 		Channel:            strings.TrimSpace(q.Get("channel")),
 		TenantID:           strings.TrimSpace(q.Get("tenant_id")),
 		Scope:              strings.TrimSpace(q.Get("scope")),
@@ -421,6 +459,9 @@ func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scopes := core.ResolveEffectiveScopes(nil)
+	if scope := strings.TrimSpace(q.Get("scope")); scope != "" {
+		scopes = core.ResolveEffectiveScopes([]string{scope})
+	}
 	page, err := a.Memory.ReadAdminTimeline(r.Context(), memory.AdminTimelineFilter{
 		Scopes: scopes,
 		Query:  query,

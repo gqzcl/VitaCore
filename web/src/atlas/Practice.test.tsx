@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { briefingItems, experienceText } from './Practice'
+import { Rich } from './ui'
+
+describe('经验与习惯', () => {
+  it('简报按内容分类，链接保留在导航参数，正文无内部编号', () => {
+    const id = 'internalId'
+    const items = briefingItems({
+      impressions: [{ id, summary: '需要继续核实', scope_domain: 'work', occurred_at: '2026-01-01' }],
+      key_facts: [{ id, content: '已经核实', scope_domain: 'work' }],
+      timeline: [
+        { summary: '经过摘要', scope_domain: 'work', steps: [{ date: '昨天', label: '结果', text: '通过' }] },
+      ],
+      archive_reviews: [
+        {
+          record_code: '计划-01',
+          scope_domain: 'work',
+          sessions: 2,
+          sources: [{ excerpt: '相关经历', occurred_at: '2026-01-02', predates_version: true }],
+        },
+      ],
+    })
+    expect(items.map((i) => i.group)).toEqual(['时间线', '暂时印象', '关键事实', '档案复核'])
+    expect(items[0].text).toContain('经过摘要')
+    expect(items[0].text).toContain('通过')
+    expect(items[1].link).toEqual({ route: 'memories', id })
+    expect(items[3].text).toContain('早于当前版本')
+    expect(items[3].text).toContain('相关经历')
+    expect(items[3].link).toEqual({ route: 'archives', id: '计划-01' })
+    expect(items.map((i) => i.text).join('')).not.toContain(id)
+    expect(briefingItems({})).toEqual([])
+  })
+
+  it('只呈现实际记录过的条件、原因、建议和替代方案', () => {
+    const text = experienceText({
+      title: '报告',
+      trigger_condition: '出现故障',
+      failure_reason: '漏了**核对**',
+      working_alternative: '重新核对',
+    })
+    const html = renderToStaticMarkup(<Rich text={text} />)
+    expect(html).toContain('<h3>适用情形</h3>')
+    expect(html).toContain('<strong>核对</strong>')
+    expect(html).toContain('重新核对')
+    expect(html).not.toMatch(/试过的做法|行动建议|failure_reason/)
+  })
+})

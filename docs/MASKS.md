@@ -1,6 +1,8 @@
 # 假面管理与 QQ 配对
 
-打开管理页的「假面」。薇塔（小薇）是共享的 L0 人格核心。保留原有的核心编辑入口与管理员权限。假面单独定义名字和表达风格，不能修改核心、情境或权限。初始身份有薇塔、大肥鱼和哈基米，Aurabot 默认使用大肥鱼，HakimiPara 默认使用哈基米。桌面 Codex、AGY 与 DSH 的普通工作会话继续使用原来的入口。
+打开管理页的「假面」。薇塔（小薇）是共享的 L0 人格核心。只有人类管理员可以在「核心人格」编辑生效文案。假面单独定义名字和表达风格，不能修改核心、情境或权限。初始身份有薇塔、大肥鱼和哈基米，Aurabot 默认使用大肥鱼，HakimiPara 默认使用哈基米。桌面 Codex、AGY 与 DSH 的普通工作会话继续使用原来的入口。
+
+在「我的假面」中打开一张假面可编辑名字、表达风格、启用状态、私聊采集与梦境开关。新建假面默认关闭后两项。到「客户端绑定」选择已经配对的客户端使用哪张假面。「假面课业」默认显示待审核内容，可按名字、状态筛选或检索摘要和经验正文。
 
 ## 本机接入
 
@@ -31,6 +33,6 @@ python3 integrations/masks/pair.py hakimipara
 ## HTTP 契约
 
 - 管理员 GET /admin/api/masks 读取 revision、masks、bindings。PUT 提交完整配置与原 revision，并发冲突返回 409。每个假面包含 id、name、style、enabled、capture、dream。
-- 管理员 GET /admin/api/mask-lessons 查看候选和已发布经验。PUT 提交 id、status 和 lesson。approved 需要手写 10 到 500 字的经验，rejected 用于拒绝或撤回。
+- 管理员 GET /admin/api/mask-lessons 查看候选和已发布经验。可传 `status`（`pending` 或 `approved`）、`mask`（假面标识）、`q`（检索摘要和经验）、`limit`（1 至 100，默认 100）与 `offset`（从 0 开始）。返回 `items` 和 `has_next`。按待审优先、同状态按创建顺序倒序分页。PUT 提交 id、status 和 lesson。approved 需要手写 10 到 500 字的经验，rejected 用于拒绝或撤回。
 - 插件 POST /internal/masks/context 使用专用 Bearer 令牌，JSON 包含 account、peer（十进制字符串）和 query。返回 mask_id、name、revision、capture、persona、memory。禁止浏览器 Origin 及非回环请求。
 - 插件 POST /internal/masks/ingest 使用相同认证，提交 account、peer、mask_id、revision、event_id、user_text、assistant_text。绑定失效返回 403，采集关闭或版本失效返回 409。不要回传注入提示或未送达的草稿。

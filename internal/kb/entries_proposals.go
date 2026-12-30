@@ -184,26 +184,46 @@ func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsReq
 	if limit <= 0 {
 		limit = 50
 	}
-	result := core.KBListProposalsResult{TenantID: tenant}
+	limit = min(limit, 100)
+	params := sqlcgen.ListKBWriteProposalsParams{
+		TenantID: tenant, Status: status, Keyword: strings.TrimSpace(req.Query), PageLimit: int32(limit + 1),
+	}
+	if cursor := strings.TrimSpace(req.BeforeID); cursor != "" {
+		id, err := uuid.Parse(cursor)
+		if err != nil {
+			return core.KBListProposalsResult{}, errors.New("invalid before_id")
+		}
+		params.BeforeID = pgtype.UUID{Bytes: id, Valid: true}
+	}
+	result := core.KBListProposalsResult{TenantID: tenant, Proposals: make([]core.KBWriteProposal, 0, limit)}
 	excluded := excludedKBScopes()
 	err := s.withReadSnapshot(ctx, func(_ pgx.Tx, q *sqlcgen.Queries) error {
-		rows, err := q.ListKBWriteProposals(ctx, sqlcgen.ListKBWriteProposalsParams{
-			TenantID: tenant, Status: status, Limit: int32(min(limit, 100)),
-		})
-		if err != nil {
-			return err
-		}
-		result.Proposals = make([]core.KBWriteProposal, 0, len(rows))
-		for _, row := range rows {
-			restricted, err := proposalScopeExcluded(ctx, q, row, excluded)
+		// Page only visible rows. A hidden proposal must neither terminate a page nor
+		// leak its existence through the cursor or an empty final page.
+		for {
+			rows, err := q.ListKBWriteProposals(ctx, params)
 			if err != nil {
 				return err
 			}
-			if !restricted {
+			for _, row := range rows {
+				restricted, err := proposalScopeExcluded(ctx, q, row, excluded)
+				if err != nil {
+					return err
+				}
+				if restricted {
+					continue
+				}
+				if len(result.Proposals) == limit {
+					result.NextBeforeID = result.Proposals[limit-1].ProposalID
+					return nil
+				}
 				result.Proposals = append(result.Proposals, toCoreProposal(row))
 			}
+			if len(rows) < int(params.PageLimit) {
+				return nil
+			}
+			params.BeforeID = pgtype.UUID{Bytes: rows[len(rows)-1].ProposalID, Valid: true}
 		}
-		return nil
 	})
 	if err != nil {
 		return core.KBListProposalsResult{}, err

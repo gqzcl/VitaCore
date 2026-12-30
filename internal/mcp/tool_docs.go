@@ -268,7 +268,7 @@ var toolDocsRegistry = map[string]ToolDocMeta{
 		AccessMode:        "read",
 		FunctionSummaryZH: "按状态（pending / approved / rejected）查询 Agent 针对受保护分类提交的档案变更提案。",
 		WhenToUseZH:       "按回执中的 staged_proposal_id 核对状态。pending 时停止依赖该变更的写入，由管理员审批。通过后重读核验。",
-		ParamsSummaryZH:   "status（pending / approved / rejected）、limit",
+		ParamsSummaryZH:   "status（pending / approved / rejected）、query、before_id（续页用 next_before_id）、limit",
 	},
 	"kb_review_proposal": {
 		TitleZH:           "审批知识档案写入提案",

@@ -425,12 +425,23 @@ INSERT INTO kb_write_proposals (
 RETURNING *;
 
 -- name: ListKBWriteProposals :many
-SELECT *
-FROM kb_write_proposals
-WHERE tenant_id = $1
-  AND (sqlc.arg(status)::TEXT = '' OR status = sqlc.arg(status)::TEXT)
-ORDER BY created_at DESC, proposal_id DESC
-LIMIT $2;
+SELECT p.*
+FROM kb_write_proposals p
+WHERE p.tenant_id = sqlc.arg(tenant_id)::TEXT
+  AND (sqlc.arg(status)::TEXT = '' OR p.status = sqlc.arg(status)::TEXT)
+  AND (sqlc.narg(before_id)::UUID IS NULL OR (p.created_at, p.proposal_id) < (
+      SELECT prev.created_at, prev.proposal_id FROM kb_write_proposals prev
+      WHERE prev.tenant_id = p.tenant_id AND prev.proposal_id = sqlc.narg(before_id)::UUID
+  ))
+  AND (sqlc.arg(keyword)::TEXT = '' OR strpos(lower(concat_ws(' ',
+      p.target_record_code, p.change_note, p.review_note, p.proposer_actor,
+      p.proposed_payload->>'title', p.proposed_payload->>'summary',
+      p.proposed_payload->>'body_markdown', p.proposed_payload->>'entry_text',
+      p.proposed_payload->>'record_code', p.proposed_payload->>'src_code',
+      p.proposed_payload->>'dst_code', p.proposed_payload->>'note'
+  )), lower(sqlc.arg(keyword)::TEXT)) > 0)
+ORDER BY p.created_at DESC, p.proposal_id DESC
+LIMIT sqlc.arg(page_limit)::INT;
 
 -- name: GetKBWriteProposalByIDForUpdate :one
 SELECT *
