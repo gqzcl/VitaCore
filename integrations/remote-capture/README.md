@@ -1,10 +1,14 @@
 # VitaCore 远程自动采集模块（纯 Go · 零外部依赖）
 
-在无需本地 PostgreSQL 或 Python 的远程设备（如 MacBook）上，直接由单个静态 `pavo` 二进制（`CGO_ENABLED=0`，内置纯 Go `modernc.org/sqlite`）通过 HTTPS MCP 自动采集 **Codex** 与 **Antigravity** 的顶层纯文本问答，统一写入 `work` 域。详细服务端契约与 `capture.json` 说明见 [docs/REMOTE_CAPTURE.md](../../docs/REMOTE_CAPTURE.md)。
+在无需本地 PostgreSQL 或 Python 的远程设备（如 MacBook）上，直接由单个静态 `pavo` 二进制（`CGO_ENABLED=0`，内置纯 Go `modernc.org/sqlite`）通过 HTTPS MCP 自动采集 **Codex** 与 **Antigravity** 的顶层纯文本问答。工作和生活共用采集授权，默认跨标签检索。详细服务端契约与 `capture.json` 说明见 [docs/REMOTE_CAPTURE.md](../../docs/REMOTE_CAPTURE.md)。
 
-## 采集策略（默认开启 + 智能排除）
+## 采集范围与来源标签
 
-在 `~/.config/pavo/capture.json` 中设置 `"capture_all": true`（并将 `project_root` 设为例如 `/Users/alex`）后，不再维护目录白名单，改为按真实路径（先解析符号链接）排除系统、临时与敏感目录：
+默认只匹配配置的目录。Codex 优先匹配 `chat_root` 下的 `YYYY-MM-DD/聊天目录`，标记为 `personal_life`。直属项目目录和 Antigravity 使用 `project_root`，标记为 `work`。Codex 在两种目录下都排除 `.git` 和 `qq-cat-sandbox`，包括指向它们的符号链接。旧标记 `#不记录` 和 `#private` 不会停采。
+
+## 可选的扩大采集范围
+
+在 `~/.config/pavo/capture.json` 中设置 `"capture_all": true`（并将 `project_root` 设为例如 `/Users/alex`）后，项目采集会扩展到根目录以外。未匹配 `chat_root` 的聊天也可能按 `work` 采集。以下目录按真实路径排除。
 
 - 系统与临时目录：`/`、`/tmp`、`/private/tmp`、`/var`、`/private/var`（含 macOS `/private/var/folders/.../T/...` 基准测试沙箱）、`/etc`、`/private/etc`、`/System`、`/Library`、`/Applications`、`/usr`、`/bin`、`/sbin`、`/dev`、`/cores`、`/opt`。
 - 敏感与内部目录：`~/.ssh`、`~/.gnupg`、`~/.aws`、`~/.kube`、`~/.docker`、`~/.password-store`、`~/.config/pavo`、`~/.config/vitacore-mobile`、`~/Library`、`~/.Trash`，以及路径中包含 `.git` 或 `qq-cat-sandbox` 的目录。

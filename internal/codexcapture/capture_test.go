@@ -125,7 +125,27 @@ func TestBoundaries(t *testing.T) {
 	s.Handle(ctx, e)
 }
 
-func TestCancelOnModeChange(t *testing.T) {
+func TestInternalPathsExcludedFromExplicitRoots(t *testing.T) {
+	chat, e := fixture(t)
+	project := Store{Root: filepath.Dir(e.CWD), Project: true}
+	for _, name := range []string{"qq-cat-sandbox", ".git"} {
+		path := filepath.Join(project.Root, name)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		alias := path + "-alias"
+		if err := os.Symlink(path, alias); err != nil {
+			t.Fatal(err)
+		}
+		for _, cwd := range []string{path, alias} {
+			if chat.Accepts(cwd) || project.Accepts(cwd) {
+				t.Errorf("accepted internal directory %s", cwd)
+			}
+		}
+	}
+}
+
+func TestCancelOnPolicyDenial(t *testing.T) {
 	s, e := fixture(t)
 	ctx := context.Background()
 	s.Handle(ctx, e)

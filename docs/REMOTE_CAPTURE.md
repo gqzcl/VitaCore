@@ -19,7 +19,7 @@ touch "$HOME/.config/pavo/capture.json"
 chmod 600 "$HOME/.config/pavo/capture.json"
 ```
 
-在本机私下编辑该文件。两个根目录分别授权，删掉不想采集的那一项，至少保留一项。
+在设备本地编辑该文件。默认仅采集下方配置的目录，至少填写一个根目录。
 
 ```json
 {
@@ -30,10 +30,12 @@ chmod 600 "$HOME/.config/pavo/capture.json"
 }
 ```
 
-- `chat_root` 仅匹配其下的 `YYYY-MM-DD/聊天目录`，要求允许个人记忆的日常情境，写入 `personal_life`。
-- `project_root` 默认覆盖其下所有直属项目目录，写入 `work`。不包含更深子目录。目录校验按真实路径执行。根目录不要重叠。
-- 可选 `"capture_all": true`：改为智能排除列表模式（默认采集所有非排除真实目录，跳过系统/临时目录、敏感目录以及 `.git`/`qq-cat-sandbox`），并静默过滤 Codex 内部自动建议噪声（`# Overview` / `Generate 0 to 3 hyperpersonalized suggestions...`）。使用该模式时建议配合 `integrations/remote-capture/`。
-- 启用前核对实际聊天工作目录。客户端其他 MCP 连接的模式和权限不会自动转交给钩子。不需要个人采集时，省略 `chat_root`。
+工作和生活共用同一套采集授权。同一租户默认跨标签检索，显式指定标签可缩小范围。标签记录来源，不提供访问隔离。**`#不记录` 和 `#private` 会作为正文保存**。要停采，请在提交问题前停用对应钩子或将目录移出采集范围。
+
+- Codex 优先匹配 `chat_root` 下的 `YYYY-MM-DD/聊天目录`，标记为 `personal_life`。
+- `project_root` 默认只匹配直属项目目录，标记为 `work`。Antigravity 使用这一项。配置时请避免两个根目录重叠。
+- `capture_all` 默认关闭。配置了 `project_root` 并启用 `"capture_all": true` 后，项目采集将覆盖根目录以外的非排除目录，跳过系统、临时和敏感目录。此时仅删除 `chat_root` 仍可能把聊天标记为 `work` 并采集。只采集指定项目时应关闭此项。详见[排除列表](../integrations/remote-capture/README.md)。
+- Codex 检查原始路径及解析符号链接后的路径，始终跳过含 `.git` 或 `qq-cat-sandbox` 目录的路径。计划模式、子代理和内部自动建议也不会触发采集。
 
 ## macOS 远程自动采集模块（纯 Go · 零外部依赖）
 
@@ -50,7 +52,7 @@ macOS 远程采集已完全收进 `pavo` 单二进制（`CGO_ENABLED=0`，使用
 "$HOME/.local/bin/pavo" hook codex --remote-config "$HOME/.config/pavo/capture.json" --check
 ```
 
-返回每个已配置标签当前是否允许采集，例如 `{"work":true}`。返回 false 时检查服务器情境和采集策略。自动采集授权与 MCP 跨标签召回分开判断。若无法确认策略，检查端点、设备认证和服务端版本。检查成功不代表客户端已经启用钩子。
+两个根目录都配置时，正常结果为 `{"personal_life":true,"work":true}`。只配置一项时仅返回对应标签。`false` 表示服务端拒绝采集。若无法确认授权，请检查端点、设备密钥和服务端版本。旧服务端未明确确认时，钩子不会暂存新问题。检查成功不代表客户端已启用钩子。
 
 ## 合并 Codex 钩子
 

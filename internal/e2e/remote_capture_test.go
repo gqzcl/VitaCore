@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,9 @@ func TestRemoteCodexCapture(t *testing.T) {
 	handler := s.HTTPHandler()
 	var offline, oldServer atomic.Bool
 	var requests atomic.Int32
+	// Probes must not carry the question or reply, including during --check.
+	const marker = "离线地图采集验收"
+	const answer = "离线访问测试完成。"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.URL.Path != "/mcp" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+cfg.MemoryAPIKey {
@@ -46,15 +50,19 @@ func TestRemoteCodexCapture(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if oldServer.Load() && r.Header.Get("Mcp-Name") == "bootstrap_session" {
-			// A previous release can return a perfectly valid bootstrap, with
-			// no acknowledgement of the stricter capture policy.
+		if r.Header.Get("Mcp-Name") == "bootstrap_session" {
 			data, err := io.ReadAll(r.Body)
 			if err != nil {
 				t.Error(err)
 			}
 			r.Body.Close()
-			data = bytes.ReplaceAll(data, []byte(codexcapture.CaptureMeta), []byte("io.vitacore/unknown"))
+			if bytes.Contains(data, []byte(marker)) || bytes.Contains(data, []byte(answer)) {
+				t.Error("capture policy probe included conversation text")
+			}
+			if oldServer.Load() {
+				// Simulate a valid bootstrap without capture policy acknowledgement.
+				data = bytes.ReplaceAll(data, []byte(codexcapture.CaptureMeta), []byte("io.vitacore/unknown"))
+			}
 			r.Body = io.NopCloser(bytes.NewReader(data))
 			r.ContentLength = int64(len(data))
 		}
@@ -68,7 +76,8 @@ func TestRemoteCodexCapture(t *testing.T) {
 	}
 	chat := filepath.Join(tmp, "chats", "2026-11-11", "example")
 	work := filepath.Join(tmp, "projects", "example")
-	for _, path := range []string{chat, work} {
+	sandbox := filepath.Join(tmp, "projects", "qq-cat-sandbox")
+	for _, path := range []string{chat, work, sandbox} {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -97,15 +106,22 @@ func TestRemoteCodexCapture(t *testing.T) {
 		}
 		return string(out)
 	}
-	event := codexcapture.Event{Name: "UserPromptSubmit", CWD: chat, Session: "remote", Turn: "private", Prompt: "#不记录 这个问题"}
-	if out := hook(event); requests.Load() != 0 || !strings.Contains(out, "本轮不记录") {
-		t.Fatalf("opt-out reached network: %s", out)
+	event := codexcapture.Event{Name: "UserPromptSubmit", CWD: chat, Session: "remote", Turn: "probe", Prompt: marker}
+	outside, private, plan, child := event, event, event, event
+	outside.CWD = tmp
+	private.CWD = sandbox
+	plan.Mode = "plan"
+	child.CWD, child.Agent = work, "child"
+	for _, skipped := range []codexcapture.Event{outside, private, plan, child} {
+		if out := hook(skipped); requests.Load() != 0 || strings.Contains(out, "已暂存") {
+			t.Fatalf("ineligible turn reached network or spool: %s", out)
+		}
 	}
-	if out := hook(codexcapture.Event{Name: "check"}); strings.TrimSpace(out) != `{"personal_life":true,"work":true}` {
+	var policy map[string]bool
+	if out := hook(codexcapture.Event{Name: "check"}); json.Unmarshal([]byte(out), &policy) != nil || !maps.Equal(policy, map[string]bool{"personal_life": true, "work": true}) {
 		t.Fatal("unexpected capture policy", out)
 	}
 	oldServer.Store(true)
-	event.Prompt = "测试旧服务兼容性"
 	if out := hook(event); !strings.Contains(out, "不可用") {
 		t.Fatal("staged a prompt without explicit policy confirmation", out)
 	}
@@ -118,24 +134,29 @@ func TestRemoteCodexCapture(t *testing.T) {
 		}
 		return n
 	}
-	pair := func(turn, cwd string, afterSubmit func()) {
+	pair := func(turn, cwd, prompt string, afterSubmit func()) {
 		t.Helper()
-		event := codexcapture.Event{Name: "UserPromptSubmit", CWD: cwd, Session: "remote", Turn: turn, Prompt: "测试离线地图的离线访问。"}
+		event := codexcapture.Event{Name: "UserPromptSubmit", CWD: cwd, Session: "remote", Turn: turn, Prompt: prompt}
 		if out := hook(event); !strings.Contains(out, "已暂存") || !strings.Contains(out, "勿重复") {
 			t.Fatalf("missing signal: %s", out)
 		}
 		if afterSubmit != nil {
 			afterSubmit()
 		}
-		event.Name, event.Answer = "Stop", "离线访问测试完成。"
-		t.Log(turn, hook(event))
+		event.Name, event.Answer = "Stop", answer
+		if out := hook(event); strings.Contains(out, "排队") != offline.Load() {
+			t.Fatalf("unexpected Stop result for %s: %s", turn, out)
+		}
 	}
-	pair("1", chat, nil)
-	pair("1", chat, nil)
+	// Legacy markers are ordinary text. Only the capture root selects the tag.
+	const personal = "#不记录 " + marker + "，周末想带一份地图。"
+	pair("1", chat, personal, nil)
+	pair("1", chat, personal, nil)
 	if count("personal_life") != 2 {
 		t.Fatal("chat missing or duplicated")
 	}
-	pair("3", work, func() { offline.Store(true) })
+	const project = "#private " + marker + "，补充项目的下载测试。"
+	pair("2", work, project, func() { offline.Store(true) })
 	if count("work") != 0 {
 		t.Fatal("unexpected offline delivery")
 	}
@@ -143,7 +164,29 @@ func TestRemoteCodexCapture(t *testing.T) {
 	hook(codexcapture.Event{Name: "retry"})
 	hook(codexcapture.Event{Name: "retry"})
 	if count("work") != 2 || count("personal_life") != 2 {
-		t.Fatal("retry missed project or resurrected private chat")
+		t.Fatal("retry lost or duplicated a turn")
+	}
+	// Both sources are readable together by default. An explicit tag must
+	// narrow the results, including after retries and repeated submissions.
+	for _, tc := range []struct {
+		scopes []string
+		want   map[string]string
+	}{
+		{nil, map[string]string{"personal_life": personal, "work": project}},
+		{[]string{"personal_life"}, map[string]string{"personal_life": personal}},
+		{[]string{"work"}, map[string]string{"work": project}},
+	} {
+		result, err := app.VFS.Grep(ctx, core.VFSGrepRequest{TenantID: tenant, Path: "/sessions", Pattern: marker, AllowedScopes: tc.scopes})
+		if err != nil || len(result.Matches) != len(tc.want) {
+			t.Fatalf("unexpected matches for %v: %d, %v", tc.scopes, len(result.Matches), err)
+		}
+		got := make(map[string]string)
+		for _, hit := range result.Matches {
+			got[hit.ScopeDomain] = strings.TrimPrefix(hit.Snippet, "[user] ")
+		}
+		if !maps.Equal(got, tc.want) {
+			t.Fatalf("unexpected captured text for %v: %v", tc.scopes, got)
+		}
 	}
 	for _, ext := range []string{".queue", ".pending"} {
 		files, _ := filepath.Glob(filepath.Join(tmp, "pavo", "codex", "*", "*"+ext))

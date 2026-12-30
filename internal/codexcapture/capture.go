@@ -20,7 +20,7 @@ import (
 // Match only the date/chat layout of projectless desktop chats. Do not
 // accidentally authorize a project nested under a chat or a symlink outside.
 func Matches(root, cwd string) bool {
-	if !filepath.IsAbs(root) || !filepath.IsAbs(cwd) {
+	if !filepath.IsAbs(root) || !filepath.IsAbs(cwd) || isInternalPath(cwd) {
 		return false
 	}
 	r, err := filepath.EvalSymlinks(root)
@@ -31,7 +31,7 @@ func Matches(root, cwd string) bool {
 	if err != nil {
 		return false
 	}
-	if filepath.Dir(filepath.Dir(w)) != r {
+	if isInternalPath(w) || filepath.Dir(filepath.Dir(w)) != r {
 		return false
 	}
 	_, err = time.Parse("2006-01-02", filepath.Base(filepath.Dir(w)))
@@ -170,7 +170,12 @@ func isDeniedPathWithHome(resolved, homeDir string) bool {
 			}
 		}
 	}
-	for _, part := range strings.Split(p, string(filepath.Separator)) {
+	return isInternalPath(p)
+}
+
+// Explicit capture roots must also exclude internal workspaces, even via aliases.
+func isInternalPath(path string) bool {
+	for _, part := range strings.Split(filepath.Clean(path), string(filepath.Separator)) {
 		if part == ".git" || part == "qq-cat-sandbox" {
 			return true
 		}
@@ -195,10 +200,10 @@ func (s Store) Accepts(cwd string) bool {
 	if !s.Project {
 		return Matches(s.Root, cwd)
 	}
+	if !filepath.IsAbs(cwd) || isInternalPath(cwd) {
+		return false
+	}
 	if s.CaptureAll {
-		if !filepath.IsAbs(cwd) {
-			return false
-		}
 		dir, err := filepath.EvalSymlinks(cwd)
 		if err != nil {
 			return false
@@ -209,7 +214,7 @@ func (s Store) Accepts(cwd string) bool {
 		}
 		return !isDeniedPath(dir)
 	}
-	if !filepath.IsAbs(s.Root) || !filepath.IsAbs(cwd) {
+	if !filepath.IsAbs(s.Root) {
 		return false
 	}
 	root, err := filepath.EvalSymlinks(s.Root)
@@ -217,7 +222,7 @@ func (s Store) Accepts(cwd string) bool {
 		return false
 	}
 	dir, err := filepath.EvalSymlinks(cwd)
-	return err == nil && filepath.Dir(dir) == root
+	return err == nil && !isInternalPath(dir) && filepath.Dir(dir) == root
 }
 
 var (
@@ -300,7 +305,7 @@ func (s Store) Handle(ctx context.Context, e Event) Output {
 		allowed, policyErr := s.Allow()
 		if policyErr == nil && !allowed {
 			os.Remove(pending)
-			return Output{Message: "VitaCore 当前模式不允许采集，已取消本轮暂存。"}
+			return Output{Message: "VitaCore 未获采集授权，已取消本轮暂存。"}
 		}
 		answer, _, _ := strings.Cut(e.Answer, "<oai-mem-citation>")
 		p.Answer = clean(answer)
@@ -349,7 +354,7 @@ func (s Store) deliver(ctx context.Context, path string, p Pair, checked bool) b
 		if allowed, err := s.Allow(); err != nil {
 			return false
 		} else if !allowed {
-			// A later mode switch must not resurrect cancelled content.
+			// Reauthorization must not resurrect cancelled content.
 			return os.Remove(path) == nil
 		}
 	}
