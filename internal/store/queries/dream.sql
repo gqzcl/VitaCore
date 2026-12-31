@@ -81,7 +81,7 @@ ORDER BY
 
 -- name: UpdateDreamProposalDecision :exec
 UPDATE dream_proposals
-SET decision = $3
+SET decision = $3, codex_reason = $4
 WHERE dream_run_id = $1
   AND proposal_id = $2;
 

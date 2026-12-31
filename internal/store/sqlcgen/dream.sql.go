@@ -183,7 +183,7 @@ ON CONFLICT (dream_run_id, operation_hash) DO UPDATE SET
     evidence_quotes      = EXCLUDED.evidence_quotes,
     evidence_session_ids = EXCLUDED.evidence_session_ids,
     evidence_turn_ids    = EXCLUDED.evidence_turn_ids
-RETURNING proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision, evidence_session_ids, evidence_turn_ids
+RETURNING proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision, evidence_session_ids, evidence_turn_ids, codex_reason, prior_rejection_at
 `
 
 type InsertDreamProposalParams struct {
@@ -234,6 +234,8 @@ func (q *Queries) InsertDreamProposal(ctx context.Context, arg InsertDreamPropos
 		&i.Decision,
 		&i.EvidenceSessionIds,
 		&i.EvidenceTurnIds,
+		&i.CodexReason,
+		&i.PriorRejectionAt,
 	)
 	return i, err
 }
@@ -294,7 +296,7 @@ func (q *Queries) ListActiveEpisodesForForgetting(ctx context.Context, tenantID 
 }
 
 const listDreamProposalsByRun = `-- name: ListDreamProposalsByRun :many
-SELECT proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision, evidence_session_ids, evidence_turn_ids
+SELECT proposal_id, dream_run_id, operation_hash, phase, action_type, risk_level, target_table, target_id, before_state, after_state, evidence_quotes, decision, evidence_session_ids, evidence_turn_ids, codex_reason, prior_rejection_at
 FROM dream_proposals
 WHERE dream_run_id = $1
 ORDER BY
@@ -326,6 +328,8 @@ func (q *Queries) ListDreamProposalsByRun(ctx context.Context, dreamRunID uuid.U
 			&i.Decision,
 			&i.EvidenceSessionIds,
 			&i.EvidenceTurnIds,
+			&i.CodexReason,
+			&i.PriorRejectionAt,
 		); err != nil {
 			return nil, err
 		}
@@ -648,19 +652,25 @@ func (q *Queries) RestoreExperienceRuleState(ctx context.Context, arg RestoreExp
 
 const updateDreamProposalDecision = `-- name: UpdateDreamProposalDecision :exec
 UPDATE dream_proposals
-SET decision = $3
+SET decision = $3, codex_reason = $4
 WHERE dream_run_id = $1
   AND proposal_id = $2
 `
 
 type UpdateDreamProposalDecisionParams struct {
-	DreamRunID uuid.UUID `json:"dream_run_id"`
-	ProposalID uuid.UUID `json:"proposal_id"`
-	Decision   string    `json:"decision"`
+	DreamRunID  uuid.UUID `json:"dream_run_id"`
+	ProposalID  uuid.UUID `json:"proposal_id"`
+	Decision    string    `json:"decision"`
+	CodexReason string    `json:"codex_reason"`
 }
 
 func (q *Queries) UpdateDreamProposalDecision(ctx context.Context, arg UpdateDreamProposalDecisionParams) error {
-	_, err := q.db.Exec(ctx, updateDreamProposalDecision, arg.DreamRunID, arg.ProposalID, arg.Decision)
+	_, err := q.db.Exec(ctx, updateDreamProposalDecision,
+		arg.DreamRunID,
+		arg.ProposalID,
+		arg.Decision,
+		arg.CodexReason,
+	)
 	return err
 }
 

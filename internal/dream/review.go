@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -116,7 +115,7 @@ func (e *Engine) ApplyDecisionForTenant(ctx context.Context, tenantID, dreamRunI
 
 // An automatic decision applies only to the exact snapshot reviewed by Codex.
 // Check it under the same tenant and run locks as the actual writes.
-func (e *Engine) applyDecision(ctx context.Context, tenantID, dreamRunID, action string, excludeProposalIDs []string, reviewed *[]sqlcgen.DreamProposal) error {
+func (e *Engine) applyDecision(ctx context.Context, tenantID, dreamRunID, action string, excludeProposalIDs []string, reviewed *assessment) error {
 	if e == nil || e.pool == nil {
 		return errDreamDBUnavailable
 	}
@@ -152,68 +151,82 @@ func (e *Engine) applyDecision(ctx context.Context, tenantID, dreamRunID, action
 		}
 	}
 	return store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		status, _, watermark, err := lockRun(ctx, tx, tenant, id)
-		if err != nil {
-			return err
-		}
-		if status != "staged" {
-			if reviewed != nil {
-				return ErrReviewChanged
-			}
-			return fmt.Errorf("dream %s cannot be decided in status %q", id, status)
-		}
-		proposals, err := q.ListDreamProposalsByRun(ctx, id)
-		if err != nil {
-			return err
-		}
-		if reviewed != nil && !reflect.DeepEqual(proposals, *reviewed) {
+		return e.commitDecision(ctx, tx, q, tenant, id, action, excluded, reviewed, embeddingModel, vectors)
+	})
+}
+
+func (e *Engine) commitDecision(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, tenant string, id uuid.UUID, action string, excluded map[uuid.UUID]bool, reviewed *assessment, embeddingModel string, vectors map[uuid.UUID]*pgvector.HalfVector) error {
+	status, _, watermark, err := lockRun(ctx, tx, tenant, id)
+	if err != nil {
+		return err
+	}
+	if status != "staged" {
+		if reviewed != nil {
 			return ErrReviewChanged
 		}
-		pending := make(map[uuid.UUID]bool, len(proposals))
-		for _, p := range proposals {
-			pending[p.ProposalID] = p.Decision == "pending"
+		return fmt.Errorf("dream %s cannot be decided in status %q", id, status)
+	}
+	proposals, err := q.ListDreamProposalsByRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	if reviewed != nil {
+		if err := reviewed.verify(ctx, tx, tenant, proposals); err != nil {
+			return err
 		}
-		for proposalID := range excluded {
-			if !pending[proposalID] {
-				return fmt.Errorf("excluded proposal %s is not pending in dream %s", proposalID, id)
-			}
+	}
+	pending := make(map[uuid.UUID]bool, len(proposals))
+	for _, p := range proposals {
+		pending[p.ProposalID] = p.Decision == "pending"
+	}
+	for proposalID := range excluded {
+		if !pending[proposalID] {
+			return fmt.Errorf("excluded proposal %s is not pending in dream %s", proposalID, id)
 		}
+	}
 
-		snapshot := make([]rowSnapshot, 0)
-		for _, p := range proposals {
-			if p.Decision != "pending" {
-				continue
-			}
-			decision := "rejected"
-			if action != "reject" && !excluded[p.ProposalID] {
-				change, err := e.applyProposal(ctx, tx, q, tenant, watermark, p, embeddingModel, vectors[p.ProposalID])
-				if err != nil {
-					return fmt.Errorf("apply %s %s: %w", p.ActionType, p.ProposalID, err)
-				}
-				snapshot = append(snapshot, change...)
-				decision = "accepted"
-			}
-			if err := q.UpdateDreamProposalDecision(ctx, sqlcgen.UpdateDreamProposalDecisionParams{
-				DreamRunID: id, ProposalID: p.ProposalID, Decision: decision,
-			}); err != nil {
-				return err
-			}
+	snapshot := make([]rowSnapshot, 0)
+	for _, p := range proposals {
+		if p.Decision != "pending" {
+			continue
 		}
-		var raw []byte
-		status = "discarded"
-		if action != "reject" {
-			status = "applied"
-			if action == "partial_accept" || len(excluded) > 0 {
-				status = "partial_applied"
-			}
-			raw, err = json.Marshal(snapshot)
+		decision := "rejected"
+		if action != "reject" && !excluded[p.ProposalID] {
+			change, err := e.applyProposal(ctx, tx, q, tenant, watermark, p, embeddingModel, vectors[p.ProposalID])
 			if err != nil {
-				return err
+				return fmt.Errorf("apply %s %s: %w", p.ActionType, p.ProposalID, err)
 			}
+			snapshot = append(snapshot, change...)
+			decision = "accepted"
 		}
-		return q.UpdateDreamRunDecision(ctx, sqlcgen.UpdateDreamRunDecisionParams{
-			TenantID: tenant, DreamRunID: id, Status: status, RollbackSnapshot: raw,
-		})
+		var reason string
+		if reviewed != nil {
+			vote := reviewed.votes[p.ProposalID]
+			if (vote.Decision == "accept") != (decision == "accepted") {
+				return ErrReviewChanged
+			}
+			reason = vote.Reason
+		}
+		if err := q.UpdateDreamProposalDecision(ctx, sqlcgen.UpdateDreamProposalDecisionParams{
+			DreamRunID: id, ProposalID: p.ProposalID, Decision: decision, CodexReason: reason,
+		}); err != nil {
+			return err
+		}
+	}
+	var raw []byte
+	status = "discarded"
+	if action != "reject" {
+		status = "applied"
+		if action == "partial_accept" || len(excluded) > 0 {
+			status = "partial_applied"
+		}
+		raw, err = json.Marshal(snapshot)
+		if err != nil {
+			return err
+		}
+	}
+	return q.UpdateDreamRunDecision(ctx, sqlcgen.UpdateDreamRunDecisionParams{
+		TenantID: tenant, DreamRunID: id, Status: status, RollbackSnapshot: raw,
 	})
 }
 

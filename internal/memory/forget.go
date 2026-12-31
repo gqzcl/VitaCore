@@ -231,7 +231,7 @@ func forgetSessionDerivations(ctx context.Context, tx pgx.Tx, tenant, session st
 	}
 
 	rows, err = tx.Query(ctx, `UPDATE dream_proposals p
-		SET evidence_quotes = '[]'::jsonb, before_state = NULL,
+		SET codex_reason = '', evidence_quotes = '[]'::jsonb, before_state = NULL,
 			after_state = '{"redacted":true,"reason":"session_forgotten"}'::jsonb,
 			evidence_session_ids = '{}', evidence_turn_ids = '{}',
 			decision = CASE WHEN p.decision = 'pending' THEN 'rejected' ELSE p.decision END

@@ -27,7 +27,7 @@ test -z "${PAVO_ADMIN_API_KEY-}"
 base=$(dirname "$0")
 while [ "$1" != "--output-last-message" ]; do shift; done
 prompt=$(cat)
-case "$prompt" in *PRIVATE*|*never-pass-this*) exit 4;; esac
+case "$prompt" in *PRIVATE*|*OLD-work*|*never-pass-this*) exit 4;; esac
 case "$prompt" in
  *CHUNK*)
  if test -f "$base/part"; then touch "$base/second";exit 2;fi
@@ -146,10 +146,26 @@ esac
 	if len(request("GET", "?page=3", "fixture", "", 200).Results) != 1 {
 		t.Fatal("missing last result")
 	}
+	history := libraryRequest(t, a, "dreams?queue=history&q=符合记录", "fixture", "", 200)
+	if !strings.Contains(history, mixed) || !strings.Contains(history, `"codex_reviewed":2`) || !strings.Contains(history, `"codex_accepted":1`) {
+		t.Fatal("review history missing")
+	}
+	if details := libraryRequest(t, a, "dreams?id="+mixed, "fixture", "", 200); !strings.Contains(details, "符合记录") || !strings.Contains(details, "证据不足") {
+		t.Fatal("missing review reasons")
+	}
 	for id, want := range map[string]string{later: "staged", mixed: "partial_applied", accepted: "applied", rejected: "discarded", invalid: "staged", changed: "staged", offline: "staged", chunk: "staged"} {
 		r, err := a.Dream.InspectWithOptions(t.Context(), tenant, id, false)
 		if err != nil || r.Run.Status != want {
 			t.Errorf("want %s got %s (%v)", want, r.Run.Status, err)
+		}
+		for _, p := range r.Proposals {
+			var saved string
+			if err := a.Pool.QueryRow(t.Context(), "SELECT codex_reason FROM dream_proposals WHERE proposal_id=$1", p.ProposalID).Scan(&saved); err != nil {
+				t.Fatal(err)
+			}
+			if (saved != "") != (want != "staged") {
+				t.Fatal("review reason and decision must be atomic")
+			}
 		}
 		if want == "staged" {
 			for _, p := range r.Proposals {

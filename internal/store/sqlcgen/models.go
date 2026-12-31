@@ -302,20 +302,22 @@ type ConversationTurn struct {
 }
 
 type DreamProposal struct {
-	ProposalID         uuid.UUID   `json:"proposal_id"`
-	DreamRunID         uuid.UUID   `json:"dream_run_id"`
-	OperationHash      string      `json:"operation_hash"`
-	Phase              string      `json:"phase"`
-	ActionType         string      `json:"action_type"`
-	RiskLevel          string      `json:"risk_level"`
-	TargetTable        string      `json:"target_table"`
-	TargetID           pgtype.UUID `json:"target_id"`
-	BeforeState        []byte      `json:"before_state"`
-	AfterState         []byte      `json:"after_state"`
-	EvidenceQuotes     []byte      `json:"evidence_quotes"`
-	Decision           string      `json:"decision"`
-	EvidenceSessionIds []string    `json:"evidence_session_ids"`
-	EvidenceTurnIds    []uuid.UUID `json:"evidence_turn_ids"`
+	ProposalID         uuid.UUID          `json:"proposal_id"`
+	DreamRunID         uuid.UUID          `json:"dream_run_id"`
+	OperationHash      string             `json:"operation_hash"`
+	Phase              string             `json:"phase"`
+	ActionType         string             `json:"action_type"`
+	RiskLevel          string             `json:"risk_level"`
+	TargetTable        string             `json:"target_table"`
+	TargetID           pgtype.UUID        `json:"target_id"`
+	BeforeState        []byte             `json:"before_state"`
+	AfterState         []byte             `json:"after_state"`
+	EvidenceQuotes     []byte             `json:"evidence_quotes"`
+	Decision           string             `json:"decision"`
+	EvidenceSessionIds []string           `json:"evidence_session_ids"`
+	EvidenceTurnIds    []uuid.UUID        `json:"evidence_turn_ids"`
+	CodexReason        string             `json:"codex_reason"`
+	PriorRejectionAt   pgtype.Timestamptz `json:"prior_rejection_at"`
 }
 
 type DreamRun struct {

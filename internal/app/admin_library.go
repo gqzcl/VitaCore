@@ -54,23 +54,28 @@ const turnSQL = `SELECT count(*) OVER() AS matched_total,t.role,t.channel,t.clea
  ORDER BY t.created_at DESC,t.turn_id DESC LIMIT @size OFFSET @skip`
 
 const dreamSQL = `SELECT r.dream_run_id::text AS id,r.status,r.started_at,r.decided_at,r.watermark_from,r.watermark_to,
- (SELECT count(*) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id) AS proposals,
+ stats.proposals,stats.codex_reviewed,stats.codex_accepted,stats.reconsidered,
  (SELECT left(p.after_state->>'title',140) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND p.after_state ? 'title' ORDER BY p.proposal_id LIMIT 1) AS title
- FROM dream_runs r WHERE r.tenant_id=@tenant AND (NOT @history::boolean OR r.status<>'staged') AND (NOT @review::boolean OR r.status='staged') AND (@filter='' OR r.status = ANY(string_to_array(@filter, ',')))
+ FROM dream_runs r CROSS JOIN LATERAL (
+ SELECT count(*) AS proposals,count(*) FILTER(WHERE p.codex_reason<>'') AS codex_reviewed,
+ count(*) FILTER(WHERE p.codex_reason<>'' AND p.decision='accepted') AS codex_accepted,
+ count(p.prior_rejection_at)>0 AS reconsidered FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id
+ ) stats WHERE r.tenant_id=@tenant AND (NOT @history::boolean OR r.status<>'staged') AND (NOT @review::boolean OR r.status='staged') AND (@filter='' OR r.status = ANY(string_to_array(@filter, ',')))
  AND (@q='' OR strpos(lower(r.narrative_diary),lower(@q))>0 OR EXISTS (
  SELECT FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND
- strpos(lower(concat_ws(' ',p.after_state->>'title',p.after_state->>'markdown_content',p.after_state->>'guidance_body',p.before_state->>'summary_text',p.evidence_quotes::text)),lower(@q))>0))
+ strpos(lower(concat_ws(' ',p.after_state->>'title',p.after_state->>'markdown_content',p.after_state->>'guidance_body',p.before_state->>'summary_text',p.codex_reason,p.evidence_quotes::text)),lower(@q))>0))
  ORDER BY r.started_at DESC,r.dream_run_id DESC LIMIT @size OFFSET @skip`
 
 // Provide readable context for relations; identifiers and internal snapshots
 // from dream_inspect are deliberately not used as display text.
 const subjectsSQL = `SELECT p.proposal_id::text AS id,x.canonical_name AS first,y.canonical_name AS second,
+ p.codex_reason AS reason,p.prior_rejection_at AS prior_rejection_at,
  e.summary_text AS retained,coalesce(x.scope_domain,e.scope_domain) AS scope_domain
  FROM dream_runs r JOIN dream_proposals p USING(dream_run_id)
  LEFT JOIN kg_entities x ON x.tenant_id=r.tenant_id AND x.entity_id=nullif(p.after_state->>'entity_id_1','')::uuid
  LEFT JOIN kg_entities y ON y.tenant_id=r.tenant_id AND y.entity_id=nullif(p.after_state->>'entity_id_2','')::uuid
  LEFT JOIN memory_episodes e ON e.tenant_id=r.tenant_id AND e.episode_id=nullif(p.after_state->>'canonical_episode_id','')::uuid AND e.lifecycle_state<>'forgotten'
- WHERE r.tenant_id=@tenant AND r.dream_run_id=@id::uuid AND p.action_type IN ('update_cooccurrence','dedup_episode')`
+ WHERE r.tenant_id=@tenant AND r.dream_run_id=@id::uuid AND (p.action_type IN ('update_cooccurrence','dedup_episode') OR p.codex_reason<>'')`
 
 const experienceSQL = `SELECT rule_kind,title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative,
  scope_domain,created_at,trust_state::text,recurrence_sessions
@@ -196,7 +201,7 @@ func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, item := range items {
 		scope, _ := item["scope_domain"].(string)
-		for _, field := range []string{"title", "body", "first", "second", "retained", "trigger_condition", "guidance_body", "abandoned_approach", "failure_reason", "working_alternative"} {
+		for _, field := range []string{"title", "body", "first", "second", "retained", "reason", "trigger_condition", "guidance_body", "abandoned_approach", "failure_reason", "working_alternative"} {
 			if val, ok := item[field].(string); ok {
 				item[field] = names.Render(val, scope)
 			}

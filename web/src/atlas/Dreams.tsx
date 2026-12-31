@@ -47,6 +47,9 @@ type Run = {
   watermark_to: string
   decided_at?: string
   proposals: number
+  codex_reviewed?: number
+  codex_accepted?: number
+  reconsidered?: boolean
   title?: string
 }
 type Quote = { text: string; role: string; mask?: string; previous_reply?: string }
@@ -70,7 +73,14 @@ type Content = {
   timeline?: { summary: string }[]
   patterns?: { summary: string }[]
 }
-type Subject = { id: string; first?: string; second?: string; retained?: string }
+type Subject = {
+  id: string
+  first?: string
+  second?: string
+  retained?: string
+  reason?: string
+  prior_rejection_at?: string
+}
 export type Proposal = {
   action_type: string
   proposal_id: string
@@ -232,6 +242,17 @@ function Change({
         )
       }
     >
+      {subject?.reason && (
+        <div className="review-advice">
+          <Tag tone={p.decision === 'accepted' ? 'mint' : 'amber'}>
+            {subject.prior_rejection_at ? 'Codex 复审' : 'Codex 审核'}
+          </Tag>{' '}
+          {subject.reason}
+          {subject.prior_rejection_at && (
+            <div className="small muted">首次驳回于 {when(subject.prior_rejection_at)}</div>
+          )}
+        </div>
+      )}
       {advice && (
         <div className="review-advice">
           <Tag tone={advice.decision === 'accept' ? 'mint' : 'amber'}>
@@ -345,7 +366,14 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
   const proposals = data?.proposals || []
   const items = proposals.filter((p) => {
     const v = explainProposal(p, info.data?.subjects.get(p.proposal_id))
-    return [v.title, v.body, v.original, v.effect, ...(p.evidence_quotes || [])]
+    return [
+      v.title,
+      v.body,
+      v.original,
+      v.effect,
+      info.data?.subjects.get(p.proposal_id)?.reason,
+      ...(p.evidence_quotes || []),
+    ]
       .join(' ')
       .toLowerCase()
       .includes(search.trim().toLowerCase())
@@ -509,7 +537,7 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
                         turn(1)
                         set(v)
                       }}
-                      placeholder="搜索这批提案和原文"
+                      placeholder="搜索提案、原文和审核理由"
                     />
                     {staged && (
                       <Button
@@ -669,7 +697,7 @@ function DreamList({
             set(v)
             turn(1)
           }}
-          placeholder="搜索日记或提案正文"
+          placeholder={review ? '搜索日记或提案正文' : '搜索日记、提案或审核理由'}
         />
         {!review && (
           <FilterChips
@@ -697,7 +725,15 @@ function DreamList({
               icon={r.status === 'running' ? <CircleDashed /> : <MoonStar />}
               meta={
                 <>
-                  {r.title && when(r.started_at)}　{r.proposals} 项提案
+                  {r.title && when(r.started_at)}　
+                  {r.codex_reviewed ? (
+                    <>
+                      {r.reconsidered ? 'Codex 复审' : 'Codex 审核'} · 采纳 {r.codex_accepted} 项 · 驳回{' '}
+                      {r.codex_reviewed - (r.codex_accepted ?? 0)} 项
+                    </>
+                  ) : (
+                    <>{r.proposals} 项提案</>
+                  )}
                 </>
               }
               aside={

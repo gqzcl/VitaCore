@@ -84,7 +84,7 @@ func invalidateSummaryDrafts(ctx context.Context, tx pgx.Tx, tenant string, chan
  DELETE FROM mental_models m USING invalid i WHERE i.decision='accepted'
  AND m.tenant_id=$1 AND m.scope_domain=i.scope AND m.topic_slug=i.slug
  ), drafts AS (
- UPDATE dream_proposals p SET after_state='{"redacted":true,"reason":"summary_changed"}'::jsonb,
+ UPDATE dream_proposals p SET codex_reason='', after_state='{"redacted":true,"reason":"summary_changed"}'::jsonb,
  decision=CASE WHEN p.decision='pending' THEN 'rejected' ELSE p.decision END
  FROM invalid i WHERE p.proposal_id=i.proposal_id
  )

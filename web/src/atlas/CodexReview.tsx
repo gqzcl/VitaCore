@@ -95,7 +95,7 @@ export default function CodexReview({
             Codex 自动审核
           </h2>
           <p className="small muted">
-            将全部待审梦境的提案和相关引文交给 Codex，自动采纳或驳回。包含所有页，不受搜索条件影响。
+            Codex 会核对相关对话、记忆和心智模型，自动采纳或驳回全部待审提案。包含所有页，不受搜索条件影响。
           </p>
         </div>
         <Button variant="primary" disabled={!!active || !report || !!error || empty} onClick={run}>
