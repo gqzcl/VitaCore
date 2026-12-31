@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, credentials, explain, mcp, savedKey } from './api'
+import { api, credentials, explain, mcp, RequestError, savedKey } from './api'
 import { Rich, Pager, FilterChips, matchesFilter, toggleFilter } from './ui'
-import { outcomeText } from './CodexReview'
+import { outcomeText, reviewError } from './CodexReview'
 import { decisionFor, diaryText, explainProposal, type Proposal } from './Dreams'
 
 const base: Proposal = {
@@ -12,6 +12,13 @@ const base: Proposal = {
   after_state: { title: '整理', markdown_content: '新正文' },
 }
 describe('梦境的实际写入后果', () => {
+  it('区分审核入口缺失、登录失效和启动结果未知', () => {
+    const message = (status: number) => reviewError(new RequestError(status, 'internal'), '启动结果未确认')
+    expect(message(404)).toContain('远程访问配置')
+    expect(message(403)).toContain('重新登录')
+    expect(message(401)).toContain('重新登录')
+    expect(message(0)).toBe('启动结果未确认')
+  })
   it('显示 Codex 的实际裁决，未提交与空批次分别标记', () => {
     expect(outcomeText({ accepted: 3, rejected: 2 })).toBe('采纳 3 项 · 驳回 2 项')
     expect(outcomeText({ accepted: 0, rejected: 0 })).toBe('空批次已结束')

@@ -65,6 +65,8 @@ HTTP 使用 `/mcp`，stdio 使用 `pavo mcp-stdio`。首次调用 `bootstrap_ses
 
 管理台使用专用域名和独立反代端口。MCP 和密匣原有域名继续拒绝管理路径。部署参考 [管理台反代示例](../deploy/admin-relay.nginx.example)。升级已有管理台时，同步示例中的精确路径白名单。除 `/admin/api/mental-models` 外，总览、对话、梦境、运行记录与经验库分别需要 `/admin/api/` 下的 `overview`、`sessions`、`dreams`、`activity` 和 `experience`。只在管理域名放行，保留原有 Access 校验，`/admin/api/oauth-owner` 仍限制在本机。
 
+梦境列表能打开，但「刷新进度」或「让模型审核」返回 404 时，检查反代是否漏掉了子路径。单批建议需要 `POST /admin/api/dreams/review`，批量审核与进度分别需要 `POST` 和 `GET /admin/api/dreams/review-all`。按示例更新白名单，通过 `nginx -t` 后重载。登录后只读验证 `GET /admin/api/dreams/review-all?page=1` 返回 200 和审核进度。请勿通过发起真实审核来测试连通性。
+
 1. 先在 Cloudflare Access 新建 Self-hosted 应用，覆盖整个管理域名，不填路径。只选 GitHub 登录。Allow 策略同时要求 GitHub 登录方式和所有者邮箱，按策略 ID 核实，避免同名策略混用。不要添加仅邮箱或 Everyone 的放行规则。
 2. 保持 pavo 监听回环，配置不同的强随机管理员密钥和记忆密钥。向原有 `PAVO_ALLOWED_ORIGINS` 追加精确 HTTPS 管理来源。配置 `PAVO_ACCESS_TEAM`（团队短名）、`PAVO_ACCESS_AUDIENCE`（该管理应用的 64 位 AUD）、`PAVO_ACCESS_ORIGIN`（例如 `https://vitacore.example.org`，无尾斜杠）并重启网关。该应用放行的每个用户都会获得管理员权限，不得与访客或普通 MCP 客户端共享策略。
 3. 在宿主机网络的 Nginx 中加载示例，替换管理域名、来源正则、网桥及 cloudflared 容器地址。需要 http_sub_module 在管理页插入自动连接提示，该标记不提供权限。原站 Host 固定为本地网关，保留 Origin 和 Sec-Fetch-Site，禁止转发客户端密钥、Cookie 和自定义认证头。仅向指定 API 传递隧道断言。不要记录请求头。

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Bot, ChevronRight } from 'lucide-react'
-import { api } from './api'
+import { api, RequestError } from './api'
 import { Button, Pager, when } from './ui'
 
 type Counts = { accepted: number; rejected: number }
@@ -14,6 +14,14 @@ type Report = Counts & {
   results: Outcome[] | null
 }
 const endpoint = '/dreams/review-all'
+
+export function reviewError(error: unknown, fallback: string) {
+  if (error instanceof RequestError) {
+    if (error.status === 404) return '当前入口找不到审核服务，请检查管理台版本和远程访问配置。'
+    if (error.status === 401 || error.status === 403) return '无法验证管理权限，请刷新页面重新登录。'
+  }
+  return fallback
+}
 
 export function outcomeText(row: Counts & { issue?: string }) {
   if (row.issue) return row.issue
@@ -44,8 +52,8 @@ export default function CodexReview({
         if (!active) return
         setReport(next)
         if (next.running) timer = window.setTimeout(poll, 2200)
-      } catch {
-        if (active) fail('未能读取审核进度，请刷新进度。')
+      } catch (e) {
+        if (active) fail(reviewError(e, '未能读取审核进度，请刷新进度。'))
       }
     }
     void poll()
@@ -71,8 +79,8 @@ export default function CodexReview({
       const result = await api<Report>(endpoint, 'POST', { reviewer: 'codex' })
       setReport(result)
       if (!result.total) refresh()
-    } catch {
-      fail('启动结果未确认，请刷新进度。')
+    } catch (e) {
+      fail(reviewError(e, '启动结果未确认，请刷新进度。'))
     } finally {
       start(false)
     }
