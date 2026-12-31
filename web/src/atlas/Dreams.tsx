@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from 'react'
+import { useRef, useEffect, useState, useCallback } from 'react'
 import {
   ArrowRight,
   Bot,
@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react'
+import CodexReview from './CodexReview'
 import { api, mcp } from './api'
 import {
   Button,
@@ -648,8 +649,19 @@ function DreamList({
       ),
     [q, filter, page, version],
   )
+  const refresh = useCallback(() => {
+    turn(1)
+    list.reload()
+  }, [list.reload])
   return (
     <Panel>
+      {review && (
+        <CodexReview
+          open={open}
+          refresh={refresh}
+          empty={!q && page === 1 && list.data?.items.length === 0}
+        />
+      )}
       <Toolbar>
         <Search
           value={value}

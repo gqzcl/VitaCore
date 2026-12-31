@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -110,6 +111,12 @@ func (e *Engine) ApplyDecision(ctx context.Context, dreamRunID, action string, e
 }
 
 func (e *Engine) ApplyDecisionForTenant(ctx context.Context, tenantID, dreamRunID, action string, excludeProposalIDs []string) error {
+	return e.applyDecision(ctx, tenantID, dreamRunID, action, excludeProposalIDs, nil)
+}
+
+// An automatic decision applies only to the exact snapshot reviewed by Codex.
+// Check it under the same tenant and run locks as the actual writes.
+func (e *Engine) applyDecision(ctx context.Context, tenantID, dreamRunID, action string, excludeProposalIDs []string, reviewed *[]sqlcgen.DreamProposal) error {
 	if e == nil || e.pool == nil {
 		return errDreamDBUnavailable
 	}
@@ -150,11 +157,17 @@ func (e *Engine) ApplyDecisionForTenant(ctx context.Context, tenantID, dreamRunI
 			return err
 		}
 		if status != "staged" {
+			if reviewed != nil {
+				return ErrReviewChanged
+			}
 			return fmt.Errorf("dream %s cannot be decided in status %q", id, status)
 		}
 		proposals, err := q.ListDreamProposalsByRun(ctx, id)
 		if err != nil {
 			return err
+		}
+		if reviewed != nil && !reflect.DeepEqual(proposals, *reviewed) {
+			return ErrReviewChanged
 		}
 		pending := make(map[uuid.UUID]bool, len(proposals))
 		for _, p := range proposals {

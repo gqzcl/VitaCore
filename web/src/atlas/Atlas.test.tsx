@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, credentials, explain, mcp, savedKey } from './api'
 import { Rich, Pager, FilterChips, matchesFilter, toggleFilter } from './ui'
+import { outcomeText } from './CodexReview'
 import { decisionFor, diaryText, explainProposal, type Proposal } from './Dreams'
 
 const base: Proposal = {
@@ -11,6 +12,11 @@ const base: Proposal = {
   after_state: { title: '整理', markdown_content: '新正文' },
 }
 describe('梦境的实际写入后果', () => {
+  it('显示 Codex 的实际裁决，未提交与空批次分别标记', () => {
+    expect(outcomeText({ accepted: 3, rejected: 2 })).toBe('采纳 3 项 · 驳回 2 项')
+    expect(outcomeText({ accepted: 0, rejected: 0 })).toBe('空批次已结束')
+    expect(outcomeText({ accepted: 0, rejected: 0, issue: '未能安全提交' })).toBe('未能安全提交')
+  })
   it('跨页选择只对待审提案生效', () => {
     const rows = Array.from({ length: 12 }, (_, i) => ({
       ...base,

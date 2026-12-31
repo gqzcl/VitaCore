@@ -66,6 +66,8 @@ func (a *App) adminAPIHandler() http.Handler {
 		}
 
 		switch r.URL.Path {
+		case "/admin/api/dreams/review-all":
+			a.adminReviewAll(w, r)
 		case "/admin/api/dreams/review":
 			a.reviewDream(w, r)
 		case "/admin/api/overview", "/admin/api/sessions", "/admin/api/dreams", "/admin/api/activity", "/admin/api/experience":

@@ -45,6 +45,8 @@ type App struct {
 	InternalAPI *internalapi.Handler
 	DegradedDB  bool
 	DBInitError string
+
+	dreamReviews codexReviewQueue
 }
 
 // Options configures App construction.
@@ -216,6 +218,7 @@ func (a *App) Close() {
 	if a == nil {
 		return
 	}
+	a.dreamReviews.stop()
 	if a.MCPAudit != nil {
 		_ = a.MCPAudit.Close()
 	}

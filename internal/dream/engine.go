@@ -210,7 +210,6 @@ func (e *Engine) inspect(ctx context.Context, tenant, id string, latestDiary, in
 			WatermarkFrom: run.WatermarkFrom.Time, WatermarkTo: run.WatermarkTo.Time, StartedAt: run.StartedAt.Time,
 		},
 		UnifiedDiffMD: run.UnifiedDiffMd.String,
-		Proposals:     make([]core.DreamProposalView, 0, len(proposals)),
 	}
 	if includeHumanDiary {
 		result.NarrativeDiary = run.NarrativeDiary.String
@@ -218,6 +217,15 @@ func (e *Engine) inspect(ctx context.Context, tenant, id string, latestDiary, in
 	if run.DecidedAt.Valid {
 		result.Run.DecidedAt = &run.DecidedAt.Time
 	}
+	result.Proposals, err = proposalViews(proposals)
+	if err != nil {
+		return core.DreamInspectResult{}, err
+	}
+	return result, tx.Commit(ctx)
+}
+
+func proposalViews(proposals []sqlcgen.DreamProposal) ([]core.DreamProposalView, error) {
+	views := make([]core.DreamProposalView, 0, len(proposals))
 	for _, p := range proposals {
 		view := core.DreamProposalView{
 			SourceMasks: memory.SourceMasks(p.EvidenceSessionIds),
@@ -228,11 +236,11 @@ func (e *Engine) inspect(ctx context.Context, tenant, id string, latestDiary, in
 			view.TargetID = uuid.UUID(p.TargetID.Bytes).String()
 		}
 		if err := json.Unmarshal(p.EvidenceQuotes, &view.EvidenceQuotes); err != nil {
-			return core.DreamInspectResult{}, err
+			return nil, err
 		}
-		result.Proposals = append(result.Proposals, view)
+		views = append(views, view)
 	}
-	return result, tx.Commit(ctx)
+	return views, nil
 }
 
 func windowKey(w window) string {

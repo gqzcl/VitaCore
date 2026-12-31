@@ -169,6 +169,8 @@
 | `GET sessions` | `scope` 筛选情境，`q` 匹配正文，`id` 读取单个会话的消息。返回当前条件下的 `total`，列表统计会话数，详情统计消息数。列表、详情、总览共用披露范围，只读可见互动中的用户和助手清理后正文。排除已遗忘、擦除、外部工具和系统运行内容。 |
 | `GET dreams` | `q` 检索日记、提案和引文，`filter` 筛选批次状态。`queue=review` 只看暂存批次，`queue=history` 排除暂存批次。不指定队列时兼容全量查询。给定 `id` 时查询该轮关系名称和去重保留内容。完整变更通过 `dream_inspect` 获取。 |
 | `POST dreams/review` | 仅管理员可提交 `run` 和同批的 1–6 个待审提案 `ids`。在调用已配置的提炼模型前后按租户校验提案，限时 40 秒。模型只读白名单中的文字字段和经清洗的引文，不能调用工具。返回逐条建议与理由，写入仍走 `dream_decide`。 |
+| `POST /admin/api/dreams/review-all` | 管理员发送 `{"reviewer":"codex"}`，返回 202 和进度。按租户锁定本次要处理的全部暂存梦境 ID，网关进程内同时只运行一个任务，重复请求返回现有进度。后台按时间顺序逐批执行，关闭页面不影响任务。Codex CLI 使用临时只读会话，禁用工具和搜索，每组最多 6 项，限时 3 分钟，每批限时 30 分钟。整批收齐有效裁决后，在事务内加锁复核提案快照，复用梦境裁决逻辑自动采纳或驳回，无需人工确认。空批次直接结束。失败只跳过当前批次。 |
+| `GET /admin/api/dreams/review-all?page=1` | 管理员获取最近一次任务的 `running/started_at/total/completed/skipped`（进度按批次统计，已完成含跳过）、实际提交的提案数 `accepted/rejected` 及每页 6 批的 `results`（批次 ID、开始时间、采纳和驳回数、可选的未提交原因）。进度只保留在进程内，重启后需重新发起，已提交裁决随梦境持久化。详见[运行条件与发送范围](../web/README.md#审阅梦境)。 |
 | `PUT dreams` | `rollback` 指定梦境批次。要求已配置管理员密钥，经 `RollbackForTenant` 校验所属租户、状态及快照。冲突返回 409。 |
 | `GET activity` | `kind=jobs` 查后台任务，可按 `filter` 筛选状态。`tasks` 查梦境任务。`forgotten` 查遗忘时间、情境与类别，省略正文与防重标记。 |
 | `GET experience` | 以 `scope`、`filter`、`q` 查询当前经验，按时间倒序返回。 |
