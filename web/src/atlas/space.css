@@ -15,7 +15,6 @@
 .metric-label,
 .recent,
 .chip,
-.legend button,
 .fresh .heading button,
 .jump button,
 .key {
@@ -114,7 +113,6 @@
   font-size: 13px;
 }
 .rail-foot i,
-.legend i,
 .bell i {
   display: inline-block;
   width: 8px;
@@ -282,15 +280,11 @@
   box-shadow: inset 0 0 0 1px #afa7ff28;
   color: white;
 }
-.sky:before,
 .sky:after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-}
-.sky:before {
-  background: url('./sky.webp') right 52%/93% 139% no-repeat;
 }
 .sky:after {
   background: linear-gradient(90deg, #11112c 1%, #10102ab0 25%, #100d2600 62%);
@@ -398,8 +392,7 @@
 .metric:nth-child(4) .metric-label svg {
   color: var(--rose);
 }
-.metric b,
-.wheel b {
+.metric b {
   font-weight: 730;
   font-size: 31px;
   line-height: 1.2;
@@ -520,67 +513,6 @@
 }
 .side-info {
   gap: 20px;
-}
-.distribution {
-  display: grid;
-  grid-template-columns: minmax(120px, 1fr) 1fr;
-  align-items: center;
-  gap: 8%;
-  padding: 25px 0 8px;
-}
-.wheel {
-  width: 100%;
-  max-width: 208px;
-  position: relative;
-  justify-self: center;
-}
-.wheel > svg {
-  display: block;
-  width: 100%;
-  overflow: visible;
-}
-.wheel circle {
-  cursor: pointer;
-  transition: stroke-width 0.2s;
-}
-.wheel > div {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  pointer-events: none;
-  gap: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.wheel b {
-  font-size: clamp(22px, 1.9vw, 32px);
-}
-.legend {
-  display: grid;
-  gap: 9px;
-}
-.legend button {
-  gap: 8px;
-  font-size: 13px;
-  color: var(--sub);
-  padding: 3px 0;
-  white-space: nowrap;
-}
-.legend button:hover {
-  color: var(--accent);
-}
-.legend b {
-  margin-left: auto;
-  color: var(--text);
-  font-weight: 650;
-}
-.legend span {
-  font-size: 12px;
-  color: var(--muted);
-  width: 34px;
-  text-align: right;
 }
 .jump > div {
   display: grid;
@@ -759,17 +691,11 @@
   .daily .panel {
     padding: 19px;
   }
-  .distribution {
-    gap: 6%;
-  }
   .filters button {
     padding: 5px 10px;
   }
   .filters {
     gap: 3px;
-  }
-  .sky:before {
-    background-size: 100% 130%;
   }
   .metric b {
     font-size: 28px;
@@ -853,9 +779,6 @@
     width: 193px;
     margin-right: 0;
   }
-  .sky:before {
-    background-size: 104% 119%;
-  }
 }
 @media (max-width: 700px) {
   .shell {
@@ -900,10 +823,6 @@
     min-height: 212px;
     padding: 20px;
     border-radius: 16px;
-  }
-  .sky:before {
-    background-size: auto 115%;
-    background-position: 72% 55%;
   }
   .sky:after {
     background:
@@ -1069,10 +988,6 @@
   .filters button {
     padding-inline: 7px;
   }
-  .distribution {
-    gap: 5%;
-    grid-template-columns: minmax(100px, 1fr) 1.18fr;
-  }
 }
 .retention {
   border: 1px solid var(--line);
@@ -1124,9 +1039,11 @@
   border-radius: 20px;
   padding: 20px 26px 14px;
   color: #faf9ff;
-  background:
-    linear-gradient(100deg, #0b0a21f2, #12113399 65%, #0a0923bf),
-    url('./sky.webp') center / cover;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  background: #0b0a21;
+  animation: unfold 0.56s cubic-bezier(0.2, 0.78, 0.22, 1) both;
   --muted: #c1bfdb;
   --text: white;
   --sub: #dfdcff;
@@ -1327,5 +1244,238 @@
   .sky-field button[aria-pressed='true']:before,
   .sky-field button[aria-pressed='true']:after {
     inset: 0 17px;
+  }
+}
+.galaxy {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 74% 68%, #301e61, transparent 55%),
+    linear-gradient(165deg, #0b0920, #151438 60%, #080b23);
+}
+.motion-toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: #ece5ff;
+  background: #110e28a8;
+  border: 1px solid #eee6ff45;
+  border-radius: 50%;
+}
+.sky .motion-toggle {
+  position: absolute;
+  bottom: 14px;
+  right: 18px;
+}
+.motion-toggle:hover {
+  background: #473b73;
+}
+.spectrum {
+  display: grid;
+  gap: 4px;
+  margin-top: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.spectrum button {
+  display: grid;
+  grid-template-columns: 16px auto 1fr 4.4em 46px;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.spectrum b {
+  text-align: right;
+}
+.spectrum span,
+.spectrum b {
+  color: var(--text);
+}
+.spectrum small {
+  text-align: right;
+  color: var(--sub);
+  font-size: 12px;
+}
+.spectrum button > i {
+  height: 12px;
+  background: var(--soft);
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 5px);
+  border-radius: 3px;
+}
+.spectrum i i {
+  display: block;
+  min-width: 3px;
+  height: 100%;
+  background: linear-gradient(90deg, color-mix(in srgb, currentColor 45%, transparent), currentColor);
+  transform-origin: left;
+  animation: spread 0.75s ease-out both;
+}
+.spectrum button:hover span {
+  color: inherit;
+}
+.spectrum button:hover i i {
+  background: currentColor;
+}
+.constellation .galaxy {
+  animation: approach 0.95s ease-out;
+}
+.sky-field polyline {
+  stroke-dasharray: 1 1;
+  opacity: 0.85;
+  filter: drop-shadow(0 0 5px #95bdff);
+  animation: trace 1s ease-out both;
+}
+.sky-field button {
+  animation: ignite 0.46s ease-out backwards;
+}
+.sky-field button:hover i {
+  transform: scale(1.35);
+}
+.sky-field small {
+  position: absolute;
+  white-space: nowrap;
+  left: 88%;
+  top: 78%;
+  font: 11px/1.2 var(--font, sans-serif);
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 3px #08051d;
+}
+.sky-field button[aria-pressed='true'] .orbit-ring {
+  position: absolute;
+  inset: -4px;
+  border: 1px dashed currentColor;
+  border-radius: 50%;
+  animation: revolve 18s linear infinite;
+}
+.sky-field button[aria-pressed='true'] .orbit-ring:before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+  box-shadow: 0 0 10px #fff;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sky-caption {
+  animation: reveal-star 0.36s ease-out;
+}
+.constellation.still * {
+  animation-play-state: paused;
+}
+.constellation.still .sky-field button,
+.constellation.still .sky-field polyline,
+.constellation.still .sky-caption,
+.constellation.still .galaxy {
+  animation: none;
+}
+@keyframes spread {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes unfold {
+  from {
+    clip-path: inset(0 0 38% 0 round 20px);
+  }
+  to {
+    clip-path: inset(0 round 20px);
+  }
+}
+@keyframes approach {
+  from {
+    transform: scale(1.65);
+    opacity: 0.3;
+  }
+}
+@keyframes ignite {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.1);
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(1.16);
+  }
+}
+@keyframes trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes revolve {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes reveal-star {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-toggle {
+    display: none;
+  }
+  .constellation,
+  .constellation *,
+  .spectrum i i {
+    animation: none !important;
+  }
+}
+
+.sky-field .sky-comet {
+  stroke-dasharray: 0.025 0.975;
+  animation: stream 5.8s 1.1s linear infinite backwards;
+}
+@keyframes stream {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  8%,
+  85% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+.constellation.still .sky-comet {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-comet {
+    display: none;
+  }
+}
+@media (max-width: 460px) {
+  .legend-picker {
+    column-gap: 3px;
+  }
+  .legend-picker button {
+    padding: 5px 6px;
+  }
+  .sky-field small {
+    font-size: 10px;
+    left: 72%;
+    top: 90%;
+  }
+  .sky .motion-toggle {
+    right: 10px;
+    bottom: 10px;
+  }
+  .spectrum button {
+    gap: 6px;
+    grid-template-columns: 16px auto 1fr 4em 42px;
   }
 }

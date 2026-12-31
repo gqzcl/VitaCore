@@ -114,14 +114,14 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 					AND disclosure_channel='explicit' AND mention_policy='proactive_ok' AND thematic_scope IN ('memory','lesson')
 					AND NOT EXISTS (SELECT FROM practice_feedback f WHERE f.trial_id=t.trial_id AND f.episode_id=memory_episodes.episode_id)
 			))
-			AND ($7='' OR disclosure_channel::text=$7)
+			AND ($7='' OR disclosure_channel::text = ANY(string_to_array($7, ',')))
 			AND ($8='' OR episode_id = NULLIF($8,'')::uuid)
-			AND ($9='' OR thematic_scope=$9 OR ($9='pinned' AND is_pinned))
-			AND ($2 = '' OR scope_domain = $2)
-			AND ($3 = '' OR trust_state::text = $3)
+			AND ($9='' OR thematic_scope = ANY(string_to_array($9, ',')) OR ('pinned'=ANY(string_to_array($9, ',')) AND is_pinned))
+			AND ($2 = '' OR scope_domain = ANY(string_to_array($2, ',')))
+			AND ($3 = '' OR trust_state::text = ANY(string_to_array($3, ',')))
 			AND ($4 = '' OR strpos(lower(summary_text), lower($4)) > 0 OR strpos(lower(summary_text),lower($6))>0 OR strpos(lower(thematic_scope), lower($4)) > 0)
 		ORDER BY created_at DESC, episode_id DESC
-		LIMIT $5 OFFSET $10`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, []string{scopeFilter}), filter.Channel, filter.ID, filter.Kind, filter.Offset, filter.TrialID)
+		LIMIT $5 OFFSET $10`, tenant, scopeFilter, trustFilter, queryFilter, limit, names.canonicalQuery(queryFilter, strings.Split(scopeFilter, ",")), filter.Channel, filter.ID, filter.Kind, filter.Offset, filter.TrialID)
 		if err != nil {
 			return core.AdminMemoriesSnapshot{}, err
 		}
@@ -145,9 +145,9 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			AND upper_inf(g.system_period)
 			AND g.trust_state <> 'rejected'
 			AND ($7='' OR g.edge_id=NULLIF($7,'')::uuid)
-			AND ($8='' OR g.predicate=$8)
-			AND ($6='' OR g.disclosure_channel::text=$6) AND ($2 = '' OR g.scope_domain = $2)
-			AND ($3 = '' OR g.trust_state::text = $3)
+			AND ($8='' OR g.predicate = ANY(string_to_array($8, ',')))
+			AND ($6='' OR g.disclosure_channel::text = ANY(string_to_array($6, ','))) AND ($2 = '' OR g.scope_domain = ANY(string_to_array($2, ',')))
+			AND ($3 = '' OR g.trust_state::text = ANY(string_to_array($3, ',')))
 			AND ($4 = '' OR strpos(lower(g.fact_sentence), lower($4)) > 0
 				OR strpos(lower(src.canonical_name), lower($4)) > 0
 				OR strpos(lower(COALESCE(dst.canonical_name, g.literal_value, '')), lower($4)) > 0)
@@ -222,7 +222,7 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 		WHERE tenant_id = $1
 			AND lifecycle_state <> 'forgotten'
 			AND (trust_state = 'candidate' OR ($2 AND trust_state = 'quarantined'))
-			AND ($3 = '' OR scope_domain = $3)
+			AND ($3 = '' OR scope_domain = ANY(string_to_array($3, ',')))
 		ORDER BY created_at DESC, episode_id DESC
 		LIMIT $4`, tenant, filter.IncludeQuarantined, scopeFilter, limit)
 		if err != nil {
@@ -234,7 +234,7 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			return core.AdminMemoriesSnapshot{}, err
 		}
 
-		scopes := []string{scopeFilter}
+		scopes := strings.Split(scopeFilter, ",")
 		if scopeFilter == "" {
 			if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT scope_domain FROM kg_edges WHERE tenant_id=$1 AND upper_inf(system_period) AND trust_state IN ('candidate','quarantined'))`, tenant).Scan(&scopes); err != nil {
 				return core.AdminMemoriesSnapshot{}, err
@@ -254,8 +254,8 @@ func (s *Service) ListAdminMemories(ctx context.Context, filter core.AdminMemori
 			proposed_change, reason, source_trust_tier::text, status, created_at, decided_at
 		FROM memory_edit_proposals
 		WHERE tenant_id = $1
-			AND ($2 = '' OR scope_domain = $2)
-			AND ($4='' OR status=$4)
+			AND ($2 = '' OR scope_domain = ANY(string_to_array($2, ',')))
+			AND ($4='' OR status = ANY(string_to_array($4, ',')))
 			AND ($5='' OR strpos(lower(reason),lower($5))>0 OR strpos(lower(proposed_change::text),lower($5))>0)
 		ORDER BY (status = 'pending') DESC, created_at DESC, proposal_id DESC
 		LIMIT $3 OFFSET $6`, tenant, scopeFilter, limit, filter.ProposalStatus, proposalQuery, filter.Offset)

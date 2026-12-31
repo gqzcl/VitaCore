@@ -11,7 +11,7 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
   State,
   Tabs,
   Tag,
@@ -177,7 +177,8 @@ function ModelPreview({ overview }: { overview: PersonaOverview }) {
   return (
     <Panel title="模型收到的人格正文" actions={<Tag tone="blue">不含记忆</Tag>}>
       <Toolbar>
-        <Select
+        <FilterChips
+          single
           label="预览模型"
           value={preset}
           onChange={setPreset}
@@ -190,7 +191,8 @@ function ModelPreview({ overview }: { overview: PersonaOverview }) {
             ['custom', '指定模型'],
           ]}
         />
-        <Select
+        <FilterChips
+          single
           label="篇幅"
           value={compact}
           onChange={setCompact}
@@ -299,7 +301,8 @@ function Book({ repo, section, reload }: { repo: Repo; section: Section; reload:
     setEditing(false)
   }
   const canEdit = repo.writable && !repo.disk_out_of_sync
-  const title = section === 'models' ? '各模型的表达建议' : section === 'profile' ? '人格章节' : titles[section]
+  const title =
+    section === 'models' ? '各模型的表达建议' : section === 'profile' ? '人格章节' : titles[section]
   return (
     <Panel title={title} actions={!canEdit && <Tag tone="gray">只读</Tag>}>
       {section === 'voices' && (
@@ -353,7 +356,9 @@ function Book({ repo, section, reload }: { repo: Repo; section: Section; reload:
 function SyncNotice({ repo, reload }: { repo: Repo; reload: () => void }) {
   const { error, busy, save } = useSave()
   async function sync() {
-    if (!(await ask('使用本地版本？', '将本地全部人格设定同步到运行中的服务，之后的会话会使用更新后的内容。')))
+    if (
+      !(await ask('使用本地版本？', '将本地全部人格设定同步到运行中的服务，之后的会话会使用更新后的内容。'))
+    )
       return ''
     const fresh = await api<Repo>('/persona')
     if (repo.files.some((f) => fresh.files.find((other) => other.path === f.path)?.content !== f.content)) {

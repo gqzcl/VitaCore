@@ -251,9 +251,9 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
       OR (sqlc.arg(deleted_mode)::TEXT = 'all')
       OR (sqlc.arg(deleted_mode)::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
   )
-  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
-  AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
-  AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = sqlc.arg(scope_domain)::TEXT)
+  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
+  AND (sqlc.arg(status)::TEXT = '' OR r.status = ANY(string_to_array(sqlc.arg(status)::TEXT, ',')))
+  AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = ANY(string_to_array(sqlc.arg(scope_domain)::TEXT, ',')))
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
   AND (cardinality(sqlc.arg(filter_tags)::TEXT[]) = 0 OR r.tags @> sqlc.arg(filter_tags)::TEXT[])
   AND (
@@ -299,9 +299,9 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
       OR (sqlc.arg(deleted_mode)::TEXT = 'all')
       OR (sqlc.arg(deleted_mode)::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
   )
-  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
-  AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
-  AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = sqlc.arg(scope_domain)::TEXT)
+  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
+  AND (sqlc.arg(status)::TEXT = '' OR r.status = ANY(string_to_array(sqlc.arg(status)::TEXT, ',')))
+  AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = ANY(string_to_array(sqlc.arg(scope_domain)::TEXT, ',')))
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
   AND (cardinality(sqlc.arg(filter_tags)::TEXT[]) = 0 OR r.tags @> sqlc.arg(filter_tags)::TEXT[])
   AND (
@@ -348,9 +348,9 @@ WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
       OR (sqlc.arg(deleted_mode)::TEXT = 'all')
       OR (sqlc.arg(deleted_mode)::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
   )
-  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
-  AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
-  AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = sqlc.arg(scope_domain)::TEXT)
+  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
+  AND (sqlc.arg(status)::TEXT = '' OR r.status = ANY(string_to_array(sqlc.arg(status)::TEXT, ',')))
+  AND (sqlc.arg(scope_domain)::TEXT = '' OR r.scope_domain = ANY(string_to_array(sqlc.arg(scope_domain)::TEXT, ',')))
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
   AND (cardinality(sqlc.arg(filter_tags)::TEXT[]) = 0 OR r.tags @> sqlc.arg(filter_tags)::TEXT[])
   AND (
@@ -428,7 +428,7 @@ RETURNING *;
 SELECT p.*
 FROM kb_write_proposals p
 WHERE p.tenant_id = sqlc.arg(tenant_id)::TEXT
-  AND (sqlc.arg(status)::TEXT = '' OR p.status = sqlc.arg(status)::TEXT)
+  AND (sqlc.arg(status)::TEXT = '' OR p.status = ANY(string_to_array(sqlc.arg(status)::TEXT, ',')))
   AND (sqlc.narg(before_id)::UUID IS NULL OR (p.created_at, p.proposal_id) < (
       SELECT prev.created_at, prev.proposal_id FROM kb_write_proposals prev
       WHERE prev.tenant_id = p.tenant_id AND prev.proposal_id = sqlc.narg(before_id)::UUID
@@ -522,7 +522,7 @@ SELECT
 FROM kb_records r
 WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
   AND r.deleted_at IS NULL
-  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
+  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
 ORDER BY r.updated_at DESC
 LIMIT sqlc.arg(max_nodes)::INT;
@@ -534,7 +534,7 @@ WITH RECURSIVE walk(record_id, depth) AS (
     WHERE r0.tenant_id = sqlc.arg(tenant_id)::TEXT
       AND r0.record_id = sqlc.arg(center_id)::UUID
       AND r0.deleted_at IS NULL
-      AND (sqlc.arg(category_slug)::TEXT = '' OR r0.category_slug = sqlc.arg(category_slug)::TEXT)
+      AND (sqlc.arg(category_slug)::TEXT = '' OR r0.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
       AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r0.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
     UNION
     SELECT
@@ -548,7 +548,7 @@ WITH RECURSIVE walk(record_id, depth) AS (
       ON rn.tenant_id = sqlc.arg(tenant_id)::TEXT
      AND rn.record_id = CASE WHEN l.src_record_id = w.record_id THEN l.dst_record_id ELSE l.src_record_id END
      AND rn.deleted_at IS NULL
-     AND (sqlc.arg(category_slug)::TEXT = '' OR rn.category_slug = sqlc.arg(category_slug)::TEXT)
+     AND (sqlc.arg(category_slug)::TEXT = '' OR rn.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
      AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (rn.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
     WHERE w.depth < sqlc.arg(max_depth)::INT
 ),
@@ -591,8 +591,8 @@ SELECT
 FROM kb_records r
 WHERE r.tenant_id = sqlc.arg(tenant_id)::TEXT
   AND (sqlc.arg(include_deleted)::BOOLEAN OR r.deleted_at IS NULL)
-  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = sqlc.arg(category_slug)::TEXT)
-  AND (sqlc.arg(status)::TEXT = '' OR r.status = sqlc.arg(status)::TEXT)
+  AND (sqlc.arg(category_slug)::TEXT = '' OR r.category_slug = ANY(string_to_array(sqlc.arg(category_slug)::TEXT, ',')))
+  AND (sqlc.arg(status)::TEXT = '' OR r.status = ANY(string_to_array(sqlc.arg(status)::TEXT, ',')))
   AND (cardinality(sqlc.arg(exclude_scopes)::TEXT[]) = 0 OR NOT (r.scope_domain = ANY(sqlc.arg(exclude_scopes)::TEXT[])))
 ORDER BY r.record_code ASC;
 

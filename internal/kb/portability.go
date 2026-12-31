@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,23 +31,28 @@ func (s *Service) ExportBundle(ctx context.Context, req core.KBExportRequest) (c
 	default:
 		return core.KBExportBundle{}, fmt.Errorf("invalid export format %q", req.Format)
 	}
-	status, err := normalizeStatus(req.Status, "")
-	if err != nil {
-		return core.KBExportBundle{}, err
+	status := strings.ToLower(strings.TrimSpace(req.Status))
+	if status != "" {
+		for _, v := range strings.Split(status, ",") {
+			if _, err := normalizeStatus(v, ""); err != nil || v == "" {
+				return core.KBExportBundle{}, fmt.Errorf("invalid status %q", v)
+			}
+		}
 	}
 	category := strings.ToLower(strings.TrimSpace(req.CategorySlug))
+	categoriesWanted := strings.Split(category, ",")
 	excludeScopes := excludedKBScopes()
 	result := core.KBExportBundle{
 		SchemaVersion: "2", TenantID: tenant, Format: format, ExportedAt: time.Now().UTC(),
 	}
-	err = s.withReadSnapshot(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+	err := s.withReadSnapshot(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		categories, err := listCoreCategories(ctx, q, tenant, excludeScopes)
 		if err != nil {
 			return err
 		}
 		result.Categories = make([]core.KBCategory, 0, len(categories))
 		for _, cat := range categories {
-			if category == "" || category == cat.Slug {
+			if category == "" || slices.Contains(categoriesWanted, cat.Slug) {
 				result.Categories = append(result.Categories, cat)
 			}
 		}

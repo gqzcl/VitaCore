@@ -64,7 +64,6 @@ const sections = [
       ['memories', '记忆库', Brain],
       ['timeline', '时间线', Clock3],
       ['sessions', '对话记录', MessageSquareText],
-      ['originals', '原文检索', Search],
       ['archives', '知识档案', BookOpenText],
     ],
   },
@@ -86,7 +85,9 @@ const sections = [
     ],
   },
 ] as const
-const links = sections.flatMap((g) => g.links.map(([id, label, icon]) => ({ id, label, icon, group: g.group })))
+const links = sections.flatMap((g) =>
+  g.links.map(([id, label, icon]) => ({ id, label, icon, group: g.group })),
+)
 const EntryEditor = lazy(() => import('./MemoriesEntry').then((m) => ({ default: m.EntryEditor })))
 const pages: Record<string, React.ComponentType> = {
   memories: lazy(() => import('./Memories').then((m) => ({ default: m.Memories }))),
@@ -97,7 +98,6 @@ const pages: Record<string, React.ComponentType> = {
   masks: lazy(() => import('./Identity').then((m) => ({ default: m.Masks }))),
   dreams: lazy(() => import('./Dreams')),
   models: lazy(() => import('./Models')),
-  originals: lazy(() => import('./Originals')),
   sessions: lazy(() => import('./Records').then((m) => ({ default: m.Sessions }))),
   activity: lazy(() => import('./Records').then((m) => ({ default: m.Activity }))),
   practice: lazy(() => import('./Practice')),
@@ -224,8 +224,20 @@ function queueItems(q: Queue) {
       icon: BookOpenText,
       info: '需要确认的档案变更',
     },
-    { name: '梦境', count: q.dream_runs, to: 'dreams', icon: MoonStar, info: '按批次核对提案、依据与新旧正文' },
-    { name: '假面课业', count: q.mask_lessons, to: 'masks', icon: UsersRound, info: '核对各个假面整理的经验' },
+    {
+      name: '梦境',
+      count: q.dream_runs,
+      to: 'dreams',
+      icon: MoonStar,
+      info: '按批次核对提案、依据与新旧正文',
+    },
+    {
+      name: '假面课业',
+      count: q.mask_lessons,
+      to: 'masks',
+      icon: UsersRound,
+      info: '核对各个假面整理的经验',
+    },
   ].sort((a, b) => b.count - a.count)
 }
 function Review({ queue }: { queue: ReturnType<typeof useLoad<Queue>> }) {
@@ -315,6 +327,10 @@ function Finder({ close }: { close: () => void }) {
           }}
         />
       </label>
+      <Button onClick={() => jump('sessions', { original: '1', text: q.trim() })}>
+        <Search />
+        原文检索
+      </Button>
       {choices.length > 0 && (
         <div className="inline">
           {choices.map(([page, label, tab]) => (
@@ -348,9 +364,7 @@ function Finder({ close }: { close: () => void }) {
           <div className="small muted">查看全部结果</div>
           <div className="inline">
             {links
-              .filter((l) =>
-                ['memories', 'archives', 'timeline', 'sessions', 'originals', 'dreams'].includes(l.id),
-              )
+              .filter((l) => ['memories', 'archives', 'timeline', 'sessions', 'dreams'].includes(l.id))
               .map((l) => (
                 <Button key={l.id} onClick={() => jump(l.id, { q: term })}>
                   {l.label}
@@ -394,6 +408,15 @@ export default function App() {
 function ConsoleShell({ person, logout }: { person: Identity; logout: () => void }) {
   const hash = useHash()
   const route = hash.split('?')[0].replace(/^#\/?/, '')
+  useEffect(() => {
+    if (route === 'originals') {
+      const old = new URLSearchParams(hash.split('?')[1])
+      old.set('original', '1')
+      old.set('text', old.get('q') || '')
+      old.delete('q')
+      location.replace('#/sessions?' + old)
+    }
+  }, [route, hash])
   const active = links.find((l) => l.id === route) || links[0]
   const id = active.id
   const Content = pages[id]
@@ -433,7 +456,11 @@ function ConsoleShell({ person, logout }: { person: Identity; logout: () => void
         showMenu(false)
         showAccount(false)
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'k' &&
+        !document.querySelector('dialog[open]')
+      ) {
         e.preventDefault()
         find(true)
       }
@@ -578,7 +605,7 @@ function ConsoleShell({ person, logout }: { person: Identity; logout: () => void
               ) : id === 'review' ? (
                 <Review queue={queue} />
               ) : (
-                <Content key={id === 'timeline' || id === 'originals' ? revision : id} />
+                <Content key={id === 'timeline' ? revision : id} />
               )}
             </Suspense>
           </PageBoundary>

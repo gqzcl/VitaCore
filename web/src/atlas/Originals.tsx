@@ -5,14 +5,14 @@ import {
   Button,
   Empty,
   go,
-  Page,
+  Modal,
   Pager,
   Panel,
   Row,
   scopeName,
   scopes,
   Search,
-  Select,
+  FilterChips,
   State,
   Tag,
   Toolbar,
@@ -23,7 +23,7 @@ import {
 import { preview } from './MemoriesData'
 
 const domains: [string, string][] = [
-  ['/', '全部来源'],
+  ['', '全部来源'],
   ['/memories', '记忆与经验'],
   ['/kb', '知识档案'],
   ['/models', '心智模型'],
@@ -99,25 +99,42 @@ export function excerpt(hit: Hit, q: string) {
     </>
   )
 }
-export default function Originals() {
-  const [q, search] = useParam('q')
+export default function Originals({ close }: { close: () => void }) {
+  const [q, search] = useParam('text')
   const [scope, setScope] = useParam('scope')
-  const [domain, setDomain] = useParam('domain', '/')
+  const [requested, setDomain] = useParam('domain')
+  const domain = domains
+    .map(([key]) => key)
+    .filter((key) => key && requested.split(',').includes(key))
+    .join(',')
   const [pageText, setPage] = useParam('page', '1')
   const page = Math.max(1, Math.min(100000, parseInt(pageText) || 1))
   const [draft, edit] = useState(q)
   const tooLong = new TextEncoder().encode(draft.trim()).length > 256
   const list = useLoad(async () => {
     if (!q) return
-    const { grep } = await mcp<{ grep: Matches }>('memory_fs', {
-      op: 'grep',
-      pattern: q,
-      path: domain,
-      limit,
-      offset: (page - 1) * limit,
-      ...(scope ? { scopes: [scope] } : {}),
-    })
-    return grep
+    const paths = domain ? domain.split(',') : ['/']
+    let skip = (page - 1) * limit
+    const result: Matches = { matches: [], total_matches: 0 }
+    // Sources do not overlap. Page through them in stable order, requesting
+    // just their count once the current page has been filled.
+    for (const path of paths) {
+      const remaining = limit - result.matches.length
+      const { grep } = await mcp<{ grep: Matches }>('memory_fs', {
+        op: 'grep',
+        pattern: q,
+        path,
+        limit: remaining || 1,
+        offset: skip,
+        ...(scope ? { scopes: scope.split(',') } : {}),
+      })
+      if (remaining) result.matches.push(...grep.matches)
+      result.total_matches += grep.total_matches
+      result.truncated ||= grep.truncated
+      skip = Math.max(0, skip - grep.total_matches)
+    }
+    result.has_more = result.total_matches > page * limit
+    return result
   }, [domain, q, scope, page])
   const start = () => {
     if (tooLong || !draft.trim()) return
@@ -126,11 +143,11 @@ export default function Originals() {
     else search(draft.trim())
   }
   return (
-    <Page title="原文检索" description="按原话查找可见内容，点开结果回到出处。">
+    <Modal wide title="原文检索" onClose={close}>
       <Panel>
         <Toolbar>
           <Search placeholder="输入记得的原话" value={draft} onChange={edit} onSubmit={start} />
-          <Select
+          <FilterChips
             label="检索来源"
             value={domain}
             options={domains}
@@ -139,7 +156,7 @@ export default function Originals() {
               setDomain(d)
             }}
           />
-          <Select
+          <FilterChips
             label="检索情境"
             value={scope}
             options={[['', '全部情境'], ...scopes]}
@@ -199,6 +216,6 @@ export default function Originals() {
           </State>
         )}
       </Panel>
-    </Page>
+    </Modal>
   )
 }

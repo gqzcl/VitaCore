@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/config"
+	"github.com/vitacore/vitacore/internal/dream"
 )
 
 func libraryRequest(t *testing.T, a *App, path, key, body string, expected int) string {
@@ -84,6 +87,11 @@ func TestAdminLibraryPages(t *testing.T) {
 			}
 		}
 	}
+	check("sessions?size=1&scope=work,project", `"total":2`)
+	check("sessions?size=1&page=3", `"total":2`, `"items":[]`)
+	check("sessions?q=命中", `"total":1`)
+	check("sessions?id=a&size=1", `"total":2`)
+	check("sessions?id=a&q=首问", `"total":1`)
 	check("sessions?size=1", "首问", `"has_more":true`, `"turns":2`)
 	check("sessions?page=2&size=1", "第二个对话", `"has_more":false`)
 	check("sessions?q=命中", "首问", `"turns":2`)
@@ -112,9 +120,80 @@ func TestAdminLibraryPages(t *testing.T) {
 	run := uuid.NewString()
 	exec(`INSERT INTO dream_runs(tenant_id,dream_run_id,status,watermark_from,watermark_to,rollback_snapshot)
  VALUES($1,$2,'applied',now()-interval '1 hour',now(),'[]')`, tenant, run)
+	pending := uuid.NewString()
+	exec(`INSERT INTO dream_runs(tenant_id,dream_run_id,status,watermark_from,watermark_to) VALUES($1,$2,'staged',now()-interval '3 hours',now()-interval '2 hours')`, tenant, pending)
+	check("dreams?queue=history&filter=applied,running", run)
+	check("dreams?queue=review", pending)
+	if strings.Contains(fetch("dreams?queue=history"), pending) || strings.Contains(fetch("dreams?queue=review"), run) {
+		t.Fatal("dream queues overlap")
+	}
+	exec(`UPDATE memory_episodes SET thematic_scope=CASE scope_domain WHEN 'work' THEN 'lesson' ELSE 'impression' END WHERE tenant_id=$1`, tenant)
+	filtered := fetch("memories?view=episodes&scope=work,project&kind=lesson,impression&trust_state=verified,corroborated&channel=explicit,subconscious")
+	if !strings.Contains(filtered, "OLD-work") || !strings.Contains(filtered, "OLD-project") || strings.Contains(filtered, "OLD-personal_life") {
+		t.Fatal("incorrect selection", filtered)
+	}
+	check("memories?view=episodes&scope=work&kind=impression,pinned", `"episodes":[]`)
 	check("dreams?filter=applied", run)
 	check("dreams?id="+run, `"items":[]`)
 	libraryRequest(t, a, "dreams", "fixture", `{"rollback":"`+uuid.NewString()+`"}`, 409)
 	libraryRequest(t, a, "dreams", "fixture", `{"rollback":"`+run+`"}`, 200)
 	check("dreams?filter=rolled_back", run)
+}
+
+func TestDreamReviewAdvice(t *testing.T) {
+	a := backgroundFixture(t)
+	run, pid := uuid.NewString(), uuid.NewString()
+	ctx := t.Context()
+	if _, err := a.Pool.Exec(ctx, `INSERT INTO dream_runs (tenant_id,dream_run_id,status,watermark_from,watermark_to,narrative_diary) VALUES($1,$2,'staged',now()-interval '1 day',now(),'PRIVATE_DIARY')`, a.Cfg.TenantID, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Pool.Exec(ctx, `INSERT INTO dream_proposals(proposal_id,dream_run_id,operation_hash,phase,action_type,risk_level,target_table,after_state,evidence_quotes)
+ VALUES($1,$2,'abc','rem','create_l3_rule','high_review','experience_rules','{"guidance_body":"sample change","session_id":"PRIVATE_SESSION"}','["sample quote"]')`, pid, run); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(key string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/admin/api/dreams/review", strings.NewReader(`{"run":"`+run+`","ids":["`+pid+`"]}`))
+		req.Header.Set("X-Admin-Api-Key", key)
+		w := httptest.NewRecorder()
+		a.adminAPIHandler().ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("unexpected response %d: %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	ask("agent", 403)
+	ask("fixture", 422)
+	var calls int
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		text := string(b)
+		if strings.Contains(text, "PRIVATE_") || strings.Contains(text, pid) || !strings.Contains(text, "sample quote") || !strings.Contains(text, "sample change") {
+			t.Error("invalid model context")
+		}
+		calls++
+		reply := `{"items":[]}`
+		if calls > 1 {
+			reply = `{"items":[{"number":1,"decision":"reject","reason":"证据不足"}]}`
+		}
+		if calls == 3 {
+			if _, err := a.Pool.Exec(ctx, "UPDATE dream_runs SET status='discarded' WHERE dream_run_id=$1", run); err != nil {
+				t.Error(err)
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
+	}))
+	defer fake.Close()
+	a.Dream.SetLLMConfigLoader(func(context.Context) (dream.LLMConfig, error) {
+		return dream.LLMConfig{Enabled: true, BaseURL: fake.URL, Model: "fixture"}, nil
+	})
+	ask("fixture", 502)
+	if body := ask("fixture", 200); !strings.Contains(body, pid) || !strings.Contains(body, "证据不足") {
+		t.Fatal(body)
+	}
+	current, err := a.Dream.InspectWithOptions(ctx, a.Cfg.TenantID, run, false)
+	if err != nil || current.Run.Status != "staged" || current.Proposals[0].Decision != "pending" {
+		t.Fatal("review mutated proposals", err)
+	}
+	ask("fixture", 409)
 }

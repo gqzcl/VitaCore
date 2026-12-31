@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { mcp } from './api'
-import { ask, Empty, Field, notify, Pager, Rich, scopes, Select, Tag } from './ui'
+import { ask, Empty, Field, notify, Pager, Rich, scopes, Select, FilterChips, Tag } from './ui'
 import {
   categoryName,
   findCategory,
@@ -93,6 +93,7 @@ export function CategorySelect({
   const { categories } = useContext(ArchiveContext)
   const options: [string, string][] = categories.map((c) => [c.slug, c.name])
   if (all) options.unshift(['', '全部分类'])
+  if (all) return <FilterChips label="分类" value={value} options={options} onChange={onChange} />
   return <Select label="分类" value={value} options={options} onChange={onChange} />
 }
 

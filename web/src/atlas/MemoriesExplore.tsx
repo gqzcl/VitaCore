@@ -15,7 +15,8 @@ import {
   scopes,
   scopeName,
   Search,
-  Select,
+  FilterChips,
+  matchesFilter,
   State,
   Tag,
   Toolbar,
@@ -119,7 +120,7 @@ const entry = (hit: Hit): Item => ({
 })
 
 async function lookup({ mode, query, scope, from, to, asOf, stage }: Criteria): Promise<Result> {
-  const params = scope ? { scopes: [scope] } : {}
+  const params = scope ? { scopes: scope.split(',') } : {}
   if (mode === 'graph') {
     const graph = await mcp<Graph>('query_graph', {
       ...params,
@@ -259,7 +260,8 @@ export function Explore({ initial }: { initial: string }) {
     <>
       <Panel>
         <Toolbar>
-          <Select
+          <FilterChips
+            single
             label="查询方式"
             disabled={busy}
             value={mode}
@@ -270,7 +272,7 @@ export function Explore({ initial }: { initial: string }) {
             options={modes}
           />
           <Search value={query} onChange={setQuery} onSubmit={submit} placeholder={prompts[mode]} />
-          <Select options={[['', '全部情境'], ...scopes]} value={scope} onChange={setScope} />
+          <FilterChips options={[['', '全部情境'], ...scopes]} value={scope} onChange={setScope} />
           <Button
             variant="primary"
             onClick={submit}
@@ -334,7 +336,7 @@ function Results({ criteria, data }: { criteria: Criteria; data: Result }) {
   const options: Options = [...kinds, ['archive', '档案'], ['observation', '观察']]
   const items = data.items || []
   const filtered = items.filter(
-    (item) => (!kind || item.kind === kind) && (!channel || item.channel === channel),
+    (item) => matchesFilter(kind, item.kind) && matchesFilter(channel, item.channel || ''),
   )
   const title = choices(modes, mode) + (criteria.query ? ' · ' + criteria.query : '')
   return (
@@ -347,7 +349,7 @@ function Results({ criteria, data }: { criteria: Criteria; data: Result }) {
         <>
           {mode === 'recall' && items.length > 0 && (
             <Toolbar>
-              <Select
+              <FilterChips
                 value={kind}
                 onChange={(v) => {
                   setKind(v)
@@ -355,7 +357,7 @@ function Results({ criteria, data }: { criteria: Criteria; data: Result }) {
                 }}
                 options={[['', '全部类型'], ...options.filter(([v]) => items.some((i) => i.kind === v))]}
               />
-              <Select
+              <FilterChips
                 value={channel}
                 onChange={(v) => {
                   setChannel(v)
@@ -387,7 +389,9 @@ function Results({ criteria, data }: { criteria: Criteria; data: Result }) {
             ))}
           </div>
           <Pager page={page} onChange={setPage} total={filtered.length} />
-          {items.length === 100 && <div className="muted small">已显示前 100 条。可缩小搜索范围继续查询。</div>}
+          {items.length === 100 && (
+            <div className="muted small">已显示前 100 条。可缩小搜索范围继续查询。</div>
+          )}
         </>
       )}
       {selected && (

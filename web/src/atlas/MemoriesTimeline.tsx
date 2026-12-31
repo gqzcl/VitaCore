@@ -27,6 +27,7 @@ import {
   scopeName,
   scopes,
   Search,
+  FilterChips,
   Select,
   State,
   Tag,
@@ -194,9 +195,10 @@ function TimelineList({ initial }: { initial: string }) {
       <Panel>
         <Toolbar>
           <Search value={search} onChange={filter(setSearch)} placeholder="搜索主题或时间，如 昨天 部署" />
-          <Select value={scope} onChange={filter(setScope)} options={[['', '全部情境'], ...scopes]} />
-          <Select value={kind} onChange={filter(setKind)} options={[['', '全部类型'], ...kindsInTime]} />
-          <Select
+          <FilterChips value={scope} onChange={filter(setScope)} options={[['', '全部情境'], ...scopes]} />
+          <FilterChips value={kind} onChange={filter(setKind)} options={[['', '全部类型'], ...kindsInTime]} />
+          <FilterChips
+            single
             value={order}
             onChange={filter(setOrder)}
             options={[
@@ -309,7 +311,10 @@ function Moment({ id, open, refresh }: { id: string; open: (s: string) => void; 
       refresh()
     })
   return (
-    <Modal title={node ? choices(kinds, node.kind, '内容') + '与关联' : '时间线详情'} onClose={() => open('')}>
+    <Modal
+      title={node ? choices(kinds, node.kind, '内容') + '与关联' : '时间线详情'}
+      onClose={() => open('')}
+    >
       <State loading={loading} error={error} retry={reload}>
         {!node && (
           <Empty title="这条内容不在当前时间线中">已失效、受限或仅供静默参考的内容不显示在时间线。</Empty>
@@ -404,7 +409,8 @@ function LinkEditor({ node, close, done }: EditProps) {
       done()
     })
   const list = page.data?.nodes.filter(
-    (n) => n.id !== node.id && (kind !== 'event' || Date.parse(n.occurred_at) <= Date.parse(node.occurred_at)),
+    (n) =>
+      n.id !== node.id && (kind !== 'event' || Date.parse(n.occurred_at) <= Date.parse(node.occurred_at)),
   )
   return (
     <Modal

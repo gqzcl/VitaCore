@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import {
   ArrowRight,
+  Bot,
   BookOpen,
   Check,
   CircleDashed,
@@ -21,7 +22,7 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
   State,
   Tabs,
   Tag,
@@ -78,6 +79,7 @@ export type Proposal = {
   after_state: Content
   evidence_quotes?: string[]
 }
+type Advice = { proposal_id: string; decision: 'accept' | 'reject'; reason: string }
 type Inspection = { run: Run; narrative_diary?: string; proposals: Proposal[] }
 const statusNames: [string, string][] = [
   ['staged', '待审核'],
@@ -148,7 +150,9 @@ export function explainProposal(proposal: Proposal, subject?: Subject) {
   let body = next.markdown_content || next.guidance_body || old?.summary_text || old?.fact_sentence || ''
   if (action === 'update_cooccurrence') {
     const pair =
-      subject?.first && subject?.second ? '「' + subject.first + '」和「' + subject.second + '」' : '这两个对象'
+      subject?.first && subject?.second
+        ? '「' + subject.first + '」和「' + subject.second + '」'
+        : '这两个对象'
     body =
       pair +
       '共同出现的记录从 ' +
@@ -185,7 +189,11 @@ function Change({
   toggle,
   rolled,
   masks,
+  advice,
+  locked,
 }: {
+  advice?: Advice
+  locked: boolean
   p: Proposal
   subject?: Subject
   names?: People
@@ -213,7 +221,7 @@ function Change({
       actions={
         writable ? (
           <label className="inline">
-            <input type="checkbox" checked={selected} onChange={toggle} />
+            <input type="checkbox" checked={selected} disabled={locked} onChange={toggle} />
             {selected ? '采纳' : '驳回'}
           </label>
         ) : (
@@ -223,6 +231,14 @@ function Change({
         )
       }
     >
+      {advice && (
+        <div className="review-advice">
+          <Tag tone={advice.decision === 'accept' ? 'mint' : 'amber'}>
+            {advice.decision === 'accept' ? '建议采纳' : '建议驳回'}
+          </Tag>{' '}
+          {advice.reason}
+        </div>
+      )}
       {!next.redacted && (
         <div className="inline small muted">
           {next.title && <Tag>{labels[p.action_type] || '提案'}</Tag>}
@@ -301,6 +317,15 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
   const [tab, setTab] = useState('changes')
   const [page, turn] = useState(1)
   const [search, set] = useState('')
+  const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    return () => {
+      closed.current = true
+    }
+  }, [])
+  const [advice, setAdvice] = useState(new Map<string, Advice>())
+  const [progress, setProgress] = useState('')
   const [excluded, exclude] = useState(new Set<string>())
   const { busy, run } = useWrite()
   const info = useLoad(async () => {
@@ -325,6 +350,39 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
       .includes(search.trim().toLowerCase())
   })
   const { accepted, rejected, params } = decisionFor(proposals, excluded)
+  const review = () =>
+    run(async () => {
+      const ids = proposals.filter((p) => p.decision === 'pending').map((p) => p.proposal_id)
+      if (
+        !(await ask(
+          '让模型审核本批提案？',
+          '将本批 ' +
+            ids.length +
+            ' 项提案的变更摘要和部分引文发送给系统设置中启用的记忆提炼模型。不会发送梦境日记。审核完成后按建议重新勾选，确认前不会写入记忆。',
+        ))
+      )
+        return
+      const results = new Map<string, Advice>()
+      try {
+        for (let i = 0; i < ids.length; i += 6) {
+          if (closed.current) return
+          const batch = ids.slice(i, i + 6)
+          setProgress('审核中 · ' + i + ' / ' + ids.length)
+          const { items } = await api<{ items: Advice[] }>('/dreams/review', 'POST', { run: id, ids: batch })
+          for (const item of items) results.set(item.proposal_id, item)
+          if (!batch.every((key) => results.has(key))) throw new Error('建议不完整，保留原有选择。')
+        }
+        if (closed.current) return
+        setAdvice(results)
+        exclude(new Set(ids.filter((key) => results.get(key)?.decision === 'reject')))
+        turn(1)
+        set('')
+        setTab('changes')
+        notify('已按建议勾选，可逐条调整后确认。')
+      } finally {
+        setProgress('')
+      }
+    })
   const decide = (action: 'review' | 'rollback' | 'reject') =>
     run(async () => {
       const rollback = action === 'rollback'
@@ -352,6 +410,7 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
       else await mcp('dream_decide', { dream_run_id: id, ...(reject ? { action: 'reject' } : params) })
       reload()
       info.reload()
+      setAdvice(new Map())
       exclude(new Set())
       turn(1)
       set('')
@@ -369,14 +428,14 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
       footer={
         staged ? (
           <>
-            {proposals.length > 0 && (
+            {accepted > 0 && (
               <Button variant="danger" disabled={busy} onClick={() => decide('reject')}>
                 全部驳回
               </Button>
             )}
             <Button disabled={busy} variant="primary" onClick={() => decide('review')}>
               <Check />
-              {proposals.length ? '确认采纳 ' + accepted + ' 项' : '结束空批次'}
+              {!proposals.length ? '结束空批次' : accepted ? '确认采纳 ' + accepted + ' 项' : '确认全部驳回'}
             </Button>
           </>
         ) : (
@@ -429,10 +488,17 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
               )
             ) : (
               <>
-                {staged && proposals.length > 0 && (
-                  <p className="muted">
-                    默认勾选全部，取消勾选会驳回该项。当前整批将采纳 {accepted} 项，驳回 {rejected} 项。
-                  </p>
+                {staged && accepted + rejected > 0 && (
+                  <div className="inline">
+                    <Button disabled={busy} onClick={review}>
+                      <Bot />
+                      {progress || (advice.size ? '重新审核' : '让模型审核')}
+                    </Button>
+                    <span className="muted small">
+                      {advice.size ? '已读取审核建议，可调整勾选。' : '勾选采纳，取消勾选驳回。'}整批将采纳{' '}
+                      {accepted} 项，驳回 {rejected} 项。
+                    </span>
+                  </div>
                 )}
                 {!!proposals.length && (
                   <Toolbar>
@@ -446,6 +512,7 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
                     />
                     {staged && (
                       <Button
+                        disabled={busy}
                         onClick={() =>
                           exclude(excluded.size ? new Set() : new Set(proposals.map((p) => p.proposal_id)))
                         }
@@ -461,6 +528,8 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
                       key={p.proposal_id}
                       p={p}
                       masks={masks}
+                      advice={advice.get(p.proposal_id)}
+                      locked={busy}
                       subject={info.data?.subjects.get(p.proposal_id)}
                       names={info.data?.names}
                       staged={staged}
@@ -544,7 +613,7 @@ export default function Dreams() {
     >
       <Tabs
         items={[
-          ['all', '全部梦境'],
+          ['all', '梦境记录'],
           ['review', '待审核'],
         ]}
         value={tab}
@@ -568,13 +637,14 @@ function DreamList({
   version: number
 }) {
   const [value, set] = useState(initial)
-  const [filter, select] = useState(review ? 'staged' : '')
+  const [filter, select] = useState('')
   const [page, turn] = useState(1)
   const q = useDebounced(value.trim())
   const list = useLoad(
     () =>
       api<{ items: Run[]; has_more: boolean }>(
-        '/dreams?' + new URLSearchParams({ filter, q, page: String(page) }),
+        '/dreams?' +
+          new URLSearchParams({ queue: review ? 'review' : 'history', filter, q, page: String(page) }),
       ),
     [q, filter, page, version],
   )
@@ -590,13 +660,13 @@ function DreamList({
           placeholder="搜索日记或提案正文"
         />
         {!review && (
-          <Select
+          <FilterChips
             value={filter}
             onChange={(v) => {
               select(v)
               turn(1)
             }}
-            options={[['', '全部状态'], ...statusNames]}
+            options={[['', '全部状态'], ...statusNames.filter(([key]) => key !== 'staged')]}
           />
         )}
         <Button onClick={list.reload}>
@@ -618,7 +688,16 @@ function DreamList({
                   {r.title && when(r.started_at)}　{r.proposals} 项提案
                 </>
               }
-              aside={<Status value={r.status} />}
+              aside={
+                review ? (
+                  <span className="inline">
+                    <Bot size={16} />
+                    进入审核
+                  </span>
+                ) : (
+                  <Status value={r.status} />
+                )
+              }
             />
           ))}
         </div>

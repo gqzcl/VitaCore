@@ -38,7 +38,7 @@ func (a *App) adminAPIHandler() http.Handler {
 				return
 			}
 			headers.Set("Access-Control-Allow-Origin", origins[0])
-			headers.Set("Access-Control-Allow-Methods", "GET, PUT, DELETE, OPTIONS")
+			headers.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			headers.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Api-Key, X-Memory-Api-Key")
 			headers.Set("Access-Control-Max-Age", "600")
 		}
@@ -66,6 +66,8 @@ func (a *App) adminAPIHandler() http.Handler {
 		}
 
 		switch r.URL.Path {
+		case "/admin/api/dreams/review":
+			a.reviewDream(w, r)
 		case "/admin/api/overview", "/admin/api/sessions", "/admin/api/dreams", "/admin/api/activity", "/admin/api/experience":
 			a.adminLibrary(w, r)
 		case "/admin/api/oauth-owner":
@@ -363,11 +365,15 @@ func (a *App) handleAdminMemories(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(q.Get("trust_state"))) {
-	case "", "candidate", "verified", "corroborated", "quarantined", "rejected":
-	default:
-		writeAdminError(w, http.StatusBadRequest, "invalid trust_state")
-		return
+	if states := strings.ToLower(strings.TrimSpace(q.Get("trust_state"))); states != "" {
+		for _, state := range strings.Split(states, ",") {
+			switch state {
+			case "candidate", "verified", "corroborated", "quarantined", "rejected":
+			default:
+				writeAdminError(w, http.StatusBadRequest, "invalid trust_state")
+				return
+			}
+		}
 	}
 	if !a.ensureAdminMemoryReady(w) {
 		return
@@ -418,9 +424,7 @@ func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(q.Get("kind")))
-	switch kind {
-	case "", "event", "memory", "lesson", "fact", "rule":
-	default:
+	if !memory.ValidTimelineKinds(kind) {
 		writeAdminError(w, http.StatusBadRequest, "invalid kind")
 		return
 	}
@@ -460,7 +464,7 @@ func (a *App) handleAdminTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	scopes := core.ResolveEffectiveScopes(nil)
 	if scope := strings.TrimSpace(q.Get("scope")); scope != "" {
-		scopes = core.ResolveEffectiveScopes([]string{scope})
+		scopes = core.ResolveEffectiveScopes(strings.Split(scope, ","))
 	}
 	page, err := a.Memory.ReadAdminTimeline(r.Context(), memory.AdminTimelineFilter{
 		Scopes: scopes,

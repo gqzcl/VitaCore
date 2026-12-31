@@ -11,7 +11,7 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
   State,
   Tag,
   Toolbar,
@@ -68,14 +68,14 @@ export function ArchiveReviews() {
           }}
           placeholder="搜索提案内容、档案编号或审核意见"
         />
-        <Select
+        <FilterChips
           label="审核状态"
           value={status}
           onChange={(v) => {
             setStatus(v)
             setMarks([])
           }}
-          options={Object.entries(reviewNames)}
+          options={[['', '全部状态'], ...Object.entries(reviewNames)]}
         />
       </Toolbar>
       <State loading={loading || keyword !== query} error={error} retry={reload}>
@@ -101,7 +101,10 @@ export function ArchiveReviews() {
                   </>
                 }
                 description={excerpt(
-                  p.change_note || p.proposed_payload.summary || p.proposed_payload.entry_text || p.review_note,
+                  p.change_note ||
+                    p.proposed_payload.summary ||
+                    p.proposed_payload.entry_text ||
+                    p.review_note,
                 )}
                 onClick={() => setProposal(p)}
               />
@@ -189,7 +192,9 @@ function ProposalReader({
       { proposal_id: p.proposal_id, action: approve ? 'approve' : 'reject', review_note: note },
       approve ? '提案已通过并应用' : '提案已驳回',
       decided,
-      approve ? ['确认通过提案？', consequence[kind]] : ['确认驳回提案？', '保留原档案，提案将标记为已驳回。'],
+      approve
+        ? ['确认通过提案？', consequence[kind]]
+        : ['确认驳回提案？', '保留原档案，提案将标记为已驳回。'],
     )
   }
   return (

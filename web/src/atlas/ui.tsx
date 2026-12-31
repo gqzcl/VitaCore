@@ -472,3 +472,48 @@ function Confirm({ question, finish }: { question: Question; finish: (v: boolean
     </dialog>
   )
 }
+
+// A blank selection means all. Keep the query stable even if the user
+// selects the same set in a different order.
+export function toggleFilter(value: string, key: string) {
+  if (!key) return ''
+  const values = new Set(value ? value.split(',') : [])
+  if (!values.delete(key)) values.add(key)
+  return [...values].sort().join(',')
+}
+export function matchesFilter(filter: string, key: string) {
+  return !filter || filter.split(',').includes(key)
+}
+export function FilterChips({
+  options,
+  value,
+  onChange,
+  label,
+  disabled,
+  single = false,
+}: Options & { options: [string, string][]; label?: string; disabled?: boolean; single?: boolean }) {
+  const all = options.find(([k]) => !k)
+  const title = label || all?.[1].replace(/^全部/, '') || '筛选'
+  const ordered = all && !single ? [all, ...options.filter(([k]) => k)] : options
+  return (
+    <div className="filter-chips" role="group" aria-label={title}>
+      <span>{title}</span>
+      <div>
+        {ordered.map(([key, name]) => {
+          const active = single || !key ? value === key : !!value && matchesFilter(value, key)
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={active}
+              disabled={disabled}
+              onClick={() => onChange(single ? key : toggleFilter(value, key))}
+            >
+              {!key && !single ? '全部' : name}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

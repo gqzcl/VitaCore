@@ -421,13 +421,13 @@ func sortHits(hits []core.KBSearchHit, sortBy string) {
 }
 
 func matchesRecordFilters(rec core.KBRecord, category, status, scope string, excludeScopes, filterTags []string, after, before *time.Time) bool {
-	if category != "" && rec.CategorySlug != category {
+	if category != "" && !slices.Contains(strings.Split(category, ","), rec.CategorySlug) {
 		return false
 	}
-	if status != "" && rec.Status != status {
+	if status != "" && !slices.Contains(strings.Split(status, ","), rec.Status) {
 		return false
 	}
-	if scope != "" && rec.ScopeDomain != scope {
+	if scope != "" && !slices.Contains(strings.Split(scope, ","), rec.ScopeDomain) {
 		return false
 	}
 	if slices.Contains(excludeScopes, rec.ScopeDomain) {

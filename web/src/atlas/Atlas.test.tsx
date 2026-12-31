@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, credentials, explain, mcp, savedKey } from './api'
-import { Rich, Pager } from './ui'
+import { Rich, Pager, FilterChips, matchesFilter, toggleFilter } from './ui'
 import { decisionFor, diaryText, explainProposal, type Proposal } from './Dreams'
 
 const base: Proposal = {
@@ -123,5 +123,36 @@ describe('同源管理连接', () => {
     credentials('next')
     await expect(r).rejects.toThrow('登录已切换')
     expect(explain('database: SQL details', 500)).not.toContain('SQL')
+  })
+})
+
+describe('组合筛选', () => {
+  it('同一类可以同时选择多个值、再次点击取消或一次清空', () => {
+    const selected = toggleFilter(toggleFilter('', 'lesson'), 'impression')
+    expect(selected).toBe(toggleFilter('impression', 'lesson'))
+    expect(matchesFilter(selected, 'impression')).toBe(true)
+    expect(matchesFilter(selected, 'lesson')).toBe(true)
+    expect(matchesFilter(selected, 'pinned')).toBe(false)
+    expect(toggleFilter(selected, 'lesson')).toBe('impression')
+    expect(toggleFilter(selected, '')).toBe('')
+    expect(matchesFilter('', 'work')).toBe(true)
+    const group = renderToStaticMarkup(
+      <FilterChips
+        value={selected}
+        onChange={() => {}}
+        options={[
+          ['', '全部类型'],
+          ['lesson', '经验'],
+          ['impression', '印象'],
+        ]}
+      />,
+    )
+    expect(group).toContain('aria-label="类型"')
+    expect(group.match(/aria-pressed="true"/g)).toHaveLength(2)
+  })
+  it('对话内按每页八条计算总页数', () => {
+    expect(
+      renderToStaticMarkup(<Pager page={1} size={8} total={17} hasNext onChange={() => {}} />),
+    ).toContain('第 1 / 3 页')
   })
 })

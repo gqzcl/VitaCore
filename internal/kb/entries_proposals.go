@@ -175,10 +175,14 @@ func (s *Service) ListProposals(ctx context.Context, req core.KBListProposalsReq
 	}
 	tenant := s.tenant(req.TenantID)
 	status := strings.ToLower(strings.TrimSpace(req.Status))
-	switch status {
-	case "", "pending", "approved", "rejected":
-	default:
-		return core.KBListProposalsResult{}, fmt.Errorf("invalid proposal status %q", req.Status)
+	if status != "" {
+		for _, state := range strings.Split(status, ",") {
+			switch state {
+			case "pending", "approved", "rejected":
+			default:
+				return core.KBListProposalsResult{}, fmt.Errorf("invalid proposal status %q", req.Status)
+			}
+		}
 	}
 	limit := req.Limit
 	if limit <= 0 {

@@ -16,11 +16,14 @@ import {
   MessageCircle,
   MoonStar,
   Plus,
+  Pause,
+  Play,
   Sparkles,
 } from 'lucide-react'
 import { api } from './api'
 import { Button, Empty, go, Modal, scopeName, State, useLoad, when } from './ui'
 import { preview, type Snapshot } from './MemoriesData'
+import Galaxy from './Galaxy'
 import StarMap from './StarMap'
 const Explore = lazy(() => import('./MemoriesExplore').then((m) => ({ default: m.Explore })))
 const stats = [
@@ -97,67 +100,32 @@ function Sparkline({ metric, id }: { metric?: Metric; id: string }) {
 }
 function Distribution({ metric }: { metric?: Metric }) {
   const list = Object.entries(metric?.distribution || {}).sort((a, b) => b[1] - a[1])
-  const [focus, set] = useState('')
-  let offset = 0
   const total = metric?.total || 0
   return (
     <section className="panel breakdown">
       <div className="heading">
         <h2>记忆分布</h2>
-        <span className="small muted">按情境</span>
+        <span className="small muted">{total.toLocaleString()} 条</span>
       </div>
       {!total ? (
         <Empty title="还没有记忆" />
       ) : (
-        <div className="distribution">
-          <div className="wheel">
-            <svg viewBox="0 0 142 142" aria-label="各情境记忆占比">
-              <circle cx="71" cy="71" r="60" stroke="var(--soft)" fill="none" strokeWidth="16" />
-              {list.map(([key, n]) => {
-                const start = offset
-                offset += (100 * n) / total
-                return (
-                  <circle
-                    key={key}
-                    cx="71"
-                    cy="71"
-                    r="60"
-                    pathLength="100"
-                    fill="none"
-                    stroke={color(key)}
-                    strokeWidth={focus === key ? 19 : 16}
-                    strokeDasharray={
-                      (list.length === 1 ? 100 : Math.max(0.25, (100 * n) / total - 0.8)) + ' 100'
-                    }
-                    strokeDashoffset={-start}
-                    transform="rotate(-90 71 71)"
-                    onMouseEnter={() => set(key)}
-                    onMouseLeave={() => set('')}
-                    onClick={() => go('memories', { scope: key })}
-                  />
-                )
-              })}
-            </svg>
-            <div>
-              <b>{focus ? metric?.distribution?.[focus] : total}</b>
-              <span>{focus ? scopeName(focus) : '全部记忆'}</span>
-            </div>
-          </div>
-          <div className="legend">
-            {list.map(([key, n]) => (
-              <button
-                key={key}
-                onMouseEnter={() => set(key)}
-                onMouseLeave={() => set('')}
-                onClick={() => go('memories', { scope: key })}
-              >
-                <i style={{ background: color(key) }} />
-                {scopeName(key)}
-                <b>{n}</b>
-                <span>{Math.round((100 * n) / total)}%</span>
+        <div className="spectrum">
+          {list.map(([key, n]) => {
+            const Icon = icons[key] || CircleDot
+            const percent = (n * 100) / total
+            return (
+              <button key={key} style={{ color: color(key) }} onClick={() => go('memories', { scope: key })}>
+                <Icon size={16} />
+                <span>{scopeName(key)}</span>
+                <i>
+                  <i style={{ width: percent + '%' }} />
+                </i>
+                <b>{n.toLocaleString()}</b>
+                <small>{percent < 0.1 && n ? '＜0.1' : Number(percent.toFixed(1))}%</small>
               </button>
-            ))}
-          </div>
+            )
+          })}
         </div>
       )}
     </section>
@@ -182,6 +150,7 @@ export default function Home({
   write: () => void
   revision: number
 }) {
+  const [paused, pause] = useState(false)
   const [sky, showSky] = useState(false)
   const [recall, query] = useState(false)
   const [now, clock] = useState(() => new Date())
@@ -203,6 +172,15 @@ export default function Home({
   const h = now.getHours()
   const hello =
     h < 5 ? '夜深了' : h < 9 ? '早上好' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
+  const animation = (
+    <button
+      className="motion-toggle"
+      aria-label={paused ? '播放星空' : '暂停星空'}
+      onClick={() => pause(!paused)}
+    >
+      {paused ? <Play size={14} /> : <Pause size={14} />}
+    </button>
+  )
   return (
     <div className="home stack">
       {recall && (
@@ -213,9 +191,11 @@ export default function Home({
         </Modal>
       )}
       {sky ? (
-        <StarMap revision={revision} close={() => showSky(false)} />
+        <StarMap paused={paused} animation={animation} revision={revision} close={() => showSky(false)} />
       ) : (
         <section className="sky">
+          <Galaxy paused={paused} />
+          {animation}
           <button className="sky-toggle" onClick={() => showSky(true)}>
             <Orbit size={17} />
             记忆星图

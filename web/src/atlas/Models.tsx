@@ -17,7 +17,8 @@ import {
   scopeName,
   scopes,
   Search,
-  Select,
+  FilterChips,
+  matchesFilter,
   State,
   Tabs,
   Tag,
@@ -180,9 +181,9 @@ function ModelList({ initial, run, items, names, loading, error, retry, select }
   const keyword = query.trim().toLowerCase()
   const masks = [...new Set(items.flatMap((m) => m.masks))]
   const filtered = items.filter((m) => {
-    if (scope && m.scope_domain !== scope) return false
-    if (mask && !m.masks.includes(mask)) return false
-    if (pin && m.is_pinned_briefing !== (pin === 'pinned')) return false
+    if (!matchesFilter(scope, m.scope_domain)) return false
+    if (mask && !m.masks.some((id) => matchesFilter(mask, id))) return false
+    if (!matchesFilter(pin, m.is_pinned_briefing ? 'pinned' : 'normal')) return false
     const v = sourceVersion(m, run)
     return (
       !keyword ||
@@ -203,7 +204,7 @@ function ModelList({ initial, run, items, names, loading, error, retry, select }
           }}
           placeholder="搜索标题、正文或来源假面"
         />
-        <Select
+        <FilterChips
           label="简报状态"
           value={pin}
           onChange={(v) => {
@@ -216,7 +217,7 @@ function ModelList({ initial, run, items, names, loading, error, retry, select }
             ['normal', '未置顶'],
           ]}
         />
-        <Select
+        <FilterChips
           label="情境"
           value={scope}
           onChange={(v) => {
@@ -226,7 +227,7 @@ function ModelList({ initial, run, items, names, loading, error, retry, select }
           options={[['', '全部情境'], ...scopes]}
         />
         {!!masks.length && (
-          <Select
+          <FilterChips
             label="来源假面"
             value={mask}
             onChange={(v) => {

@@ -38,7 +38,7 @@ func (s *Service) GetLinkGraph(ctx context.Context, req core.KBGraphRequest) (co
 			if err != nil {
 				return err
 			}
-			if slices.Contains(excluded, row.ScopeDomain) || category != "" && category != row.CategorySlug {
+			if slices.Contains(excluded, row.ScopeDomain) || category != "" && !slices.Contains(strings.Split(category, ","), row.CategorySlug) {
 				return nil
 			}
 			center = row.RecordID

@@ -11,7 +11,7 @@ import {
   Panel,
   Row,
   Search,
-  Select,
+  FilterChips,
   State,
   Tabs,
   Tag,
@@ -145,7 +145,8 @@ function Browse({ initial, trash }: { initial: string; trash: boolean }) {
           onChange={(query) => patch({ query })}
         />
         <CategorySelect value={filters.category} onChange={(category) => patch({ category, fields: {} })} />
-        <Select
+        <FilterChips
+          single
           label="排序"
           value={filters.order}
           onChange={(order) => patch({ order })}
@@ -164,7 +165,8 @@ function Browse({ initial, trash }: { initial: string; trash: boolean }) {
       {advanced && (
         <div className="stack archive-filter">
           <Toolbar>
-            <Select
+            <FilterChips
+              single
               label="搜索方式"
               value={filters.mode}
               onChange={(mode) => patch({ mode })}
@@ -175,13 +177,13 @@ function Browse({ initial, trash }: { initial: string; trash: boolean }) {
                 ['exact_code', '精确编号'],
               ]}
             />
-            <Select
+            <FilterChips
               label="状态"
               value={filters.status}
               onChange={(status) => patch({ status })}
               options={[['', '全部状态'], ...Object.entries(stateNames)]}
             />
-            <Select
+            <FilterChips
               label="情境"
               value={filters.scope}
               onChange={(scope) => patch({ scope })}
@@ -195,7 +197,8 @@ function Browse({ initial, trash }: { initial: string; trash: boolean }) {
               onChange={(e) => patch({ tags: e.target.value })}
             />
             {!!frequent.length && (
-              <Select
+              <FilterChips
+                single
                 label="常用标签"
                 value=""
                 options={[
@@ -351,7 +354,9 @@ function TrashReader({ record, close }: { record: Dossier; close: () => void }) 
           <Button
             variant="primary"
             disabled={busy}
-            onClick={() => write('kb_restore_record', { record_code: record.record_code }, '档案已恢复', close)}
+            onClick={() =>
+              write('kb_restore_record', { record_code: record.record_code }, '档案已恢复', close)
+            }
           >
             <RotateCcw />
             恢复档案

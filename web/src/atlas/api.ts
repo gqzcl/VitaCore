@@ -81,6 +81,8 @@ async function request(url: string, method: string, body?: unknown, headers?: Re
   } catch {
     if (response.ok) throw new RequestError(0, '未能读取服务响应，请检查访问地址。')
   }
+  if (response.status === 502 && url === '/admin/api/dreams/review')
+    throw new RequestError(502, '模型未完成审核，原有选择保持不变。')
   if (!response.ok)
     throw new RequestError(
       response.status,

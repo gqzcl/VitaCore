@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/vitacore/vitacore/internal/core"
+	"github.com/vitacore/vitacore/internal/dream"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/store/sqlcgen"
 )
@@ -37,16 +39,16 @@ SELECT kind, sum(n)::bigint AS total,jsonb_object_agg(slot,n) FILTER(WHERE slot 
  FROM daily GROUP BY kind`
 
 const sessionSQL = `WITH matched AS (
- SELECT t.session_id, max(t.created_at) AS latest,count(*) AS turns FROM conversation_turns t
- WHERE ` + visibleTurns + ` AND (@scope='' OR t.scope_domain=@scope)
+ SELECT t.session_id, max(t.created_at) AS latest,count(*) AS turns,count(*) OVER() AS matched_total FROM conversation_turns t
+ WHERE ` + visibleTurns + ` AND (@scope='' OR t.scope_domain = ANY(string_to_array(@scope, ',')))
  GROUP BY t.session_id HAVING @q='' OR bool_or(strpos(lower(t.clean_content),lower(@q))>0 OR strpos(lower(t.clean_content),lower(@canonical))>0)
  ORDER BY latest DESC,t.session_id LIMIT @size OFFSET @skip
-) SELECT m.session_id,m.latest,m.turns,s.title,s.scope_domain,s.channel FROM matched m
+) SELECT m.session_id,m.latest,m.turns,m.matched_total,s.title,s.scope_domain,s.channel FROM matched m
  CROSS JOIN LATERAL (SELECT left(t.clean_content,220) AS title,t.scope_domain,t.channel FROM conversation_turns t
- WHERE ` + visibleTurns + ` AND t.session_id=m.session_id AND (@scope='' OR t.scope_domain=@scope)
+ WHERE ` + visibleTurns + ` AND t.session_id=m.session_id AND (@scope='' OR t.scope_domain = ANY(string_to_array(@scope, ',')))
  ORDER BY t.role='user' DESC,t.created_at,t.turn_id LIMIT 1) s ORDER BY m.latest DESC,m.session_id`
 
-const turnSQL = `SELECT t.role,t.channel,t.clean_content AS body,t.created_at,t.scope_domain
+const turnSQL = `SELECT count(*) OVER() AS matched_total,t.role,t.channel,t.clean_content AS body,t.created_at,t.scope_domain
  FROM conversation_turns t WHERE ` + visibleTurns + ` AND t.session_id=@id
  AND (@q='' OR strpos(lower(t.clean_content),lower(@q))>0 OR strpos(lower(t.clean_content),lower(@canonical))>0)
  ORDER BY t.created_at DESC,t.turn_id DESC LIMIT @size OFFSET @skip`
@@ -54,7 +56,7 @@ const turnSQL = `SELECT t.role,t.channel,t.clean_content AS body,t.created_at,t.
 const dreamSQL = `SELECT r.dream_run_id::text AS id,r.status,r.started_at,r.decided_at,r.watermark_from,r.watermark_to,
  (SELECT count(*) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id) AS proposals,
  (SELECT left(p.after_state->>'title',140) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND p.after_state ? 'title' ORDER BY p.proposal_id LIMIT 1) AS title
- FROM dream_runs r WHERE r.tenant_id=@tenant AND (@filter='' OR r.status=@filter)
+ FROM dream_runs r WHERE r.tenant_id=@tenant AND (NOT @history::boolean OR r.status<>'staged') AND (NOT @review::boolean OR r.status='staged') AND (@filter='' OR r.status = ANY(string_to_array(@filter, ',')))
  AND (@q='' OR strpos(lower(r.narrative_diary),lower(@q))>0 OR EXISTS (
  SELECT FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND
  strpos(lower(concat_ws(' ',p.after_state->>'title',p.after_state->>'markdown_content',p.after_state->>'guidance_body',p.before_state->>'summary_text',p.evidence_quotes::text)),lower(@q))>0))
@@ -72,19 +74,19 @@ const subjectsSQL = `SELECT p.proposal_id::text AS id,x.canonical_name AS first,
 
 const experienceSQL = `SELECT rule_kind,title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative,
  scope_domain,created_at,trust_state::text,recurrence_sessions
- FROM experience_rules WHERE tenant_id=@tenant AND superseded_by_id IS NULL AND (@scope='' OR scope_domain=@scope)
- AND (@filter='' OR rule_kind=@filter) AND (@q='' OR strpos(lower(concat_ws(' ',title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative)),lower(@q))>0)
+ FROM experience_rules WHERE tenant_id=@tenant AND superseded_by_id IS NULL AND (@scope='' OR scope_domain = ANY(string_to_array(@scope, ',')))
+ AND (@filter='' OR rule_kind = ANY(string_to_array(@filter, ','))) AND (@q='' OR strpos(lower(concat_ws(' ',title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative)),lower(@q))>0)
  ORDER BY created_at DESC,rule_id DESC LIMIT @size OFFSET @skip`
 
 const jobSQL = `SELECT job_type,status::text,created_at,completed_at,run_after,attempt_count
- FROM memory_jobs WHERE tenant_id=@tenant AND (@filter='' OR status::text=@filter)
+ FROM memory_jobs WHERE tenant_id=@tenant AND (@filter='' OR status::text = ANY(string_to_array(@filter, ',')))
  ORDER BY created_at DESC,job_id DESC LIMIT @size OFFSET @skip`
 
 const taskSQL = `SELECT created_at,submitted_at,expires_at,lease_until,cardinality(turn_ids) AS turns,dream_run_id::text AS dream
  FROM dream_tasks WHERE tenant_id=@tenant ORDER BY created_at DESC,task_id DESC LIMIT @size OFFSET @skip`
 
 const forgottenSQL = `SELECT target_kind,scope_domain,created_at FROM memory_tombstones
- WHERE tenant_id=@tenant AND (@scope='' OR scope_domain=@scope) ORDER BY created_at DESC,tombstone_id DESC LIMIT @size OFFSET @skip`
+ WHERE tenant_id=@tenant AND (@scope='' OR scope_domain = ANY(string_to_array(@scope, ','))) ORDER BY created_at DESC,tombstone_id DESC LIMIT @size OFFSET @skip`
 
 func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
@@ -171,7 +173,13 @@ func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scopes := core.ResolveEffectiveScopes(nil)
-	args := pgx.NamedArgs{"tenant": a.Cfg.TenantID, "scopes": scopes, "minutes": minutes, "q": keyword, "canonical": names.CanonicalQuery(keyword, scopes), "id": id, "scope": query.Get("scope"), "filter": query.Get("filter"), "size": size + 1, "skip": (page - 1) * size}
+	args := pgx.NamedArgs{
+		"history": query.Get("queue") == "history", "review": query.Get("queue") == "review",
+		"tenant": a.Cfg.TenantID, "scopes": scopes, "minutes": minutes,
+		"q": keyword, "canonical": names.CanonicalQuery(keyword, scopes), "id": id,
+		"scope": query.Get("scope"), "filter": query.Get("filter"),
+		"size": size + 1, "skip": (page - 1) * size,
+	}
 	rows, err := a.Pool.Query(ctx, sql, args)
 	if err != nil {
 		writeAdminError(w, 500, "查询失败")
@@ -194,5 +202,55 @@ func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeAdminJSON(w, 200, map[string]any{"items": items, "has_more": more})
+	response := map[string]any{"items": items, "has_more": more}
+	if sql == sessionSQL || sql == turnSQL {
+		response["total"] = 0
+		// The last session on a page may have been forgotten since it was opened.
+		if len(items) == 0 && page > 1 {
+			args["size"], args["skip"] = 1, 0
+			var total int64
+			if err := a.Pool.QueryRow(ctx, "SELECT coalesce(max(matched_total),0) FROM ("+sql+") first_page", args).Scan(&total); err != nil {
+				writeAdminError(w, 500, "统计失败")
+				return
+			}
+			response["total"] = total
+		}
+		for _, item := range items {
+			response["total"] = item["matched_total"]
+			delete(item, "matched_total")
+		}
+	}
+	writeAdminJSON(w, 200, response)
+}
+
+func (a *App) reviewDream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAdminError(w, 405, "请使用审核操作")
+		return
+	}
+	if a.Cfg.AdminAPIKey == "" || a.Dream == nil {
+		writeAdminError(w, 403, "模型审核需要管理员权限与数据库")
+		return
+	}
+	var req struct {
+		Run string   `json:"run"`
+		IDs []string `json:"ids"`
+	}
+	if decodeAdminJSON(w, r, &req) != nil || uuid.Validate(req.Run) != nil || len(req.IDs) == 0 || len(req.IDs) > 6 {
+		writeAdminError(w, 400, "请选择待审核的提案")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	advice, err := a.Dream.ReviewPending(ctx, a.Cfg.TenantID, req.Run, req.IDs)
+	switch {
+	case errors.Is(err, dream.ErrReviewDisabled):
+		writeAdminError(w, 422, "请在「系统设置 → 记忆提炼」中配置并启用模型。")
+	case errors.Is(err, dream.ErrReviewChanged):
+		writeAdminError(w, 409, "梦境已更新，请刷新后重试。")
+	case err != nil:
+		writeAdminError(w, 502, "模型未完成审核，原有选择保持不变。")
+	default:
+		writeAdminJSON(w, 200, map[string]any{"items": advice})
+	}
 }

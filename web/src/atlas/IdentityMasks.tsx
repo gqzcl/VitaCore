@@ -12,7 +12,8 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
+  matchesFilter,
   State,
   Tabs,
   Tag,
@@ -155,7 +156,7 @@ function MaskList({ config, refresh }: { config: MasksConfig; refresh: () => voi
   const [active, setActive] = useState<Mask>()
   const [editing, setEditing] = useState(false)
   const visible = config.masks.filter(
-    (m) => match(query, m.name, m.style) && (!filter || (filter === 'enabled' ? m.enabled : !m.enabled)),
+    (m) => match(query, m.name, m.style) && matchesFilter(filter, m.enabled ? 'enabled' : 'disabled'),
   )
   function close() {
     setActive(undefined)
@@ -165,7 +166,7 @@ function MaskList({ config, refresh }: { config: MasksConfig; refresh: () => voi
     <Panel>
       <Toolbar>
         <Search placeholder="搜索名字或表达风格" value={query} onChange={setQuery} />
-        <Select
+        <FilterChips
           label="假面状态"
           value={filter}
           onChange={setFilter}
@@ -287,7 +288,10 @@ function Clients({ config, refresh }: { config: MasksConfig; refresh: () => void
                   : '不采集私聊'
             }
           >
-            <select value={bindings[key]} onChange={(e) => setBindings({ ...bindings, [key]: e.target.value })}>
+            <select
+              value={bindings[key]}
+              onChange={(e) => setBindings({ ...bindings, [key]: e.target.value })}
+            >
               {config.masks.map((m) => (
                 <option key={m.id} value={m.id} disabled={!m.enabled}>
                   {m.name}
@@ -419,7 +423,7 @@ function Lessons({ masks }: { masks: Mask[] }) {
             setPage(1)
           }}
         />
-        <Select
+        <FilterChips
           label="课业状态"
           value={status}
           onChange={(v) => {
@@ -432,7 +436,7 @@ function Lessons({ masks }: { masks: Mask[] }) {
             ['', '全部状态'],
           ]}
         />
-        <Select
+        <FilterChips
           label="来源假面"
           value={mask}
           onChange={(v) => {

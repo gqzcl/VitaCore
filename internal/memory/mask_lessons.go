@@ -56,8 +56,8 @@ func ReadMaskLessons(ctx context.Context, pool *pgxpool.Pool, tenant string, fil
 	}
 	rows, err := pool.Query(ctx, `SELECT l.id::text,s.mask_id,n.kind,n.summary,l.status,l.lesson`+MaskLessonSource+
 		` AND l.status IN ('pending','approved')
-		  AND ($2::text='' OR l.status=$2)
-		  AND ($3::text='' OR s.mask_id=$3)
+		  AND ($2::text='' OR l.status=ANY(string_to_array($2, ',')))
+		  AND ($3::text='' OR s.mask_id=ANY(string_to_array($3, ',')))
 		  AND ($4::text='' OR strpos(lower(n.summary),lower($4))>0 OR strpos(lower(l.lesson),lower($4))>0)
 		  ORDER BY (l.status='pending') DESC,l.id DESC LIMIT $5 OFFSET $6`,
 		tenant, filter.Status, filter.Mask, filter.Query, filter.Limit+1, filter.Offset)

@@ -21,7 +21,8 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
+  matchesFilter,
   State,
   Tabs,
   Tag,
@@ -318,7 +319,7 @@ function People() {
   const [q, setQ] = useState('')
   const [scope, setScope] = useState('')
   const people = data?.people || []
-  const items = people.filter((p) => (!scope || p.scope === scope) && match(q, p.name, p.context))
+  const items = people.filter((p) => matchesFilter(scope, p.scope) && match(q, p.name, p.context))
   return (
     <State {...state} retry={reload}>
       {data && (
@@ -352,7 +353,12 @@ function People() {
           >
             <Toolbar>
               <Search value={q} onChange={setQ} placeholder="搜索名字或区分说明" />
-              <Select value={scope} onChange={setScope} options={[['', '全部情境'], ...scopes]} label="情境" />
+              <FilterChips
+                value={scope}
+                onChange={setScope}
+                options={[['', '全部情境'], ...scopes]}
+                label="情境"
+              />
             </Toolbar>
             <Paged
               items={items}
@@ -719,8 +725,10 @@ function Tools() {
       .filter(
         (t) =>
           match(query, t.name, t.title_zh, t.function_summary_zh, t.effective_description) &&
-          (!group || t.group === group) &&
-          (!filter || (filter === 'admin' ? t.admin_only : t.overridden)),
+          matchesFilter(group, t.group) &&
+          (!filter ||
+            (matchesFilter(filter, 'admin') && t.admin_only) ||
+            (matchesFilter(filter, 'custom') && t.overridden)),
       ) || []
   const globalTool = data && {
     name: instructions,
@@ -748,13 +756,13 @@ function Tools() {
         >
           <Toolbar>
             <Search value={query} onChange={setQuery} placeholder="搜索工具或说明" />
-            <Select
+            <FilterChips
               label="工具分组"
               value={group}
               onChange={setGroup}
               options={[['', '全部分组'], ...groups]}
             />
-            <Select
+            <FilterChips
               label="工具筛选"
               value={filter}
               onChange={setFilter}

@@ -39,6 +39,20 @@ type TimelineCursor struct {
 	ID         string    `json:"id"`
 }
 
+func ValidTimelineKinds(kinds string) bool {
+	if kinds == "" {
+		return true
+	}
+	for _, k := range strings.Split(kinds, ",") {
+		switch k {
+		case "event", "memory", "lesson", "fact", "rule":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 type AdminTimelineFilter struct {
 	Scopes []string
 	Query  string
@@ -176,9 +190,7 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 		return AdminTimelinePage{}, errors.New("order must be desc or asc")
 	}
 	kind := strings.ToLower(strings.TrimSpace(filter.Kind))
-	switch kind {
-	case "", "event", "memory", "lesson", "fact", "rule":
-	default:
+	if !ValidTimelineKinds(kind) {
 		return AdminTimelinePage{}, errors.New("invalid timeline kind")
 	}
 	limit := filter.Limit
@@ -263,7 +275,7 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_chain_nodes n
 		WHERE n.tenant_id = $1
 			AND n.scope_domain = ANY($2::text[])
-			AND ($3 = '' OR n.kind = $3)
+			AND ($3 = '' OR n.kind = ANY(string_to_array($3, ',')))
 			AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
 			AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))`,
 		tenant, filter.Scopes, kind, query, canonQuery, lo, hi,
@@ -279,7 +291,7 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
 			WHERE n.tenant_id = $1
 				AND n.scope_domain = ANY($2::text[])
-				AND ($3 = '' OR n.kind = $3)
+				AND ($3 = '' OR n.kind = ANY(string_to_array($3, ',')))
 				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
 				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
 				AND (n.occurred_at, n.id) < ($8, $9::uuid)
@@ -293,7 +305,7 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
 			WHERE n.tenant_id = $1
 				AND n.scope_domain = ANY($2::text[])
-				AND ($3 = '' OR n.kind = $3)
+				AND ($3 = '' OR n.kind = ANY(string_to_array($3, ',')))
 				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
 				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
 			ORDER BY n.occurred_at DESC, n.id DESC
@@ -306,7 +318,7 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
 			WHERE n.tenant_id = $1
 				AND n.scope_domain = ANY($2::text[])
-				AND ($3 = '' OR n.kind = $3)
+				AND ($3 = '' OR n.kind = ANY(string_to_array($3, ',')))
 				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
 				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
 				AND (n.occurred_at, n.id) > ($8, $9::uuid)
@@ -320,7 +332,7 @@ func (s *Service) ReadAdminTimeline(ctx context.Context, filter AdminTimelineFil
 			LEFT JOIN experience_events e ON e.tenant_id = $1 AND e.event_id = n.id
 			WHERE n.tenant_id = $1
 				AND n.scope_domain = ANY($2::text[])
-				AND ($3 = '' OR n.kind = $3)
+				AND ($3 = '' OR n.kind = ANY(string_to_array($3, ',')))
 				AND ($4 = '' OR strpos(lower(n.summary), lower($4)) > 0 OR strpos(lower(n.summary), lower($5)) > 0)
 				AND ($6::timestamptz IS NULL OR (n.occurred_at >= $6 AND n.occurred_at < $7))
 			ORDER BY n.occurred_at ASC, n.id ASC

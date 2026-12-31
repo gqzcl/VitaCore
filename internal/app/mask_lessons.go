@@ -15,9 +15,22 @@ type maskLesson = memory.MaskLesson
 
 func parseLessonFilter(q url.Values) (memory.MaskLessonFilter, bool) {
 	filter := memory.MaskLessonFilter{Status: q.Get("status"), Mask: q.Get("mask"), Query: strings.TrimSpace(q.Get("q")), Limit: 100}
-	if filter.Status != "" && filter.Status != "approved" && filter.Status != "pending" ||
-		filter.Mask != "" && !maskID.MatchString(filter.Mask) || len(filter.Query) > 512 || strings.ContainsRune(filter.Query, 0) {
+	if len(filter.Query) > 512 || strings.ContainsRune(filter.Query, 0) {
 		return filter, false
+	}
+	if filter.Status != "" {
+		for _, status := range strings.Split(filter.Status, ",") {
+			if status != "pending" && status != "approved" {
+				return filter, false
+			}
+		}
+	}
+	if filter.Mask != "" {
+		for _, mask := range strings.Split(filter.Mask, ",") {
+			if !maskID.MatchString(mask) {
+				return filter, false
+			}
+		}
 	}
 	var err error
 	if q.Has("limit") {

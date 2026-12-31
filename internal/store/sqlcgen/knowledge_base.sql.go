@@ -54,9 +54,9 @@ WHERE r.tenant_id = $1::TEXT
       OR ($2::TEXT = 'all')
       OR ($2::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
   )
-  AND ($3::TEXT = '' OR r.category_slug = $3::TEXT)
-  AND ($4::TEXT = '' OR r.status = $4::TEXT)
-  AND ($5::TEXT = '' OR r.scope_domain = $5::TEXT)
+  AND ($3::TEXT = '' OR r.category_slug = ANY(string_to_array($3::TEXT, ',')))
+  AND ($4::TEXT = '' OR r.status = ANY(string_to_array($4::TEXT, ',')))
+  AND ($5::TEXT = '' OR r.scope_domain = ANY(string_to_array($5::TEXT, ',')))
   AND (cardinality($6::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($6::TEXT[])))
   AND (cardinality($7::TEXT[]) = 0 OR r.tags @> $7::TEXT[])
   AND (
@@ -915,8 +915,8 @@ SELECT
 FROM kb_records r
 WHERE r.tenant_id = $1::TEXT
   AND ($2::BOOLEAN OR r.deleted_at IS NULL)
-  AND ($3::TEXT = '' OR r.category_slug = $3::TEXT)
-  AND ($4::TEXT = '' OR r.status = $4::TEXT)
+  AND ($3::TEXT = '' OR r.category_slug = ANY(string_to_array($3::TEXT, ',')))
+  AND ($4::TEXT = '' OR r.status = ANY(string_to_array($4::TEXT, ',')))
   AND (cardinality($5::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($5::TEXT[])))
 ORDER BY r.record_code ASC
 `
@@ -1114,7 +1114,7 @@ WITH RECURSIVE walk(record_id, depth) AS (
     WHERE r0.tenant_id = $1::TEXT
       AND r0.record_id = $3::UUID
       AND r0.deleted_at IS NULL
-      AND ($4::TEXT = '' OR r0.category_slug = $4::TEXT)
+      AND ($4::TEXT = '' OR r0.category_slug = ANY(string_to_array($4::TEXT, ',')))
       AND (cardinality($5::TEXT[]) = 0 OR NOT (r0.scope_domain = ANY($5::TEXT[])))
     UNION
     SELECT
@@ -1128,7 +1128,7 @@ WITH RECURSIVE walk(record_id, depth) AS (
       ON rn.tenant_id = $1::TEXT
      AND rn.record_id = CASE WHEN l.src_record_id = w.record_id THEN l.dst_record_id ELSE l.src_record_id END
      AND rn.deleted_at IS NULL
-     AND ($4::TEXT = '' OR rn.category_slug = $4::TEXT)
+     AND ($4::TEXT = '' OR rn.category_slug = ANY(string_to_array($4::TEXT, ',')))
      AND (cardinality($5::TEXT[]) = 0 OR NOT (rn.scope_domain = ANY($5::TEXT[])))
     WHERE w.depth < $6::INT
 ),
@@ -1533,7 +1533,7 @@ SELECT
 FROM kb_records r
 WHERE r.tenant_id = $1::TEXT
   AND r.deleted_at IS NULL
-  AND ($2::TEXT = '' OR r.category_slug = $2::TEXT)
+  AND ($2::TEXT = '' OR r.category_slug = ANY(string_to_array($2::TEXT, ',')))
   AND (cardinality($3::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($3::TEXT[])))
 ORDER BY r.updated_at DESC
 LIMIT $4::INT
@@ -1693,7 +1693,7 @@ const listKBWriteProposals = `-- name: ListKBWriteProposals :many
 SELECT p.proposal_id, p.tenant_id, p.action_type, p.target_record_id, p.target_record_code, p.category_slug, p.proposed_payload, p.change_note, p.proposer_actor, p.source_trust_tier, p.status, p.review_note, p.created_at, p.decided_at
 FROM kb_write_proposals p
 WHERE p.tenant_id = $1::TEXT
-  AND ($2::TEXT = '' OR p.status = $2::TEXT)
+  AND ($2::TEXT = '' OR p.status = ANY(string_to_array($2::TEXT, ',')))
   AND ($3::UUID IS NULL OR (p.created_at, p.proposal_id) < (
       SELECT prev.created_at, prev.proposal_id FROM kb_write_proposals prev
       WHERE prev.tenant_id = p.tenant_id AND prev.proposal_id = $3::UUID
@@ -1875,9 +1875,9 @@ WHERE r.tenant_id = $3::TEXT
       OR ($4::TEXT = 'all')
       OR ($4::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
   )
-  AND ($5::TEXT = '' OR r.category_slug = $5::TEXT)
-  AND ($6::TEXT = '' OR r.status = $6::TEXT)
-  AND ($7::TEXT = '' OR r.scope_domain = $7::TEXT)
+  AND ($5::TEXT = '' OR r.category_slug = ANY(string_to_array($5::TEXT, ',')))
+  AND ($6::TEXT = '' OR r.status = ANY(string_to_array($6::TEXT, ',')))
+  AND ($7::TEXT = '' OR r.scope_domain = ANY(string_to_array($7::TEXT, ',')))
   AND (cardinality($8::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($8::TEXT[])))
   AND (cardinality($9::TEXT[]) = 0 OR r.tags @> $9::TEXT[])
   AND (
@@ -2021,9 +2021,9 @@ WHERE r.tenant_id = $2::TEXT
       OR ($3::TEXT = 'all')
       OR ($3::TEXT IN ('', 'active') AND r.deleted_at IS NULL)
   )
-  AND ($4::TEXT = '' OR r.category_slug = $4::TEXT)
-  AND ($5::TEXT = '' OR r.status = $5::TEXT)
-  AND ($6::TEXT = '' OR r.scope_domain = $6::TEXT)
+  AND ($4::TEXT = '' OR r.category_slug = ANY(string_to_array($4::TEXT, ',')))
+  AND ($5::TEXT = '' OR r.status = ANY(string_to_array($5::TEXT, ',')))
+  AND ($6::TEXT = '' OR r.scope_domain = ANY(string_to_array($6::TEXT, ',')))
   AND (cardinality($7::TEXT[]) = 0 OR NOT (r.scope_domain = ANY($7::TEXT[])))
   AND (cardinality($8::TEXT[]) = 0 OR r.tags @> $8::TEXT[])
   AND (

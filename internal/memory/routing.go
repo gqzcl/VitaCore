@@ -46,8 +46,8 @@ func listRouting(ctx context.Context, tx pgx.Tx, tenant, scope, kind string, lim
  WHERE t.tenant_id=j.tenant_id AND t.session_id=j.payload->>'session_id' AND t.scope_domain=j.payload->>'scope_domain'
  AND t.erased_at IS NULL AND t.role='user' AND j.payload->'turn_ids' ? t.turn_id::text ORDER BY t.created_at,t.turn_id LIMIT 1),'') ELSE '' END
  FROM memory_jobs j WHERE j.tenant_id=$1 AND j.payload ? 'routing' AND j.status='completed'
- AND ($2='' OR j.payload->>'scope_domain'=$2)
- AND ($5='' OR j.payload#>>'{routing,kind}'=$5)
+ AND ($2='' OR j.payload->>'scope_domain' = ANY(string_to_array($2, ',')))
+ AND ($5='' OR j.payload#>>'{routing,kind}' = ANY(string_to_array($5, ',')))
  AND NOT EXISTS(SELECT 1 FROM forgotten_sessions f WHERE f.tenant_id=j.tenant_id AND f.session_id=j.payload->>'session_id')
  AND (NOT (j.payload->'routing' ? 'episode_id') OR EXISTS (
   SELECT 1 FROM memory_episodes ep WHERE ep.tenant_id=j.tenant_id AND ep.episode_id=(j.payload#>>'{routing,episode_id}')::uuid AND ep.lifecycle_state<>'forgotten') OR EXISTS(SELECT 1 FROM experience_events ev WHERE ev.tenant_id=j.tenant_id AND ev.event_id=(j.payload#>>'{routing,episode_id}')::uuid))

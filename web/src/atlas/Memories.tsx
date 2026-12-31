@@ -16,7 +16,7 @@ import {
   scopeName,
   scopes,
   Search,
-  Select,
+  FilterChips,
   State,
   Tabs,
   Tag,
@@ -211,7 +211,8 @@ function Ledger({
     else if (current === 'edges') total = c.edges_total
   }
   const count =
-    data && data.episodes.length + data.edges.length + data.edit_proposals.length + (data.routing?.length || 0)
+    data &&
+    data.episodes.length + data.edges.length + data.edit_proposals.length + (data.routing?.length || 0)
   const options = route ? routes : view === 'edges' ? predicates : categories
   return (
     <Panel className="memory-ledger">
@@ -223,19 +224,23 @@ function Ledger({
             placeholder={review ? '搜索待审内容' : edits ? '搜索修订正文或原因' : '搜索正文或主题'}
           />
         )}
-        <Select options={[['', '全部情境'], ...scopes]} value={scope} onChange={filter(setScope)} />
+        <FilterChips options={[['', '全部情境'], ...scopes]} value={scope} onChange={filter(setScope)} />
         {!review && !edits && (
-          <Select options={[['', '全部类型'], ...options]} value={kind} onChange={filter(setKind)} />
+          <FilterChips options={[['', '全部类型'], ...options]} value={kind} onChange={filter(setKind)} />
         )}
         {!review && !route && (
-          <Select
+          <FilterChips
             options={[['', '全部状态'], ...(edits ? decisions : trustStates)]}
             value={status}
             onChange={filter(setStatus)}
           />
         )}
         {records && !review && (
-          <Select options={[['', '全部方式'], ...channels]} value={channel} onChange={filter(setChannel)} />
+          <FilterChips
+            options={[['', '全部方式'], ...channels]}
+            value={channel}
+            onChange={filter(setChannel)}
+          />
         )}
       </Toolbar>
       {review && c && <Tabs value={current || view} onChange={filter(setQueue)} items={queueOptions(c)} />}

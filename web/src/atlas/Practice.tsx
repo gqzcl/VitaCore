@@ -12,7 +12,8 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
+  matchesFilter,
   State,
   Tabs,
   Tag,
@@ -128,7 +129,12 @@ const habits = [
     icon: History,
     summary: '回到旧话题时，先沿时间线找到上次停下的位置。',
   },
-  { key: 'evidence', name: '核对经验', icon: CheckCheck, summary: '复用经验前核对条件和实际结果，留意反例。' },
+  {
+    key: 'evidence',
+    name: '核对经验',
+    icon: CheckCheck,
+    summary: '复用经验前核对条件和实际结果，留意反例。',
+  },
   { key: 'curation', name: '整理档案', icon: BookMarked, summary: '在合适的时机挑选一份档案复核。' },
 ]
 
@@ -169,7 +175,7 @@ function Rules() {
           }}
           placeholder="搜索经验、失败原因或替代方案"
         />
-        <Select
+        <FilterChips
           label="经验类型"
           options={[['', '全部类型'], ...types]}
           value={filter}
@@ -178,7 +184,7 @@ function Rules() {
             setPage(1)
           }}
         />
-        <Select
+        <FilterChips
           label="情境"
           options={allScopes}
           value={scope}
@@ -307,7 +313,7 @@ function Brief() {
     () =>
       mcp<Briefing>('memory_briefing', {
         ...(topic && { topic }),
-        ...(scope && { scopes: [scope] }),
+        ...(scope && { scopes: scope.split(',') }),
       }),
     [scope, topic],
   )
@@ -327,7 +333,7 @@ function Brief() {
           onSubmit={apply}
           placeholder="输入主题，查看相关记忆与整理建议"
         />
-        <Select
+        <FilterChips
           label="情境"
           options={allScopes}
           value={scope}
@@ -344,7 +350,7 @@ function Brief() {
         {data && (
           <>
             <div className="inline">
-              <Select
+              <FilterChips
                 label="简报内容"
                 value={group}
                 onChange={setGroup}
@@ -364,7 +370,7 @@ function Brief() {
             )}
             <Paged
               key={[scope, group, topic].join('|')}
-              items={items.filter((i) => !group || i.group === group)}
+              items={items.filter((i) => matchesFilter(group, i.group))}
             >
               {(item, i) => (
                 <Row
@@ -757,12 +763,12 @@ function Trials({ items, reload }: { items: Trial[]; reload: () => void }) {
       }
     >
       <Toolbar>
-        <Select label="试用情境" value={scope} onChange={setScope} options={allScopes} />
+        <FilterChips label="试用情境" value={scope} onChange={setScope} options={allScopes} />
         <span className="muted small">用真实结果记录反馈，到期再决定是否保留。</span>
       </Toolbar>
       <Paged
         key={scope}
-        items={items.filter((t) => !scope || t.scope_domain === scope)}
+        items={items.filter((t) => matchesFilter(scope, t.scope_domain))}
         empty="这个范围内还没有试用记录"
       >
         {(t) => (
@@ -792,7 +798,11 @@ function PracticeSetup({ trials }: { trials: boolean }) {
   const { data, reload, ...state } = useLoad(() => mcp<Briefing>('memory_briefing'), [trials])
   const degraded = trials ? data?.continuity_degraded : data?.practice_degraded
   return (
-    <State {...state} error={degraded ? '未能读取最新习惯，重新读取后才能修改。' : state.error} retry={reload}>
+    <State
+      {...state}
+      error={degraded ? '未能读取最新习惯，重新读取后才能修改。' : state.error}
+      retry={reload}
+    >
       {data &&
         (trials ? (
           <Trials items={data.practice_trials || []} reload={reload} />

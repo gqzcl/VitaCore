@@ -1,5 +1,15 @@
+import Originals from './Originals'
 import { useState } from 'react'
-import { ArchiveX, CheckCircle2, Clock3, MessagesSquare, MoonStar, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  FileSearch,
+  ArchiveX,
+  CheckCircle2,
+  Clock3,
+  MessagesSquare,
+  MoonStar,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
 import { api, mcp } from './api'
 import { preview, useWrite, type People } from './MemoriesData'
 import {
@@ -13,7 +23,7 @@ import {
   Rich,
   Row,
   Search,
-  Select,
+  FilterChips,
   State,
   Tabs,
   Tag,
@@ -28,7 +38,7 @@ import {
   when,
 } from './ui'
 
-type Results<T> = { items: T[]; has_more: boolean }
+type Results<T> = { items: T[]; has_more: boolean; total?: number }
 type Session = {
   title: string
   latest: string
@@ -65,10 +75,21 @@ function channel(source: string) {
 export function Sessions() {
   const [id, open] = useParam('id')
   const [initial] = useParam('q')
+  const [original, showOriginal] = useParam('original')
   const [, setMatch] = useParam('match')
   const [version, change] = useState(0)
   return (
-    <Page title="对话记录" description="按最后一次交流时间排列。打开对话可以查找原话。">
+    <Page
+      title="对话记录"
+      description="按最后一次交流时间排列。打开对话可以查找原话。"
+      actions={
+        <Button onClick={() => showOriginal('1')}>
+          <FileSearch />
+          原文检索
+        </Button>
+      }
+    >
+      {original && <Originals close={() => showOriginal('')} />}
       <SessionList key={initial} initial={initial} open={open} version={version} />
       {id && (
         <Reader
@@ -112,7 +133,7 @@ function SessionList({
             setSearch(v)
           }}
         />
-        <Select
+        <FilterChips
           value={scope}
           onChange={(v) => {
             turn(1)
@@ -139,7 +160,7 @@ function SessionList({
           ))}
         </div>
         {!list.data?.items.length && <Empty title="没有找到对话" />}
-        <Pager page={page} onChange={turn} hasNext={list.data?.has_more} />
+        <Pager page={page} onChange={turn} total={list.data?.total} hasNext={list.data?.has_more} />
       </State>
     </Panel>
   )
@@ -196,7 +217,13 @@ function Reader({ id, close, refresh }: { id: string; close: () => void; refresh
         {list.data && (page > 1 || list.data.has_more) && (
           <div className="heading">
             <span className="small muted">每页按对话顺序阅读，下一页更早。</span>
-            <Pager page={page} onChange={turn} hasNext={list.data.has_more} />
+            <Pager
+              page={page}
+              onChange={turn}
+              total={list.data.total}
+              size={8}
+              hasNext={list.data.has_more}
+            />
           </div>
         )}
         {list.data?.items
@@ -311,7 +338,7 @@ function ActivityList({ tab }: { tab: string }) {
         {tab === 'tasks' ? (
           <span className="muted">已提交的委托可打开关联梦境。</span>
         ) : (
-          <Select
+          <FilterChips
             value={value}
             options={forgotten ? [['', '全部情境'], ...scopes] : [['', '全部状态'], ...states]}
             onChange={(v) => {

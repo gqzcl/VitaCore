@@ -1,7 +1,21 @@
 import { useContext, useState, type FormEvent } from 'react'
 import { Download, Folder, Plus, Trash2, Upload, X } from 'lucide-react'
 import { explain, mcp } from './api'
-import { ask, Button, Field, Modal, notify, Panel, Row, Search, Select, Tabs, Tag, Toolbar } from './ui'
+import {
+  ask,
+  Button,
+  Field,
+  Modal,
+  notify,
+  Panel,
+  Row,
+  Search,
+  Select,
+  FilterChips,
+  Tabs,
+  Tag,
+  Toolbar,
+} from './ui'
 import {
   readBundle,
   stateNames,
@@ -347,7 +361,7 @@ function ExportForm({ busy, setBusy }: Run) {
   }
   return (
     <>
-      <Field label="分类">
+      <div>
         <CategorySelect
           value={category}
           onChange={(v) => {
@@ -355,9 +369,10 @@ function ExportForm({ busy, setBusy }: Run) {
             setFiles(undefined)
           }}
         />
-      </Field>
-      <Field label="状态">
-        <Select
+      </div>
+      <div>
+        <FilterChips
+          label="状态"
           value={status}
           onChange={(v) => {
             setStatus(v)
@@ -365,7 +380,7 @@ function ExportForm({ busy, setBusy }: Run) {
           }}
           options={[['', '全部状态'], ...Object.entries(stateNames)]}
         />
-      </Field>
+      </div>
       <Field label="导出方式">
         <Select
           value={format}
@@ -476,7 +491,10 @@ function ImportForm({ busy, setBusy }: Run) {
     setBusy(true)
     try {
       const verified = preview
-        ? { items: bundle.items, categories: bundle.categories.filter((c) => replace || !affected.includes(c)) }
+        ? {
+            items: bundle.items,
+            categories: bundle.categories.filter((c) => replace || !affected.includes(c)),
+          }
         : checked
       if (!verified) return
       const result = await mcp<ImportResult>('kb_import_bundle', {

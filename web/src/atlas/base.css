@@ -764,3 +764,76 @@ mark {
 .inline-reference:hover {
   text-decoration: underline;
 }
+.filter-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.toolbar > .filter-chips {
+  order: 1;
+  max-width: 100%;
+}
+.filter-chips > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.filter-chips > span {
+  align-self: baseline;
+  padding-top: 6px;
+  color: var(--muted);
+  min-width: 3.5em;
+  margin-right: 4px;
+  font-size: 12px;
+}
+.filter-chips button {
+  color: var(--sub);
+  background: var(--soft);
+  border: 1px solid transparent;
+  padding: 5px 12px;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  transition:
+    color 0.16s,
+    background 0.16s;
+}
+.filter-chips button:hover:enabled,
+.filter-chips button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.filter-chips button[aria-pressed='true'] {
+  font-weight: 650;
+}
+@media (max-width: 620px) {
+  .filter-chips {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .filter-chips > div {
+    gap: 4px;
+  }
+  .filter-chips button {
+    padding: 6px 7px;
+  }
+  .filter-chips > span {
+    min-width: auto;
+  }
+}
+.review-advice {
+  background: var(--tint);
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
