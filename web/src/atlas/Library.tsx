@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   Bookmark,
+  Filter,
   Plus,
   FolderGit2,
   FileText,
@@ -17,6 +18,7 @@ import {
   Page,
   Panel,
   Field,
+  FilterChips,
   Modal,
   Button,
   Search,
@@ -107,6 +109,13 @@ export default function Library() {
     [q, kind, status, collection, offset, revision],
   )
   const groups = useLoad(() => read<{ collections: string[] }>('collections'), [revision])
+  const [expanded, setExpanded] = useState(true)
+  const active = [kind, collection, status].filter(Boolean).length
+  const collections = Array.from(new Set([...(groups.data?.collections ?? []), collection].filter(Boolean)))
+  const choose = (set: (value: string) => void) => (value: string) => {
+    set(value)
+    page(0)
+  }
   function done() {
     open('')
     page(0)
@@ -124,53 +133,66 @@ export default function Library() {
         </Button>
       }
     >
-      <Toolbar>
-        <Search
-          value={query}
-          onChange={(v) => {
-            search(v)
-            page(0)
-          }}
-          placeholder="搜索标题、内容、标签或编号"
-        />
-        <select
-          aria-label="资源类型"
-          value={kind}
-          onChange={(e) => {
-            filter(e.target.value)
-            page(0)
-          }}
-        >
-          <option value="">所有类型</option>
-          {kindOptions}
-        </select>
-        <select
-          aria-label="专题合集"
-          value={collection}
-          onChange={(e) => {
-            collect(e.target.value)
-            page(0)
-          }}
-        >
-          <option value="">所有合集</option>
-          {Array.from(new Set([...(groups.data?.collections ?? []), collection].filter(Boolean))).map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select
-          aria-label="整理状态"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value)
-            page(0)
-          }}
-        >
-          <option value="">全部收藏</option>
-          <option value="pending">待整理</option>
-          <option value="organized">已整理</option>
-          <option value="trash">回收站</option>
-        </select>
-      </Toolbar>
+      <Panel>
+        <Toolbar>
+          <Search
+            value={query}
+            onChange={(v) => {
+              search(v)
+              page(0)
+            }}
+            placeholder="搜索标题、内容、标签或编号"
+          />
+          <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <Filter />
+            筛选{active ? ' (' + active + ')' : ''}
+          </Button>
+          {expanded && (
+            <>
+              <FilterChips
+                single
+                label="类型"
+                value={kind}
+                onChange={choose(filter)}
+                options={[['', '全部'], ...Object.entries(kinds)]}
+              />
+              <FilterChips
+                single
+                label="合集"
+                value={collection}
+                onChange={choose(collect)}
+                options={[['', '全部'], ...collections.map((c): [string, string] => [c, c])]}
+              />
+              <FilterChips
+                single
+                label="状态"
+                value={status}
+                onChange={choose(setStatus)}
+                options={[
+                  ['', '全部'],
+                  ['pending', '待整理'],
+                  ['organized', '已整理'],
+                  ['trash', '回收站'],
+                ]}
+              />
+            </>
+          )}
+          {active > 0 && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                filter('')
+                collect('')
+                setStatus('')
+                page(0)
+              }}
+            >
+              清除筛选
+            </Button>
+          )}
+        </Toolbar>
+        {expanded && groups.error && <State error={groups.error} retry={groups.reload} />}
+      </Panel>
       <State {...list} retry={list.reload}>
         {list.data?.items.length === 0 && (
           <Empty
