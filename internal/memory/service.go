@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -197,23 +198,32 @@ func (s *Service) IngestTurnsAtomic(ctx context.Context, turns []core.TurnIngest
 	return len(p.TurnIDs), nil
 }
 
+// Codex and Antigravity hooks allocate a session per exchange. The original
+// pair wins even when a replay changes whitespace or client annotations.
+var captureSessionID = regexp.MustCompile(`^codex:[A-Za-z0-9_-]{1,100}:[A-Za-z0-9_-]{1,100}$`)
+
+func capturePair(id string, turns []sqlcgen.InsertTurnIdempotentParams) bool {
+	return len(turns) == 2 && turns[0].Channel == "codex" && turns[1].Channel == "codex" &&
+		turns[0].Role == "user" && turns[1].Role == "assistant" && captureSessionID.MatchString(id)
+}
+
 func (s *Service) sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, incoming []sqlcgen.InsertTurnIdempotentParams) (string, int, error) {
-	rows, err := tx.Query(ctx, `SELECT turn_chain_hash, role, clean_content, scope_domain
+	rows, err := tx.Query(ctx, `SELECT turn_chain_hash, role, clean_content, scope_domain, channel
 		FROM (
-			SELECT turn_chain_hash, role, clean_content, scope_domain, created_at, turn_id
+			SELECT turn_chain_hash, role, clean_content, scope_domain, channel, created_at, turn_id
 			FROM conversation_turns WHERE tenant_id = $1 AND session_id = $2 AND erased_at IS NULL
 			ORDER BY created_at DESC, turn_id DESC LIMIT $3
 		) sub ORDER BY created_at ASC, turn_id ASC`, p.TenantID, p.SessionID, max(len(incoming)*4, 1024))
 	if err != nil {
 		return "", 0, err
 	}
-	type turnKey struct{ hash, role, content, scope string }
+	type turnKey struct{ hash, role, content, scope, channel string }
 	defer rows.Close()
 	var stored []turnKey
 	byHash := make(map[string]turnKey)
 	for rows.Next() {
 		var turn turnKey
-		if err := rows.Scan(&turn.hash, &turn.role, &turn.content, &turn.scope); err != nil {
+		if err := rows.Scan(&turn.hash, &turn.role, &turn.content, &turn.scope, &turn.channel); err != nil {
 			return "", 0, err
 		}
 		stored = append(stored, turn)
@@ -224,6 +234,11 @@ func (s *Service) sessionChain(ctx context.Context, tx pgx.Tx, p jobPayload, inc
 	}
 	if len(stored) == 0 {
 		return "genesis", 0, nil
+	}
+	if capturePair(p.SessionID, incoming) && len(stored) >= 2 &&
+		stored[0].channel == "codex" && stored[1].channel == "codex" &&
+		stored[0].role == "user" && stored[1].role == "assistant" {
+		return stored[1].hash, len(incoming), nil
 	}
 	// Follow the original chain through forks regardless of the incoming scope.
 	prev, matched := "genesis", 0

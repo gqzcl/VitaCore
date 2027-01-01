@@ -327,3 +327,32 @@ func TestMemoryDBWorkerBatchedTombstoneChecks(t *testing.T) {
 		t.Fatalf("worker wrote %d work and %d general episodes, %v", work, general, err)
 	}
 }
+
+func TestMemoryDBCaptureReplay(t *testing.T) {
+	pool, svc, tenant := integrationMemory(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		id, channel string
+		want        int
+	}{
+		{"codex:s1:t1", "codex", 0}, {"codex:agy-workspace:42", "codex", 0},
+		{"codex:s1", "codex", 2}, {"codex:s2:t1", "other", 2},
+	} {
+		turns := []core.TurnIngestRecord{
+			{SessionID: tc.id, Channel: tc.channel, ScopeDomain: "work", Role: "user", RawContent: "原始问题"},
+			{SessionID: tc.id, Channel: tc.channel, ScopeDomain: "work", Role: "assistant", RawContent: "原始回答"},
+		}
+		if n, err := svc.IngestTurnsAtomic(ctx, turns, "extract_turns"); err != nil || n != 2 {
+			t.Fatalf("%s seed %d %v", tc.id, n, err)
+		}
+		turns[0].RawContent = "客户端附加信息\n原始问题 "
+		turns[1].RawContent = "不同格式的回答"
+		if n, err := svc.IngestTurnsAtomic(ctx, turns, "extract_turns"); err != nil || n != tc.want {
+			t.Fatalf("%s replay %d %v", tc.id, n, err)
+		}
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM memory_jobs WHERE tenant_id=$1 AND payload->>'session_id'=$2`, tenant, tc.id).Scan(&count); err != nil || count != 1+tc.want/2 {
+			t.Fatalf("%s jobs %d %v", tc.id, count, err)
+		}
+	}
+}
