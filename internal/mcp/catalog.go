@@ -28,6 +28,8 @@ type actionSpec struct {
 }
 
 var agentActions = map[string]actionSpec{
+	"library_read":      {"", `{"action":"list"}`},
+	"library_write":     {"", `{"action":"save","patch":{"title":"示例"}}`},
 	"vault_request":     {writeTool, `{"operation":"add"}`},
 	"memory_timeline":   {readTool, `{"query":"昨天我们一起做了什么","limit":12}`},
 	"practice_trial":    {writeTool, `{"operation":"start","scope_domain":"general","occasion":"resume","method":"check_context","days":7,"expected_revision":0}`},
@@ -137,7 +139,11 @@ func registerTool[In, Out any](s *Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, 
 				"importance_score": "0–1", "arousal_score": "0–1", "thematic_scope": "Auto for typed entries.", "occurred_at": "Past RFC3339 if known.",
 				"disclosure_channel": "explicit or silent subconscious.", "valid_from": "RFC3339", "valid_to": "RFC3339",
 				"scopes": "", "scope_domain": "", "deleted_mode": "Default active.", "search_mode": "Lookup method.",
+				"limit": "", "query": "", "include_graveyard": "", "tags": "", "session_id": "Host or fallback ID.", "reason": "", "topic": "", "model_id": "",
 			} {
+				if name == "session_id" && t.Name == "memory_forget" {
+					continue
+				}
 				if prop := schema.Properties[name]; prop != nil {
 					brief := *prop
 					brief.Description = desc
@@ -174,9 +180,9 @@ func (s *Server) registerAgentCatalog() {
 	mcp.AddTool(s.mcpServer, guide, s.guide)
 	s.agent.tools = append(s.agent.tools, guide)
 	for name, desc := range map[string]string{
-		readTool:   "vitacore_guide(action) for params. code_search {project,pattern}, code_read {project,ranges:[{path,start,end}]}, code_graph {project,op,symbol}, project_context {project,query}. Timeline: anchor_id. Graph: entity. maintenance_status, dream_list_pending, dream_inspect, mask_list_lessons.",
-		writeTool:  "Guide first. link_memory corrects: new lesson to old. KB: expected_version or append. Links, habits, reflect_synthesis (read_only), vault_request (no secrets).",
-		manageTool: "On request: dream_decide, mask_review_lesson, KB links, trash, restore or rollback after kb_record_history.",
+		readTool:   "Use vitacore_guide for params. Reuse commit on code_graph and code_read.",
+		writeTool:  "Guide first. Correct new lesson to old. KB expected_version. No secrets.",
+		manageTool: "Only on request. Check version history before any KB rollback.",
 	} {
 		schema := rawJSONSchema[actionInput](&jsonschema.Schema{Type: "object"})
 		for _, key := range slices.Sorted(maps.Keys(agentActions)) {

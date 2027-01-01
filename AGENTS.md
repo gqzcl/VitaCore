@@ -43,7 +43,7 @@ VitaCore 是以 **PostgreSQL 18** 为唯一持久化核心的跨模型个人 Age
 - `internal/persona/`：Git IR 同步、数据驱动自定义章节与 统一表达风格、跨模型编译器、多目标导出与 marker 合并、压缩重锚定与 A-Anchor
 - `internal/vault/`：浏览器端加密密匣独立网页与同源 API
 - `internal/oauth/`：无状态 `/mcp` 的单所有者 OAuth 2.1 授权端点
-- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口（普通 Agent 44 项操作，管理员 48 项，含 `memory_fs`、`update_memory`、18 个 `kb_*` 工具及中文文档目录）、8 只读资源/模板（含 `kb://categories`、`kb://records/{code}`、`skill://{+path}` 与 `vitacore://fs/{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、`stdio`
+- `internal/mcp/`：MCP 2026-07-28 无状态 `/mcp`、有状态 `/mcp/legacy`、17 个默认入口（普通 Agent 46 项操作，管理员 50 项，含 `memory_fs`、`update_memory`、18 个 `kb_*` 工具及中文文档目录）、8 只读资源/模板（含 `kb://categories`、`kb://records/{code}`、`skill://{+path}` 与 `vitacore://fs/{+path}`）、Skills over MCP 扩展（`io.modelcontextprotocol/skills`：`skills/list`、`skills/get`、`resources/directory/read`、内置技能与可选 `PAVO_SKILLS_DIR`）、`stdio`
 - `internal/vfs/`：基于 PG18 的只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories` 与脱敏交互 `/sessions`，与 200ms 热路径解耦并复用租户、标签筛选与披露边界
 - `internal/memory/`：Memory Defense、A-MAC 准入过滤、四路混合召回、6 桶预算打包、L1 图谱治理、词法 Profile、异步抽取与 Reembed
 - `internal/kb/`：分类知识档案库服务、渐进式混合检索、动态 `field_schema`、时间线日志、提案安全阀、回收站、分类合并与别名、关联图谱、批量导入导出、Unified Diff 与回滚

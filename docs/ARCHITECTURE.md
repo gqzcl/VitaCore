@@ -56,10 +56,10 @@
 - [MCP 审计日志](MCP_AUDIT.md)在鉴权后的 `tools/call` 中间件捕获请求、分组路由、耗时及实际结果。HTTP 与 stdio 共用 `internal/mcpaudit` 异步写入器，独立私有 JSONL 按大小轮转，默认关闭。日志没有记忆召回入口。
 - **端点**：`POST /mcp`（MCP 2026-07-28 无状态 Streamable HTTP）、`/mcp/legacy`（2025-11-25 有状态兼容）、`pavo mcp-stdio`（本地终端工具直连，默认 `--trust agent` ）。
 - **Agent 易用性与安全**：
-  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 48 个原工具及 4 个精简入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
+  - `ServerOptions.Instructions` 内置触发指南（支持通过 `/admin/api/mcp-tools` 覆盖为 PG18 `mcp_tool_overrides` 持久化文案并在新 `initialize`、`server/discover` 和 `tools/list` 请求热生效），`tool_docs.go` 为 50 个原工具及 4 个精简入口提供人类可读中文功能说明与权限边界标注；工具通过单个 `content` 文本块呈现结果，供模型阅读。档案批量导出使用完整 JSON，其他工具使用 Markdown 或操作回执。客户端可继续通过 `structuredContent` 读取原有数据结构。
   - 人格与记忆入口统一。管理员可用只读 `GET /admin/api/runtime-status` 检查召回遥测。
   - `bootstrap_session` 是会话初始化工具，默认返回当前人格的人格正文与作用域内的记忆简报，传入可选 `model_id` 时按家族校准。原始编译壳可通过 `persona://l0/current` 查看。简报和档案索引在 200 ms 共享预算内独立标记降级。
-  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 11 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 15 个入口；完整目录 44 项，管理员 48 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
+  - 见 [Agent 接入指南](MCP_AGENT.md)。`catalog.go` 从原工具的类型和显式白名单生成精简定义与预检规则。`workflows.go` 按任务组织操作、关联前置步骤和核验方式，路由仍以 `agentActions` 为准。`routing.go` 在鉴权后按目录返回定义，分组请求校验成功后复用 SDK 的原处理器。普通 Agent 默认 13 个直接工具（含 `memory_fs`）加指南和 3 个分组，共 17 个入口；完整目录 46 项，管理员 50 项。纯管理操作不进入分组，仍有 `requireAdmin` 校验。人类日记的资源和结构化正文均需管理员身份。
   - `Origin` 头白名单校验防 DNS 重绑定（403）；路由头与 JSON-RPC Body 一致性校验（400 / `-32020`）；`/mcp/legacy` 会话绑定首次建连主体并通过 `AddReceivingMiddleware` 逐包重算鉴权等级；`commit_memory`/`record_insight`/`update_memory` 的 L0 防护仅作用于目标字段（不误伤正文讨论 “L0 cache”）。
   - [Codex 远程采集](REMOTE_CAPTURE.md) 与普通模型写入共用 HTTPS `/mcp`。客户端在 `tools/call` 的 `params._meta` 设置 `io.vitacore/codex-capture`（值为 `work` 或 `personal_life`），先用 `bootstrap_session` 做无正文策略探测，同名结果元数据须为 true。投递前再次探测，`commit_memory` 处理时再校验 Agent 身份、域与角色配对。此标记只收紧限制，不能授予权限。无额外路由或数据库变更。
 - **工具、资源与 Skills 扩展（零 L0 写权限，完整目录 48 工具 + 8 资源/模板 + `io.modelcontextprotocol/skills`）**：
@@ -150,7 +150,8 @@
 | `internal/httpauth/` | HTTP `Origin` 白名单校验与 API Key 常量时间比对公共辅助（`mcp` 与 `internalapi` 复用） |
 | `internal/vault/` | [密匣](VAULT.md) 独立网页与同源 API，PG18 vaults、vault_requests、vault_events 与记忆、档案、做梦和向量索引隔离 |
 | `internal/codegraph/` | [可选代码图谱](CODEGRAPH.md)。CLI 按提交离线发布，可选 Go SCIP 与 AST 调用点核对。SQLite 按预算输出分页调用边，MCP 可仅返回文本。完整图谱服务或限单个项目主分支的指定 OAuth 客户端按需只读，SQLite 为可重建缓存，查询独立于记忆召回。 |
-| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、15 个默认入口、48 个完整工具（含 4 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、`stdio` |
+| `internal/library/` | [收藏室](LIBRARY.md) 仅通过显式 MCP 操作访问，乐观版本控制、按租户去重的文件快照，与记忆流水线隔离 |
+| `internal/mcp/` | 无状态 `/mcp`、有状态 `/mcp/legacy`、17 个默认入口、50 个完整工具（含 4 个管理员工具与 `memory_fs`）、8 个资源/模板（含 `vitacore://fs/{+path}`）、`stdio` |
 | `internal/vfs/` | 只读虚拟 Markdown 文件系统（`ls` / `read` 按行切片 / `grep` 字面与 RE2 正则），挂载 `/INDEX.md`、`/kb`、`/models`、`/memories`（`daily` / `lessons` / `impressions` / `facts` / `graveyard`）与脱敏交互 `/sessions`；单只读 `REPEATABLE READ` 事务 2s 超时，遵循标签筛选与披露策略 |
 | `internal/internalapi/` | 受鉴权与 `Origin` 白名单保护的 `/internal/recall`（16 槽 + 200ms）与 `/internal/ingest`（并发槽 + 5s）轻量钩子端点 |
 | `internal/memory/` | Memory Defense 密钥脱敏、A-MAC 过滤、混合 RRF 召回与时间回溯、L1 候选审阅、词法 Profile、`Reembed`、`forgetSession` 级联清理 |

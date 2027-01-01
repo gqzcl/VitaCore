@@ -526,8 +526,8 @@ func TestIntegrations_StdioAgentIsolationAndDoctor(t *testing.T) {
 	defer session.Close()
 
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 15 {
-		t.Fatalf("expected 15 agent tools on default mcp-stdio, got %d (err=%v)", len(tools.Tools), err)
+	if err != nil || len(tools.Tools) != 17 {
+		t.Fatalf("expected 17 agent tools on default mcp-stdio, got %d (err=%v)", len(tools.Tools), err)
 	}
 
 	// Recall without passing mode/has_work_tools: server must enforce work_engineering & return clean Markdown in Content[0].

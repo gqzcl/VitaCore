@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vitacore/vitacore/internal/codegraph"
+	"github.com/vitacore/vitacore/internal/library"
 	"github.com/vitacore/vitacore/internal/memory"
 	"github.com/vitacore/vitacore/internal/vault"
 )
@@ -101,6 +102,18 @@ func (s *Server) checkParams(action string, raw json.RawMessage) error {
 			return err
 		}
 		return in.validate()
+	case "library_read":
+		var in library.Query
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.Validate()
+	case "library_write":
+		var in library.Write
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
+		return in.Validate()
 	case "code_graph":
 		var q codegraph.Query
 		if err := json.Unmarshal(raw, &q); err != nil {

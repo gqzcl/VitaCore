@@ -163,6 +163,7 @@ func NewServer(deps Dependencies) *Server {
 		s.deps.Graph = codegraph.SQLite{Dir: deps.Config.CodeGraphDir, Tenant: s.tenantID()}
 	}
 	s.registerCodeGraph()
+	s.registerLibrary()
 	s.registerSource()
 	s.registerVault()
 	s.registerAgentCatalog()

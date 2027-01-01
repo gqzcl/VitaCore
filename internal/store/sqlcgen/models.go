@@ -569,6 +569,37 @@ type KgPredicateRegistry struct {
 	Description   pgtype.Text       `json:"description"`
 }
 
+type LibraryBlob struct {
+	ID       uuid.UUID `json:"id"`
+	TenantID string    `json:"tenant_id"`
+	Digest   string    `json:"digest"`
+	Content  []byte    `json:"content"`
+}
+
+type LibraryItem struct {
+	ID         uuid.UUID          `json:"id"`
+	TenantID   string             `json:"tenant_id"`
+	Code       string             `json:"code"`
+	Version    int32              `json:"version"`
+	Data       []byte             `json:"data"`
+	Manifest   []byte             `json:"manifest"`
+	SearchText string             `json:"search_text"`
+	Trashed    bool               `json:"trashed"`
+	Editor     string             `json:"editor"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+type LibraryVersion struct {
+	ID        uuid.UUID          `json:"id"`
+	ItemID    uuid.UUID          `json:"item_id"`
+	Version   int32              `json:"version"`
+	Data      []byte             `json:"data"`
+	Manifest  []byte             `json:"manifest"`
+	Trashed   bool               `json:"trashed"`
+	Editor    string             `json:"editor"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MaskAutobiographySource struct {
 	SourceSpace string             `json:"source_space"`
 	MaskID      string             `json:"mask_id"`

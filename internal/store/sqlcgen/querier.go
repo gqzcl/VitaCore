@@ -11,6 +11,7 @@ import (
 )
 
 type Querier interface {
+	AddLibraryBlob(ctx context.Context, arg AddLibraryBlobParams) error
 	AllocateKBCategorySeq(ctx context.Context, arg AllocateKBCategorySeqParams) (AllocateKBCategorySeqRow, error)
 	// Count independent, still-visible material. Never persist a second copy of a source.
 	ArchiveReviewHints(ctx context.Context, arg ArchiveReviewHintsParams) ([]ArchiveReviewHintsRow, error)
@@ -24,6 +25,7 @@ type Querier interface {
 	CompleteJob(ctx context.Context, arg CompleteJobParams) (int64, error)
 	CountKBRecordsInCategory(ctx context.Context, arg CountKBRecordsInCategoryParams) (int32, error)
 	CreateDreamRun(ctx context.Context, arg CreateDreamRunParams) (DreamRun, error)
+	CreateLibraryItem(ctx context.Context, arg CreateLibraryItemParams) (CreateLibraryItemRow, error)
 	DeactivateMissingStyleAnchors(ctx context.Context, arg DeactivateMissingStyleAnchorsParams) error
 	DeactivatePersonaRevisions(ctx context.Context, arg DeactivatePersonaRevisionsParams) error
 	DeleteExperienceRuleByID(ctx context.Context, arg DeleteExperienceRuleByIDParams) error
@@ -55,6 +57,7 @@ type Querier interface {
 	GetLatestActivePersonaRevision(ctx context.Context, tenantID string) (PersonaRevision, error)
 	GetLatestDreamDiary(ctx context.Context, tenantID string) (GetLatestDreamDiaryRow, error)
 	GetLatestDreamRun(ctx context.Context, tenantID string) (DreamRun, error)
+	GetLibraryBlob(ctx context.Context, arg GetLibraryBlobParams) ([]byte, error)
 	GetMentalModelBySlug(ctx context.Context, arg GetMentalModelBySlugParams) (MentalModel, error)
 	GetPredicateInfo(ctx context.Context, predicate string) (KgPredicateRegistry, error)
 	GetRuntimeSetting(ctx context.Context, arg GetRuntimeSettingParams) (GetRuntimeSettingRow, error)
@@ -76,6 +79,9 @@ type Querier interface {
 	InsertTombstone(ctx context.Context, arg InsertTombstoneParams) (uuid.UUID, error)
 	InsertTurnIdempotent(ctx context.Context, arg InsertTurnIdempotentParams) (uuid.UUID, error)
 	IsSessionForgotten(ctx context.Context, arg IsSessionForgottenParams) (bool, error)
+	LibraryCollections(ctx context.Context, arg LibraryCollectionsParams) ([]string, error)
+	LibraryHistory(ctx context.Context, arg LibraryHistoryParams) ([]LibraryHistoryRow, error)
+	LibraryItemAt(ctx context.Context, arg LibraryItemAtParams) (LibraryItemAtRow, error)
 	ListActiveEpisodesForForgetting(ctx context.Context, tenantID string) ([]MemoryEpisode, error)
 	ListActiveGraveyardRules(ctx context.Context, arg ListActiveGraveyardRulesParams) ([]ListActiveGraveyardRulesRow, error)
 	ListActiveStyleAnchors(ctx context.Context, arg ListActiveStyleAnchorsParams) ([]ListActiveStyleAnchorsRow, error)
@@ -124,6 +130,7 @@ type Querier interface {
 	ReapExpiredLeases(ctx context.Context) (int64, error)
 	// Current reading suggestions only. Never traverse private memories to expand the query.
 	RecallArchiveRefs(ctx context.Context, arg RecallArchiveRefsParams) ([]RecallArchiveRefsRow, error)
+	RecordLibraryVersion(ctx context.Context, id uuid.UUID) error
 	ReflectionEvidence(ctx context.Context, arg ReflectionEvidenceParams) ([]ReflectionEvidenceRow, error)
 	RejectCandidateEdge(ctx context.Context, arg RejectCandidateEdgeParams) (int64, error)
 	RejectEdgeByID(ctx context.Context, arg RejectEdgeByIDParams) (int64, error)
@@ -139,6 +146,7 @@ type Querier interface {
 	SearchGraveyardLexical(ctx context.Context, arg SearchGraveyardLexicalParams) ([]SearchGraveyardLexicalRow, error)
 	SearchKBRecordsLexical(ctx context.Context, arg SearchKBRecordsLexicalParams) ([]SearchKBRecordsLexicalRow, error)
 	SearchKBRecordsSemantic(ctx context.Context, arg SearchKBRecordsSemanticParams) ([]SearchKBRecordsSemanticRow, error)
+	SearchLibrary(ctx context.Context, arg SearchLibraryParams) ([]SearchLibraryRow, error)
 	SearchRelevantMentalModels(ctx context.Context, arg SearchRelevantMentalModelsParams) ([]SearchRelevantMentalModelsRow, error)
 	SetEdgeSupersededBy(ctx context.Context, arg SetEdgeSupersededByParams) error
 	SoftDeleteKBRecord(ctx context.Context, arg SoftDeleteKBRecordParams) (SoftDeleteKBRecordRow, error)
@@ -155,6 +163,7 @@ type Querier interface {
 	UpdateKBRecord(ctx context.Context, arg UpdateKBRecordParams) (UpdateKBRecordRow, error)
 	UpdateKBRecordEmbedding(ctx context.Context, arg UpdateKBRecordEmbeddingParams) (int64, error)
 	UpdateKBWriteProposalDecision(ctx context.Context, arg UpdateKBWriteProposalDecisionParams) (KbWriteProposal, error)
+	UpdateLibraryItem(ctx context.Context, arg UpdateLibraryItemParams) (UpdateLibraryItemRow, error)
 	UpdateRuleEmbedding(ctx context.Context, arg UpdateRuleEmbeddingParams) (int64, error)
 	UpdateStyleAnchorEmbedding(ctx context.Context, arg UpdateStyleAnchorEmbeddingParams) (int64, error)
 	UpdateTombstoneEmbedding(ctx context.Context, arg UpdateTombstoneEmbeddingParams) (int64, error)

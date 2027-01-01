@@ -2,6 +2,8 @@
 
 VitaCore 提供可选的**本机独立私有 JSONL 审计日志**（默认关闭），用于记录通过 MCP `tools/call` 发起的请求参数、实际返回给模型的 `content`、结构化输出 `structured_content`、入口与实际 `action`、耗时以及错误信息，便于离线分析与调优工具提示词、参数构造和检索质量。
 
+收藏室 `library_read`、`library_write` 及其 `vitacore_guide` 预检只保留操作、耗时和错误状态等元数据。审计不会保存参数、正文、文件或摘要。
+
 审计日志与 PostgreSQL 记忆库分开存放，VFS 和 MCP 不提供日志读取入口。请把文件放在受控的个人目录，避免纳入仓库、同步盘和采集目录。
 
 ---

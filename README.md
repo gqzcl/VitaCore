@@ -30,7 +30,7 @@
   - **跨会话归纳与只读复盘**：自动标出多次出现的做法或结果。用 `pavo recall --reflect` 沿同一会话、图谱和明确因果陈述查找前后证据，区分先后、变化和矛盾。详情见[复盘示例](docs/MCP_AGENT.md#复盘和跨会话归纳)。
 
 - **统一接入（MCP + Hooks + `/internal/*`）**
-  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **15 个入口使用 44 项操作**（含只读虚拟 Markdown 文件系统 `memory_fs`），另有 4 项管理员操作、8 类只读资源/模板（含 `vitacore://fs/{+path}`），并原生支持 **Skills over MCP**（`io.modelcontextprotocol/skills`）。
+  - **轨道 A（MCP Server）**：同时暴露无状态 `POST /mcp`（MCP 2026-07-28 Streamable HTTP）、有状态 `/mcp/legacy` 与本地 `pavo mcp-stdio`，普通 Agent 默认通过 **17 个入口使用 46 项操作**（含只读虚拟 Markdown 文件系统 `memory_fs`），另有 4 项管理员操作、8 类只读资源/模板（含 `vitacore://fs/{+path}`），并原生支持 **Skills over MCP**（`io.modelcontextprotocol/skills`）。
   - **只读虚拟 Markdown 文件系统（`internal/vfs` + `pavo fs`）**：在 PostgreSQL 18 之上提供 `ls` / `read`（按行切片）/ `grep`（字面与 RE2 正则）探索 `/INDEX.md`、`/kb`、`/models`、`/memories` 与脱敏交互 `/sessions`，与 200ms 热路径解耦并复用全部隐私隔离边界。
   - **轨道 B（跨平台集成）**：内置 `/internal/recall`、`/internal/ingest`，开箱提供 Antigravity、Claude Code、Codex CLI Hooks 示例及 ChatGPT/Claude 历史归档冷同步脚本。
 
@@ -154,7 +154,9 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 
 需要 OAuth 的远程客户端请参阅 [MCP OAuth 2.1 授权、接入和撤销](docs/OAUTH.md)。
 
-普通 Agent 默认看到 **15 个入口**，覆盖 44 项操作。先用 `bootstrap_session({})` 启动，再用 `vitacore_guide({})` 选操作。完整参数、预检与兼容接入示例见 [Agent 接入与写入指南](docs/MCP_AGENT.md)。
+[收藏室](docs/LIBRARY.md) 支持跨模型整理资源与保存源码快照，管理台另可[查询代码图谱](docs/CODEGRAPH.md)。
+
+普通 Agent 默认看到 **17 个入口**，覆盖 46 项操作。先用 `bootstrap_session({})` 启动，再用 `vitacore_guide({})` 选操作。完整参数、预检与兼容接入示例见 [Agent 接入与写入指南](docs/MCP_AGENT.md)。
 
 网页「核」的待审概况和手机待审角标都使用 `maintenance_status`。普通 Agent 可用 `vitacore_read({"action":"maintenance_status","params":{}})` 核对各队列。梦境按批次计数，假面课业、记忆和档案按条计数。
 
@@ -176,7 +178,7 @@ make build-with-web   # 打包 web/dist 并静态嵌入单二进制 bin/pavo
 - **回顾一个主题** · `recall_memory` 会提示相关的当前档案，`memory_timeline` 支持 `events_only` 单看经历。参见[从一次回忆找到共同成果](docs/KNOWLEDGE_BASE.md#从一次回忆找到共同成果)。
 - **按需调用** · `vitacore_guide` 按任务找入口、查参数或预检草稿，`vitacore_read` 扩展查询，`vitacore_write` 写档案或发起整理，`vitacore_manage` 审批梦境、管理关联与档案生命周期。例 `vitacore_read({"action":"kb_list_categories","params":{}})`。
 - **整理一个主题** · 查看启动简报的整理提示，或用 `vitacore_read({"action":"memory_briefing","params":{"topic":"项目名"}})` 查看去重来源、发生时间和补录标记。参见[整理档案和修正经验](docs/KNOWLEDGE_BASE.md#整理档案和修正经验)。
-- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 44 个完整定义。管理员保留 48 个工具。人工日记仅管理员读取。
+- **兼容接入** · 原工具名仍可调用。`/mcp?profile=full`、`/mcp/legacy` 或 `mcp-stdio --profile full` 返回普通 Agent 的 46 个完整定义。管理员保留 50 个工具。人工日记仅管理员读取。
 - **只读资源**：`persona://l0/current`、`memory://mental-models/{slug}`、`memory://dreams/latest-diary`、`memory://graveyard/active`、`kb://categories`、`kb://records/{code}`、`skill://{+path}`、`vitacore://fs/{+path}`
 - **Skills over MCP（`io.modelcontextprotocol/skills`）**：默认随服务端发布 `vitacore-memory`、`vitacore-kb`、`vitacore-practices` 3 份可校验工作流技能（支持 `skills/list`、`skills/get`、`resources/directory/read` 与 `resources/read`），并可通过 `PAVO_SKILLS_DIR` 挂载人类只读自定义技能目录（增删改自动热更新，无需重启）。只支持工具调用时，可在精简目录用 `vitacore_guide({"skill":"vitacore-kb"})` 按需阅读内置技能。详情见 [Agent 接入与写入指南](docs/MCP_AGENT.md#skills-over-mcpio-modelcontextprotocolskills)。
 

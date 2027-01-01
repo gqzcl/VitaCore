@@ -1,0 +1,58 @@
+.shelf-grid,
+.shelf-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+.shelf-pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.shelf-card {
+  color: var(--text);
+  text-align: left;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.shelf-card:hover,
+.shelf-card:focus-visible {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+.shelf-card svg {
+  color: var(--accent);
+}
+.shelf-card strong {
+  font-size: 17px;
+}
+.shelf-card strong,
+.shelf-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.shelf-preview {
+  margin-bottom: auto;
+  -webkit-line-clamp: 3;
+}
+.shelf-code {
+  overflow: auto;
+  max-height: 48vh;
+  background: var(--bg);
+  padding: 14px;
+  border-radius: 12px;
+}
+#shelf-editor summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 10px 0;
+}
+#shelf-editor input,
+#shelf-editor select,
+#shelf-editor textarea,
+.shelf-pair > * {
+  min-width: 0;
+  width: 100%;
+}

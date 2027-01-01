@@ -228,7 +228,7 @@ func (s *Server) bootstrapSession(ctx context.Context, req *mcp.CallToolRequest,
 	}
 	result.StatelessMode = true
 	if includeMemory {
-		result.RecommendedNext = "回忆用 recall_memory 查项目和功能名，追溯先后用 memory_timeline。核对原话用 memory_fs 搜 /sessions 并读命中行。查手册有编号直接用 kb_get_record，缺编号用 kb_search。证据足够即可停止。静默线索不可引用。"
+		result.RecommendedNext = "回忆用 recall_memory 查项目和功能名，追溯先后用 memory_timeline。核对原话用 memory_fs 搜 /sessions 并读命中行。查手册有编号直接用 kb_get_record，缺编号用 kb_search。证据足够即可停止。静默线索不可引用。收藏室仅按需使用 library_read 查询、library_write 整理。"
 		if s.compactCatalog(ctx) {
 			result.RecommendedNext += " 不确定入口时用 vitacore_guide({})，传 skill 读流程，传 action 查调用示例，另加 params 只做预检。"
 		}

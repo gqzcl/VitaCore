@@ -211,9 +211,9 @@ func TestDiscoveryProfilesAndOverrides(t *testing.T) {
 		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
-		want := 15
+		want := 17
 		if q == "?profile=full" {
-			want = 44
+			want = 46
 		}
 		if len(out.Result.Tools) != want {
 			t.Fatalf("profile %s: %d", q, len(out.Result.Tools))

@@ -1,6 +1,8 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
+  Bookmark,
+  GitFork,
   ArrowRight,
   Bell,
   BookOpenText,
@@ -65,6 +67,8 @@ const sections = [
       ['timeline', '时间线', Clock3],
       ['sessions', '对话记录', MessageSquareText],
       ['archives', '知识档案', BookOpenText],
+      ['library', '收藏室', Bookmark],
+      ['codegraph', '代码图谱', GitFork],
     ],
   },
   {
@@ -93,6 +97,8 @@ const pages: Record<string, React.ComponentType> = {
   memories: lazy(() => import('./Memories').then((m) => ({ default: m.Memories }))),
   timeline: lazy(() => import('./Memories').then((m) => ({ default: m.Timeline }))),
   archives: lazy(() => import('./Archives')),
+  library: lazy(() => import('./Library')),
+  codegraph: lazy(() => import('./CodeGraph')),
   persona: lazy(() => import('./Identity').then((m) => ({ default: m.Persona }))),
   settings: lazy(() => import('./Identity').then((m) => ({ default: m.Settings }))),
   masks: lazy(() => import('./Identity').then((m) => ({ default: m.Masks }))),

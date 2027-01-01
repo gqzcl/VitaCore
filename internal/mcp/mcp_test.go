@@ -354,6 +354,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		"dream_decide": {false, true}, "reflect_synthesis": {false, false},
 		"bootstrap_session": {true, false}, "commit_memory": {false, false},
 		"kb_list_categories": {true, false}, "kb_upsert_category": {false, false},
+		"library_read": {true, false}, "library_write": {false, true},
 		"kb_search": {true, false}, "kb_get_record": {true, false},
 		"kb_create_record": {false, false}, "kb_update_record": {false, false},
 		"kb_record_history": {true, false}, "kb_rollback_record": {false, true},
@@ -374,6 +375,7 @@ func checkToolList(t *testing.T, ctx context.Context, session *mcp.ClientSession
 		want = map[string]struct{ readOnly, destructive bool }{
 			"bootstrap_session": {true, false}, "recall_memory": {true, false}, "memory_fs": {true, false}, "record_insight": {false, false}, "commit_memory": {false, false}, "update_memory": {false, false}, "memory_forget": {false, true},
 			"dream_task_claim": {false, false}, "dream_task_submit": {false, false},
+			"library_read": {true, false}, "library_write": {false, true},
 			"kb_search": {true, false}, "kb_get_record": {true, false}, "vitacore_guide": {true, false}, "vitacore_read": {true, false}, "vitacore_write": {false, false}, "vitacore_manage": {false, true},
 		}
 	}
@@ -731,8 +733,8 @@ func TestAllToolsHaveRichDocs(t *testing.T) {
 	deps, _, _ := testDependencies(core.TrustUserExplicit)
 	srv := NewServer(deps)
 	catalog := srv.ListToolCatalog()
-	if len(catalog.Tools) != 52 {
-		t.Fatalf("catalog.Tools = %d, want 52", len(catalog.Tools))
+	if len(catalog.Tools) != 54 {
+		t.Fatalf("catalog.Tools = %d, want 54", len(catalog.Tools))
 	}
 	if strings.TrimSpace(catalog.InstructionsGuideZH) == "" {
 		t.Fatal("missing InstructionsGuideZH")
