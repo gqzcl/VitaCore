@@ -36,6 +36,7 @@
     ],
     "recent_memories": [
       {
+        "focus": "后续待核实",
         "id": "00000000-0000-0000-0000-000000000008",
         "scope_domain": "project",
         "kind": "memory",
@@ -44,6 +45,7 @@
         "occurred_at": "2026-12-17T09:00:00Z"
       },
       {
+        "focus": "近期进展",
         "id": "00000000-0000-0000-0000-000000000007",
         "scope_domain": "project",
         "kind": "memory",
@@ -52,6 +54,7 @@
         "occurred_at": "2026-12-16T09:00:00Z"
       },
       {
+        "focus": "经验",
         "id": "00000000-0000-0000-0000-000000000006",
         "scope_domain": "project",
         "kind": "lesson",

@@ -3,6 +3,8 @@ package core
 import "time"
 
 type BriefMemory struct {
+	Focus    string    `json:"focus,omitempty"`
+	Reviewed bool      `json:"nightly_focus,omitempty"`
 	ID       string    `json:"id"`
 	Scope    string    `json:"scope_domain"`
 	Kind     string    `json:"kind"`

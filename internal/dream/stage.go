@@ -114,6 +114,9 @@ func (e *Engine) stage(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run s
 	if err := stageMaskLessons(ctx, tx, run); err != nil {
 		return fmt.Errorf("stage mask lessons: %w", err)
 	}
+	if err := data.indexDay(ctx, tx, run, synthesized.Focus); err != nil {
+		return fmt.Errorf("index dream day: %w", err)
+	}
 	return persistProposals(ctx, q, run, data, slices.Concat(light, rem, deep), *summary)
 }
 func persistProposals(ctx context.Context, q *sqlcgen.Queries, run sqlcgen.DreamRun, data stageData, proposals []proposal, summary diarySummary) error {
@@ -307,7 +310,7 @@ func loadStageData(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, run sqlcg
 			return data, err
 		}
 		for _, turn := range historical {
-			if interactive(turn, data.tenant, data.forgotten) && !turn.CreatedAt.Time.After(data.watermark) {
+			if interactive(turn, data.tenant, data.forgotten) && turn.CreatedAt.Time.Before(data.watermark) {
 				data.byTurn[turn.TurnID] = turn
 			}
 		}

@@ -138,9 +138,8 @@ func New(ctx context.Context, cfg config.Config, opts Options) (*App, error) {
 		dreamService = dreamEngine
 		worker.SetDreamHandler(dreamEngine.RunDreamJob)
 		err := worker.SetDreamCron(cfg.DreamCron, func(ctx context.Context, tenantID string) error {
-			// Workers firing in the same minute must enqueue the same run window.
-			to := time.Now().UTC().Truncate(time.Minute)
-			_, err := dreamEngine.TriggerAsync(ctx, core.DreamTriggerRequest{TenantID: tenantID, To: &to})
+			from, to := dream.PreviousDay(time.Now())
+			_, err := dreamEngine.TriggerAsync(ctx, core.DreamTriggerRequest{TenantID: tenantID, From: &from, To: &to})
 			return err
 		})
 		if err != nil {

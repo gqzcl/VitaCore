@@ -141,11 +141,13 @@ function relative(time: string, now: Date) {
   return new Date(time).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
 }
 export default function Home({
+  agent,
   owner,
   count,
   write,
   revision,
 }: {
+  agent: string
   owner: string
   count?: number
   write: () => void
@@ -323,7 +325,7 @@ export default function Home({
             </section>
           ) : (
             <Suspense fallback={<State loading />}>
-              <Brief revision={revision} />
+              <Brief revision={revision} owner={owner} agent={agent} />
             </Suspense>
           )}
         </div>

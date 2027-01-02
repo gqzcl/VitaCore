@@ -301,6 +301,17 @@ type ConversationTurn struct {
 	ErasedAt         pgtype.Timestamptz  `json:"erased_at"`
 }
 
+type DreamDay struct {
+	ID         uuid.UUID   `json:"id"`
+	DreamRunID uuid.UUID   `json:"dream_run_id"`
+	TenantID   string      `json:"tenant_id"`
+	Day        pgtype.Date `json:"day"`
+	Turns      int32       `json:"turns"`
+	Sessions   int32       `json:"sessions"`
+	Episodes   int32       `json:"episodes"`
+	Focus      []byte      `json:"focus"`
+}
+
 type DreamProposal struct {
 	ProposalID         uuid.UUID          `json:"proposal_id"`
 	DreamRunID         uuid.UUID          `json:"dream_run_id"`

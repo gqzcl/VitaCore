@@ -77,7 +77,14 @@ interface Trial extends Scoped {
   unhelpful: number
   evidence_ids?: string[]
 }
-type Recent = Scoped & { tier?: string; summary: string; occurred_at: string; id: string }
+type Recent = Scoped & {
+  focus?: string
+  nightly_focus?: boolean
+  tier?: string
+  summary: string
+  occurred_at: string
+  id: string
+}
 interface Briefing {
   recent_memories?: Recent[]
   impressions?: Recent[]
@@ -254,8 +261,14 @@ interface Entry {
 export function briefingItems(data: Briefing): Entry[] {
   const recent = (items: Recent[] = [], group: string) =>
     items.map((r) => ({
-      group,
-      label: r.tier === 'hot' ? '近 7 天' : r.tier === 'warm' ? '近 30 天补充' : group,
+      group: r.focus || group,
+      label: r.focus
+        ? r.focus + (r.nightly_focus ? ' · 夜间整理' : '')
+        : r.tier === 'hot'
+          ? '近 7 天'
+          : r.tier === 'warm'
+            ? '近 30 天补充'
+            : group,
       text: r.summary,
       scope: r.scope_domain,
       stamp: r.occurred_at,
@@ -304,7 +317,8 @@ export function briefingItems(data: Briefing): Entry[] {
   ]
 }
 
-export function Brief({ revision }: { revision: number }) {
+type Day = { id: string; day: string; sessions: number; turns: number; episodes: number }
+export function Brief({ revision, owner, agent }: { revision: number; owner: string; agent: string }) {
   const [stamp, setStamp] = useState<Date>()
   const [scope, setScope] = useState('')
   const [query, setQuery] = useState('')
@@ -335,6 +349,8 @@ export function Brief({ revision }: { revision: number }) {
       window.removeEventListener('vitachange', refresh)
     }
   }, [reload, active])
+  const night = useLoad(() => api<{ items: Day[] }>('/dreams?kind=daily'), [revision, stamp])
+  const day = night.data?.items[0]
   const items = data ? briefingItems(data) : []
   const groups: Options = Array.from(new Set(items.map((i) => i.group)), (k) => [k, k])
   const apply = () => {
@@ -344,7 +360,7 @@ export function Brief({ revision }: { revision: number }) {
   }
   return (
     <Panel
-      title="记忆简报"
+      title="近期心境与记忆概览"
       actions={
         <>
           <span className="small muted">{stamp && stamp.toLocaleTimeString() + ' 读取'}</span>
@@ -355,6 +371,31 @@ export function Brief({ revision }: { revision: number }) {
         </>
       }
     >
+      <div className="stack">
+        <div className="inline">
+          <Tag>固定认知</Tag>
+          <span>
+            我是{agent}，你是{owner}。
+          </span>
+          <Button onClick={() => go('persona')}>查看人格设定</Button>
+        </div>
+        {day && (
+          <div className="inline">
+            <Tag>整日复盘</Tag>
+            <span className="small">
+              {day.day} · {day.sessions} 个会话 · {day.turns} 条消息 · {day.episodes} 条记忆
+            </span>
+            <Button onClick={() => go('dreams', { id: day.id })}>查看梦境</Button>
+          </div>
+        )}
+        {!topic &&
+          !scope &&
+          data &&
+          !data.continuity_degraded &&
+          !data.recent_memories?.some((r) => r.focus === '心境线索') && (
+            <span className="small muted">本次简报没有明确的心境线索。</span>
+          )}
+      </div>
       <Toolbar>
         <Search
           value={query}
@@ -388,7 +429,7 @@ export function Brief({ revision }: { revision: number }) {
               <span className="muted small">
                 {topic
                   ? '围绕「' + topic + '」整理，保留常用事实与失败提醒。'
-                  : '优先回顾近 7 天，补充近 30 天的重要经历。暂时印象单独列出。'}
+                  : '白天跟进近 7 天的新进展，夜间整理值得接续的记忆。仅展示可主动提及的内容。'}
               </span>
             </div>
             {(data.review_degraded || data.continuity_degraded) && (

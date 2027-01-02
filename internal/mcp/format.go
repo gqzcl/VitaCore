@@ -379,7 +379,9 @@ func writeContinuity(b *strings.Builder, c core.Continuity) {
 			if m.Tier == "warm" {
 				label = "此前一个月内"
 			}
-			if m.Kind == "lesson" {
+			if m.Focus != "" {
+				label += " · " + m.Focus
+			} else if m.Kind == "lesson" {
 				label += " · 经验"
 			}
 			writeLabeledItem(b, m.ID, m.Scope, label+" · "+m.Occurred.Format("2006-01-02")+" · "+m.Summary)

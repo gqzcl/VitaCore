@@ -54,9 +54,10 @@ const turnSQL = `SELECT count(*) OVER() AS matched_total,t.role,t.channel,t.clea
  ORDER BY t.created_at DESC,t.turn_id DESC LIMIT @size OFFSET @skip`
 
 const dreamSQL = `SELECT r.dream_run_id::text AS id,r.status,r.started_at,r.decided_at,r.watermark_from,r.watermark_to,
+ d.day::text AS day,d.sessions,d.turns,d.episodes,(t.task_id IS NOT NULL) AS supplemental,
  stats.proposals,stats.codex_reviewed,stats.codex_accepted,stats.reconsidered,
  (SELECT left(p.after_state->>'title',140) FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id AND p.after_state ? 'title' ORDER BY p.proposal_id LIMIT 1) AS title
- FROM dream_runs r CROSS JOIN LATERAL (
+ FROM dream_runs r LEFT JOIN dream_days d USING(dream_run_id,tenant_id) LEFT JOIN dream_tasks t USING(dream_run_id,tenant_id) CROSS JOIN LATERAL (
  SELECT count(*) AS proposals,count(*) FILTER(WHERE p.codex_reason<>'') AS codex_reviewed,
  count(*) FILTER(WHERE p.codex_reason<>'' AND p.decision='accepted') AS codex_accepted,
  count(p.prior_rejection_at)>0 AS reconsidered FROM dream_proposals p WHERE p.dream_run_id=r.dream_run_id
@@ -154,6 +155,12 @@ func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/admin/api/dreams":
 		sql = dreamSQL
+		if query.Get("kind") == "daily" {
+			sql = `SELECT d.day::text AS day,d.turns,d.episodes,d.sessions,r.dream_run_id::text AS id
+ FROM dream_days d JOIN dream_runs r USING(tenant_id,dream_run_id)
+ WHERE d.tenant_id=@tenant AND r.status IN ('staged','applied','partial_applied') AND r.watermark_to<=now()
+ ORDER BY d.day DESC,r.started_at DESC LIMIT 1`
+		}
 		if id != "" {
 			if uuid.Validate(id) != nil {
 				writeAdminError(w, 400, "请选择梦境")

@@ -4,6 +4,24 @@ import { briefingItems, experienceText } from './Practice'
 import { Rich } from './ui'
 
 describe('认知与成长', () => {
+  it('复盘保留可追溯的记忆来源和心境线索', () => {
+    const [entry] = briefingItems({
+      recent_memories: [
+        {
+          id: 'a',
+          tier: 'hot',
+          focus: '心境线索',
+          nightly_focus: true,
+          occurred_at: '2027-01-01',
+          scope_domain: 'work',
+          summary: '明确表达的感受',
+        },
+      ],
+    })
+    expect(entry.group).toBe('心境线索')
+    expect(entry.label).toBe('心境线索 · 夜间整理')
+    expect(entry.link).toEqual({ route: 'memories', id: 'a' })
+  })
   it('区分热记忆与温记忆，置顶认知可以追溯', () => {
     const base = { occurred_at: '2027-01-01', scope_domain: 'work', summary: '已验证' }
     const rows = briefingItems({

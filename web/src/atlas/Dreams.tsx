@@ -40,6 +40,11 @@ import {
 import { asInstant, localDate, preview, renderNames, useWrite, type People } from './MemoriesData'
 
 type Run = {
+  day?: string
+  sessions?: number
+  turns?: number
+  episodes?: number
+  supplemental?: boolean
   id: string
   status: string
   started_at: string
@@ -720,12 +725,22 @@ function DreamList({
           {list.data?.items.map((r) => (
             <Row
               key={r.id}
-              title={r.title ? preview(r.title) : when(r.started_at) + ' 的梦境'}
+              title={
+                r.day
+                  ? r.day + ' · 整日复盘'
+                  : (r.supplemental ? '片段补充 · ' : '') +
+                    (r.title && (r.supplemental || r.proposals === 1)
+                      ? preview(r.title)
+                      : when(r.started_at) + ' 的梦境')
+              }
               onClick={() => open(r.id)}
               icon={r.status === 'running' ? <CircleDashed /> : <MoonStar />}
               meta={
                 <>
-                  {r.title && when(r.started_at)}　
+                  {r.day
+                    ? r.sessions + ' 个会话 · ' + r.turns + ' 条消息 · ' + r.episodes + ' 条记忆 · '
+                    : r.title && (r.supplemental || r.proposals === 1) && when(r.started_at)}
+                  　
                   {r.codex_reviewed ? (
                     <>
                       {r.reconsidered ? 'Codex 复审' : 'Codex 审核'} · 采纳 {r.codex_accepted} 项 · 驳回{' '}

@@ -400,7 +400,7 @@ SELECT e.episode_id, e.tenant_id, e.scope_domain, e.thematic_scope, e.summary_te
 FROM memory_episodes e
 WHERE e.tenant_id = $1
   AND e.occurred_at >= $2
-  AND e.occurred_at <= $3
+  AND e.occurred_at < $3
   AND e.lifecycle_state <> 'forgotten'
   AND NOT EXISTS (
       SELECT 1 FROM forgotten_sessions fs
@@ -477,7 +477,7 @@ SELECT t.turn_id, t.tenant_id, t.session_id, t.session_kind, t.scope_domain, t.c
 FROM conversation_turns t
 WHERE t.tenant_id = $1
   AND t.created_at >= $2
-  AND t.created_at <= $3
+  AND t.created_at < $3
   AND t.session_kind = 'interactive'
   AND t.erased_at IS NULL
   AND NOT EXISTS (

@@ -617,7 +617,13 @@ function ConsoleShell({ person, logout }: { person: Identity; logout: () => void
           <PageBoundary key={id}>
             <Suspense fallback={<State loading />}>
               {id === 'home' ? (
-                <Home owner={owner} count={count} write={() => write(true)} revision={revision} />
+                <Home
+                  agent={self.data?.agent || person.agent}
+                  owner={owner}
+                  count={count}
+                  write={() => write(true)}
+                  revision={revision}
+                />
               ) : id === 'review' ? (
                 <Review queue={queue} />
               ) : (

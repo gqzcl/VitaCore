@@ -90,7 +90,7 @@ SELECT e.*
 FROM memory_episodes e
 WHERE e.tenant_id = $1
   AND e.occurred_at >= $2
-  AND e.occurred_at <= $3
+  AND e.occurred_at < $3
   AND e.lifecycle_state <> 'forgotten'
   AND NOT EXISTS (
       SELECT 1 FROM forgotten_sessions fs
@@ -113,7 +113,7 @@ SELECT t.*
 FROM conversation_turns t
 WHERE t.tenant_id = $1
   AND t.created_at >= $2
-  AND t.created_at <= $3
+  AND t.created_at < $3
   AND t.session_kind = 'interactive'
   AND t.erased_at IS NULL
   AND NOT EXISTS (
