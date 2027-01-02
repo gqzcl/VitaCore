@@ -631,7 +631,7 @@ export default function Dreams() {
   return (
     <Page
       title="梦境"
-      description="查看每次离线整理的提案、依据和日记。"
+      description="每天复盘前一日的经历，结合人格和知识档案整理近期记忆，提出长期认知调整建议。"
       actions={
         <>
           <Button onClick={() => go('masks', { tab: 'review' })}>

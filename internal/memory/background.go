@@ -15,6 +15,7 @@ import (
 type BackgroundRequest struct {
 	Tenant, Scope, Model, Query string
 	FollowUp                    bool
+	Dream, Knowledge            bool
 	ShellOnly                   bool
 	ExcludeIDs                  map[string]bool
 }
@@ -53,7 +54,11 @@ func (b Background) tail(req BackgroundRequest) string {
 			budget -= cost
 		}
 	}
-	add("档案摘要", b.ArchiveSummary)
+	if req.Knowledge {
+		add("档案资料", b.ArchiveSummary)
+	} else {
+		add("档案摘要", b.ArchiveSummary)
+	}
 	for _, bucket := range [][]core.MemoryItem{b.Packet.GraveyardWarnings, b.Packet.ExplicitFacts} {
 		for _, item := range bucket {
 			if !req.ExcludeIDs[item.ID] && item.ScopeDomain == req.Scope && item.DisclosureChannel == core.ChannelExplicit && !item.HasCorrection &&
@@ -100,7 +105,9 @@ func CompleteWithMemory(ctx context.Context, read BackgroundReader, req Backgrou
 			return "", err
 		}
 		prefix := cleanBackground(bg.Shell) + "\n" + backgroundInstructions + system
-		if !req.FollowUp && !req.ShellOnly {
+		if req.Dream && !req.FollowUp && !req.ShellOnly {
+			prefix += "\n需要核对项目名词、规则或决定时，可仅返回 {\"kb_query\":\"关键词或档案编号\"} 查一次当前情境的知识档案。也可改用 {\"recall_query\":\"关键短语\"} 补查旧记忆。二选一，补查后必须完成任务。查不到就保留不确定性。"
+		} else if !req.FollowUp && !req.ShellOnly {
 			prefix += "\n仅当背景不足以辨认主题或判断重复时，可先仅返回 {\"recall_query\":\"项目名或关键短语\"} 补查一次。其余情况直接输出结果。"
 		}
 		raw, err := send(prefix, input+bg.tail(req))
@@ -109,13 +116,21 @@ func CompleteWithMemory(ctx context.Context, read BackgroundReader, req Backgrou
 		}
 		var ask struct {
 			Query string `json:"recall_query"`
+			KB    string `json:"kb_query"`
 		}
 		reply := strings.TrimSpace(raw)
 		if strings.HasPrefix(reply, "```") {
 			_, reply, _ = strings.Cut(reply, "\n")
 			reply = strings.TrimSuffix(strings.TrimSpace(reply), "```")
 		}
-		if json.Unmarshal([]byte(reply), &ask) != nil || strings.TrimSpace(ask.Query) == "" {
+		if json.Unmarshal([]byte(reply), &ask) != nil {
+			return raw, nil
+		}
+		if req.Dream && strings.TrimSpace(ask.KB) != "" {
+			req.Knowledge = true
+			ask.Query = ask.KB
+		}
+		if strings.TrimSpace(ask.Query) == "" {
 			return raw, nil
 		}
 		if req.FollowUp || req.ShellOnly {

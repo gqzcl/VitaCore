@@ -236,7 +236,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 		// Rank before LIMIT so a run of recent discussions of the feature
 		// alone cannot crowd out the event for the requested project.
 		topic := namedEventTopic(req)
-		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis,source_session_id FROM experience_events
+		ev, err := r.pool.Query(ctx, `SELECT event_id,scope_domain,process_text,occurred_at,time_basis,source_session_id,mention_policy FROM experience_events
    WHERE tenant_id=$1 AND scope_domain=ANY($2::text[]) AND ($3::timestamptz IS NULL OR occurred_at>=$3 AND occurred_at<$4)
    AND ($5='' OR strpos(lower(process_text),lower($5))>0 OR strpos(lower(process_text),lower($6))>0 OR similarity(process_text,$5)>0.10
         OR ($7<>'' AND scope_domain IN ('work','project') AND lower(process_text) ~ $7 AND (NOT $9 OR lower(process_text) ~ $8)))
@@ -247,13 +247,13 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 			var events []core.MemoryItem
 			for ev.Next() {
 				var id uuid.UUID
-				var scope, text, basis, source string
+				var scope, text, basis, source, policy string
 				var at time.Time
-				if ev.Scan(&id, &scope, &text, &at, &basis, &source) != nil {
+				if ev.Scan(&id, &scope, &text, &at, &basis, &source, &policy) != nil {
 					break
 				}
 				text = names.render(text, scope)
-				if query != "" && !queryMentionsItem(query, text) {
+				if policy != "proactive_ok" && query != "" && !queryMentionsItem(query, text) {
 					continue
 				}
 				at = at.In(time.Local)
@@ -264,7 +264,7 @@ func (r *PGTRetriever) recall(ctx context.Context, req core.RecallRequest, obser
 					text = "（按记录时间索引）" + text
 				}
 				origins[id.String()] = source
-				events = append(events, core.MemoryItem{ID: id.String(), Kind: "event", ScopeDomain: scope, DisclosureChannel: core.ChannelExplicit, MentionPolicy: "explicit_ask_only", Content: text, OccurredAt: &at})
+				events = append(events, core.MemoryItem{ID: id.String(), Kind: "event", ScopeDomain: scope, DisclosureChannel: core.ChannelExplicit, MentionPolicy: policy, Content: text, OccurredAt: &at})
 			}
 			ev.Close()
 			items = append(events, items...)

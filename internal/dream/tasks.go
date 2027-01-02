@@ -127,6 +127,9 @@ func digest(v any) []byte {
 }
 
 func (e *Engine) Delegate(ctx context.Context, tenant string, ids []uuid.UUID) (string, error) {
+	if e.nightlyOnly {
+		return "", errors.New("nightly review enabled; delegation disabled")
+	}
 	tenant = tenantOrDefault(tenant, e.tenantID)
 	var id string
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
@@ -140,6 +143,9 @@ func (e *Engine) Delegate(ctx context.Context, tenant string, ids []uuid.UUID) (
 }
 
 func (e *Engine) ClaimTask(ctx context.Context, tenant, id string) (TaskClaim, error) {
+	if e.nightlyOnly {
+		return TaskClaim{Status: "idle", Items: []TaskItem{}}, nil
+	}
 	personal := e.personalTasks
 	var out TaskClaim
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
@@ -220,6 +226,9 @@ func taskDraft(sc dailyScopeInput, in TaskResult) (resolvedModelDraft, error) {
 }
 
 func (e *Engine) SubmitTask(ctx context.Context, tenant string, in TaskResult) (TaskReceipt, error) {
+	if e.nightlyOnly {
+		return TaskReceipt{}, errors.New("nightly review enabled; delegation disabled")
+	}
 	personal := e.personalTasks
 	var out TaskReceipt
 	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {

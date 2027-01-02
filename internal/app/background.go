@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/vitacore/vitacore/internal/core"
 	"github.com/vitacore/vitacore/internal/kb"
@@ -30,7 +31,36 @@ func (e *runtimeExtractor) background(compiler *persona.Compiler, mem *memory.Se
 			return bg, denied
 		}
 		bg.Shell = p.CompactModelText
+		if r.Dream {
+			bg.Shell = p.ModelText
+			if strings.TrimSpace(bg.Shell) == "" {
+				return bg, denied
+			}
+		}
 		if r.ShellOnly || r.Query == "" {
+			return bg, nil
+		}
+		if r.Dream && r.Knowledge && r.FollowUp {
+			result, err := archives.Search(ctx, core.KBSearchRequest{TenantID: r.Tenant, ScopeDomain: r.Scope, Query: r.Query, SearchMode: "lexical", Status: "active", IncludeBody: true, Limit: 3})
+			if err != nil {
+				return bg, err
+			}
+			var notes []string
+			for _, hit := range result.Items {
+				rec := hit.Record
+				if rec.ScopeDomain != r.Scope || rec.Status != "active" || rec.DeletedAt != nil {
+					continue
+				}
+				switch core.TrustTier(rec.SourceTrustTier) {
+				case core.TrustUserExplicit, core.TrustUserImplicit, core.TrustAssistantDerived:
+					text := []rune(rec.RecordCode + " " + rec.Title + " " + rec.Summary + " " + hit.Snippet + " " + rec.BodyMarkdown)
+					notes = append(notes, string(text[:min(len(text), 430)]))
+				}
+			}
+			bg.ArchiveSummary = strings.Join(notes, "\n")
+			if len(notes) == 0 {
+				bg.ArchiveSummary = "未找到当前情境下可用的档案。"
+			}
 			return bg, nil
 		}
 		packet, err := mem.RecallBackground(ctx, core.RecallRequest{

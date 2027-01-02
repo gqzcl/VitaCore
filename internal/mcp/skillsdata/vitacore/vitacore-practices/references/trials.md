@@ -18,7 +18,7 @@ Only `start` omits `trial_id`. Every later operation needs `scope_domain`, `tria
 
 1. Apply the method when its occasion arises. Identify an actual outcome, including mixed or negative results. Starting a trial alone provides no evidence.
 2. Use a same-domain `memory` or `lesson` produced and recorded in this round. If needed, use `record_insight` with the real conditions, action, result and limits. Evidence must be active, verified or corroborated, with `disclosure_channel` set to `explicit` and `mention_policy` set to `proactive_ok`. Only use this policy when safe to mention unprompted. Skip the observation if evidence is private or missing.
-3. Set `operation` to `observe`, `evidence_id` to the **Episode ID** (`episode_id`), and `result` to `helpful`, `mixed` or `unhelpful`. An Event ID or default `explicit_ask_only` memory is ineligible. Use each episode once per trial. Check the returned count and evidence IDs.
+3. Set `operation` to `observe`, `evidence_id` to the **Episode ID** (`episode_id`), and `result` to `helpful`, `mixed` or `unhelpful`. An Event ID or an `explicit_ask_only` memory is ineligible. Use each episode once per trial. Check the returned count and evidence IDs.
 
 ## Decide from the evidence
 

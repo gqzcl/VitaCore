@@ -383,6 +383,9 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 	if state != sqlcgen.TrustStateEnumQuarantined {
 		vector = s.embed(ctx, summary)
 	}
+	if in.MentionPolicy == "" && in.Predicate == "" && in.Kind != "impression" && in.ThematicScope != "impression" && disclosure(in.DisclosureChannel) == "explicit" {
+		in.MentionPolicy = "proactive_ok"
+	}
 	episode := sqlcgen.InsertMemoryEpisodeParams{
 		TenantID: s.tenant(in.TenantID), ScopeDomain: scopeDomain(in.ScopeDomain), ThematicScope: in.ThematicScope,
 		SummaryText: summary, SourceSessionID: in.SessionID, SourceTurnIds: []uuid.UUID{}, OccurredAt: timestamp(time.Now()),
@@ -442,7 +445,7 @@ func (s *Service) RecordInsight(ctx context.Context, in core.InsightInput) (core
 			if in.OccurredAt != nil {
 				basis = "explicit"
 			}
-			eventID, err := saveEvent(ctx, tx, jobPayload{TenantID: episode.TenantID, SessionID: in.SessionID, Scope: episode.ScopeDomain}, summary, episode.OccurredAt.Time, basis)
+			eventID, err := saveEvent(ctx, tx, jobPayload{TenantID: episode.TenantID, SessionID: in.SessionID, Scope: episode.ScopeDomain}, summary, episode.OccurredAt.Time, basis, string(episode.MentionPolicy))
 			if err == nil {
 				result.EventID = eventID.String()
 			}

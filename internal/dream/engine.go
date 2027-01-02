@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 var errDreamDBUnavailable = errors.New("dream database is unavailable")
 
 type Engine struct {
+	nightlyOnly    bool
 	dailyTasks     bool
 	personalTasks  bool
 	pool           *pgxpool.Pool
@@ -44,6 +46,7 @@ var (
 
 func NewEngine(pool *pgxpool.Pool, cfg config.Config) *Engine {
 	engine := &Engine{pool: pool, now: time.Now, gate: promotionGate{0.78, 3, 3, 2}}
+	engine.nightlyOnly = strings.TrimSpace(cfg.DreamCron) != ""
 	engine.dailyTasks = cfg.DailyDreamTasks
 	engine.personalTasks = cfg.PersonalDreamTasks
 	engine.tenantID = tenantOrDefault(cfg.TenantID, core.DefaultTenantID)
@@ -105,11 +108,14 @@ func (e *Engine) runDry(ctx context.Context, tenant string, w window, queued boo
 
 	// Prepare LLM-synthesized mental model drafts OUTSIDE the write transaction so
 	// HTTP calls never hold database write locks.
-	synthesized := e.prepareLLMSynthesis(ctx, tenant, w)
+	synthesized, err := e.prepareLLMSynthesis(ctx, tenant, w)
+	if err != nil {
+		return "", err
+	}
 
 	var runID uuid.UUID
 	var summary diarySummary
-	err := store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+	err = store.WithTx(ctx, e.pool, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		if !queued {
 			if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
 				return err

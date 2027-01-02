@@ -23,7 +23,7 @@ Give `record_insight` a self-contained `summary`, `kind`, and appropriate `scope
 | `impression` | A tentative observation about the owner. Include its basis and limits. Recheck after corrections. | Episode ID |
 | `fact` | An evidenced triple. Supply `subject_entity`, registered `predicate` and `object_value`. Use `valid_from` and `valid_to` for known validity bounds. Omit `occurred_at`. | Edge ID and supporting episode ID |
 
-For an owner fact use `subject_entity: "User"` and a registered predicate such as `uses_tech`, `works_on` or `decided_on`. Reserve graph fields for facts. Preserve the source `session_id` when available. The default `mention_policy` is `explicit_ask_only`. Reserve `proactive_ok` for safe unsolicited mentions. Use `disclosure_channel: "subconscious"` for silent calibration. Events require `explicit` disclosure. Predicate policies can further restrict facts.
+For an owner fact use `subject_entity: "User"` and a registered predicate such as `uses_tech`, `works_on` or `decided_on`. Reserve graph fields for facts. Preserve the source `session_id` when available. Explicit memories, events and lessons default to `proactive_ok`. Use `explicit_ask_only` for requested discretion. Impressions stay ask-only by default. Use `disclosure_channel: "subconscious"` for silent calibration. Events require `explicit` disclosure. Predicate policies can further restrict facts.
 
 ## Link related evidence
 

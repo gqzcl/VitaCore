@@ -52,7 +52,7 @@ SET
     status = 'leased',
     attempt_count = j.attempt_count + 1,
     fencing_token = j.fencing_token + 1,
-    lease_expires_at = now() + ($1::INT * INTERVAL '1 second')
+    lease_expires_at = now() + CASE WHEN j.job_type='dream_run' THEN INTERVAL '16 minutes' ELSE ($1::INT * INTERVAL '1 second') END
 FROM next_job
 WHERE j.job_id = next_job.job_id
 RETURNING j.job_id, j.tenant_id, j.job_type, j.idempotency_key, j.payload, j.priority, j.status, j.attempt_count, j.max_attempts, j.fencing_token, j.lease_expires_at, j.run_after, j.last_error, j.created_at, j.completed_at
@@ -97,7 +97,7 @@ SET
     status = 'leased',
     attempt_count = j.attempt_count + 1,
     fencing_token = j.fencing_token + 1,
-    lease_expires_at = now() + ($1::INT * INTERVAL '1 second')
+    lease_expires_at = now() + CASE WHEN j.job_type='dream_run' THEN INTERVAL '16 minutes' ELSE ($1::INT * INTERVAL '1 second') END
 FROM next_job
 WHERE j.job_id = next_job.job_id
 RETURNING j.job_id, j.tenant_id, j.job_type, j.idempotency_key, j.payload, j.priority, j.status, j.attempt_count, j.max_attempts, j.fencing_token, j.lease_expires_at, j.run_after, j.last_error, j.created_at, j.completed_at

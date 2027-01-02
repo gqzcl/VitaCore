@@ -184,7 +184,11 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	jobCtx, cancelJob := context.WithTimeout(ctx, jobTimeout)
+	timeout := jobTimeout
+	if job.JobType == "dream_run" {
+		timeout = 15 * time.Minute
+	}
+	jobCtx, cancelJob := context.WithTimeout(ctx, timeout)
 	defer cancelJob()
 	if err := w.processJob(jobCtx, q, job); err != nil {
 		// The processing context may already be expired; use a fresh bounded context to release the lease.
@@ -348,9 +352,9 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if batch.Kind == routeEvent || batch.Kind == routeLesson {
 		theme = map[string]string{routeEvent: "shared_experience", routeLesson: "lesson"}[batch.Kind]
 		channel = sqlcgen.DisclosureChannelEnumExplicit
-		policy = sqlcgen.MentionPolicyEnumExplicitAskOnly
-		if batch.Kind == routeLesson && payload.Scope != "personal_life" {
-			policy = sqlcgen.MentionPolicyEnumProactiveOk
+		policy = sqlcgen.MentionPolicyEnumProactiveOk
+		if _, mask := QQStream(payload.SessionID); mask != "" {
+			policy = sqlcgen.MentionPolicyEnumExplicitAskOnly
 		}
 	}
 	episode := sqlcgen.InsertMemoryEpisodeParams{
@@ -409,7 +413,7 @@ func (w *Worker) persistExtraction(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 			if !at.Equal(turns[len(turns)-1].CreatedAt.Time) {
 				basis = "period"
 			}
-			eventID, err = saveEvent(ctx, tx, payload, process, at, basis)
+			eventID, err = saveEvent(ctx, tx, payload, process, at, basis, string(episode.MentionPolicy))
 			if err != nil {
 				return err
 			}

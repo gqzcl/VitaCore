@@ -78,6 +78,7 @@ interface Trial extends Scoped {
   evidence_ids?: string[]
 }
 type Recent = Scoped & {
+  kind?: string
   focus?: string
   nightly_focus?: boolean
   tier?: string
@@ -272,7 +273,7 @@ export function briefingItems(data: Briefing): Entry[] {
       text: r.summary,
       scope: r.scope_domain,
       stamp: r.occurred_at,
-      link: { route: 'memories', id: r.id },
+      link: { route: r.kind === 'event' ? 'timeline' : 'memories', id: r.id },
     }))
   return [
     ...recent(data.recent_memories, '近期记忆'),

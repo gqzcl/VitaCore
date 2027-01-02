@@ -200,7 +200,7 @@ func Load() Config {
 		ExtractionBaseURL:  get("PAVO_EXTRACTION_BASE_URL", ""),
 		ExtractionModel:    get("PAVO_EXTRACTION_MODEL", "deepseek-flash"),
 		ExtractionAPIKey:   getOptional("PAVO_EXTRACTION_API_KEY", ""),
-		DreamCron:          get("PAVO_DREAM_CRON", "0 3 * * *"),
+		DreamCron:          getOptional("PAVO_DREAM_CRON", "0 3 * * *"),
 		PersonalDreamTasks: strings.EqualFold(get("PAVO_PERSONAL_DREAM_TASKS", "false"), "true"),
 		DailyDreamTasks:    strings.EqualFold(get("PAVO_DAILY_DREAM_TASKS", "false"), "true"),
 		RecallTimeoutMS:    recallMS,

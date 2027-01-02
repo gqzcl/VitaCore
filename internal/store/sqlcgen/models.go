@@ -369,6 +369,7 @@ type ExperienceEvent struct {
 	OccurredAt      pgtype.Timestamptz `json:"occurred_at"`
 	RecordedAt      pgtype.Timestamptz `json:"recorded_at"`
 	TimeBasis       string             `json:"time_basis"`
+	MentionPolicy   string             `json:"mention_policy"`
 }
 
 type ExperienceRule struct {

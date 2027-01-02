@@ -142,3 +142,39 @@ func TestBackgroundWorkerAndREM(t *testing.T) {
 		t.Fatal("diary read")
 	}
 }
+
+func TestDreamKnowledgeLookup(t *testing.T) {
+	a := backgroundFixture(t)
+	ctx := t.Context()
+	for _, scope := range []string{"work", "personal_life"} {
+		_, err := a.KB.CreateRecord(ctx, core.KBCreateRecordInput{TenantID: a.Cfg.TenantID, Title: "Atlas " + scope, BodyMarkdown: "关键材料 Evidence-" + scope, ScopeDomain: scope, TrustTier: core.TrustUserExplicit})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	persona, err := a.Persona.ReadActiveContext(ctx, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := a.Extractor.(*runtimeExtractor).read
+	count := 0
+	_, err = memory.CompleteWithMemory(ctx, read, memory.BackgroundRequest{Tenant: a.Cfg.TenantID, Scope: "work", Dream: true, Model: "fixture", Query: "Atlas"}, "review", "day", func(system, user string) (string, error) {
+		count++
+		if !strings.Contains(system, persona.ModelText) || strings.Contains(system, "Evidence-") {
+			t.Fatal("missing persona or misplaced evidence")
+		}
+		if count == 1 {
+			if !strings.Contains(system, "kb_query") {
+				t.Fatal("lookup unavailable")
+			}
+			return `{"kb_query":"Atlas","scope":"personal_life"}`, nil
+		}
+		if !strings.Contains(user, "Evidence-work") || strings.Contains(user, "Evidence-personal_life") {
+			t.Fatal("scope or record body", user)
+		}
+		return `{"models":[]}`, nil
+	})
+	if err != nil || count != 2 {
+		t.Fatal(err, count)
+	}
+}

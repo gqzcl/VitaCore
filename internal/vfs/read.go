@@ -627,7 +627,7 @@ func (s documentRenderer) renderDailyMD(ctx context.Context, tx pgx.Tx, tenant s
 	}
 	dayEnd := dayStart.AddDate(0, 0, 1)
 	rows, err := tx.Query(ctx, `SELECT event_id AS id, 'event' AS kind, scope_domain, process_text, source_session_id,
-			'explicit_ask_only' AS policy, occurred_at, recorded_at, time_basis
+			mention_policy AS policy, occurred_at, recorded_at, time_basis
 		FROM experience_events
 		WHERE tenant_id=$1 AND scope_domain=ANY($2::text[]) AND occurred_at>=$3 AND occurred_at<$4
 		UNION ALL

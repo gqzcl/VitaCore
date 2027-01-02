@@ -138,7 +138,7 @@ func NewServer(deps Dependencies) *Server {
 		InputSchema: enumSchema[insightInput](map[string]enumProperty{
 			"kind":               {description: "memory: conclusion, fact: triple, event: experience, lesson: tested method, impression: tentative view.", values: []any{"memory", "fact", "event", "lesson", "impression"}},
 			"disclosure_channel": {description: "explicit for mentionable material, subconscious for silent calibration.", values: []any{"explicit", "subconscious"}},
-			"mention_policy":     {description: "Default explicit_ask_only. Reserve proactive_ok for safe unprompted mention.", values: []any{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}},
+			"mention_policy":     {description: "Memory, event, lesson default proactive_ok. Respect explicit privacy.", values: []any{"proactive_ok", "implicit_only", "explicit_ask_only", "never_cross_domain"}},
 		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 	}, s.recordInsight)
@@ -258,7 +258,7 @@ func (in *insightInput) normalizeKind() error {
 		} else {
 			in.ThematicScope = "lesson"
 		}
-		if in.MentionPolicy == "" {
+		if in.MentionPolicy == "" && in.Kind == "impression" {
 			in.MentionPolicy = "explicit_ask_only"
 		}
 	default:

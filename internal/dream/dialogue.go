@@ -46,6 +46,7 @@ func topicPrefix(stream string) string {
 func splitDialogueInputs(sc dailyScopeInput) []dailyScopeInput {
 	var out []dailyScopeInput
 	index := make(map[string]int)
+	threads := make(map[string]string)
 	exchanges := make(map[string]string)
 	for _, item := range sc.Items {
 		stream, mask := memory.QQStream(item.SessionID)
@@ -64,6 +65,13 @@ func splitDialogueInputs(sc dailyScopeInput) []dailyScopeInput {
 			out = append(out, part)
 		}
 		part := &out[i]
+		if item.SessionID != "" {
+			key := logicalSessionID(item.SessionID)
+			if threads[key] == "" {
+				threads[key] = fmt.Sprintf("S%d", len(threads)+1)
+			}
+			item.Thread = threads[key]
+		}
 		if mask != "" && item.Kind == "turn" {
 			if exchanges[item.SessionID] == "" {
 				exchanges[item.SessionID] = fmt.Sprintf("X%d", len(exchanges)+1)

@@ -10,6 +10,22 @@ import (
 	"github.com/vitacore/vitacore/internal/memory"
 )
 
+func TestNightlyExcludesDelegation(t *testing.T) {
+	e := NewEngine(nil, config.Config{DreamCron: "0 3 * * *", DailyDreamTasks: true, PersonalDreamTasks: true})
+	for _, id := range []string{"daily", uuid.NewString()} {
+		c, err := e.ClaimTask(t.Context(), "", id)
+		if err != nil || c.Status != "idle" || len(c.Items) != 0 {
+			t.Fatal(c, err)
+		}
+	}
+	if _, err := e.Delegate(t.Context(), "", nil); err == nil {
+		t.Fatal("unexpected delegation")
+	}
+	if _, err := e.SubmitTask(t.Context(), "", TaskResult{}); err == nil {
+		t.Fatal("unexpected submission")
+	}
+}
+
 func TestCivilDay(t *testing.T) {
 	zone, err := time.LoadLocation("America/New_York")
 	if err != nil {

@@ -447,13 +447,13 @@ func (s *Service) LinkMemory(ctx context.Context, scopes []string, link Link) er
 	})
 }
 
-func saveEvent(ctx context.Context, tx pgx.Tx, p jobPayload, body string, at time.Time, basis string) (uuid.UUID, error) {
+func saveEvent(ctx context.Context, tx pgx.Tx, p jobPayload, body string, at time.Time, basis, policy string) (uuid.UUID, error) {
 	var id uuid.UUID
 	if p.TurnIDs == nil {
 		p.TurnIDs = []uuid.UUID{}
 	}
-	err := tx.QueryRow(ctx, `INSERT INTO experience_events(tenant_id,scope_domain,source_session_id,source_turn_ids,process_text,occurred_at,time_basis)
- VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING event_id`, p.TenantID, p.Scope, p.SessionID, p.TurnIDs, body, at, basis).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO experience_events(tenant_id,scope_domain,source_session_id,source_turn_ids,process_text,occurred_at,time_basis,mention_policy)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING event_id`, p.TenantID, p.Scope, p.SessionID, p.TurnIDs, body, at, basis, policy).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT event_id FROM experience_events WHERE tenant_id=$1 AND scope_domain=$2 AND source_session_id=$3 AND (source_turn_ids=$4 OR source_session_id LIKE 'codex:%:%') LIMIT 1`, p.TenantID, p.Scope, p.SessionID, p.TurnIDs).Scan(&id)
 	}

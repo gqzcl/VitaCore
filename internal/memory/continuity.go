@@ -31,6 +31,12 @@ func (s *Service) continuity(ctx context.Context, tenant string, scopes []string
  AND lifecycle_state='active' AND trust_state IN ('verified','corroborated')
  AND disclosure_channel='explicit' AND mention_policy='proactive_ok'
  AND occurred_at <= now()
+ UNION ALL
+ SELECT event_id,source_session_id,scope_domain,process_text,occurred_at,0::real,'event'
+ FROM experience_events v WHERE tenant_id=$1 AND scope_domain=ANY($2::text[])
+ AND mention_policy='proactive_ok' AND occurred_at BETWEEN now()-interval '7 days' AND now()
+ AND NOT EXISTS (SELECT FROM memory_links l WHERE l.tenant_id=v.tenant_id AND l.to_id=v.event_id AND l.relation='derived_from')
+ AND NOT EXISTS (SELECT FROM forgotten_sessions f WHERE f.tenant_id=v.tenant_id AND f.session_id=v.source_session_id)
  ), ranked AS (
  SELECT e.*,CASE WHEN night.focus ? e.episode_id::text THEN
  CASE WHEN night.focus->e.episode_id::text->>'digest'=encode(sha256(convert_to(e.summary_text,'UTF8')),'hex')

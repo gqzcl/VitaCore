@@ -73,7 +73,7 @@ SET
     status = 'leased',
     attempt_count = j.attempt_count + 1,
     fencing_token = j.fencing_token + 1,
-    lease_expires_at = now() + ($1::INT * INTERVAL '1 second')
+    lease_expires_at = now() + CASE WHEN j.job_type='dream_run' THEN INTERVAL '16 minutes' ELSE ($1::INT * INTERVAL '1 second') END
 FROM next_job
 WHERE j.job_id = next_job.job_id
 RETURNING j.*;
@@ -94,7 +94,7 @@ SET
     status = 'leased',
     attempt_count = j.attempt_count + 1,
     fencing_token = j.fencing_token + 1,
-    lease_expires_at = now() + (sqlc.arg(lease_seconds)::INT * INTERVAL '1 second')
+    lease_expires_at = now() + CASE WHEN j.job_type='dream_run' THEN INTERVAL '16 minutes' ELSE (sqlc.arg(lease_seconds)::INT * INTERVAL '1 second') END
 FROM next_job
 WHERE j.job_id = next_job.job_id
 RETURNING j.*;

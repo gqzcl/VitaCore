@@ -170,3 +170,22 @@ func TestMemoryDBTrialLifecycle(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+func TestDefaultSharedMemory(t *testing.T) {
+	_, s, _ := integrationMemory(t)
+	for _, kind := range []string{"event", "memory", "lesson", "impression"} {
+		for _, policy := range []string{"", "explicit_ask_only"} {
+			text := "共同经历验证 " + kind + " " + policy
+			requireInsight(t, s, core.InsightInput{SessionID: text, ScopeDomain: "work", Kind: kind, ThematicScope: kind, Summary: text, TrustTier: core.TrustAssistantDerived, MentionPolicy: policy})
+		}
+	}
+	b, err := s.Briefing(t.Context(), core.MemoryBriefingRequest{})
+	if err != nil || len(b.Recent) != 3 || len(b.Impressions) != 0 {
+		t.Fatal(err, b)
+	}
+	for _, item := range b.Recent {
+		if item.Summary != "共同经历验证 "+item.Kind {
+			t.Fatal(item)
+		}
+	}
+}

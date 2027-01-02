@@ -359,7 +359,7 @@ export function EntryEditor({
   const [text, setText] = useState(record ? content(record) : '')
   const [scope, setScope] = useState(record?.scope_domain || 'general')
   const [channel, setChannel] = useState(record?.disclosure_channel || 'explicit')
-  const [policy, setPolicy] = useState(record?.mention_policy || 'explicit_ask_only')
+  const [policy, setPolicy] = useState(record?.mention_policy || 'proactive_ok')
   const [pinned, setPinned] = useState(!!ep?.is_pinned)
   const [importance, setImportance] = useState(ep?.importance_score ?? 0.5)
   const [arousal, setArousal] = useState(ep?.arousal_score ?? 0.3)
@@ -443,7 +443,7 @@ export function EntryEditor({
           scope_domain: scope,
           session_id: session,
           disclosure_channel: event ? 'explicit' : channel,
-          mention_policy: event ? 'explicit_ask_only' : policy,
+          mention_policy: policy,
           ...salience,
           ...(isFact
             ? { subject_entity: subject.trim() || 'User', predicate, ...target }
@@ -451,8 +451,11 @@ export function EntryEditor({
         })
         if (result.blocked_by_tombstone) throw new Error('与已遗忘的内容相近，未写入。')
         notify(
-          (result.conflict_flag ? '与已有事实冲突，已转入待审' : event ? '经历已写入时间线' : '已写入记忆库') +
-            (result.redacted_secrets ? '，已隐藏敏感信息' : ''),
+          (result.conflict_flag
+            ? '与已有事实冲突，已转入待审'
+            : event
+              ? '经历已写入时间线'
+              : '已写入记忆库') + (result.redacted_secrets ? '，已隐藏敏感信息' : ''),
         )
       }
       refresh()
@@ -493,7 +496,10 @@ export function EntryEditor({
         >
           <Select
             value={kind}
-            onChange={setKind}
+            onChange={(k) => {
+              setKind(k)
+              setPolicy(k === 'impression' ? 'explicit_ask_only' : 'proactive_ok')
+            }}
             options={kinds.filter(([k]) => ['memory', 'event', 'lesson', 'impression', 'fact'].includes(k))}
             label="记录类型"
           />
@@ -574,6 +580,16 @@ export function EntryEditor({
           <Field label="情境">
             <Select label="情境" value={scope} onChange={setScope} options={scopes} />
           </Field>
+          {event && (
+            <Field label="何时提起">
+              <Select
+                label="何时提起"
+                value={policy}
+                onChange={setPolicy}
+                options={policies.filter(([k]) => ['explicit_ask_only', 'proactive_ok'].includes(k))}
+              />
+            </Field>
+          )}
           {!event && !fact && (
             <>
               <Field label="使用方式">
