@@ -24,7 +24,7 @@ func TestLibraryMCP(t *testing.T) {
 	if !strings.HasPrefix(code, "LIB-") {
 		t.Fatal(receipt)
 	}
-	found := read(obj{"action": "search", "query": "收藏100%", "tag": "工具", "collection": "专题"})
+	found := read(obj{"action": "search", "kind": "other", "query": "收藏100%", "tag": "工具", "collection": "专题"})
 	if len(found["items"].([]any)) != 1 {
 		t.Fatal(found)
 	}
@@ -39,7 +39,7 @@ func TestLibraryMCP(t *testing.T) {
 	callKBToolError(t, ctx, agent, "library_write", patch)
 	callKBToolError(t, ctx, agent, "library_write", obj{"action": "snapshot", "code": code, "expected_version": 2, "files": []any{obj{"path": "../bad", "content": "oops"}}})
 	got := read(obj{"action": "get", "code": code})["data"].(obj)
-	if got["notes"] != "保留备注" || got["summary"] != "正式摘要" {
+	if got["kind"] != "other" || got["notes"] != "保留备注" || got["summary"] != "正式摘要" {
 		t.Fatal(got)
 	}
 	write(obj{"action": "snapshot", "code": code, "expected_version": 2, "files": []any{file, obj{"path": "copy", "content": file["content"]}}})
@@ -70,6 +70,49 @@ func TestLibraryMCP(t *testing.T) {
 	for _, table := range []string{"memory_jobs", "conversation_turns", "kb_records"} {
 		if err := a.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE tenant_id=$1", tenant).Scan(&n); err != nil || n != 0 {
 			t.Fatal(table, n, err)
+		}
+	}
+}
+
+func TestLibraryRetiredKinds(t *testing.T) {
+	a, tenant := setupIsolatedApp(t)
+	ctx := t.Context()
+	store := library.Store{Pool: a.Pool, Tenant: tenant, Editor: "test"}
+	for _, kind := range []string{"link", "script"} {
+		item, err := store.Write(ctx, library.Write{Action: "save", Patch: library.Object{"url": "https://example.org/" + kind, "kind": kind}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved string
+		if err = a.Pool.QueryRow(ctx, "SELECT data->>'kind' FROM library_items WHERE tenant_id=$1 AND code=$2", tenant, item["code"]).Scan(&saved); err != nil || saved != "other" {
+			t.Fatal(saved, err)
+		}
+	}
+
+	// Seed a pre-upgrade item and its immutable first version.
+	var code string
+	err := a.Pool.QueryRow(ctx, `WITH old AS (
+ INSERT INTO library_items(tenant_id,data,search_text,editor)
+ VALUES ($1,'{"kind":"script","title":"旧脚本","tags":["旧版"]}', '旧脚本','test') RETURNING *
+ ), saved AS (
+ INSERT INTO library_versions(item_id,version,data,manifest,trashed,editor,updated_at)
+ SELECT id,version,data,manifest,trashed,editor,updated_at FROM old
+ ) SELECT code FROM old`, tenant).Scan(&code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := store.Read(ctx, library.Query{Action: "list", Kind: "other", Tag: "旧版"})
+	if err != nil || len(list["items"].([]library.Object)) != 1 {
+		t.Fatal(list, err)
+	}
+	get, err := store.Read(ctx, library.Query{Action: "get", Code: code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []library.Object{get, list["items"].([]library.Object)[0]} {
+		var data library.Object
+		if err := json.Unmarshal(row["data"].(json.RawMessage), &data); err != nil || data["kind"] != "other" || data["title"] != "旧脚本" {
+			t.Fatal(data, err)
 		}
 	}
 }

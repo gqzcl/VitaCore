@@ -152,7 +152,9 @@ func (q *Queries) LibraryHistory(ctx context.Context, arg LibraryHistoryParams) 
 }
 
 const libraryItemAt = `-- name: LibraryItemAt :one
-SELECT i.code,v.version,v.data,v.manifest,v.trashed,v.editor,v.updated_at
+SELECT i.code,v.version,
+ CASE WHEN v.data->>'kind' IN ('link','script') THEN v.data || '{"kind":"other"}'::jsonb
+ ELSE v.data END::jsonb AS data,v.manifest,v.trashed,v.editor,v.updated_at
 FROM library_items i JOIN library_versions v ON i.id=v.item_id
 WHERE i.tenant_id=$1 AND i.code=$2 AND v.version=coalesce(nullif($3::int,0),i.version)
 `
@@ -200,11 +202,13 @@ func (q *Queries) RecordLibraryVersion(ctx context.Context, id uuid.UUID) error 
 
 const searchLibrary = `-- name: SearchLibrary :many
 SELECT code,version,updated_at,trashed,
- jsonb_build_object('title',data->>'title','kind',data->>'kind','tags',data->'tags',
+ jsonb_build_object('title',data->>'title','kind',CASE WHEN data->>'kind' IN ('link','script') THEN 'other' ELSE data->>'kind' END,'tags',data->'tags',
  'collections',data->'collections','processing_status',data->>'processing_status',
  'summary',left(data->>'summary',180),'file_count',jsonb_array_length(manifest))::jsonb AS data
 FROM library_items
-WHERE tenant_id=$1 AND trashed=$2 AND data @> $3::jsonb
+WHERE tenant_id=$1 AND trashed=$2 AND (data @> $3::jsonb OR
+ ($3::jsonb->>'kind'='other' AND data->>'kind' IN ('link','script')
+  AND data @> ($3::jsonb - 'kind')))
 AND ($4::text='' OR search_text ILIKE $4 OR code ILIKE $4)
 ORDER BY updated_at DESC,code LIMIT $6 OFFSET $5
 `

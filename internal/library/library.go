@@ -214,7 +214,7 @@ func (s Store) Write(ctx context.Context, w Write) (Object, error) {
 	}
 	defer tx.Rollback(ctx)
 	q := db.New(tx)
-	data := Object{"kind": "link", "processing_status": "pending", "tags": []any{}, "collections": []any{}}
+	data := Object{"kind": "other", "processing_status": "pending", "tags": []any{}, "collections": []any{}}
 	manifest, _ := json.Marshal(files)
 	if !create {
 		row, e := q.LibraryItemAt(ctx, db.LibraryItemAtParams{TenantID: s.Tenant, Code: w.Code, Revision: w.Target})
@@ -236,6 +236,9 @@ func (s Store) Write(ctx context.Context, w Write) (Object, error) {
 	}
 	for k, v := range patch {
 		data[k] = v
+	}
+	if kind, ok := data["kind"].(string); ok && (kind == "link" || kind == "script") {
+		data["kind"] = "other"
 	}
 	if _, ok := data["title"]; !ok {
 		data["title"] = data["url"]

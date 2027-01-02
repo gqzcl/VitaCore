@@ -12,7 +12,9 @@ INSERT INTO library_versions(item_id,version,data,manifest,trashed,editor,update
 SELECT id,version,data,manifest,trashed,editor,updated_at FROM library_items WHERE library_items.id=$1;
 
 -- name: LibraryItemAt :one
-SELECT i.code,v.version,v.data,v.manifest,v.trashed,v.editor,v.updated_at
+SELECT i.code,v.version,
+ CASE WHEN v.data->>'kind' IN ('link','script') THEN v.data || '{"kind":"other"}'::jsonb
+ ELSE v.data END::jsonb AS data,v.manifest,v.trashed,v.editor,v.updated_at
 FROM library_items i JOIN library_versions v ON i.id=v.item_id
 WHERE i.tenant_id=$1 AND i.code=$2 AND v.version=coalesce(nullif(sqlc.arg(revision)::int,0),i.version);
 
@@ -23,11 +25,13 @@ WHERE i.tenant_id=$1 AND i.code=$2 ORDER BY v.version DESC LIMIT 30 OFFSET $3;
 
 -- name: SearchLibrary :many
 SELECT code,version,updated_at,trashed,
- jsonb_build_object('title',data->>'title','kind',data->>'kind','tags',data->'tags',
+ jsonb_build_object('title',data->>'title','kind',CASE WHEN data->>'kind' IN ('link','script') THEN 'other' ELSE data->>'kind' END,'tags',data->'tags',
  'collections',data->'collections','processing_status',data->>'processing_status',
  'summary',left(data->>'summary',180),'file_count',jsonb_array_length(manifest))::jsonb AS data
 FROM library_items
-WHERE tenant_id=$1 AND trashed=$2 AND data @> sqlc.arg(filters)::jsonb
+WHERE tenant_id=$1 AND trashed=$2 AND (data @> sqlc.arg(filters)::jsonb OR
+ (sqlc.arg(filters)::jsonb->>'kind'='other' AND data->>'kind' IN ('link','script')
+  AND data @> (sqlc.arg(filters)::jsonb - 'kind')))
 AND (sqlc.arg(pattern)::text='' OR search_text ILIKE sqlc.arg(pattern) OR code ILIKE sqlc.arg(pattern))
 ORDER BY updated_at DESC,code LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_start);
 

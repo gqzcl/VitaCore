@@ -37,7 +37,6 @@ import {
 import './Library.css'
 
 const kinds: Record<string, string> = {
-  link: '链接',
   skill: 'Skill',
   plugin: '插件',
   mcp: 'MCP',
@@ -46,7 +45,6 @@ const kinds: Record<string, string> = {
   article: '文章',
   video: '视频',
   prompt: '提示词',
-  script: '脚本',
   other: '其他',
 }
 const kindLabel = (key: string) => (Object.hasOwn(kinds, key) ? kinds[key] : key)
@@ -85,7 +83,7 @@ const kindOptions = Object.entries(kinds).map(([k, name]) => (
     {name}
   </option>
 ))
-const blank: Data = { title: '', kind: 'link', processing_status: 'pending', tags: [], collections: [] }
+const blank: Data = { title: '', kind: 'other', processing_status: 'pending', tags: [], collections: [] }
 export default function Library() {
   const [query, search] = useState(''),
     [kind, filter] = useState(''),
@@ -219,7 +217,7 @@ export default function Library() {
                   repository: FolderGit2,
                   tool: FolderGit2,
                 } as Record<string, typeof Bookmark>
-              )[Object.hasOwn(kinds, d.kind) ? d.kind : 'link'] ?? Bookmark
+              )[Object.hasOwn(kinds, d.kind) ? d.kind : 'other'] ?? Bookmark
             return (
               <button key={code} className="shelf-card panel stack" onClick={() => open(code)}>
                 <span className="heading">
