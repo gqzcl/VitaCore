@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { BookMarked, CheckCheck, History, Plus, RefreshCw } from 'lucide-react'
+import { GrowthLinks, methods, occasions, habits } from './GrowthLinks'
+import Models from './Models'
+import { useEffect, useState } from 'react'
+import { Plus, RefreshCw } from 'lucide-react'
 import { api, mcp } from './api'
 import {
   Button,
@@ -50,6 +52,7 @@ interface Experience {
   guidance_body?: string
 }
 interface Rule extends Experience, Scoped {
+  rule_id: string
   rule_kind: string
   created_at: string
   trust_state: string
@@ -74,7 +77,7 @@ interface Trial extends Scoped {
   unhelpful: number
   evidence_ids?: string[]
 }
-type Recent = Scoped & { summary: string; occurred_at: string; id: string }
+type Recent = Scoped & { tier?: string; summary: string; occurred_at: string; id: string }
 interface Briefing {
   recent_memories?: Recent[]
   impressions?: Recent[]
@@ -83,7 +86,12 @@ interface Briefing {
     summary: string
     steps?: { date: string; label: string; text: string }[]
   })[]
-  mental_models?: (Scoped & { title: string; markdown_content: string; updated_at: string })[]
+  mental_models?: (Scoped & {
+    model_page_id?: string
+    title: string
+    markdown_content: string
+    updated_at: string
+  })[]
   key_facts?: (Scoped & { content: string; id: string })[]
   archive_reviews?: (Scoped & {
     record_code: string
@@ -99,22 +107,10 @@ interface Briefing {
 }
 const allScopes: Options = [['', '全部情境'], ...scopes]
 const types: Options = [
+  ['lesson', '实践经验'],
   ['graveyard', '失败经验'],
   ['rule', '行动规则'],
   ['judgment', '判断依据'],
-]
-const occasions: Options = [
-  ['resume', '接续旧话题时'],
-  ['decision', '准备给出建议时'],
-  ['finish', '事情告一段落时'],
-  ['correction', '收到纠正时'],
-]
-const methods: Options = [
-  ['check_context', '核对上次结论和这次的条件'],
-  ['verify_result', '区分已尝试和已验证的结果'],
-  ['seek_exception', '寻找可能改变判断的反例'],
-  ['review_impression', '按当下表达复核对对方的印象'],
-  ['find_thread', '检查上次未完成的事是否值得继续'],
 ]
 const states = { trying: '试用中', kept: '已保留', review: '待复核' }
 const intensities: Options = [
@@ -122,22 +118,6 @@ const intensities: Options = [
   ['brief', '简短提醒'],
   ['guided', '具体步骤'],
 ]
-const habits = [
-  {
-    key: 'continuity',
-    name: '接续旧事',
-    icon: History,
-    summary: '回到旧话题时，先沿时间线找到上次停下的位置。',
-  },
-  {
-    key: 'evidence',
-    name: '核对经验',
-    icon: CheckCheck,
-    summary: '复用经验前核对条件和实际结果，留意反例。',
-  },
-  { key: 'curation', name: '整理档案', icon: BookMarked, summary: '在合适的时机挑选一份档案复核。' },
-]
-
 export function experienceText(row: Experience) {
   return [
     ['适用情形', row.trigger_condition],
@@ -157,7 +137,13 @@ function Rules() {
   const [scope, setScope] = useState('')
   const [filter, setFilter] = useState('')
   const [page, setPage] = useState(1)
-  const [active, setActive] = useState<Rule>()
+  const [id, setId] = useParam('id')
+  const detail = useLoad(
+    () =>
+      id ? api<{ items: Rule[] }>('/experience?id=' + encodeURIComponent(id)) : Promise.resolve(undefined),
+    [id],
+  )
+  const active = detail.data?.items.find((r) => r.rule_id === id)
   const q = useDebounced(query.trim())
   const params = new URLSearchParams({ scope, filter, q, page: String(page) })
   const { data, reload, ...state } = useLoad(
@@ -218,7 +204,7 @@ function Rules() {
                     r.trust_state,
                     r.trust_state === 'rejected' ? '已驳回' : '待核对',
                   )}
-                  onClick={() => setActive(r)}
+                  onClick={() => setId(r.rule_id)}
                 />
               ))}
             </div>
@@ -226,17 +212,31 @@ function Rules() {
           </>
         )}
       </State>
+      {id && !active && (
+        <Modal title="经验详情" onClose={() => setId('')}>
+          <State {...detail} retry={detail.reload}>
+            <Empty title="未找到这条经验" />
+          </State>
+        </Modal>
+      )}
       {active && (
-        <Modal
-          title={preview(active.title) || choices(types, active.rule_kind)}
-          onClose={() => setActive(undefined)}
-        >
+        <Modal title={preview(active.title) || choices(types, active.rule_kind)} onClose={() => setId('')}>
           <div className="inline muted small">
             <Tag>{scopeName(active.scope_domain)}</Tag>
             {when(active.created_at)}
             {active.recurrence_sessions > 0 && <span>在 {active.recurrence_sessions} 次对话中出现</span>}
           </div>
-          <Rich text={experienceText(active)} />
+          {active.rule_kind === 'lesson' ? (
+            <>
+              <Rich text={active.guidance_body} />
+              <Button onClick={() => go('memories', { id: active.rule_id })}>查看原始记忆</Button>
+            </>
+          ) : (
+            <Rich text={experienceText(active)} />
+          )}
+          {!['rejected', 'quarantined'].includes(active.trust_state) && (
+            <GrowthLinks kind={active.rule_kind === 'lesson' ? 'lesson' : 'rule'} id={active.rule_id} />
+          )}
         </Modal>
       )}
     </Panel>
@@ -255,7 +255,7 @@ export function briefingItems(data: Briefing): Entry[] {
   const recent = (items: Recent[] = [], group: string) =>
     items.map((r) => ({
       group,
-      label: group,
+      label: r.tier === 'hot' ? '近 7 天' : r.tier === 'warm' ? '近 30 天补充' : group,
       text: r.summary,
       scope: r.scope_domain,
       stamp: r.occurred_at,
@@ -278,6 +278,7 @@ export function briefingItems(data: Briefing): Entry[] {
       text: m.markdown_content,
       scope: m.scope_domain,
       stamp: m.updated_at,
+      link: m.model_page_id ? { route: 'growth', id: m.model_page_id } : undefined,
     })),
     ...(data.key_facts || []).map((f) => ({
       group: '关键事实',
@@ -303,7 +304,8 @@ export function briefingItems(data: Briefing): Entry[] {
   ]
 }
 
-function Brief() {
+export function Brief({ revision }: { revision: number }) {
+  const [stamp, setStamp] = useState<Date>()
   const [scope, setScope] = useState('')
   const [query, setQuery] = useState('')
   const [topic, setTopic] = useState('')
@@ -315,8 +317,24 @@ function Brief() {
         ...(topic && { topic }),
         ...(scope && { scopes: scope.split(',') }),
       }),
-    [scope, topic],
+    [scope, topic, revision],
   )
+  useEffect(() => {
+    if (data) setStamp(new Date())
+  }, [data])
+  useEffect(() => {
+    const refresh = () => {
+      if (!document.hidden && !active) reload()
+    }
+    const timer = window.setInterval(refresh, 5 * 60 * 1000)
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('vitachange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('vitachange', refresh)
+    }
+  }, [reload, active])
   const items = data ? briefingItems(data) : []
   const groups: Options = Array.from(new Set(items.map((i) => i.group)), (k) => [k, k])
   const apply = () => {
@@ -325,7 +343,18 @@ function Brief() {
     else setTopic(query.trim())
   }
   return (
-    <Panel title="记忆简报">
+    <Panel
+      title="记忆简报"
+      actions={
+        <>
+          <span className="small muted">{stamp && stamp.toLocaleTimeString() + ' 读取'}</span>
+          <Button onClick={reload} disabled={state.loading}>
+            <RefreshCw />
+            刷新
+          </Button>
+        </>
+      }
+    >
       <Toolbar>
         <Search
           value={query}
@@ -359,7 +388,7 @@ function Brief() {
               <span className="muted small">
                 {topic
                   ? '围绕「' + topic + '」整理，保留常用事实与失败提醒。'
-                  : '新会话可参考的部分记忆。印象会随新经历调整。'}
+                  : '优先回顾近 7 天，补充近 30 天的重要经历。暂时印象单独列出。'}
               </span>
             </div>
             {(data.review_degraded || data.continuity_degraded) && (
@@ -369,6 +398,7 @@ function Brief() {
               </div>
             )}
             <Paged
+              size={5}
               key={[scope, group, topic].join('|')}
               items={items.filter((i) => matchesFilter(group, i.group))}
             >
@@ -412,10 +442,12 @@ function Brief() {
 }
 
 function Habits({ items, reload }: { items: Habit[]; reload: () => void }) {
-  const [active, setActive] = useState<(typeof habits)[number]>()
-  const [level, setLevel] = useState('')
+  const [id, setId] = useParam('id')
+  const active = habits.find((h) => h.key === id)
+  const [draft, setLevel] = useState('')
   const { error, busy, save } = useSave()
   const current = items.find((p) => p.habit === active?.key)
+  const level = draft || current?.intensity || 'off'
   async function update() {
     if (!active) return ''
     await mcp('set_practice', {
@@ -423,7 +455,7 @@ function Habits({ items, reload }: { items: Habit[]; reload: () => void }) {
       intensity: level,
       expected_revision: current?.revision || 0,
     })
-    setActive(undefined)
+    setId('')
     reload()
     return '已更新习惯提醒'
   }
@@ -441,7 +473,7 @@ function Habits({ items, reload }: { items: Habit[]; reload: () => void }) {
               description={item.summary}
               aside={<Tag tone={value === 'off' ? 'gray' : 'mint'}>{choices(intensities, value)}</Tag>}
               onClick={() => {
-                setActive(item)
+                setId(item.key)
                 setLevel(value)
               }}
             />
@@ -451,7 +483,7 @@ function Habits({ items, reload }: { items: Habit[]; reload: () => void }) {
       {active && (
         <Modal
           title={active.name}
-          onClose={() => setActive(undefined)}
+          onClose={() => setId('')}
           footer={
             <Button
               variant="primary"
@@ -488,6 +520,7 @@ function Habits({ items, reload }: { items: Habit[]; reload: () => void }) {
             </select>
           </Field>
           {error}
+          <GrowthLinks kind="habit" id={active.key} />
         </Modal>
       )}
     </Panel>
@@ -664,6 +697,7 @@ function TrialEditor({
             <Tag tone="mint">{states[trial.status]}</Tag>第 {trial.round} 轮
           </div>
           <p>{routine(trial)}</p>
+          {!op && <GrowthLinks kind="trial" id={trial.trial_id} />}
           {!op && (
             <>
               <div className="muted">本轮结束于 {when(trial.ends_at)}</div>
@@ -750,13 +784,14 @@ function TrialEditor({
 }
 
 function Trials({ items, reload }: { items: Trial[]; reload: () => void }) {
-  const [active, setActive] = useState<Trial | 'new'>()
+  const [id, setId] = useParam('id')
+  const active = id === 'new' ? 'new' : items.find((t) => t.trial_id === id)
   const [scope, setScope] = useState('')
   return (
     <Panel
       title="情境试用"
       actions={
-        <Button variant="primary" onClick={() => setActive('new')}>
+        <Button variant="primary" onClick={() => setId('new')}>
           <Plus />
           试用新习惯
         </Button>
@@ -778,7 +813,7 @@ function Trials({ items, reload }: { items: Trial[]; reload: () => void }) {
             description={'第 ' + t.round + ' 轮，结束于 ' + when(t.ends_at)}
             meta={scopeName(t.scope_domain)}
             aside={<Tag tone={t.status === 'review' ? 'amber' : 'mint'}>{states[t.status]}</Tag>}
-            onClick={() => setActive(t)}
+            onClick={() => setId(t.trial_id)}
           />
         )}
       </Paged>
@@ -786,7 +821,7 @@ function Trials({ items, reload }: { items: Trial[]; reload: () => void }) {
         <TrialEditor
           trial={active === 'new' ? undefined : active}
           used={items}
-          close={() => setActive(undefined)}
+          close={() => setId('')}
           reload={reload}
         />
       )}
@@ -813,12 +848,13 @@ function PracticeSetup({ trials }: { trials: boolean }) {
   )
 }
 
-export default function Practice() {
-  const [tab, setTab] = useParam('tab', 'briefing')
+export default function Growth() {
+  const [tab] = useParam('tab', 'models')
   const [revision, refresh] = useState(0)
   return (
     <Page
-      title="经验与习惯"
+      title="认知与成长"
+      description="从经历中形成认识，用经验指导行动，再通过试用和反馈调整习惯。打开详情可查看和管理关联。"
       actions={
         <Button onClick={() => refresh((n) => n + 1)}>
           <RefreshCw />
@@ -828,21 +864,23 @@ export default function Practice() {
     >
       <Tabs
         value={tab}
-        onChange={setTab}
+        onChange={(tab) => go('growth', { tab })}
         items={[
-          ['briefing', '记忆简报'],
+          ['models', '心智模型'],
           ['rules', '经验库'],
           ['habits', '日常习惯'],
           ['trials', '情境试用'],
         ]}
       />
-      {tab === 'rules' ? (
-        <Rules key={revision} />
-      ) : tab === 'briefing' ? (
-        <Brief key={revision} />
-      ) : (
-        <PracticeSetup key={revision} trials={tab === 'trials'} />
-      )}
+      <div className="stack" key={revision + ':' + tab}>
+        {tab === 'rules' ? (
+          <Rules />
+        ) : tab === 'habits' || tab === 'trials' ? (
+          <PracticeSetup trials={tab === 'trials'} />
+        ) : (
+          <Models />
+        )}
+      </div>
     </Page>
   )
 }

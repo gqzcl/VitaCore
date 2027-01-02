@@ -77,9 +77,13 @@ const subjectsSQL = `SELECT p.proposal_id::text AS id,x.canonical_name AS first,
  LEFT JOIN memory_episodes e ON e.tenant_id=r.tenant_id AND e.episode_id=nullif(p.after_state->>'canonical_episode_id','')::uuid AND e.lifecycle_state<>'forgotten'
  WHERE r.tenant_id=@tenant AND r.dream_run_id=@id::uuid AND (p.action_type IN ('update_cooccurrence','dedup_episode') OR p.codex_reason<>'')`
 
-const experienceSQL = `SELECT rule_kind,title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative,
+const experienceSQL = `SELECT * FROM (SELECT rule_id::text,rule_kind,title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative,
  scope_domain,created_at,trust_state::text,recurrence_sessions
- FROM experience_rules WHERE tenant_id=@tenant AND superseded_by_id IS NULL AND (@scope='' OR scope_domain = ANY(string_to_array(@scope, ',')))
+ FROM experience_rules WHERE tenant_id=@tenant AND superseded_by_id IS NULL AND scope_domain=ANY(@scopes::text[])
+ UNION ALL
+ SELECT episode_id::text,'lesson',left(summary_text,72),'',summary_text,NULL,NULL,NULL,
+ scope_domain,occurred_at,trust_state::text,0 FROM memory_episodes e WHERE ` + activeLesson + `
+ ) entries WHERE (@id='' OR rule_id=@id) AND (@scope='' OR scope_domain = ANY(string_to_array(@scope, ',')))
  AND (@filter='' OR rule_kind = ANY(string_to_array(@filter, ','))) AND (@q='' OR strpos(lower(concat_ws(' ',title,trigger_condition,guidance_body,abandoned_approach,failure_reason,working_alternative)),lower(@q))>0)
  ORDER BY created_at DESC,rule_id DESC LIMIT @size OFFSET @skip`
 
@@ -95,6 +99,10 @@ const forgottenSQL = `SELECT target_kind,scope_domain,created_at FROM memory_tom
 
 func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
+	if path == "/admin/api/experience" && r.URL.Query().Get("view") == "growth" {
+		a.adminGrowth(w, r)
+		return
+	}
 	if path == "/admin/api/dreams" && r.Method == http.MethodPut {
 		var req struct {
 			Run string `json:"rollback"`

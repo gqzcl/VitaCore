@@ -63,13 +63,13 @@ export function sourceOf(hit: Hit, q: string): [string, Record<string, string>] 
     case 'session_turn':
       return ['sessions', { id: decodeURIComponent(hit.path.slice('/sessions/'.length, -3)), match: q }]
     case 'mental_model':
-      return ['models', { topic: id, scope: hit.scope_domain }]
+      return ['growth', { tab: 'models', topic: id, scope: hit.scope_domain }]
     case 'event':
       return ['timeline', { id }]
     case 'rule':
     case 'judgment':
     case 'graveyard':
-      return ['practice', { tab: 'rules', q }]
+      return ['growth', { tab: 'rules', q }]
     case 'fact':
       return ['memories', { tab: 'edges', id }]
     default:

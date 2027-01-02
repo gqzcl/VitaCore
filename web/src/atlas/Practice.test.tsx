@@ -3,7 +3,27 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { briefingItems, experienceText } from './Practice'
 import { Rich } from './ui'
 
-describe('经验与习惯', () => {
+describe('认知与成长', () => {
+  it('区分热记忆与温记忆，置顶认知可以追溯', () => {
+    const base = { occurred_at: '2027-01-01', scope_domain: 'work', summary: '已验证' }
+    const rows = briefingItems({
+      recent_memories: [
+        { ...base, tier: 'hot', id: 'a' },
+        { ...base, tier: 'warm', id: 'b' },
+      ],
+      mental_models: [
+        {
+          model_page_id: 'm',
+          title: '判断',
+          scope_domain: 'work',
+          markdown_content: '依据',
+          updated_at: '2027-01-01',
+        },
+      ],
+    })
+    expect(rows.map((x) => x.label)).toEqual(['近 7 天', '近 30 天补充', '判断'])
+    expect(rows[2].link).toEqual({ route: 'growth', id: 'm' })
+  })
   it('简报按内容分类，链接保留在导航参数，正文无内部编号', () => {
     const id = 'internalId'
     const items = briefingItems({

@@ -21,10 +21,11 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { api } from './api'
-import { Button, Empty, go, Modal, scopeName, State, useLoad, when } from './ui'
+import { Button, Empty, go, Modal, scopeName, State, Tabs, useParam, useLoad, when } from './ui'
 import { preview, type Snapshot } from './MemoriesData'
 import Galaxy from './Galaxy'
 import StarMap from './StarMap'
+const Brief = lazy(() => import('./Practice').then((m) => ({ default: m.Brief })))
 const Explore = lazy(() => import('./MemoriesExplore').then((m) => ({ default: m.Explore })))
 const stats = [
   ['memories', '记忆总量', Brain, 'accent'],
@@ -150,6 +151,7 @@ export default function Home({
   write: () => void
   revision: number
 }) {
+  const [tab, setTab] = useParam('tab', 'briefing')
   const [paused, pause] = useState(false)
   const [sky, showSky] = useState(false)
   const [recall, query] = useState(false)
@@ -161,8 +163,11 @@ export default function Home({
     [day, revision],
   )
   const recent = useLoad(
-    () => api<Snapshot>('/memories?view=episodes&limit=5&scope=' + encodeURIComponent(filter)),
-    [filter, day, revision],
+    () =>
+      tab === 'recent'
+        ? api<Snapshot>('/memories?view=episodes&limit=5&scope=' + encodeURIComponent(filter))
+        : Promise.resolve(undefined),
+    [filter, day, revision, tab],
   )
   useEffect(() => {
     const t = setInterval(() => clock(new Date()), 60000)
@@ -258,54 +263,70 @@ export default function Home({
         </div>
       </State>
       <div className="daily">
-        <section className="panel fresh">
-          <div className="heading">
-            <h2>最近记忆</h2>
-            <button onClick={() => go('memories', { scope: filter })}>
-              查看全部
-              <ChevronRight />
-            </button>
-          </div>
-          <div className="filters">
-            {[
-              ['', '全部'],
-              ['work', '工作'],
-              ['project', '项目'],
-              ['personal_life', '生活'],
-              ['general', '通用'],
-              ['knowledge', '知识'],
-            ].map(([v, label]) => (
-              <button key={v} aria-pressed={filter === v} onClick={() => set(v)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <State {...recent} retry={recent.reload}>
-            {recent.data?.episodes.length ? (
-              <div className="list">
-                {recent.data.episodes.map((e) => {
-                  const scope = e.scope_domain,
-                    Icon = icons[scope] || CircleDot
-                  return (
-                    <button
-                      className="recent"
-                      key={e.episode_id}
-                      onClick={() => go('memories', { id: e.episode_id })}
-                    >
-                      <span className="chip" style={{ color: color(scope) }}>
-                        <Icon />
-                      </span>
-                      <span className="clamp">{preview(e.summary_text)}</span>
-                      <time title={when(e.created_at)}>{relative(e.created_at, now)}</time>
-                    </button>
-                  )
-                })}
+        <div className="stack">
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            items={[
+              ['briefing', '记忆简报'],
+              ['recent', '最近写入'],
+            ]}
+          />
+          {tab === 'recent' ? (
+            <section className="panel fresh">
+              <div className="heading">
+                <h2>最近记忆</h2>
+                <button onClick={() => go('memories', { scope: filter })}>
+                  查看全部
+                  <ChevronRight />
+                </button>
               </div>
-            ) : (
-              <Empty title="这个情境下还没有记忆" />
-            )}
-          </State>
-        </section>
+              <div className="filters">
+                {[
+                  ['', '全部'],
+                  ['work', '工作'],
+                  ['project', '项目'],
+                  ['personal_life', '生活'],
+                  ['general', '通用'],
+                  ['knowledge', '知识'],
+                ].map(([v, label]) => (
+                  <button key={v} aria-pressed={filter === v} onClick={() => set(v)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <State {...recent} retry={recent.reload}>
+                {recent.data?.episodes.length ? (
+                  <div className="list">
+                    {recent.data.episodes.map((e) => {
+                      const scope = e.scope_domain,
+                        Icon = icons[scope] || CircleDot
+                      return (
+                        <button
+                          className="recent"
+                          key={e.episode_id}
+                          onClick={() => go('memories', { id: e.episode_id })}
+                        >
+                          <span className="chip" style={{ color: color(scope) }}>
+                            <Icon />
+                          </span>
+                          <span className="clamp">{preview(e.summary_text)}</span>
+                          <time title={when(e.created_at)}>{relative(e.created_at, now)}</time>
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <Empty title="这个情境下还没有记忆" />
+                )}
+              </State>
+            </section>
+          ) : (
+            <Suspense fallback={<State loading />}>
+              <Brief revision={revision} />
+            </Suspense>
+          )}
+        </div>
         <div className="stack side-info">
           <State loading={summary.loading} error={summary.error}>
             <Distribution metric={memory} />
@@ -316,7 +337,7 @@ export default function Home({
               {(
                 [
                   ['timeline', '时间线', Clock3],
-                  ['models', '心智模型', Layers],
+                  ['growth', '认知与成长', Layers],
                   ['review', '待我审核', CheckList],
                 ] as const
               ).map(([id, title, Icon]) => (

@@ -1,3 +1,4 @@
+import { GrowthLinks } from './GrowthLinks'
 import { useState } from 'react'
 import { Brain, FilePenLine, MoonStar, Pin, PinOff, RotateCcw, X } from 'lucide-react'
 import { api } from './api'
@@ -9,7 +10,6 @@ import {
   go,
   Modal,
   notify,
-  Page,
   Pager,
   Panel,
   Rich,
@@ -98,24 +98,19 @@ export default function Models() {
     id ? m.model_page_id === id : m.topic_slug === topic && m.scope_domain === scope,
   )
   return (
-    <Page
-      title="心智模型"
-      description="从多次经历中整理出的认识。置顶后，助手可以在简报中参考它。"
-      actions={
-        run && (
-          <>
-            <Button onClick={() => go('dreams', { id: run })}>
-              <MoonStar />
-              返回来源梦境
-            </Button>
-            <Button onClick={() => setRun('')}>
-              <X />
-              查看全部模型
-            </Button>
-          </>
-        )
-      }
-    >
+    <>
+      {run && (
+        <Toolbar>
+          <Button onClick={() => go('dreams', { id: run })}>
+            <MoonStar />
+            返回来源梦境
+          </Button>
+          <Button onClick={() => setRun('')}>
+            <X />
+            查看全部模型
+          </Button>
+        </Toolbar>
+      )}
       {masks.error && <State error="暂时无法读取假面名称" retry={masks.reload} />}
       <Panel title={run ? '这次梦境写入的模型' : undefined}>
         <ModelList
@@ -151,13 +146,13 @@ export default function Models() {
               />
             ) : (
               <Empty title="未在当前范围找到这份模型">
-                <Button onClick={() => go('models')}>查看全部模型</Button>
+                <Button onClick={() => go('growth')}>查看全部模型</Button>
               </Empty>
             )}
           </State>
         </Modal>
       )}
-    </Page>
+    </>
   )
 }
 
@@ -427,6 +422,7 @@ function ModelReader({
             {!!m.masks.length && <span>来自{namesOf(m, names)}</span>}
           </div>
           <ModelBody version={m} />
+          <GrowthLinks kind="model" id={m.model_page_id} />
         </>
       ) : m.history.length ? (
         <>

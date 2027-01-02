@@ -168,13 +168,15 @@
 
 ## 近期记忆和印象
 
+管理台「总览 → 记忆简报」按需读取同一份动态简报。「认知与成长」中人工确认的关联供管理台追溯，不自动注入会话，不改变提及权限，也不会开启习惯。
+
 `bootstrap_session` 和 `vitacore_read` 的 `memory_briefing` 同时提供可读文本和结构化字段。`recent_memories` 选最近 7 天最多三条热记忆，优先覆盖不同来源会话，再选 7 到 30 天内最多一条高优先级温记忆。指定 topic 时各层优先展示包含该短语的摘要。相同标签下与关键事实同文的普通摘要不重复展示。30 天以前的普通记忆留在原处，需要时用 `recall_memory` 查询。`impressions` 最多两条，90 天后淡出简报。每条带原 ID、日期、域及最多 360 字的节选，长文用〔中略〕隔开开头与结尾。未命中时省略字段。`continuity_degraded` 表示该组内容暂不可用。纯人格预览和带历史时段的主题不附这组三类当前内容。
 
 用 `record_insight` 的 `kind=impression` 记录对主人的暂时看法。写清观察依据、适用情境与不确定之处。只有 `explicit` 且 `proactive_ok` 的有效、可信记忆会主动展示。默认仍为 `explicit_ask_only`，不要为了填满栏目放宽已有披露限制。印象不写为图谱事实。纠正时用原 ID 调用 `update_memory`，再读简报确认。明确要求遗忘才用 `memory_forget`。
 
 ## 试用新的习惯
 
-管理台「经验与习惯 → 情境试用」支持试用、反馈、调整、保留和停用。记录反馈时按正文选择证据，管理端请求 `GET /admin/api/memories?view=episodes&trial=<试用编号>`，可附加 `q`、`limit` 和 `offset`。筛选在分页前完成，只返回本轮内同一情境、可主动提及、尚未提交过的有效记忆或经验。反馈保存时由服务端再次校验。
+管理台「认知与成长 → 情境试用」支持试用、反馈、调整、保留和停用。记录反馈时按正文选择证据，管理端请求 `GET /admin/api/memories?view=episodes&trial=<试用编号>`，可附加 `q`、`limit` 和 `offset`。筛选在分页前完成，只返回本轮内同一情境、可主动提及、尚未提交过的有效记忆或经验。反馈保存时由服务端再次校验。
 
 先读 `memory_briefing`，查看 `practice_trials`。`vitacore_guide` 预检后通过 `vitacore_write` 提交。下例试用七天。
 

@@ -24,7 +24,6 @@ import {
   PanelLeft,
   Search,
   Settings2,
-  Shapes,
   Sparkles,
   Sun,
   UsersRound,
@@ -75,8 +74,7 @@ const sections = [
     group: '心智与人格',
     links: [
       ['dreams', '梦境', MoonStar],
-      ['models', '心智模型', Shapes],
-      ['practice', '经验与习惯', Sparkles],
+      ['growth', '认知与成长', Sparkles],
       ['persona', '人格设定', Fingerprint],
       ['masks', '假面管理', UsersRound],
     ],
@@ -103,10 +101,9 @@ const pages: Record<string, React.ComponentType> = {
   settings: lazy(() => import('./Identity').then((m) => ({ default: m.Settings }))),
   masks: lazy(() => import('./Identity').then((m) => ({ default: m.Masks }))),
   dreams: lazy(() => import('./Dreams')),
-  models: lazy(() => import('./Models')),
   sessions: lazy(() => import('./Records').then((m) => ({ default: m.Sessions }))),
   activity: lazy(() => import('./Records').then((m) => ({ default: m.Activity }))),
-  practice: lazy(() => import('./Practice')),
+  growth: lazy(() => import('./Practice')),
 }
 const shortcuts = [
   ['memories', '回忆查询', 'recall'],
@@ -120,7 +117,11 @@ const shortcuts = [
   ['settings', '密匣', 'general'],
   ['masks', '假面课业', 'review'],
   ['persona', '模型预览', 'models'],
-  ['practice', '失败经验', 'rules'],
+  ['growth', '心智模型', 'models'],
+  ['growth', '经验库', 'rules'],
+  ['growth', '日常习惯', 'habits'],
+  ['growth', '情境试用', 'trials'],
+  ['home', '记忆简报', 'briefing'],
 ]
 function Brand() {
   return (
@@ -415,6 +416,15 @@ function ConsoleShell({ person, logout }: { person: Identity; logout: () => void
   const hash = useHash()
   const route = hash.split('?')[0].replace(/^#\/?/, '')
   useEffect(() => {
+    if (route === 'models' || route === 'practice') {
+      const old = new URLSearchParams(hash.split('?')[1])
+      if (route === 'practice' && (!old.has('tab') || old.get('tab') === 'briefing'))
+        location.replace('#/home?tab=briefing')
+      else {
+        if (route === 'models') old.set('tab', 'models')
+        location.replace('#/growth?' + old)
+      }
+    }
     if (route === 'originals') {
       const old = new URLSearchParams(hash.split('?')[1])
       old.set('original', '1')

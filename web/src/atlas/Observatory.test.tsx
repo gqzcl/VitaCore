@@ -34,8 +34,8 @@ describe('原文与出处', () => {
       { id: 'KB-12', entry: 'id' },
     ])
     expect(sourceOf({ ...hit, kind: 'mental_model' }, '原话')).toEqual([
-      'models',
-      { topic: 'id', scope: 'work' },
+      'growth',
+      { tab: 'models', topic: 'id', scope: 'work' },
     ])
   })
   it('只在阅读档案时将正文引用转成入口，保留代码和链接', () => {

@@ -477,7 +477,7 @@ function Inspect({ id, close, reload }: { id: string; close: () => void; reload:
             )}
             {proposals.some((p) => p.action_type === 'upsert_mental_model' && p.decision === 'accepted') &&
               status !== 'rolled_back' && (
-                <Button onClick={() => go('models', { run: id })}>
+                <Button onClick={() => go('growth', { tab: 'models', run: id })}>
                   查看心智模型
                   <ArrowRight />
                 </Button>

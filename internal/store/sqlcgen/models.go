@@ -394,6 +394,17 @@ type ForgottenSession struct {
 	ForgottenAt pgtype.Timestamptz `json:"forgotten_at"`
 }
 
+type GrowthLink struct {
+	LinkID    uuid.UUID          `json:"link_id"`
+	TenantID  string             `json:"tenant_id"`
+	ModelID   pgtype.UUID        `json:"model_id"`
+	RuleID    pgtype.UUID        `json:"rule_id"`
+	LessonID  pgtype.UUID        `json:"lesson_id"`
+	TrialID   pgtype.UUID        `json:"trial_id"`
+	Habit     pgtype.Text        `json:"habit"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type KbCategory struct {
 	CategoryID       uuid.UUID          `json:"category_id"`
 	TenantID         string             `json:"tenant_id"`
